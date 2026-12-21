@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runWeeklyPlanCli } from "../scripts/weekly-plan.mjs";
 import { createWeeklyPlanStore, versionEntry } from "../scripts/lib/weekly-plan-store.mjs";
-import { planReconciliation } from "../scripts/lib/weekly-plan-reconcile.mjs";
+import { planReconciliation, staleReasons } from "../scripts/lib/weekly-plan-reconcile.mjs";
 
 const schedules = JSON.parse(readFileSync("config/schedules.json", "utf8"));
 const PLAN_ID = "wp-2026-W44-abc123";
@@ -29,6 +29,8 @@ function fakeTodoist() {
   const completed = new Map();
   const calls = { addTask: [], updateTask: [], deleteTask: [], forbidden: [] };
   const failing = new Set();
+  // Adds that reach Todoist but whose answer is lost on the way back.
+  const landsThenFails = new Set();
   let nextId = 9000;
   const forbidden = (name) => async () => {
     calls.forbidden.push(name);
@@ -39,6 +41,7 @@ function fakeTodoist() {
     tasks,
     calls,
     failing,
+    landsThenFails,
     async getTasks() {
       return tasks.map((task) => structuredClone(task));
     },
@@ -52,14 +55,18 @@ function fakeTodoist() {
       if (failing.has(payload.content)) throw new Error("Todoist API request failed: 500 Internal error");
       const task = { id: String(nextId++), content: payload.content, description: payload.description ?? "", due: { date: payload.due_string, string: payload.due_string } };
       tasks.push(task);
+      if (landsThenFails.has(payload.content)) throw new Error("Todoist API request failed: 503 Service unavailable");
       return structuredClone(task);
     },
+    // Like Todoist: only the fields sent change, and a new due_string replaces the whole due, time and recurrence included.
     async updateTask(id, fields) {
       calls.updateTask.push({ id, fields: structuredClone(fields) });
       if (failing.has(id)) throw new Error("Todoist API request failed: 500 Internal error");
       const task = find(id);
       if (!task) throw new Error("Todoist API request failed: 404 Task not found");
-      Object.assign(task, { content: fields.content, description: fields.description, due: { date: fields.due_string, string: fields.due_string } });
+      if (fields.content !== undefined) task.content = fields.content;
+      if (fields.description !== undefined) task.description = fields.description;
+      if (fields.due_string !== undefined) task.due = { date: fields.due_string, string: fields.due_string, is_recurring: false };
       return structuredClone(task);
     },
     async deleteTask(id) {
@@ -361,6 +368,264 @@ describe("weekly plan: a change after the plan was applied", () => {
     assert.equal(plan().reconciliations, undefined, "nothing stored");
     await assert.rejects(approve("r9"), /There is no open proposal r9/);
   });
+
+  // ---------------------------------------------------------------------------
+  // Interrupted approvals, ownership, and what only the user can have changed.
+
+  /** As if the approval of `proposalId` stopped part-way: these outcomes were saved, and nothing after them. */
+  const interrupt = (proposalId, outcomes) => {
+    const path = join(stateDir, "weekly-plan/plans", `${PLAN_ID}.json`);
+    const document = JSON.parse(readFileSync(path, "utf8"));
+    document.reconciliations = document.reconciliations.map((record) => (record.id === proposalId ? { ...record, status: "applying", approvedAt: LATER, outcomes } : record));
+    writeFileSync(path, JSON.stringify(document));
+  };
+  const recordOf = (proposalId) => plan().reconciliations.find((record) => record.id === proposalId);
+  const changeOf = (proposalId, action) => recordOf(proposalId).changes.find((change) => change.action === action);
+  const taskById = (id) => todoist.tasks.find((task) => task.id === id);
+  const withTime = (date, time) => ({ due: { date: `${date}T${time}:00`, string: `${date} ${time}`, lang: "en", is_recurring: false } });
+  const everyWeek = (date, weekday) => ({ due: { date, string: `every ${weekday}`, lang: "en", is_recurring: true } });
+
+  it("checks an interrupted change again before making it: a task the user edited meanwhile is never overwritten", async () => {
+    await applyWeek();
+    await reconcile(CHANGE);
+    const update = changeOf("r1", "update");
+    // Stopped after the update was marked as started, before it reached Todoist. Then the user edited that task.
+    interrupt("r1", { [update.id]: { status: "in_progress" } });
+    todoist.edit(update.taskId, { description: "My own notes" });
+
+    const resumed = await approve("r1");
+    assert.equal(resumed.status, "applied_with_errors");
+    assert.ok(!todoist.calls.updateTask.some((call) => call.id === update.taskId), "the user's edit is never overwritten");
+    assert.equal(taskById(update.taskId).description, "My own notes");
+    assert.match(recordOf("r1").outcomes[update.id].error, /^Not made: .+ was changed\.$/);
+  });
+
+  it("doesn't make an interrupted add again when the user has since put that activity on its day", async () => {
+    const created = await applyWeek();
+    await reconcile(CHANGE);
+    const create = changeOf("r1", "create");
+    // Stopped before the add reached Todoist; meanwhile the user booked their own round that day.
+    interrupt("r1", { [create.id]: { status: "in_progress" } });
+    todoist.addOwn("Golf round with Anna", create.date);
+
+    await approve("r1");
+    assert.equal(todoist.calls.addTask.length, created, "no second round that day");
+    assert.match(recordOf("r1").outcomes[create.id].error, /^Not made: Sun: Golf round with Anna is in Todoist now\.$/);
+  });
+
+  it("sends only what a change changes: new details go without the title or date, and only a move sends a date", async () => {
+    await applyWeek();
+    await reconcile(CHANGE);
+    const details = recordOf("r1").changes.find((change) => change.opId === `golf:${DAY.mon}`);
+    const move = recordOf("r1").changes.find((change) => change.fromOpId === `gym:${DAY.mon}`);
+    assert.deepEqual([details.before.content === details.after.content, details.before.due === details.after.due], [true, true]);
+    await approve("r1");
+    const sent = (change) => Object.keys(todoist.calls.updateTask.find((call) => call.id === change.taskId).fields).sort();
+    assert.deepEqual(sent(details), ["description"]);
+    assert.deepEqual(sent(move), ["content", "due_string"]);
+  });
+
+  it("never deletes a task the user edited while its removal was interrupted", async () => {
+    await applyWeek();
+    const stretch = versionEntry(plan(), 1).plan.operations.filter((operation) => operation.activity === "stretch").map((operation) => operation.date);
+    await reconcile({ activityDays: { stretch: stretch.slice(1) } });
+    const removal = changeOf("r1", "delete");
+    const before = Object.fromEntries(recordOf("r1").changes.filter((change) => change.action !== "delete").map((change) => [change.id, { status: "done", taskId: change.taskId }]));
+    interrupt("r1", { ...before, [removal.id]: { status: "in_progress" } });
+    todoist.edit(removal.taskId, { description: "The hip routine I like" });
+
+    await approve("r1");
+    assert.deepEqual(todoist.calls.deleteTask, [], "nothing is deleted");
+    assert.equal(taskById(removal.taskId)?.description, "The hip routine I like");
+    assert.match(recordOf("r1").outcomes[removal.id].error, /^Not made: .+ was changed\.$/);
+  });
+
+  it("tells an interrupted removal that went through from a task the user completed meanwhile", async () => {
+    await applyWeek();
+    await reconcile({ activityDays: { gym: ["thursday"] } });
+    const removal = changeOf("r1", "delete");
+    assert.equal(removal.opId, `gym:${DAY.mon}`);
+    const others = Object.fromEntries(recordOf("r1").changes.filter((change) => change.id !== removal.id).map((change) => [change.id, { status: "done", taskId: change.taskId }]));
+    interrupt("r1", { ...others, [removal.id]: { status: "in_progress" } });
+    todoist.complete(removal.taskId);
+
+    const resumed = await approve("r1");
+    assert.equal(resumed.status, "applied_with_errors");
+    assert.deepEqual(todoist.calls.deleteTask, [], "a completed task is never deleted");
+    assert.match(recordOf("r1").outcomes[removal.id].error, /^Not made: .+ was completed in Todoist\.$/);
+    assert.match(resumed.telegramText, /\nDone: \d+ · Failed: 1\n/);
+
+    // A removal that really went through before the stop counts as made.
+    const stretch = versionEntry(plan(), 1).plan.operations.filter((operation) => operation.activity === "stretch").map((operation) => operation.date);
+    await reconcile({ activityDays: { stretch: stretch.slice(1) } });
+    const second = plan().reconciliations.at(-1);
+    const remove = second.changes.find((change) => change.action === "delete");
+    const finished = Object.fromEntries(second.changes.filter((change) => change.action !== "delete").map((change) => [change.id, { status: "done", taskId: change.taskId }]));
+    interrupt(second.id, { ...finished, [remove.id]: { status: "in_progress" } });
+    todoist.remove(remove.taskId);
+    await approve(second.id);
+    assert.deepEqual(recordOf(second.id).outcomes[remove.id], { status: "done", recovered: true, taskId: remove.taskId });
+    assert.equal(recordOf(second.id).expected[remove.opId], undefined, "a removed task leaves the state the plan expects");
+  });
+
+  it("doesn't take a task as the plan's own when an interrupted add can't be told apart from the user's", async () => {
+    const created = await applyWeek();
+    await reconcile(CHANGE);
+    const create = changeOf("r1", "create");
+    interrupt("r1", { [create.id]: { status: "in_progress" } });
+    // Either the add reached Todoist before the stop, or the user added the same round themselves: Todoist can't say which.
+    const same = todoist.addOwn(create.payload.content, create.date);
+
+    await approve("r1");
+    assert.equal(todoist.calls.addTask.length, created, "nothing is added twice");
+    const record = recordOf("r1");
+    assert.deepEqual(record.outcomes[create.id], { status: "done", recovered: true, taskId: same.id });
+    assert.equal(record.expected[create.opId].owned, false, "a title and a date don't make a task the plan's");
+
+    // So a later change that clears Sunday leaves that round alone, and says why.
+    const later = await reconcile({ skipDays: ["sunday"] });
+    const next = plan().reconciliations.at(-1);
+    assert.ok(!next.changes.some((change) => change.taskId === same.id), "the task is never changed or removed");
+    assert.equal(next.leftAlone.find((entry) => entry.title === create.payload.content)?.reason, "unconfirmed");
+    assert.match(later.telegramText, /\n• Sun 1 Nov — Golf — 18-hole round: I couldn't confirm the plan made it, so it stays as it is\n/);
+  });
+
+  it("doesn't take a task as the plan's own when the apply's add timed out and a task like it turned up", async () => {
+    at(SHOWN);
+    await run(["propose", "--send"]);
+    const sunday = versionEntry(plan(), 1).plan.operations.find((operation) => operation.opId === `stretch:${DAY.sun}`);
+    // The add reaches Todoist, but its answer is lost: the apply looks again and finds a task like it.
+    todoist.landsThenFails.add(sunday.payload.content);
+    at(DEADLINE);
+    await run(["apply-due"]);
+    assert.deepEqual([plan().apply.outcomes[sunday.opId].status, plan().apply.outcomes[sunday.opId].recovered], ["created", true]);
+    at(LATER);
+
+    await reconcile({ skipDays: ["sunday"] });
+    const record = plan().reconciliations[0];
+    const task = todoist.tasks.find((entry) => entry.content === sunday.payload.content);
+    assert.ok(!record.changes.some((change) => change.taskId === task.id), "the task is never changed or removed");
+    assert.equal(record.leftAlone.find((entry) => entry.opId === sunday.opId)?.reason, "unconfirmed");
+  });
+
+  it("refuses a change whose day got the same activity from the user after the proposal, so no session is doubled", async () => {
+    await applyWeek();
+    const proposal = await reconcile(CHANGE);
+    assert.ok(recordOf("r1").changes.some((change) => change.fromOpId === `gym:${DAY.mon}` && change.opId === `gym:${DAY.tue}`), "Monday's gym moves to Tuesday");
+    todoist.addOwn("Gym – eget pass", DAY.tue);
+    const before = todoist.mutations();
+
+    const stale = await approve(proposal.proposalId);
+    assert.equal(stale.status, "stale");
+    assert.match(stale.telegramText, /\n• Tue: Gym – eget pass is in Todoist now\.\n/);
+    assert.equal(todoist.mutations(), before, "nothing was changed");
+    assert.deepEqual(byDay()[DAY.tue].filter((title) => title.startsWith("Gym")), ["Gym – eget pass"]);
+
+    // The same holds for a task that changes on its own day: Saturday's practice was to become the round the user has now booked.
+    const again = await reconcile(CHANGE);
+    assert.ok(plan().reconciliations.at(-1).changes.some((change) => change.opId === `golf:${DAY.sat}` && change.action === "update" && !change.fromOpId));
+    todoist.addOwn("Golf — 18 holes with Anna", DAY.sat);
+    const refused = await approve(again.proposalId);
+    assert.equal(refused.status, "stale");
+    assert.match(refused.telegramText, /\n• Sat: Golf — 18 holes with Anna is in Todoist now\.\n/);
+    assert.equal(todoist.mutations(), before, "still nothing changed");
+  });
+
+  it("counts a time the user gave a plan task as their change, so it is never erased", async () => {
+    await applyWeek();
+    const proposal = await reconcile(CHANGE);
+    const monday = taskOf(`gym:${DAY.mon}`);
+    assert.ok(recordOf("r1").changes.some((change) => change.taskId === monday.id), "Monday's gym was to move");
+    // After the proposal, the user books Monday's gym for 18:00.
+    todoist.edit(monday.id, withTime(DAY.mon, "18:00"));
+    const stale = await approve(proposal.proposalId);
+    assert.equal(stale.status, "stale");
+    assert.match(stale.telegramText, /\n• Mon: Gym – Helkropp A, måndag was changed\.\n/);
+
+    // Compared afresh, timed tasks are the user's to keep, and a change on their own day doesn't touch them either.
+    const golf = taskOf(`golf:${DAY.mon}`);
+    todoist.edit(golf.id, withTime(DAY.mon, "07:00"));
+    const fresh = await reconcile(CHANGE);
+    const record = plan().reconciliations.at(-1);
+    assert.ok(!record.changes.some((change) => [monday.id, golf.id].includes(change.taskId)));
+    assert.deepEqual(record.leftAlone.filter((entry) => [monday.content, golf.content].includes(entry.title)).map((entry) => entry.reason), ["edited", "edited"]);
+    await approve(fresh.proposalId);
+    assert.deepEqual([taskById(monday.id).due.date, taskById(golf.id).due.date], [`${DAY.mon}T18:00:00`, `${DAY.mon}T07:00:00`]);
+  });
+
+  it("never changes or removes a plan task the user made recurring", async () => {
+    await applyWeek();
+    // Made to repeat from its own day, so the date Todoist shows stays the same.
+    const monday = taskOf(`gym:${DAY.mon}`);
+    const wednesday = taskOf(`stretch:${DAY.wed}`);
+    todoist.edit(monday.id, everyWeek(DAY.mon, "monday"));
+    todoist.edit(wednesday.id, everyWeek(DAY.wed, "wednesday"));
+
+    await reconcile(CHANGE);
+    let record = plan().reconciliations.at(-1);
+    assert.ok(!record.changes.some((change) => change.taskId === monday.id), "a repeating task is never moved");
+    assert.equal(record.leftAlone.find((entry) => entry.title === monday.content)?.reason, "edited");
+
+    const stretch = versionEntry(plan(), 1).plan.operations.filter((operation) => operation.activity === "stretch" && operation.date !== DAY.wed).map((operation) => operation.date);
+    await reconcile({ activityDays: { stretch } });
+    record = plan().reconciliations.at(-1);
+    assert.ok(!record.changes.some((change) => change.taskId === wednesday.id), "a repeating task is never deleted");
+    assert.equal(record.leftAlone.find((entry) => entry.title === wednesday.content)?.reason, "edited");
+  });
+
+  it("refuses an approval that would move a task off a day that has passed since the proposal", async () => {
+    await applyWeek();
+    const proposal = await reconcile({ activityDays: { gym: ["wednesday", "thursday"] } });
+    assert.deepEqual(recordOf("r1").changes.map((change) => [change.action, change.fromOpId, change.opId]), [["update", `gym:${DAY.mon}`, `gym:${DAY.wed}`]]);
+    at("2026-10-27T06:00:00.000Z");
+    const before = todoist.mutations();
+    const stale = await approve(proposal.proposalId);
+    assert.equal(stale.status, "stale");
+    assert.match(stale.telegramText, /\n• Mon: that day has passed\.\n/);
+    assert.equal(todoist.mutations(), before);
+  });
+
+  it("folds an interrupted approval into the next comparison, so it is never resumed on top of later changes", async () => {
+    await applyWeek();
+    await reconcile(CHANGE);
+    const create = changeOf("r1", "create");
+    // The approval added Sunday's round, then stopped before its other changes.
+    const round = await todoist.addTask(create.payload);
+    interrupt("r1", { [create.id]: { status: "done", taskId: round.id } });
+    const unfinished = recordOf("r1").changes.filter((change) => change.id !== create.id).length;
+
+    const next = await reconcile({ targets: { stretch: 4 } });
+    const [first, second] = plan().reconciliations;
+    assert.equal(first.status, "applied_with_errors");
+    assert.equal(Object.values(first.outcomes).filter((outcome) => outcome.status === "failed").length, unfinished);
+    assert.deepEqual([first.expected[create.opId]?.taskId, first.expected[create.opId]?.owned], [round.id, true], "what it did is the plan's");
+    assert.equal(second.base.reconciliation, "r1", "the next comparison starts from what the interrupted run did");
+    assert.ok(!second.changes.some((change) => change.opId === create.opId), "Sunday's round isn't added again");
+    assert.ok(second.changes.some((change) => change.fromOpId === `gym:${DAY.mon}`), "what it didn't finish is proposed again");
+    assert.equal(next.status, "proposed");
+
+    // The old approval can't be carried out any more.
+    const mutations = todoist.mutations();
+    const old = await approve("r1");
+    assert.match(old.telegramText, /^That approval was interrupted, and the newer comparison took its place, so nothing more was changed\.\n/);
+    assert.equal(todoist.mutations(), mutations);
+  });
+
+  it("carries an approval cut off before it changed anything into the next comparison, for a new approval", async () => {
+    await applyWeek();
+    await reconcile(CHANGE);
+    const create = changeOf("r1", "create");
+    // Stopped right after the approval was recorded, before any change.
+    interrupt("r1", {});
+    const before = todoist.mutations();
+
+    await reconcile({ targets: { stretch: 4 } });
+    const [first, second] = plan().reconciliations;
+    assert.equal(first.status, "failed");
+    assert.equal(second.base.reconciliation, "r1", "the change the user approved isn't lost");
+    assert.ok(second.changes.some((change) => change.action === "create" && change.opId === create.opId), "its changes are proposed again");
+    assert.equal(todoist.mutations(), before, "and nothing is made without the new approval");
+  });
 });
 
 describe("weekly plan reconciliation, approval and policy", () => {
@@ -376,6 +641,7 @@ describe("weekly plan reconciliation, approval and policy", () => {
         "completed-tasks",
         "tasks-the-user-removed-unless-the-change-is-about-them",
         "tasks-the-plan-did-not-make",
+        "tasks-the-plan-cannot-confirm-it-made",
       ],
       neverRecreatesTheWeek: true,
       partOfStandingAuthorization: false,
@@ -445,5 +711,63 @@ describe("weekly plan reconciliation, planned", () => {
     assert.deepEqual(planned.changes.map((change) => [change.action, change.taskId]), [["delete", "1"]]);
     assert.deepEqual(planned.leftAlone.map((entry) => [entry.opId, entry.reason]), [[`golf:${DAY.thu}`, "edited"]]);
     assert.deepEqual(planned.kept.map((entry) => [entry.opId, entry.taskId]), [[`golf:${DAY.sat}`, "7"]]);
+  });
+
+  it("counts anything only the user can have given a plan task as their change: such a task is neither changed nor removed", () => {
+    // The plan makes its tasks with a title, details and a date, and nothing else.
+    const additions = {
+      time: { due: { date: `${DAY.wed}T18:00:00`, string: "wed 18:00", is_recurring: false } },
+      "fixed-zone time": { due: { date: `${DAY.wed}T16:00:00Z`, string: "wed 18:00", timezone: "Europe/Stockholm", is_recurring: false } },
+      "time, older API shape": { due: { date: DAY.wed, datetime: `${DAY.wed}T16:00:00Z`, string: "wed 18:00" } },
+      recurrence: { due: { date: DAY.wed, string: "every wednesday", is_recurring: true } },
+      duration: { duration: { amount: 45, unit: "minute" } },
+      deadline: { deadline: { date: DAY.fri, lang: "en" } },
+      priority: { priority: 4 },
+      labels: { labels: ["golf"] },
+      "a parent task": { parent_id: "77" },
+      comments: { note_count: 2 },
+    };
+    const before = { [`golf:${DAY.wed}`]: expect("1", "Golf practice — Wedges", DAY.wed) };
+    const changed = [op("golf", DAY.wed, "Golf practice — Wedges", "New details")];
+    for (const [name, extra] of Object.entries(additions)) {
+      for (const [what, target] of [["changed", changed], ["moved", [op("golf", DAY.thu, "Golf practice — Wedges")]], ["removed", []]]) {
+        const planned = planReconciliation({ expected: before, target, openTasks: [{ ...task("1", "Golf practice — Wedges", DAY.wed), ...extra }], today: DAY.mon });
+        assert.ok(!planned.changes.some((change) => change.taskId === "1"), `${name}: not ${what}`);
+        assert.deepEqual(planned.leftAlone.map((entry) => entry.reason), ["edited"], `${name}, ${what}`);
+      }
+      // A task that already fits is just kept: nothing to change, nothing to report.
+      const same = planReconciliation({ expected: before, target: [op("golf", DAY.wed, "Golf practice — Wedges")], openTasks: [{ ...task("1", "Golf practice — Wedges", DAY.wed), ...extra }], today: DAY.mon });
+      assert.deepEqual([same.changes, same.leftAlone, same.kept.map((entry) => entry.taskId)], [[], [], ["1"]], name);
+    }
+
+    // A subtask the user put under it counts too: removing the task would remove it.
+    const subtask = { id: "2", content: "Bring the new 56° wedge", description: "", parent_id: "1", due: null };
+    const withSubtask = planReconciliation({ expected: before, target: [], openTasks: [task("1", "Golf practice — Wedges", DAY.wed), subtask], today: DAY.mon });
+    assert.deepEqual([withSubtask.changes, withSubtask.leftAlone.map((entry) => entry.reason)], [[], ["edited"]]);
+
+    // Untouched, with the defaults Todoist gives every task, it is still the plan's to change.
+    const plain = { ...task("1", "Golf practice — Wedges", DAY.wed), due: { date: DAY.wed, string: DAY.wed, lang: "en", is_recurring: false, timezone: null }, priority: 1, labels: [], duration: null, deadline: null, parent_id: null, note_count: 0 };
+    for (const [what, target, action] of [["changed", changed, "update"], ["removed", [], "delete"]]) {
+      const planned = planReconciliation({ expected: before, target, openTasks: [plain], today: DAY.mon });
+      assert.deepEqual(planned.changes.map((change) => [change.action, change.taskId]), [[action, "1"]], what);
+    }
+  });
+
+  it("judges a proposal stored before days were recorded as before: a move or an add is refused for a new task on its day, a change in place is not", () => {
+    const tuesdayGym = { id: "8", content: "Gym – eget pass", description: "", due: { date: DAY.tue } };
+    const record = (change) => ({ changes: [{ id: "c1", ...change }], kept: [] });
+    const open = (...tasks) => new Map(tasks.map((entry) => [entry.id, entry]));
+    const plan = { content: "Gym – Helkropp A, måndag", description: "", due: DAY.mon };
+    const moved = record({ action: "update", opId: `gym:${DAY.tue}`, fromOpId: `gym:${DAY.mon}`, activity: "gym", date: DAY.tue, taskId: "1", before: plan, after: { ...plan, content: "Gym – Helkropp A, tisdag", due: DAY.tue } });
+    assert.deepEqual(staleReasons(moved, open(task("1", plan.content, DAY.mon), tuesdayGym), DAY.mon), ["Tue: Gym – eget pass is in Todoist now."]);
+    const added = record({ action: "create", opId: `gym:${DAY.tue}`, activity: "gym", date: DAY.tue, payload: { content: "Gym – Helkropp A, tisdag", description: "", due_string: DAY.tue } });
+    assert.deepEqual(staleReasons(added, open(tuesdayGym), DAY.mon), ["Tue: Gym – eget pass is in Todoist now."]);
+    const inPlace = record({ action: "update", opId: `gym:${DAY.mon}`, activity: "gym", date: DAY.mon, taskId: "1", before: plan, after: { ...plan, description: "New details" } });
+    assert.deepEqual(staleReasons(inPlace, open(task("1", plan.content, DAY.mon), { ...tuesdayGym, due: { date: DAY.mon } }), DAY.mon), []);
+    // Recorded now: a same-day task that was there when it was proposed is fine, a new one is not.
+    const recorded = { ...inPlace, changes: [{ ...inPlace.changes[0], sameDay: ["8"] }] };
+    const monday = (id, content) => ({ id, content, description: "", due: { date: DAY.mon } });
+    assert.deepEqual(staleReasons(recorded, open(task("1", plan.content, DAY.mon), monday("8", "Gym – eget pass")), DAY.mon), []);
+    assert.deepEqual(staleReasons(recorded, open(task("1", plan.content, DAY.mon), monday("8", "Gym – eget pass"), monday("9", "Gym – med Anna")), DAY.mon), ["Mon: Gym – med Anna is in Todoist now."]);
   });
 });

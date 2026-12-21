@@ -137,7 +137,8 @@
       "tasks-changed-since-the-plan-made-them",
       "completed-tasks",
       "tasks-the-user-removed-unless-the-change-is-about-them",
-      "tasks-the-plan-did-not-make"
+      "tasks-the-plan-did-not-make",
+      "tasks-the-plan-cannot-confirm-it-made"
     ],
     "neverRecreatesTheWeek": true,
     "partOfStandingAuthorization": false
