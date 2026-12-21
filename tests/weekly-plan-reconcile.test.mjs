@@ -465,6 +465,7 @@ describe("weekly plan: a change after the plan was applied", () => {
     todoist.remove(remove.taskId);
     await approve(second.id);
     assert.deepEqual(recordOf(second.id).outcomes[remove.id], { status: "done", recovered: true, taskId: remove.taskId });
+    assert.equal(recordOf(second.id).expected[remove.opId], undefined, "a removed task leaves the state the plan expects");
   });
 
   it("doesn't take a task as the plan's own when an interrupted add can't be told apart from the user's", async () => {
