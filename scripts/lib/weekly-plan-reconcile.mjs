@@ -15,15 +15,25 @@
  *   one is added, unless that day already has a task for the same activity;
  *   one the user removed comes back only when the change is about it. A task
  *   the user changed, completed or made themselves is left as it is, and
- *   said so.
+ *   said so. Anything only the user gives a task (a time, recurrence,
+ *   duration, deadline, priority, label, parent, subtask or comment) counts
+ *   as their change.
  * - The proposal is stored with what each task it touches looked like, and
  *   shown as one approval prompt.
  * - `applyReconciliation` acts only on an explicit approval of that stored
  *   proposal. It reads Todoist again first and refuses the whole proposal if
- *   any task it would touch has changed since, or a task it would add is
- *   already there. Then it makes exactly the stored changes, additions first
- *   and removals last, records each outcome, and reports failures as they
- *   are; none is retried.
+ *   any task it would touch has changed since, a task it would add is
+ *   already there, a day it changes got that activity from the user since, or
+ *   a day it touches has passed. Then it makes exactly the stored changes,
+ *   additions first and removals last, records each outcome, and reports
+ *   failures as they are; none is retried. A run that was cut off goes on
+ *   only with an approval of it, and checks every change it hadn't finished
+ *   against Todoist again before making it.
+ * - Ownership is never assumed: a task the plan finds after one of its adds
+ *   was cut off may be the user's (Todoist can't tell), so it is never
+ *   treated as the plan's own. A new comparison ends a cut-off run first and
+ *   starts from what it did, so that run is never resumed on top of later
+ *   changes.
  *
  * The plan is never created a second time, and nothing outside the plan's
  * own tasks for its week is touched.
@@ -63,21 +73,36 @@ export function isReconcilable(document) {
 }
 
 /**
+ * Who a task belongs to, as stored with it: the plan's own, the user's, or
+ * unconfirmed, a task found by its title and day after an add of the plan's
+ * was cut off or timed out. Todoist can't tell that one from a task the user
+ * made the same way, so it is never treated as the plan's.
+ */
+const OWNED = Object.freeze({ owned: true });
+const USERS = Object.freeze({ owned: false });
+const UNCONFIRMED = Object.freeze({ owned: false, unconfirmed: true });
+const ownerOf = (entry) => (entry.owned === false ? (entry.unconfirmed ? UNCONFIRMED : USERS) : OWNED);
+const notOwnedReason = (entry) => (entry.unconfirmed ? "unconfirmed" : "yours");
+
+/**
  * What the plan believes the week is now: the applied version, or the last
- * reconciliation that was carried out, with the task each operation became
+ * reconciliation that was carried out (or approved and cut off, so the change
+ * the user approved isn't lost), with the task each operation became
  * (`expected`: opId → { taskId, content, description, due, owned }). Only a
- * task the plan created is `owned`, and only an owned task may ever be
- * changed or removed: one the apply found already in Todoist is the user's.
+ * task the plan is known to have created is `owned`, and only an owned task
+ * may ever be changed or removed: one the apply found already in Todoist is
+ * the user's, and one it found after its own add was cut off is unconfirmed.
  */
 export function reconciliationBase(document) {
-  const last = (document.reconciliations ?? []).filter((record) => RECONCILABLE_STATUSES.includes(record.status)).at(-1);
+  const last = (document.reconciliations ?? []).filter((record) => RECONCILABLE_STATUSES.includes(record.status) || record.interrupted).at(-1);
   if (last) return { from: last.id, inputs: last.targetInputs, plan: null, expected: structuredClone(last.expected) };
   const entry = versionEntry(document, document.apply.version);
   const expected = {};
   for (const operation of entry.plan.operations) {
     const outcome = document.apply.outcomes?.[operation.opId];
     if (!outcome?.taskId || !["created", "already_exists"].includes(outcome.status)) continue;
-    expected[operation.opId] = { taskId: String(outcome.taskId), ...taskState(operation.payload), owned: outcome.status === "created" };
+    const owner = outcome.status !== "created" ? USERS : outcome.recovered ? UNCONFIRMED : OWNED;
+    expected[operation.opId] = { taskId: String(outcome.taskId), ...taskState(operation.payload), ...owner };
   }
   return { from: null, inputs: entry.inputs, plan: entry.plan, expected };
 }
@@ -96,6 +121,7 @@ export function reconciliationBase(document) {
  */
 export function planReconciliation({ expected, target, openTasks, closed = new Map(), named = new Set(), today }) {
   const open = new Map(openTasks.filter((task) => task && task.id !== undefined).map((task) => [String(task.id), task]));
+  const parents = parentsOf(open.values());
   const targetIds = new Set(target.map((operation) => operation.opId));
   const changes = [];
   const kept = [];
@@ -114,14 +140,14 @@ export function planReconciliation({ expected, target, openTasks, closed = new M
     const before = expected[operation.opId];
     const task = before ? open.get(before.taskId) : null;
     if (before && task) {
-      if (fits(task, operation.payload)) kept.push({ opId: operation.opId, taskId: before.taskId, date: operation.date, title: task.content, ...(before.owned ? {} : { owned: false }) });
-      else if (!before.owned) note({ ...operation, title: task.content }, "yours", task);
-      else if (fits(task, before)) changes.push(update(operation, before.taskId, task));
+      if (fits(task, operation.payload)) kept.push({ opId: operation.opId, taskId: before.taskId, date: operation.date, title: task.content, ...(before.owned ? {} : ownerOf(before)) });
+      else if (!before.owned) note({ ...operation, title: task.content }, notOwnedReason(before), task);
+      else if (untouched(task, before, parents)) changes.push(update(operation, before.taskId, task));
       else note({ ...operation, title: task.content }, "edited", task);
       continue;
     }
     if (before && !before.owned) {
-      note({ ...operation, title: before.content }, "yours");
+      note({ ...operation, title: before.content }, notOwnedReason(before));
       continue;
     }
     if (before) {
@@ -152,10 +178,10 @@ export function planReconciliation({ expected, target, openTasks, closed = new M
     const task = open.get(before.taskId);
     if (!task) continue;
     if (!before.owned) {
-      note({ opId, date, title: task.content }, "yours", task);
+      note({ opId, date, title: task.content }, notOwnedReason(before), task);
       continue;
     }
-    if (!fits(task, before)) {
+    if (!untouched(task, before, parents)) {
       note({ opId, date, title: task.content }, "edited", task);
       continue;
     }
@@ -202,8 +228,24 @@ export function planReconciliation({ expected, target, openTasks, closed = new M
 
   const ordered = changes
     .sort((a, b) => ACTION_ORDER.indexOf(a.action) - ACTION_ORDER.indexOf(b.action) || a.date.localeCompare(b.date) || a.opId.localeCompare(b.opId))
-    .map((change, index) => ({ id: `c${index + 1}`, ...change }));
+    .map((change, index) => ({ id: `c${index + 1}`, ...change, ...sameDayOf(change, open) }));
   return { changes: ordered, kept: kept.sort(byDate), leftAlone: leftAlone.sort(byDate) };
+}
+
+/**
+ * For a change in place, the other tasks for the same activity its day
+ * already has (`sameDay`): one that turns up there after the proposal makes
+ * it stale, as it would double the session. An add or a move only ever goes
+ * to a day without one, so any found there later is new.
+ */
+function sameDayOf(change, open) {
+  if (change.action !== "update" || change.before.due !== change.date) return {};
+  return { sameDay: sameActivityOn(change, open).map((task) => String(task.id)).sort() };
+}
+
+/** Open tasks for the change's activity on its day, other than the task it changes. */
+function sameActivityOn(change, open) {
+  return [...open.values()].filter((task) => dueDate(task) === change.date && classifyExistingTask(task.content) === change.activity && String(task.id) !== change.taskId);
 }
 
 function update(operation, taskId, task, fromOpId = null) {
@@ -348,6 +390,7 @@ const LEFT_ALONE = Object.freeze({
   unchecked: "no longer open, and I couldn't check why",
   covered: "that day already has this activity in Todoist",
   yours: "the plan didn't make it, so it stays as it is",
+  unconfirmed: "I couldn't confirm the plan made it, so it stays as it is",
   unreadable: "part of the Todoist list couldn't be read, so I can't rule out a duplicate",
 });
 
@@ -392,7 +435,8 @@ export async function applyReconciliation({
       if (!record) throw new Error(`Weekly plan ${planId} has no proposal ${proposalId}.`);
       const week = formatWeekLabel(document.weekStart);
       if (["applied", "applied_with_errors", "failed"].includes(record.status)) {
-        return { status: record.status, record, telegramText: `Those changes were already made.\n\n${formatReconciliationSummary(document, record)}` };
+        const head = record.interrupted ? "That approval was interrupted, and the newer comparison took its place, so nothing more was changed." : "Those changes were already made.";
+        return { status: record.status, record, telegramText: `${head}\n\n${formatReconciliationSummary(document, record)}` };
       }
       if (record.status !== "proposed" && record.status !== "applying") {
         return { status: record.status, record, telegramText: `That proposal for ${week} is no longer open (${record.status}), so nothing was changed. Ask me again and I'll compare the tasks afresh.` };
@@ -432,7 +476,7 @@ export async function applyReconciliation({
       for (const change of [...record.changes].sort((a, b) => ACTION_ORDER.indexOf(a.action) - ACTION_ORDER.indexOf(b.action))) {
         const previous = record.outcomes[change.id];
         if (previous && previous.status !== "in_progress") continue;
-        // A change that was cut off may have reached Todoist: look before doing it again.
+        // A change that was cut off may have reached Todoist: look before doing anything again.
         if (previous?.status === "in_progress") {
           const reread = await readOpenTasksWithRetry(todoist, { ...(sleep ? { sleep } : {}), ...(retryDelaysMs ? { retryDelaysMs } : {}) });
           if (reread.error) {
@@ -440,15 +484,16 @@ export async function applyReconciliation({
             continue;
           }
           open = new Map(reread.tasks.map((task) => [String(task.id), task]));
-          const done = alreadyDone(change, open);
-          if (done) {
-            save({ ...record, outcomes: { ...record.outcomes, [change.id]: { status: "done", recovered: true, ...(done.taskId ? { taskId: done.taskId } : {}) } } });
+          const settled = await alreadyDone(change, open, todoist);
+          if (settled) {
+            save({ ...record, outcomes: { ...record.outcomes, [change.id]: settled } });
             continue;
           }
         }
-        // Resumed after a stop: a change not started yet is made only if its task is still as proposed.
-        if (resumed && !previous) {
-          const reasons = staleReasons({ changes: [change] }, open, today(now, timezone));
+        // Resumed after a stop: any change not finished yet, cut off or not started, is made only if
+        // Todoist still matches what was proposed for it, exactly as a fresh approval would require.
+        if (resumed) {
+          const reasons = staleReasons(record, open, today(now, timezone), [change]);
           if (reasons.length > 0) {
             save({ ...record, outcomes: { ...record.outcomes, [change.id]: { status: "failed", error: `Not made: ${reasons[0]}` } } });
             continue;
@@ -462,7 +507,13 @@ export async function applyReconciliation({
             const task = await todoist.addTask(change.payload, { requestId });
             outcome = { status: "done", taskId: task?.id === undefined ? null : String(task.id) };
           } else if (change.action === "update") {
-            await todoist.updateTask(change.taskId, { content: change.after.content, description: change.after.description, due_string: change.after.due }, { requestId });
+            // Only what changes is sent, so nothing else on the task is touched; a date goes only with a move.
+            const fields = {
+              ...(change.after.content !== change.before.content ? { content: change.after.content } : {}),
+              ...(change.after.description !== change.before.description ? { description: change.after.description } : {}),
+              ...(change.after.due !== change.before.due ? { due_string: change.after.due } : {}),
+            };
+            await todoist.updateTask(change.taskId, fields, { requestId });
             outcome = { status: "done", taskId: change.taskId };
           } else {
             await todoist.deleteTask(change.taskId);
@@ -474,9 +525,8 @@ export async function applyReconciliation({
         save({ ...record, outcomes: { ...record.outcomes, [change.id]: outcome } });
       }
 
-      const failed = record.changes.filter((change) => record.outcomes[change.id]?.status === "failed").length;
-      const status = failed === 0 ? "applied" : failed === record.changes.length ? "failed" : "applied_with_errors";
-      save({ ...record, status, finishedAt: toIso(now()), expected: expectedAfter(record, reconciliationBaseBefore(document, record)) });
+      save(finishRecord(document, record, toIso(now())));
+      const { status } = record;
       document = store.writePlan({ ...document, history: [...document.history, { at: toIso(now()), event: "reconciliation-finished", reconciliation: record.id, status }] });
       return { status, record, telegramText: formatReconciliationSummary(document, record) };
     },
@@ -484,40 +534,129 @@ export async function applyReconciliation({
   );
 }
 
-/** Why a proposal no longer matches Todoist; empty when it still does. */
-export function staleReasons(record, open, todayDate) {
+/**
+ * Why a proposal no longer matches Todoist; empty when it still does.
+ *
+ * @param changes the changes to check, all by default; the rest of the
+ *   proposal says which tasks are its own
+ */
+export function staleReasons(record, open, todayDate, changes = record.changes) {
+  const parents = parentsOf(open.values());
+  // Tasks the proposal itself changes, keeps or has made: never news on their day.
+  const own = new Set(
+    [...record.changes.map((change) => change.taskId), ...(record.kept ?? []).map((entry) => entry.taskId), ...Object.values(record.outcomes ?? {}).map((outcome) => outcome?.taskId)]
+      .filter(Boolean)
+      .map(String),
+  );
   const reasons = [];
-  for (const change of record.changes) {
+  for (const change of changes) {
     const day = shortWeekday(change.date);
-    if (todayDate && change.date < todayDate) {
-      reasons.push(`${day}: that day has passed.`);
+    // A move's old day counts as much as its new one.
+    const passed = [change.date, change.before?.due].filter((date) => date && todayDate && date < todayDate).sort()[0];
+    if (passed) {
+      reasons.push(`${shortWeekday(passed)}: that day has passed.`);
       continue;
     }
     if (change.action === "create") {
       const duplicate = findTodoistDuplicates(change.payload, [...open.values()]);
       const same = duplicate.matches.find((match) => String(match.dueDate ?? "").slice(0, 10) === change.date || match.recurring);
-      const covering = [...open.values()].find(
-        (task) => dueDate(task) === change.date && classifyExistingTask(task.content) === change.activity && !record.changes.some((other) => other.taskId === String(task.id)),
-      );
+      const covering = newcomerOn(change, open, own);
       if (same || covering) reasons.push(`${day}: ${(covering ?? same).content} is in Todoist now.`);
       else if (duplicate.unreadableEntries > 0) reasons.push("Part of the Todoist task list couldn't be read, so a duplicate couldn't be ruled out.");
       continue;
     }
     const task = open.get(change.taskId);
     if (!task) reasons.push(`${shortWeekday(change.before.due)}: ${change.before.content} is no longer open.`);
-    else if (!fits(task, change.before)) reasons.push(`${shortWeekday(change.before.due)}: ${change.before.content} was changed.`);
+    else if (!untouched(task, change.before, parents)) reasons.push(`${shortWeekday(change.before.due)}: ${change.before.content} was changed.`);
+    else if (change.action === "update") {
+      const covering = newcomerOn(change, open, own);
+      if (covering) reasons.push(`${day}: ${covering.content} is in Todoist now.`);
+    }
   }
   return reasons;
 }
 
-function alreadyDone(change, open) {
+/**
+ * A task for the change's activity that turned up on its day after the
+ * proposal: not one the proposal changes, keeps or made, nor, for a change in
+ * place, one that day already had then. A change in place proposed before
+ * that was recorded can't tell, so it is judged as it was then.
+ */
+function newcomerOn(change, open, own) {
+  const inPlace = change.action === "update" && change.before.due === change.date;
+  if (inPlace && !Array.isArray(change.sameDay)) return null;
+  const known = new Set(change.sameDay ?? []);
+  return sameActivityOn(change, open).find((task) => !own.has(String(task.id)) && !known.has(String(task.id))) ?? null;
+}
+
+/**
+ * Whether a change that was cut off reached Todoist: its outcome if it is
+ * settled, null if it should still be made. An add found by its title and day
+ * is `recovered`, which never makes the task the plan's own. A task that is
+ * gone was removed; one the user completed instead is not reported as removed.
+ */
+async function alreadyDone(change, open, todoist) {
   if (change.action === "create") {
     const match = findTodoistDuplicates(change.payload, [...open.values()]).matches.find((task) => String(task.dueDate ?? "").slice(0, 10) === change.date);
-    return match ? { taskId: String(match.id) } : null;
+    return match ? { status: "done", recovered: true, taskId: String(match.id) } : null;
   }
-  const task = open.get(change.taskId);
-  if (change.action === "update") return task && fits(task, change.after) ? { taskId: change.taskId } : null;
-  return task ? null : { taskId: change.taskId };
+  if (change.action === "update") {
+    const task = open.get(change.taskId);
+    return task && fits(task, change.after) ? { status: "done", recovered: true, taskId: change.taskId } : null;
+  }
+  if (open.has(change.taskId)) return null;
+  const state = await closedTaskState(todoist, change.taskId);
+  if (state === "gone") return { status: "done", recovered: true, taskId: change.taskId };
+  return {
+    status: "failed",
+    error: state === "done" ? `Not made: ${change.before.content} was completed in Todoist.` : `Couldn't check whether ${change.before.content} was already removed.`,
+  };
+}
+
+/** Whether a task that is no longer open was completed ("done") or removed ("gone"); "unknown" when Todoist doesn't say. */
+export async function closedTaskState(todoist, taskId) {
+  try {
+    const task = await todoist.getTask(taskId);
+    return task?.checked || task?.is_completed || task?.completed_at ? "done" : task?.is_deleted ? "gone" : "unknown";
+  } catch (error) {
+    return /request failed: 404\b/.test(String(error?.message)) ? "gone" : "unknown";
+  }
+}
+
+/** A run's end: its status from its outcomes, and the state it leaves (its successful changes on top of where it started). */
+function finishRecord(document, record, at) {
+  const failed = record.changes.filter((change) => record.outcomes[change.id]?.status === "failed").length;
+  const status = failed === 0 ? "applied" : failed === record.changes.length ? "failed" : "applied_with_errors";
+  return { ...record, status, finishedAt: at, expected: expectedAfter(record, reconciliationBaseBefore(document, record)) };
+}
+
+/**
+ * Ends a run that was cut off (`applying`) before a new change is compared.
+ * What it did stays; what it hadn't finished is recorded as not made, and the
+ * new comparison starts from there, so that part comes back only in a new
+ * proposal the user approves, never resumed on top of later changes. A change
+ * that was cut off mid-way stays unconfirmed: the new comparison sees Todoist
+ * as it is, and leaves alone what it can't account for.
+ */
+export function closeInterruptedReconciliations(document, now) {
+  const at = toIso(now);
+  let next = document;
+  for (const record of document.reconciliations ?? []) {
+    if (record.status !== "applying") continue;
+    const outcomes = { ...record.outcomes };
+    for (const change of record.changes) {
+      if (outcomes[change.id]?.status === "in_progress") outcomes[change.id] = { status: "failed", error: "Cut off before Todoist answered, so it may or may not have been made." };
+      else if (!outcomes[change.id]) outcomes[change.id] = { status: "failed", error: "Not made: the run was cut off." };
+    }
+    const closed = finishRecord(next, { ...record, outcomes, interrupted: true }, at);
+    next = {
+      ...next,
+      updatedAt: at,
+      reconciliations: next.reconciliations.map((entry) => (entry.id === record.id ? closed : entry)),
+      history: [...next.history, { at, event: "reconciliation-interrupted", reconciliation: record.id, status: closed.status }],
+    };
+  }
+  return next;
 }
 
 /** The expected state a carried-out proposal leaves: its successful changes on top of what it started from. */
@@ -525,13 +664,13 @@ function expectedAfter(record, startExpected) {
   const expected = structuredClone(startExpected);
   for (const entry of record.kept) {
     const target = record.targetOperations.find((operation) => operation.opId === entry.opId);
-    if (target) expected[entry.opId] = { taskId: entry.taskId, content: target.content, description: target.description, due: target.due, owned: entry.owned !== false };
+    if (target) expected[entry.opId] = { taskId: entry.taskId, content: target.content, description: target.description, due: target.due, ...ownerOf(entry) };
   }
   for (const change of record.changes) {
     const outcome = record.outcomes[change.id];
     if (outcome?.status !== "done") continue;
     if (change.action === "create") {
-      if (outcome.taskId) expected[change.opId] = { taskId: outcome.taskId, ...taskState(change.payload), owned: true };
+      if (outcome.taskId) expected[change.opId] = { taskId: outcome.taskId, ...taskState(change.payload), ...(outcome.recovered ? UNCONFIRMED : OWNED) };
     } else if (change.action === "update") {
       if (change.fromOpId) delete expected[change.fromOpId];
       expected[change.opId] = { taskId: change.taskId, ...change.after, owned: true };
@@ -569,10 +708,41 @@ function taskState(source) {
   return { content: String(source.content ?? ""), description: String(source.description ?? ""), due: String(due ?? "").slice(0, 10) };
 }
 
+/** Same title, details and day: nothing to change. */
 function fits(task, wanted) {
   const have = taskState(task);
   const want = taskState(wanted);
   return have.content === want.content && have.description === want.description && have.due === want.due;
+}
+
+/**
+ * The plan may change or remove one of its tasks only while it is exactly as
+ * the plan left it. The plan makes a task with a title, details and a day,
+ * and nothing else, so a time, recurrence, duration, deadline, priority,
+ * label, parent, subtask or comment on it is the user's: a new date would
+ * drop the time or the recurrence, and removing the task would take the rest
+ * with it.
+ */
+function untouched(task, wanted, parents) {
+  if (!fits(task, wanted)) return false;
+  const due = task.due && typeof task.due === "object" ? task.due : null;
+  const timed = Boolean(due?.datetime) || String(due?.date ?? "").length > 10;
+  return !(
+    due?.is_recurring === true ||
+    timed ||
+    task.duration ||
+    task.deadline ||
+    Number(task.priority ?? 1) > 1 ||
+    (Array.isArray(task.labels) && task.labels.length > 0) ||
+    task.parent_id ||
+    Number(task.note_count ?? task.comment_count ?? 0) > 0 ||
+    parents.has(String(task.id))
+  );
+}
+
+/** The ids of tasks that have open subtasks. */
+function parentsOf(tasks) {
+  return new Set([...tasks].map((task) => task?.parent_id).filter(Boolean).map(String));
 }
 
 function dueDate(task) {

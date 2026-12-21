@@ -90,6 +90,8 @@ import { applyWeeklyPlan, createWeeklyPlanTodoistGateway, readOpenTasksWithRetry
 import {
   addReconciliation,
   applyReconciliation,
+  closeInterruptedReconciliations,
+  closedTaskState,
   createReconciliationRecord,
   createReconciliationTodoistGateway,
   formatReconciliationProposal,
@@ -1279,13 +1281,18 @@ async function reconcile(options, context) {
   const now = context.now();
   const today = localDateInTimeZone(now, timezone);
   const planId = options.planId ?? resolveAppliedPlanId(store, today);
-  const document = store.readPlan(planId);
+  let document = store.readPlan(planId);
   if (!isReconcilable(document)) {
     throw new Error(
       ["draft", "pending"].includes(document.status)
         ? "That plan hasn't been applied yet; change it with revise."
         : `The weekly plan for ${formatWeekLabel(document.weekStart)} is ${document.status}, so its tasks can't be reconciled.`,
     );
+  }
+  // An approval that was cut off ends here, so this comparison starts from what it did and it is never resumed on top of it.
+  const cutOff = (current) => (current.reconciliations ?? []).some((record) => record.status === "applying");
+  if (cutOff(document)) {
+    document = await store.mutatePlan(planId, (current) => (cutOff(current) ? closeInterruptedReconciliations(current, now) : null), { waitMs: context.lockWaitMs });
   }
   const base = reconciliationBase(document);
   const routines = changes.golf ? readSavedGolfRoutines(context.memoryPath) : null;
@@ -1321,7 +1328,7 @@ async function reconcile(options, context) {
   const stored = await store.mutatePlan(
     planId,
     async (current) => {
-      if (!isReconcilable(current) || reconciliationBase(current).from !== base.from) {
+      if (!isReconcilable(current) || reconciliationBase(current).from !== base.from || cutOff(current)) {
         throw new Error("The plan's tasks changed while I compared them. Nothing was changed; ask again.");
       }
       proposal = { ...record, id: `r${(current.reconciliations ?? []).length + 1}` };
@@ -1366,17 +1373,10 @@ async function reconcileApply(options, context) {
   return { status: result.status, planId, proposalId: options.proposalId, telegramText: result.telegramText };
 }
 
-/** Whether a plan task that is no longer open was completed ("done") or removed ("gone"); "unknown" when Todoist doesn't say. */
+/** Whether each plan task that is no longer open was completed ("done") or removed ("gone"); "unknown" when Todoist doesn't say. */
 async function closedTaskStates(todoist, taskIds) {
   const states = new Map();
-  for (const taskId of taskIds) {
-    try {
-      const task = await todoist.getTask(taskId);
-      states.set(taskId, task?.checked || task?.is_completed || task?.completed_at ? "done" : task?.is_deleted ? "gone" : "unknown");
-    } catch (error) {
-      states.set(taskId, /request failed: 404\b/.test(String(error?.message)) ? "gone" : "unknown");
-    }
-  }
+  for (const taskId of taskIds) states.set(taskId, await closedTaskState(todoist, taskId));
   return states;
 }
 
