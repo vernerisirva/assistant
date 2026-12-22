@@ -122,21 +122,53 @@ export function reconciliationBase(document) {
 }
 
 /**
- * What the user won't eat, or will again, holds for later changes also when
- * this one leaves every task as it is: "no turkey" while none is planned.
+ * What the user said holds from now on also when it leaves every task as it
+ * is: "no turkey" while none is planned, a day off that had nothing on it, a
+ * session they had removed already. There is nothing to approve, so it is
+ * finished at once and the next change starts from it. A proposal that still
+ * waits for approval stays open, with what this one changed carried over.
+ *
+ * @param record the comparison without a change (createReconciliationRecord)
  */
-export function noteFoodForLaterChanges(document, food, { now }) {
-  const { from } = reconciliationBase(document);
-  const noted = (inputs) => ({ ...inputs, food: { ...inputs.food, excludeIngredients: food.excludeIngredients, allowIngredients: food.allowIngredients, exemptMealIds: food.exemptMealIds } });
+export function finishUnchanged(document, record, { now }) {
   const at = toIso(now);
+  const records = document.reconciliations ?? [];
+  const finished = { ...finishRecord(document, record, at), id: `r${records.length + 1}` };
+  const { inputs: was } = reconciliationBaseBefore(document, record);
+  const waits = (entry) => entry.status === "proposed";
+  const rebased = (entry) => ({ ...entry, base: { ...entry.base, reconciliation: finished.id }, targetInputs: carriedOver(was, finished.targetInputs, entry.targetInputs) });
   return {
     ...document,
     updatedAt: at,
-    ...(from
-      ? { reconciliations: document.reconciliations.map((record) => (record.id === from ? { ...record, targetInputs: noted(record.targetInputs) } : record)) }
-      : { versions: document.versions.map((entry) => (entry.version === document.apply.version ? { ...entry, inputs: noted(entry.inputs) } : entry)) }),
-    history: [...document.history, { at, event: "noted" }],
+    reconciliations: [...records.filter((entry) => !waits(entry)), finished, ...records.filter(waits).map(rebased)],
+    history: [...document.history, { at, event: "noted", reconciliation: finished.id }],
   };
+}
+
+/**
+ * `other` with what changed from `was` to `is`: field by field, and entry by
+ * entry in a list, so two days skipped apart are both skipped. Pins follow the
+ * plan, so each keeps its own.
+ */
+function carriedOver(was, is, other) {
+  const text = JSON.stringify;
+  if (text(was) === text(is)) return other;
+  const kindOf = (value) => (Array.isArray(value) ? "list" : value !== null && typeof value === "object" ? "fields" : "value");
+  const kind = kindOf(is ?? was);
+  if (kind === "value" || kindOf(other) !== kind) return is;
+  if (kind === "list") {
+    const [had, has] = [was, is].map((list) => new Set((list ?? []).map(text)));
+    const kept = other.filter((entry) => has.has(text(entry)) || !had.has(text(entry)));
+    const merged = [...kept, ...(is ?? []).filter((entry) => !had.has(text(entry)) && !kept.some((candidate) => text(candidate) === text(entry)))];
+    return merged.every((entry) => /^\d{4}-\d\d-\d\d$/.test(dateOf(entry))) ? merged.sort(byDate) : merged;
+  }
+  const merged = { ...other };
+  for (const key of new Set([...Object.keys(was ?? {}), ...Object.keys(is ?? {})])) {
+    if (key === "pins") continue;
+    merged[key] = carriedOver(was?.[key], is?.[key], other[key]);
+    if (merged[key] === undefined) delete merged[key];
+  }
+  return merged;
 }
 
 function operationOf([opId, { content, description, due }]) {
@@ -359,7 +391,7 @@ function update(operation, taskId, task, fromOpId = null) {
 
 /**
  * The plan operations a change names by day: "practice on Wednesday", a round
- * or lesson, a move's new day, "gym on Tuesday and Thursday".
+ * or lesson, a move's new day, "gym on Tuesday and Thursday", "add gym on Friday".
  */
 export function namedOperations(changes, weekStart) {
   const named = new Set();
@@ -377,6 +409,7 @@ export function namedOperations(changes, weekStart) {
   for (const move of golf.moves ?? []) add("golf", move?.to);
   for (const [activity, refs] of Object.entries(changes?.activityDays ?? {})) (refs ?? []).forEach((ref) => add(activity, ref));
   for (const move of changes?.moves ?? []) if (move?.activity) add(move.activity, move.to);
+  for (const session of changes?.add ?? []) if (session?.activity) add(session.activity, session);
   return named;
 }
 
@@ -731,8 +764,9 @@ function finishRecord(document, record, at) {
   const before = reconciliationBaseBefore(document, record);
   const expected = expectedAfter(record, before.expected);
   // What a run that was cut off hadn't finished is still wanted (reconciliationBase); what failed was reported, so the week is what it is.
-  const targetPlan = record.targetPlan && before.plan && !record.interrupted ? planAsLeft(record, before, expected) : record.targetPlan;
-  return { ...record, status, finishedAt: at, expected, ...(targetPlan ? { targetPlan } : {}) };
+  if (!record.targetPlan || !before.plan || record.interrupted) return { ...record, status, finishedAt: at, expected };
+  const targetPlan = planAsLeft(record, before, expected);
+  return { ...record, status, finishedAt: at, expected, targetPlan, targetInputs: inputsAsLeft(record, before, targetPlan) };
 }
 
 /**
@@ -765,6 +799,25 @@ function planAsLeft({ targetPlan, targetOperations }, before, expected) {
     food: { ...targetPlan.food, prep: merge(targetPlan.food.prep, before.plan.food.prep, (entry) => `mealPrep:${entry.date}`) },
     shopping: { lists: merge(targetPlan.shopping.lists, groceryLists(before.plan, before.inputs), (list) => list.opId) },
   };
+}
+
+/**
+ * The inputs behind that week. Where golf didn't get to what the change wanted,
+ * the day's practice or rest is chosen as it was before, so a move that
+ * couldn't be made doesn't bring a session of its own later. What the user
+ * said about their week, such as a round or a day off, holds.
+ */
+function inputsAsLeft({ targetInputs, targetPlan }, before, left) {
+  if (!left.golf || !targetInputs.golf || !before.inputs?.golf) return targetInputs;
+  const missed = new Set(left.golf.days.filter((day, index) => day !== targetPlan.golf.days[index]).map(dateOf));
+  if (missed.size === 0) return targetInputs;
+  const golf = { ...targetInputs.golf };
+  for (const key of ["restDays", "practiceDays", "pins"]) {
+    const [is, was] = [targetInputs.golf[key] ?? [], before.inputs.golf[key] ?? []];
+    const entries = [...is.filter((entry) => !missed.has(dateOf(entry))), ...was.filter((entry) => missed.has(dateOf(entry)))].sort(byDate);
+    if (entries.length > 0 || is.length > 0) golf[key] = entries;
+  }
+  return { ...targetInputs, golf };
 }
 
 /**
@@ -910,8 +963,12 @@ function distance(a, b) {
   return Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`));
 }
 
+function dateOf(entry) {
+  return entry?.date ?? entry;
+}
+
 function byDate(a, b) {
-  return a.date.localeCompare(b.date) || String(a.opId ?? "").localeCompare(String(b.opId ?? ""));
+  return dateOf(a).localeCompare(dateOf(b)) || String(a.opId ?? "").localeCompare(String(b.opId ?? ""));
 }
 
 function today(now, timezone) {

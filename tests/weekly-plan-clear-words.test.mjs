@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { applyGolfChanges, deriveGolfWeek, emptyGolfInputs } from "../scripts/lib/golf-week.mjs";
+import { weekDates } from "../scripts/lib/weekly-plan-dates.mjs";
 import { createWeek } from "./fixtures/applied-week.mjs";
 
 const config = JSON.parse(readFileSync("config/weekly-plan.json", "utf8"));
@@ -180,8 +181,8 @@ const CLEAR_EACH = [
   ["Practise from Wednesday onwards", practice(...DAYS.slice(2))],
   ["Harjoittelu keskiviikosta eteenpäin", practice(...DAYS.slice(2))],
   ["Träning från och med onsdag", practice(...DAYS.slice(2))],
-  ["I'm away until Wednesday", { unavailableDays: ["monday", "tuesday", "wednesday"] }],
-  ["Olen reissussa keskiviikkoon asti", { unavailableDays: ["monday", "tuesday", "wednesday"] }],
+  ["I'm busy until Wednesday", { unavailableDays: ["monday", "tuesday", "wednesday"] }],
+  ["Kiirettä keskiviikkoon asti", { unavailableDays: ["monday", "tuesday", "wednesday"] }],
 
   ["Maanantaina puolisen tuntia", { minutes: { monday: 30 } }],
   ["Maanantaina 1,5 tuntia", { minutes: { monday: 90 } }],
@@ -518,7 +519,8 @@ describe("weekly plan: what a golf answer changes is said once", () => {
   });
   it("doesn't call it seven golf days when the user can't on one of them", () => {
     assert.deepEqual(summary(6, "Golf every day, but I can't on Friday", { activeDays: 7, unavailableDays: ["friday"] }), ["Golf: every day except Fri"]);
-    assert.deepEqual(summary(4, "Golf varje dag men jag är bortrest måndag och tisdag", { activeDays: 7, unavailableDays: ["monday", "tuesday"] }), ["Golf: every day except Mon, Tue"]);
+    const away = { daysOff: weekDates(WEEK).slice(0, 2) };
+    assert.deepEqual(summary(4, "Golf varje dag men jag är bortrest måndag och tisdag", { activeDays: 7 }, away), ["Golf: every day except Mon, Tue"]);
   });
   it("finds a lesson and a competition in the saved normal week the user asks for", () => {
     const change = { from: "normal-week", rounds: [{ day: "saturday", competition: true }], lessons: [{ day: "thursday" }] };

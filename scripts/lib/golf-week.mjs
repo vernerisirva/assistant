@@ -113,7 +113,7 @@ export function golfFocusKind(text) {
 }
 
 /** How many golf days a week asks for: every day leaves out the days the user can't. */
-const golfDayCount = ({ activeDays, unavailableDays }) => (activeDays >= MAX_GOLF_DAYS ? MAX_GOLF_DAYS - unavailableDays.length : activeDays);
+const golfDayCount = ({ activeDays, skippedDays = [] }, daysOut) => (activeDays >= MAX_GOLF_DAYS ? MAX_GOLF_DAYS - daysOut.length : activeDays - skippedDays.length);
 
 /** "Mon–Fri" for three or more days in a row, otherwise "Mon, Wed". */
 function dayList(dates) {
@@ -197,6 +197,7 @@ const GOLF_CHANGE_KEYS = Object.freeze([
   "restDay",
   "unavailableDays",
   "availableDays",
+  "skip",
   "practiceDays",
   "minutes",
   "avoid",
@@ -229,13 +230,14 @@ const GOLF_CHANGE_KEYS = Object.freeze([
  * asked about this change (`context.question`) is read together with it, so
  * "Yes" or "18" can answer it, unless the reply says no.
  *
- * @returns {{ golf, summary: string[], problems: { field, reason, question, drop }[] }}
+ * @returns {{ golf, summary: string[], problems: { field, reason, question, drop }[], leftOut: string[] }}
+ *   `leftOut`: the days this change makes golf-free by naming the only ones for golf
  */
 export function applyGolfChanges(previous, rawChanges, context) {
   const changes = requireObject(rawChanges, "golf");
   rejectUnknownKeys(changes, GOLF_CHANGE_KEYS, "golf");
   const replyText = requireReplyText(changes.replyText);
-  const { weekStart, today = null, previousWeek = null, normalWeekText = null, plan = null, saved, question = null } = context;
+  const { weekStart, today = null, previousWeek = null, normalWeekText = null, plan = null, saved, question = null, daysOff = [] } = context;
   const golf = structuredClone(previous);
   const before = { roundsKnown: golf.roundsKnown, focusMode: golf.focus?.mode ?? null };
   if (plan) keepCurrentWeek(golf, plan);
@@ -255,7 +257,7 @@ export function applyGolfChanges(previous, rawChanges, context) {
   const resolve = (ref) => resolvePlanDay(ref, weekStart);
   const flag = (field, reason, question, drop) => problems.push({ field, reason, question, drop });
   const mentioned = (date) => dayMentioned(date, sources, { today });
-  const isRefused = (date, kinds) => words.isRefused(weekdayIndex(date), [...kinds, "day", "weekdays", "away", "except"]);
+  const isRefused = (date, kinds) => words.isRefused(weekdayIndex(date), [...kinds, "day", "weekdays", "away", "busy", "except"]);
   // "Golf only on weekdays" says that the weekend is golf-free.
   const isLeftOut = (date) => words.limitedTo.size > 0 && !words.limitedTo.has(weekdayIndex(date));
   const name = (date) => weekdayName(date);
@@ -279,7 +281,12 @@ export function applyGolfChanges(previous, rawChanges, context) {
   let countFromDays = null;
   // One line says how the number of golf days changes, however many of the
   // answer's parts change it ("every day except Sunday").
-  const daysBefore = golfDayCount(golf);
+  // The days a week of golf every day leaves out: those they can't play on or skip altogether, unless they put golf there.
+  const daysOut = () => {
+    const isNamed = (date) => [...golf.rounds, ...golf.lessons].some((entry) => entry.date === date) || (golf.practiceDays ?? []).includes(date);
+    return [...new Set([...golf.unavailableDays, ...daysOff])].filter((date) => !isNamed(date)).sort();
+  };
+  const daysBefore = golfDayCount(golf, daysOut());
   let daysLine = null;
   const setActiveDays = (count) => {
     golf.activeDays = count;
@@ -295,6 +302,7 @@ export function applyGolfChanges(previous, rawChanges, context) {
       if (count === 0) {
         golf.rounds = [];
         golf.lessons = [];
+        delete golf.calledOff;
         golf.pins = [];
         setOptional(golf, "tentativeRounds", []);
         setOptional(golf, "practiceDays", []);
@@ -302,6 +310,7 @@ export function applyGolfChanges(previous, rawChanges, context) {
         summary.push("No golf this week");
       }
       if (count === MAX_GOLF_DAYS) golf.restDays = [];
+      delete golf.skippedDays;
       setActiveDays(count);
       golf.activeDaysExplicit = true;
       activeDaysSet = true;
@@ -328,6 +337,7 @@ export function applyGolfChanges(previous, rawChanges, context) {
   const tentativeOn = (date) => (golf.tentativeRounds ?? []).find((round) => round.date === date) ?? null;
   // A possible round is noted on its day; only a round the user will play is a round.
   const placeRound = (round, tentative) => {
+    forgetCalledOff(golf, ROUND_LISTS, (entry) => entry.date === round.date);
     golf.rounds = golf.rounds.filter((existing) => existing.date !== round.date);
     const possible = (golf.tentativeRounds ?? []).filter((existing) => existing.date !== round.date);
     if (tentative) {
@@ -353,6 +363,7 @@ export function applyGolfChanges(previous, rawChanges, context) {
           competition: false,
         }));
         setOptional(golf, "tentativeRounds", []);
+        forgetCalledOff(golf, ROUND_LISTS);
         golf.roundsKnown = true;
         summary.push("Golf: same playing days as last week");
       }
@@ -365,6 +376,7 @@ export function applyGolfChanges(previous, rawChanges, context) {
       rounds.forEach((round, index) => groundRound(round, null, { key: "rounds", index }));
       golf.rounds = [];
       setOptional(golf, "tentativeRounds", []);
+      forgetCalledOff(golf, ROUND_LISTS);
       const latest = new Map(given.map((round, index) => [round.date, index]));
       for (const index of latest.values()) placeRound(rounds[index], isTentative(given[index]));
       golf.roundsKnown = true;
@@ -382,7 +394,9 @@ export function applyGolfChanges(previous, rawChanges, context) {
   }
   for (const ref of requireList(changes.removeRounds ?? [], "removeRounds", 7)) {
     const date = resolve(ref);
-    if (!golf.rounds.some((round) => round.date === date) && !tentativeOn(date)) throw new Error(`There is no round on ${name(date)} to remove.`);
+    const isOff = (golf.calledOff ?? []).some(({ list, entry }) => ROUND_LISTS.includes(list) && entry.date === date);
+    if (!golf.rounds.some((round) => round.date === date) && !tentativeOn(date) && !isOff) throw new Error(`There is no round on ${name(date)} to remove.`);
+    forgetCalledOff(golf, ROUND_LISTS, (entry) => entry.date === date);
     golf.rounds = golf.rounds.filter((round) => round.date !== date);
     setOptional(golf, "tentativeRounds", (golf.tentativeRounds ?? []).filter((round) => round.date !== date));
     golf.roundsKnown = true;
@@ -397,18 +411,21 @@ export function applyGolfChanges(previous, rawChanges, context) {
     const lessons = requireList(changes.lessons, "lessons", 7).map((raw) => normalizeLesson(raw, resolve));
     lessons.forEach((lesson, index) => groundLesson(lesson, { key: "lessons", index }));
     golf.lessons = sortByDate(uniqueByDate(lessons));
+    forgetCalledOff(golf, ["lessons"]);
     summary.push(lessons.length === 0 ? "Golf: no lessons" : `Golf: lesson ${lessons.map((lesson) => shortWeekday(lesson.date)).join(", ")}`);
   }
   for (const [index, raw] of requireList(changes.addLessons ?? [], "addLessons", 7).entries()) {
     const lesson = normalizeLesson(raw, resolve);
     groundLesson(lesson, { key: "addLessons", index });
     golf.lessons = sortByDate([...golf.lessons.filter((existing) => existing.date !== lesson.date), lesson]);
+    forgetCalledOff(golf, ["lessons"], (entry) => entry.date === lesson.date);
     golf.restDays = golf.restDays.filter((date) => date !== lesson.date);
     summary.push(`Golf: + lesson ${shortWeekday(lesson.date)}`);
   }
   for (const ref of requireList(changes.removeLessons ?? [], "removeLessons", 7)) {
     const date = resolve(ref);
     golf.lessons = golf.lessons.filter((lesson) => lesson.date !== date);
+    forgetCalledOff(golf, ["lessons"], (entry) => entry.date === date);
     summary.push(`Golf: no lesson ${shortWeekday(date)}`);
   }
 
@@ -425,6 +442,7 @@ export function applyGolfChanges(previous, rawChanges, context) {
     setOptional(golf, "practiceDays", days);
     golf.restDays = golf.restDays.filter((date) => !days.includes(date));
     golf.unavailableDays = golf.unavailableDays.filter((date) => !days.includes(date));
+    setOptional(golf, "skippedDays", (golf.skippedDays ?? []).filter((date) => !days.includes(date)));
     summary.push(days.length > 0 ? `Golf: practice ${dayList(days)}` : "Golf: no set practice days");
   }
 
@@ -473,32 +491,53 @@ export function applyGolfChanges(previous, rawChanges, context) {
     }
   }
 
+  // The newest word wins: a round or lesson from before is off on a day without golf, one named or moved together with it isn't.
+  const daysIn = (...keys) => keys.flatMap((key) => (Array.isArray(changes[key]) ? changes[key] : [])).map((entry) => resolve(entry?.day ?? entry?.from ?? entry));
+  const namedNow = daysIn("rounds", "addRounds", "lessons", "addLessons");
+  const comingNow = [...namedNow, ...daysIn("moves")];
+
   if (changes.restDay !== undefined) {
     const date = resolve(changes.restDay);
     if (!isLeftOut(date) && (!mentioned(date) || words.isOtherRest(weekdayIndex(date)))) flag("restDay", `${name(date)} is not in the user's words.`, "Which day should be golf-free?", { key: "restDay" });
-    if (golf.rounds.some((round) => round.date === date) || golf.lessons.some((lesson) => lesson.date === date)) {
+    if (namedNow.includes(date) && [...golf.rounds, ...golf.lessons].some((entry) => entry.date === date)) {
       flag("restDay", `The user plays or has a lesson on ${name(date)}.`, `You're playing on ${name(date)}. Which day should be golf-free?`, { key: "restDay" });
     }
     golf.restDays = [date];
-    golf.pins = golf.pins.filter((pin) => pin.date !== date);
-    setOptional(golf, "practiceDays", (golf.practiceDays ?? []).filter((day) => day !== date));
+    const off = callOffGolf(golf, date, { except: comingNow });
     // Naming a golf-free day ends a week of golf every day.
     if (golf.activeDays >= MAX_GOLF_DAYS) setActiveDays(DEFAULT_GOLF_DAYS);
-    summary.push(`Golf: rest day ${shortWeekday(date)}`);
+    summary.push(`Golf: rest day ${shortWeekday(date)}${offText(off)}`);
   }
 
+  const noGolfOn = (date) => {
+    if (!golf.unavailableDays.includes(date)) golf.unavailableDays = [...golf.unavailableDays, date].sort();
+    return callOffGolf(golf, date, { except: comingNow });
+  };
   for (const [index, ref] of requireList(changes.unavailableDays ?? [], "unavailableDays", 7).entries()) {
     const date = resolve(ref);
     if (!isLeftOut(date) && !mentioned(date)) flag("unavailableDays", `${name(date)} is not in the user's words.`, "Which days can't you play golf?", { key: "unavailableDays", index });
-    if (!golf.unavailableDays.includes(date)) golf.unavailableDays = [...golf.unavailableDays, date].sort();
-    golf.pins = golf.pins.filter((pin) => pin.date !== date);
-    setOptional(golf, "practiceDays", (golf.practiceDays ?? []).filter((day) => day !== date));
-    summary.push(`Golf: no golf ${shortWeekday(date)}`);
+    // "Olen matkoilla keskiviikosta perjantaihin" isn't only about golf.
+    if (readGolf(replyText).isAway(weekdayIndex(date)) && !daysOff.includes(date)) {
+      throw new Error(`The user is away on ${name(date)}, so the whole day is off, not only its golf: instead of golf's "unavailableDays", put it in "skipDays" (with propose: "days": {"${name(date).toLowerCase()}": "unavailable"}).`);
+    }
+    summary.push(`Golf: no golf ${shortWeekday(date)}${offText(noGolfOn(date))}`);
   }
   for (const ref of requireList(changes.availableDays ?? [], "availableDays", 7)) {
     const date = resolve(ref);
-    golf.unavailableDays = golf.unavailableDays.filter((candidate) => candidate !== date);
+    allowGolf(golf, date);
+    giveBackGolf(golf, date);
     summary.push(`Golf: ${shortWeekday(date)} available`);
+  }
+  // Skipping a day's golf takes that one session out of the week. (A day they can't play is planned around.)
+  for (const [index, ref] of requireList(changes.skip ?? [], "skip", 7).entries()) {
+    const date = resolve(ref);
+    const role = plan?.days.find((day) => day.date === date)?.role;
+    if (role === "existing") throw new Error(`${name(date)}'s golf is an existing Todoist task; the weekly plan does not remove existing tasks.`);
+    if (!mentioned(date)) flag("skip", `${name(date)} is not in the user's words.`, "Which day's golf should I skip?", { key: "skip", index });
+    const isPlanned = GOLF_ROLES_WITH_TASKS.includes(role);
+    if (isPlanned && !activeDaysSet) golf.skippedDays = [...new Set([...(golf.skippedDays ?? []), date])].sort();
+    const off = offText(noGolfOn(date));
+    summary.push(isPlanned ? `Golf: ${shortWeekday(date)} skipped${off}` : `Golf: no golf ${shortWeekday(date)}`);
   }
 
   if (changes.minutes !== undefined) {
@@ -557,7 +596,7 @@ export function applyGolfChanges(previous, rawChanges, context) {
   // Whether the days in the user's words come to this many. A day they leave out must be out of the change as well.
   const isAskedFor = (count) => {
     const inWeek = (days) => weekDates(weekStart).filter((date) => days.has(weekdayIndex(date)));
-    const taken = new Set([changes.restDay, ...(changes.unavailableDays ?? [])].filter((ref) => ref !== undefined).map(resolve));
+    const taken = new Set([...daysOff, ...[changes.restDay, ...(changes.unavailableDays ?? [])].filter((ref) => ref !== undefined).map(resolve)]);
     const { asked, out, covers, noRest } = readGolf(replyText);
     if (count < MAX_GOLF_DAYS) return covers && inWeek(asked).filter((date) => !taken.has(date)).length === count;
     const settled = new Set([...named, ...taken]);
@@ -576,6 +615,7 @@ export function applyGolfChanges(previous, rawChanges, context) {
   }
   // "Golf only on weekdays" leaves the other days golf-free, whatever the default number of golf days is, once the change
   // agrees: it gives their number, names them or rules out the others.
+  let leftOut = [];
   if (words.limitedTo.size > 0 && golf.activeDays > 0) {
     const isGolfDay = (date) => !isLeftOut(date) || named.has(date);
     const golfDays = weekDates(weekStart).filter(isGolfDay);
@@ -583,6 +623,7 @@ export function applyGolfChanges(previous, rawChanges, context) {
     const isOff = (date) => golf.restDays.includes(date) || golf.unavailableDays.includes(date);
     if (changes.activeDays <= golfDays.length || golfDays.every((date) => named.has(date)) || others.every(isOff)) {
       golf.restDays = others.filter((date) => !golf.unavailableDays.includes(date));
+      leftOut = golf.restDays;
       golf.pins = golf.pins.filter((pin) => !others.includes(pin.date));
       setActiveDays(changes.activeDays ?? golfDays.length);
       golf.activeDaysExplicit = true;
@@ -594,15 +635,15 @@ export function applyGolfChanges(previous, rawChanges, context) {
   }
 
   if (daysLine !== null) {
-    const count = golfDayCount(golf);
+    const count = golfDayCount(golf, daysOut());
     const isSaid = count === daysBefore || summary.includes("Golf: every day, no golf-free day");
     summary.splice(daysLine, 1, ...(isSaid ? [] : [`Golf days ${daysBefore} → ${count}`]));
   }
   // Said also when it changes nothing: a day ruled out earlier stays out.
-  if (changes.activeDays !== undefined && golf.activeDays >= MAX_GOLF_DAYS && golf.unavailableDays.length > 0) {
-    return { golf, summary: [`Golf: every day except ${dayList(golf.unavailableDays)}`, ...summary.filter((line) => !/^Golf(?: days|: no golf) /.test(line))], problems };
+  if (changes.activeDays !== undefined && golf.activeDays >= MAX_GOLF_DAYS && daysOut().length > 0) {
+    return { golf, summary: [`Golf: every day except ${dayList(daysOut())}`, ...summary.filter((line) => !/^Golf(?: days|: no golf) /.test(line))], problems, leftOut };
   }
-  return { golf, summary, problems };
+  return { golf, summary, problems, leftOut };
 }
 
 /**
@@ -663,8 +704,12 @@ function keepCurrentWeek(golf, plan) {
 }
 
 function moveGolfDay(golf, plan, from, to) {
-  const source = plan.days.find((day) => day.date === from);
+  const planned = plan.days.find((day) => day.date === from);
   const target = plan.days.find((day) => day.date === to);
+  // "Skip Friday", then "play that round on Saturday instead": a round or lesson that is off with its day can still go to another one.
+  const off = planned?.role === "practice" ? null : (golf.calledOff ?? []).find(({ list, entry }) => list !== "tentativeRounds" && entry.date === from);
+  if (off) giveBackGolf(golf, from);
+  const source = off ? { role: off.list === "lessons" ? "lesson" : off.entry.competition ? "competition" : "round" } : planned;
   if (source?.role === "existing") {
     throw new Error(`${weekdayName(from)}'s golf is an existing Todoist task; the weekly plan does not move existing tasks.`);
   }
@@ -678,9 +723,11 @@ function moveGolfDay(golf, plan, from, to) {
   if (target?.kind === "comp-prep") {
     throw new Error(`${weekdayName(to)} is competition preparation, the day before the competition. Pick another day.`);
   }
-  if (target?.role === "off") throw new Error(`${weekdayName(to)} is not available for golf this week.`);
+  if (target?.role === "off" && target.reason === "past") throw new Error(`${weekdayName(to)} is not available for golf this week.`);
 
+  // On a golf-free day, what comes makes the day it leaves the golf-free one. A competition's days are the planner's, for its preparation.
   golf.restDays = golf.restDays.filter((date) => date !== to);
+  if (["rest", "off"].includes(target?.role) && source.role !== "competition") golf.restDays = [...new Set([...golf.restDays, from])].sort();
   if (source.role === "round" || source.role === "competition") {
     golf.rounds = sortByDate(golf.rounds.map((round) => (round.date === from ? { ...round, date: to } : round)));
     golf.pins = golf.pins.filter((pin) => pin.date !== to);
@@ -692,15 +739,15 @@ function moveGolfDay(golf, plan, from, to) {
     return `Golf: lesson ${shortWeekday(from)} → ${shortWeekday(to)}`;
   }
 
-  // A practice session swaps with whatever is on the target day; moving it
-  // onto the golf-free day makes its old day the golf-free one, and a named
-  // practice day moves with it.
+  // A practice session swaps with the one on the target day. On a day without golf, one they had skipped or couldn't play on
+  // included, it stands where the user put it.
   golf.pins = golf.pins.filter((pin) => pin.date !== from && pin.date !== to);
   golf.pins.push({ date: to, kind: source.kind, focusIndex: source.focusIndex ?? null, explicit: true });
   if (target?.role === "practice") golf.pins.push({ date: from, kind: target.kind, focusIndex: target.focusIndex ?? null, explicit: true });
-  if (target?.role === "rest") {
-    golf.restDays = [from];
-    setOptional(golf, "practiceDays", (golf.practiceDays ?? []).map((date) => (date === from ? to : date)).sort());
+  if (["rest", "off"].includes(target?.role)) {
+    golf.unavailableDays = golf.unavailableDays.filter((date) => date !== to);
+    setOptional(golf, "skippedDays", (golf.skippedDays ?? []).map((date) => (date === to ? from : date)));
+    golf.practiceDays = [...(golf.practiceDays ?? []).filter((date) => date !== from), to].sort();
   }
   golf.pins.sort((a, b) => a.date.localeCompare(b.date));
   return `Golf: ${lowerFirst(source.label)} ${shortWeekday(from)} → ${shortWeekday(to)}`;
@@ -732,6 +779,53 @@ function describeRound(round, tentative = false) {
   return tentative ? `maybe ${text}` : text;
 }
 
+const ROUND_LISTS = Object.freeze(["rounds", "tentativeRounds"]);
+
+/**
+ * Takes everything golf has on a day off it, when the user skips the day or
+ * can't play on it. A round or lesson is kept aside for when the day is back
+ * (giveBackGolf); what they put on the day after this stands.
+ *
+ * @param except days whose round or lesson the same change names
+ * @returns the rounds and lessons that are off, in words: "18 holes", "lesson"
+ */
+export function callOffGolf(golf, date, { except = [] } = {}) {
+  golf.pins = golf.pins.filter((pin) => pin.date !== date);
+  setOptional(golf, "practiceDays", (golf.practiceDays ?? []).filter((day) => day !== date));
+  if (except.includes(date)) return [];
+  const off = [...ROUND_LISTS, "lessons"].flatMap((list) => (golf[list] ?? []).filter((entry) => entry.date === date).map((entry) => ({ list, entry })));
+  for (const { list, entry } of off) {
+    const left = golf[list].filter((candidate) => candidate !== entry);
+    if (list === "tentativeRounds") setOptional(golf, list, left);
+    else golf[list] = left;
+  }
+  if (off.length > 0) golf.calledOff = [...(golf.calledOff ?? []), ...off];
+  return off.map(({ list, entry }) => (list === "lessons" ? "lesson" : entry.competition ? "competition" : list === "tentativeRounds" ? "possible round" : entry.holes ? `${entry.holes} holes` : "round"));
+}
+
+/** Golf can be on the day again. */
+export function allowGolf(golf, date) {
+  golf.unavailableDays = golf.unavailableDays.filter((candidate) => candidate !== date);
+  setOptional(golf, "skippedDays", (golf.skippedDays ?? []).filter((candidate) => candidate !== date));
+}
+
+/** The day is back, and its round or lesson with it, unless it has another one by now. */
+export function giveBackGolf(golf, date) {
+  const back = (golf.calledOff ?? []).filter(({ entry }) => entry.date === date);
+  forgetCalledOff(golf, [...ROUND_LISTS, "lessons"], (entry) => entry.date === date);
+  for (const { list, entry } of back) {
+    const taken = (list === "lessons" ? ["lessons"] : ROUND_LISTS).some((key) => (golf[key] ?? []).some((other) => other.date === date));
+    if (!taken) golf[list] = sortByDate([...(golf[list] ?? []), entry]);
+  }
+}
+
+function forgetCalledOff(golf, lists, isGone = () => true) {
+  setOptional(golf, "calledOff", (golf.calledOff ?? []).filter(({ list, entry }) => !(lists.includes(list) && isGone(entry))));
+}
+
+/** " (18 holes off)", for what a change takes off a day besides practice. */
+export const offText = (off) => (off.length > 0 ? ` (${off.join(" and ")} off)` : "");
+
 /** Optional golf lists stay out of the stored inputs while empty, so plans that never used them keep their shape. */
 export function setOptional(inputs, key, list) {
   if (list.length > 0) inputs[key] = list;
@@ -747,7 +841,7 @@ export function setOptional(inputs, key, list) {
  *
  * @param existing open golf tasks already in Todoist for the week, `{ date, title, golfKind }`
  * @param dayLoads the weekly plan's Calendar-based loads (`heavy`, `unavailable`, ...)
- * @param skipDays days the plan keeps free of anything new
+ * @param skipDays days the user skips: nothing goes there but what they put there afterwards
  * @param today the local date when the plan is built; earlier days get nothing new
  */
 export function deriveGolfWeek({ golf, weekStart, existing = [], dayLoads = {}, skipDays = [], today = null, config }) {
@@ -770,8 +864,8 @@ export function deriveGolfWeek({ golf, weekStart, existing = [], dayLoads = {}, 
   for (const round of golf.rounds) {
     const day = days.get(round.date);
     if (!day) continue;
-    if (skip.has(round.date) || passed(round.date)) {
-      notes.push(`${weekdayName(round.date)} is ${skip.has(round.date) ? "skipped" : "already past"}, so its round isn't in the plan.`);
+    if (passed(round.date)) {
+      notes.push(`${weekdayName(round.date)} is already past, so its round isn't in the plan.`);
       continue;
     }
     if (day.role === "existing" && ROUND_LIKE.has(day.existingKind)) {
@@ -784,8 +878,8 @@ export function deriveGolfWeek({ golf, weekStart, existing = [], dayLoads = {}, 
   for (const lesson of golf.lessons) {
     const day = days.get(lesson.date);
     if (!day) continue;
-    if (skip.has(lesson.date) || passed(lesson.date)) {
-      notes.push(`${weekdayName(lesson.date)} is ${skip.has(lesson.date) ? "skipped" : "already past"}, so its lesson isn't in the plan.`);
+    if (passed(lesson.date)) {
+      notes.push(`${weekdayName(lesson.date)} is already past, so its lesson isn't in the plan.`);
       continue;
     }
     if (day.role && !(day.role === "existing" && !["lesson", "golf"].includes(day.existingKind))) {
@@ -799,17 +893,18 @@ export function deriveGolfWeek({ golf, weekStart, existing = [], dayLoads = {}, 
     if (days.get(date)?.role === "existing") notes.push(`${weekdayName(date)} already has a golf task in Todoist, so it isn't golf-free.`);
   }
 
+  const isNamed = (date) => (golf.practiceDays ?? []).includes(date);
   const offReason = (date) => {
     if (passed(date)) return "past";
-    if (skip.has(date)) return "skipped";
+    if (skip.has(date) && !isNamed(date)) return "skipped";
     if (golf.restDays.includes(date)) return "rest";
-    if (golf.unavailableDays.includes(date) || dayLoads[date]?.load === "unavailable") return "unavailable";
+    if (golf.unavailableDays.includes(date) || (dayLoads[date]?.load === "unavailable" && !isNamed(date))) return "unavailable";
     return null;
   };
   const anchors = dates.filter((date) => days.get(date).role);
   const candidates = dates.filter((date) => !days.get(date).role && !offReason(date));
   // Practice days the user named are golf days, never the golf-free one.
-  const namedPractice = candidates.filter((date) => (golf.practiceDays ?? []).includes(date));
+  const namedPractice = candidates.filter(isNamed);
   // Days that have passed are not caught up: what is left of the week keeps a
   // golf-free day instead of packing the missed golf days into it, unless the
   // user wants golf every day.
@@ -824,10 +919,13 @@ export function deriveGolfWeek({ golf, weekStart, existing = [], dayLoads = {}, 
         : `The week has already started, so the ${remaining} days left get ${target} golf day${target === 1 ? "" : "s"} and keep a golf-free day; missed golf days aren't caught up.`,
     );
   }
-  let need = Math.max(0, target - anchors.length, namedPractice.length);
+  // A day whose golf the user skipped takes one golf day off the week, unless they put golf there again.
+  const skippedGolf = everyDayWanted ? [] : (golf.skippedDays ?? []).filter((date) => !passed(date) && !days.get(date).role && !isNamed(date));
+  let need = Math.max(0, target - skippedGolf.length - anchors.length, namedPractice.length);
   if (need > candidates.length) {
-    // Golf every day leaves out the days the user said they can't.
-    const ruledOut = everyDayWanted ? dates.filter((date) => !days.get(date).role && offReason(date) === "unavailable" && golf.unavailableDays.includes(date)) : [];
+    // Golf every day leaves out the days the user skips or said they can't.
+    const isRuledOut = (date) => offReason(date) === "skipped" || (offReason(date) === "unavailable" && golf.unavailableDays.includes(date));
+    const ruledOut = everyDayWanted ? dates.filter((date) => !days.get(date).role && isRuledOut(date)) : [];
     notes.push(
       ruledOut.length === need - candidates.length
         ? `Golf every day except ${dayList(ruledOut).replace(/, ([^,]+)$/, " and $1")}, as you said.`

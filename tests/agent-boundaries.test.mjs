@@ -429,6 +429,16 @@ describe("agent configuration", () => {
     // However they put it, and the days they leave out.
     for (const phrase of ["`Every single day`", "`Varenda dag`", "`Joka ikinen päivä`", "`Every day except Sunday`", "`Golf only on weekdays`"]) assert.ok(guide.includes(phrase), phrase);
     assert.match(guide, /`Every day, but I can't on Friday` → `"activeDays": 7, "unavailableDays": \["friday"\]`/);
+    // Skipping a day, skipping one session and moving one are three different requests, and being away is the first.
+    assert.match(guide, /- Skipping And Moving: change what they mean and nothing wider or narrower\./);
+    assert.match(guide, /`I'm away Wednesday to Friday`, `Jag är bortrest onsdag till fredag` or `Olen matkoilla keskiviikosta perjantaihin` → `\{"skipDays":\["wednesday","thursday","friday"\]\}`, also inside a golf answer or another change\. Nothing is planned there, golf included\./);
+    assert.match(guide, /Away or travelling is the whole day, never only its golf: `skipDays`/);
+    assert.doesNotMatch(guide, /`unavailableDays`[^.]*(?:travel|trip|away)/i);
+    assert.match(guide, /`Skip Friday except the gym`, `Only gym on Friday` → `\{"skipDays":\[\{"day":"friday","except":\["gym"\]\}\]\}`/);
+    assert.match(guide, /`Skip Thursday's gym`, `Jätä torstain sali väliin` → `\{"skip":\[\{"activity":"gym","day":"thursday"\}\]\}`, golf as `golf\.skip`\. The rest of the day stays, and no other day gets it\./);
+    assert.match(guide, /`Gym on Friday too`, `Thursday's gym after all` → `\{"add":\[\{"activity":"gym","day":"friday"\}\]\}`/);
+    assert.match(guide, /`Friday works after all` → `\{"unskipDays":\["friday"\]\}`/);
+    assert.match(guide, /`Skip Friday` on its own is the whole day, or the one activity you were just talking about\. Don't ask which: the reply shows it\./);
     assert.match(guide, /Never ask them to pick a rest day they didn't ask for\./);
     assert.match(guide, /A round they only might play \(`Maybe 9 holes on Friday`, `kanske`, `ehkä`\) is `"tentative": true`: it is never planned as a round/);
     assert.match(guide, /`practiceDays`: the days they name for practice/);

@@ -53,6 +53,7 @@ import {
   isoWeekId,
   nextWeekStart,
   normalizeExistingTasks,
+  usualTargets,
   weekdayIndex,
 } from "./lib/weekly-plan.mjs";
 import {
@@ -99,10 +100,10 @@ import {
   closedTaskState,
   createReconciliationRecord,
   createReconciliationTodoistGateway,
+  finishUnchanged,
   formatReconciliationProposal,
   isReconcilable,
   namedOperations,
-  noteFoodForLaterChanges,
   planReconciliation,
   reconciliationBase,
 } from "./lib/weekly-plan-reconcile.mjs";
@@ -430,7 +431,7 @@ async function propose(options, context) {
         config,
         food,
         weekStart,
-        previousTargets: previous ? versionEntry(previous, previous.currentVersion).plan.targets : null,
+        previousTargets: previous ? usualTargets(versionEntry(previous, previous.currentVersion)) : null,
         language: savedRecipeLanguage(context.memoryPath),
         asked: Boolean(options.reply),
       },
@@ -456,6 +457,7 @@ async function propose(options, context) {
         today,
         previousWeek: previousGolfWeek(plans, weekStart),
         normalWeekText: routines.normalWeek,
+        daysOff: Object.keys(inputs.days).filter((date) => inputs.days[date].load === "unavailable"),
       });
       if (result.problems.length > 0) return clarification(null, result.problems);
       inputs.golf = result.golf;
@@ -1340,9 +1342,9 @@ async function reconcile(options, context) {
   const summary = [...new Set([...changed.summary, ...(replan ? ["The rest of the week, planned again"] : []), ...week.notes])];
   const record = createReconciliationRecord(document, { base, summary, targetInputs: week.inputs, targetPlan: week.plan, targetOperations: week.operations, planned, now });
   if (record.changes.length === 0) {
-    if (changes.excludeIngredients !== undefined || changes.allowIngredients !== undefined) {
+    if (changed.summary.length > 0) {
       const isSame = (current) => isReconcilable(current) && reconciliationBase(current).from === base.from && !cutOff(current);
-      await store.mutatePlan(planId, (current) => (isSame(current) ? noteFoodForLaterChanges(current, week.inputs.food, { now }) : null), { waitMs: context.lockWaitMs });
+      await store.mutatePlan(planId, (current) => (isSame(current) ? finishUnchanged(current, record, { now }) : null), { waitMs: context.lockWaitMs });
     }
     return { status: "unchanged", planId, proposalId: null, changes: 0, telegramText: formatReconciliationProposal(document, record) };
   }

@@ -111,8 +111,7 @@ export function placeAgain({ base, changes, changed, golf, canChange, openTasks,
   const open = new Map(openTasks.map((task) => [String(task.id), task]));
   const taskOf = (session) => open.get(String(base.expected[opIdOf(session)]?.taskId));
   const movable = (session) => canChange.has(opIdOf(session)) || !made.has(opIdOf(session));
-  const usable = (activity, date) =>
-    date >= today && !inputs.skipDays.includes(date) && inputs.days[date]?.load !== "unavailable" && !keepsOff(inputs, activity, date);
+  const usable = (activity, date) => date >= today && !keepsOff(inputs, activity, date);
 
   const weeks = PLACEMENT_ORDER.map((activity) => {
     const own = inputs.existing.filter((entry) => entry.activity === activity);

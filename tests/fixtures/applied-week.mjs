@@ -7,7 +7,7 @@ import { createWeeklyPlanStore } from "../../scripts/lib/weekly-plan-store.mjs";
 import { fakeTodoist } from "./fake-todoist.mjs";
 
 const schedules = JSON.parse(readFileSync("config/schedules.json", "utf8"));
-const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+export const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
 /** An applied plan in a temporary state directory, with a clock the test sets and the user's own Todoist. */
 export function createWeek() {
@@ -36,6 +36,7 @@ export function createWeek() {
     todoist,
     store,
     plan,
+    dates,
     /** 10:00 in Stockholm on a day of the plan's week. */
     on(day) {
       clock = new Date(`${dates()[DAYS.indexOf(day)]}T09:00:00.000Z`);
@@ -72,6 +73,7 @@ export function createWeek() {
     revise: (version, changes) => run(["revise", "--expect-version", String(version), "--changes-json", JSON.stringify(changes)]),
     accept: (reply, version) => run(["accept", "--version", String(version), "--reply-text", reply]),
     applyDue: () => run(["apply-due"]),
+    show: () => run(["show"]),
     reconcile: (changes) => run(["reconcile", "--changes-json", JSON.stringify(changes)]),
     approve: (proposal, reply = "Approve") => run(["reconcile-apply", "--proposal-id", proposal.proposalId, "--reply-text", reply]),
     /** The open task a plan operation became: `task("gym:thu")`. */

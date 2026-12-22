@@ -41,12 +41,16 @@ import {
   GOLF_ROLES_WITH_TASKS,
   GolfInputError,
   applyGolfChanges,
+  allowGolf,
+  callOffGolf,
   classifyGolfTitle,
   deriveGolfWeek,
   formatGolfRefinements,
   formatGolfSection,
+  giveBackGolf,
   golfTask,
   keepCurrentGolfWeek,
+  offText,
   setOptional,
   withoutRefusedGolfChanges,
 } from "./golf-week.mjs";
@@ -408,7 +412,7 @@ export function buildWeeklyPlan(inputs, { config, food: foodConfig, today = null
   const { food: foodPlan, recipes } = planFood({ placements, menu, notes, target: inputs.targets.mealPrep });
   const shopping = planShopping({ inputs, foodPlan, recipes });
   const existingShopping = inputs.existing.find((entry) => entry.activity === "shopping");
-  const shoppingDate = shopping.itemCount > 0 ? pickShoppingDate({ dates, inputs, mealPrepDates, today }) : null;
+  const shoppingDate = shopping.itemCount > 0 ? shoppingDay({ dates, inputs, cooking: mealPrepDates[0], today }) : null;
   shopping.date = shoppingDate;
   if (shoppingDate && existingShopping) {
     notes.push(`A grocery task is already in Todoist (${existingShopping.title}), so no new one is added.`);
@@ -455,6 +459,11 @@ export function buildWeeklyPlan(inputs, { config, food: foodConfig, today = null
   };
 }
 
+/** How many sessions of each activity the next week starts from: a version's own, without one skipped or added just this once. */
+export function usualTargets({ inputs, plan }) {
+  return Object.fromEntries(Object.entries(plan.targets).map(([activity, count]) => [activity, count - (inputs.oneOffs?.[activity] ?? 0)]));
+}
+
 /** The golf week for these inputs, or null for a plan without one. */
 export function golfWeekOf(inputs, { config, today = null }) {
   return inputs.golf
@@ -476,14 +485,12 @@ function schedulePlacements({ dates, inputs, notes, golfDays, today, newFrom, me
     if (entry.activity !== "shopping") occupancy.get(entry.date)?.add(entry.activity);
   }
   const placements = [];
-  const skip = new Set(inputs.skipDays);
 
   const blocked = (activity, date, { explicit = false, task = false } = {}) => {
     if (!occupancy.has(date) || occupancy.get(date).has(activity)) return true;
     if (task) return false;
-    if (skip.has(date) || (today && date < today) || (newFrom && date < newFrom)) return true;
-    if (explicit) return false;
-    return inputs.days[date]?.load === "unavailable" || keepsOff(inputs, activity, date);
+    if ((today && date < today) || (newFrom && date < newFrom)) return true;
+    return !explicit && keepsOff(inputs, activity, date);
   };
   // A meal-prep session keeps its dish across revisions, and a gym or
   // stretching session that is already a task keeps its exercises.
@@ -532,7 +539,9 @@ function schedulePlacements({ dates, inputs, notes, golfDays, today, newFrom, me
         );
       if (candidates.length === 0) {
         const placed = placements.filter((entry) => entry.activity === activity).length;
-        notes.push(`Only room for ${placed + existingCount} of ${target} ${SCHEDULE_LABELS[activity].toLowerCase()} sessions.`);
+        const skipped = dates.filter((date) => !occupancy.get(date).has(activity) && isSkipped(inputs, activity, date));
+        const why = skipped.length > 0 ? `, as you skip ${skipped.map(shortWeekday).join(", ")}` : "";
+        notes.push(`Only room for ${placed + existingCount} of ${target} ${SCHEDULE_LABELS[activity].toLowerCase()} sessions${why}.`);
         break;
       }
       const { date } = candidates[0];
@@ -550,13 +559,18 @@ function schedulePlacements({ dates, inputs, notes, golfDays, today, newFrom, me
   );
 }
 
+/** Whether the user skips the whole day, or just this activity on it. */
+const isSkipped = (inputs, activity, date) => inputs.skipDays.includes(date) || (inputs.skipped?.[activity]?.includes(date) ?? false);
 const isAvoided = (inputs, activity, date) => inputs.preferences[activity]?.avoidDays.includes(date) ?? false;
+
 /**
- * Whether a session stays off a day because the user usually avoids it. A
- * number of sessions they asked for comes first: then such a day is only the
- * last choice (placementCost).
+ * Whether the planner puts nothing of an activity on a day: the user skips it,
+ * isn't available or usually avoids it. A number of sessions they asked for
+ * comes before what they usually avoid: then such a day is only the last
+ * choice (placementCost). What they put on a day themselves always stands.
  */
-export const keepsOff = (inputs, activity, date) => isAvoided(inputs, activity, date) && !inputs.askedCounts?.includes(activity);
+export const keepsOff = (inputs, activity, date) =>
+  isSkipped(inputs, activity, date) || inputs.days[date]?.load === "unavailable" || (isAvoided(inputs, activity, date) && !inputs.askedCounts?.includes(activity));
 
 /**
  * How well a session fits a day, lower is better.
@@ -650,11 +664,14 @@ function golfLoad(date, { golfDays, occupancy }) {
   }
 }
 
-function pickShoppingDate({ dates, inputs, mealPrepDates, today }) {
-  if (mealPrepDates.length > 0) return mealPrepDates[0];
-  const skip = new Set(inputs.skipDays);
+/**
+ * The day to shop: the first cooking's, or the last free one before it when the
+ * user only cooks on a day that is off. Without cooking, the first free day.
+ */
+export function shoppingDay({ dates, inputs, cooking, today }) {
   const open = dates.filter((date) => !today || date >= today);
-  return open.find((date) => !skip.has(date) && inputs.days[date]?.load !== "unavailable") ?? open[0] ?? dates[6];
+  const free = open.filter((date) => !keepsOff(inputs, "shopping", date));
+  return cooking ? free.findLast((date) => date <= cooking) ?? cooking : free[0] ?? open[0] ?? dates[6];
 }
 
 /**
@@ -956,6 +973,8 @@ const CHANGE_KEYS = Object.freeze([
   "targets",
   "moves",
   "activityDays",
+  "skip",
+  "add",
   "skipDays",
   "unskipDays",
   "dayLoads",
@@ -972,7 +991,7 @@ const CHANGE_KEYS = Object.freeze([
 ]);
 
 const GOLF_CHANGE_HINT =
-  'Golf is planned as a golf week: change it with {"golf": {"replyText": "EXACT USER WORDS", ...}}, for example "activeDays": 0 for no golf, "addRounds", "restDay" or "moves" (see the weekly-plan guide).';
+  'Golf is planned as a golf week: change it with {"golf": {"replyText": "EXACT USER WORDS", ...}}, for example "activeDays": 0 for no golf, "addRounds", "restDay", "skip" or "moves" (see the weekly-plan guide).';
 
 /**
  * Applies one structured modification to the stored inputs of the current
@@ -989,6 +1008,13 @@ const GOLF_CHANGE_HINT =
  * (`askedCounts`), and a dish they name is cooked although they had ruled out
  * what it is called (`exemptMealIds`).
  *
+ * Three ways to say a session won't be on its day differ. `moves` gives it
+ * another day. `skip` takes that one session out of the week and leaves the
+ * rest of the day (`add` puts one in). `skipDays`, or a day load of
+ * "unavailable", clears the whole day, golf included, but for what is named to
+ * stay (`{ day, except }`): the plan's sessions go to other days, and what the
+ * user puts on such a day afterwards stands there by itself.
+ *
  * In a plan whose tasks exist (`applied`), only what the change is about
  * moves. The days before `applied.today` are over: what they had stays and
  * counts, so nothing missed is caught up, and a change can't put anything
@@ -998,8 +1024,9 @@ const GOLF_CHANGE_HINT =
  *
  * @param golfContext `{ today, previousWeek, normalWeekText }` for golf changes
  * @param applied `{ today, replan }` when the plan's tasks already exist
- * @returns `{ inputs, summary, note, moves }`: the changed inputs, what changed
- *   in the user's terms, and each session that goes to another day
+ * @returns `{ inputs, summary, note, moves, golfLeftOut }`: the changed inputs,
+ *   what changed in the user's terms, each session that goes to another day,
+ *   and the days "golf only on …" leaves out
  * @throws GolfInputError when a golf change cannot be traced to the user's words
  * @throws RecipeInputError when a recipe the user supplied is incomplete
  */
@@ -1035,13 +1062,32 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
   let settled = pins.filter((pin) => over(pin.date));
   pins = pins.filter((pin) => !over(pin.date));
   const settledOf = (activity) => settled.filter((pin) => pin.activity === activity).length;
+  const noLongerSkipped = (activity, dates) => {
+    if (inputs.skipped?.[activity]) inputs.skipped[activity] = inputs.skipped[activity].filter((date) => !dates.includes(date));
+  };
   // A change to an applied plan starts from the sessions the plan has: "gym 3 times" counts them, and none is added to make up a number.
   if (applied) for (const key of TARGET_KEYS) inputs.targets[key] = existingOf(key) + settledOf(key) + pins.filter((pin) => pin.activity === key).length;
   const counted = new Set([...Object.keys(changes.targets ?? {}), ...Object.keys(changes.activityDays ?? {})]);
-  const clearDay = (date, goes = () => true) => {
-    const gone = pins.filter((pin) => pin.date === date && goes(pin));
-    pins = pins.filter((pin) => !gone.includes(pin));
-    if (applied && !applied.replan) for (const pin of gone) if (!counted.has(pin.activity)) inputs.targets[pin.activity] -= 1;
+  // The newest word wins: a day that is off loses what the user had put there too, except what this same change puts there or says stays.
+  const comingNow = new Set();
+  const offWithDay = [];
+  const golfOn = (date) => previousPlan.golf?.days.find((day) => day.date === date && [...GOLF_ROLES_WITH_TASKS, "existing"].includes(day.role));
+  const clearDay = (date, line, except = []) => {
+    const there = pins.filter((pin) => pin.date === date);
+    const stays = there.filter((pin) => comingNow.has(pin) || except.includes(pin.activity));
+    for (const pin of stays) pin.explicit = true;
+    pins = pins.filter((pin) => pin.date !== date || stays.includes(pin));
+    if (applied && !applied.replan) for (const pin of there) if (!stays.includes(pin) && !counted.has(pin.activity)) inputs.targets[pin.activity] -= 1;
+    const golfStays = Boolean(inputs.golf) && except.includes("golf") && golfOn(date);
+    if (golfStays && golfStays.role === "practice") setOptional(inputs.golf, "practiceDays", [...new Set([...(inputs.golf.practiceDays ?? []), date])].sort());
+    if (inputs.golf && !golfStays) offWithDay.push({ date, at: summary.length, off: callOffGolf(inputs.golf, date) });
+    const kept = [...(golfStays ? ["golf"] : []), ...stays.map((pin) => SCHEDULE_LABELS[pin.activity].toLowerCase())];
+    summary.push(`${line}${kept.length > 0 ? ` except ${kept.join(" and ")}` : ""}`);
+  };
+  const isOff = (date) => inputs.skipDays.includes(date) || inputs.days[date]?.load === "unavailable";
+  // A day that is back has its round or lesson again, unless its golf was off by itself. In an applied plan nothing comes back by itself.
+  const reopenDay = (date) => {
+    if (inputs.golf && !isOff(date) && !inputs.golf.unavailableDays.includes(date) && (!applied || applied.replan)) giveBackGolf(inputs.golf, date);
   };
 
   for (const [key, value] of Object.entries(changes.targets ?? {})) {
@@ -1050,6 +1096,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     const next = requireTargetCount(value, key, config);
     const before = inputs.targets[activity];
     inputs.askedCounts = [...new Set([...(inputs.askedCounts ?? []), activity])];
+    if (!applied) delete inputs.oneOffs?.[activity];
     if (next === before) continue;
     inputs.targets[activity] = next;
     summary.push(`${TARGET_LABELS[activity]} ${before} → ${next}`);
@@ -1098,7 +1145,8 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     }
     pin.date = to;
     pin.explicit = true;
-    inputs.skipDays = inputs.skipDays.filter((date) => date !== to);
+    comingNow.add(pin);
+    noLongerSkipped(activity, [to]);
     summary.push(`${SCHEDULE_LABELS[activity]} ${shortWeekday(from)} → ${shortWeekday(to)}`);
   }
 
@@ -1127,22 +1175,89 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
         ...pins.filter((pin) => pin.activity !== activity),
         ...dates.filter((date) => !existingDates.includes(date)).map((date) => ({ ...(kept.get(date) ?? nearest(date)), activity, date, explicit: true })),
       ];
-      inputs.skipDays = inputs.skipDays.filter((date) => !dates.includes(date));
+      for (const pin of pins) if (pin.activity === activity) comingNow.add(pin);
+      noLongerSkipped(activity, dates);
       inputs.targets[activity] = next;
+      if (!applied) delete inputs.oneOffs?.[activity];
       summary.push(`${TARGET_LABELS[activity]} ${dates.map(shortWeekday).join(", ")}`);
     }
   }
 
+  // "Skip Thursday's gym": that one session goes, no other day gets it, and the rest of the day stays. Another day for it is a move.
+  const readSession = (entry, key) => {
+    requireObject(entry, key);
+    rejectUnknownKeys(entry, ["activity", "day"], key);
+    if (entry.activity === "golf" || LEGACY_GOLF_TARGETS.includes(entry.activity)) throw new Error(GOLF_CHANGE_HINT);
+    return { activity: requireTargetKey(entry.activity), date: resolvePlanDay(entry.day, weekStart) };
+  };
+  const isOn = (entry, activity, date) => entry.activity === activity && entry.date === date;
+  const sessionOn = (activity, date) => pins.find((pin) => isOn(pin, activity, date));
+  // The plan's sessions are counted again after one less (Math.min) or more (Math.max), so no other day makes up for it. That
+  // says nothing about next week, which starts from the plan as it was applied (usualTargets).
+  const countOnce = (activity, pick) => {
+    if (counted.has(activity)) return;
+    const before = inputs.targets[activity];
+    const planned = existingOf(activity) + settledOf(activity) + pins.filter((pin) => pin.activity === activity).length;
+    inputs.targets[activity] = requireTargetCount(pick(before, planned), activity, config);
+    if (!applied) inputs.oneOffs = { ...inputs.oneOffs, [activity]: (inputs.oneOffs?.[activity] ?? 0) + inputs.targets[activity] - before };
+  };
+  for (const entry of changes.skip ?? []) {
+    const { activity, date } = readSession(entry, "skip");
+    const label = SCHEDULE_LABELS[activity];
+    if (passed(date)) continue;
+    if (inputs.existing.some((task) => isOn(task, activity, date))) {
+      throw new Error(`The ${label.toLowerCase()} on ${weekdayName(date)} is an existing Todoist task; the weekly plan does not remove existing tasks.`);
+    }
+    const session = sessionOn(activity, date);
+    inputs.skipped = { ...inputs.skipped, [activity]: [...new Set([...(inputs.skipped?.[activity] ?? []), date])].sort() };
+    summary.push(session ? `${label} ${shortWeekday(date)} skipped` : `No ${label.toLowerCase()} ${shortWeekday(date)}`);
+    if (!session) continue;
+    pins = pins.filter((pin) => pin !== session);
+    if (session.mealId) inputs.food.addedMeals = inputs.food.addedMeals.filter((meal) => (typeof meal === "string" ? meal : meal.id) !== session.mealId);
+    countOnce(activity, Math.min);
+  }
+  // "Thursday's gym after all", "add stretching on Friday": one session on that day, beside the others. One that is there
+  // already stays. In an applied plan its task may never have been made, or be gone: comparing with Todoist tells.
+  for (const entry of changes.add ?? []) {
+    const { activity, date } = readSession(entry, "add");
+    const named = `${SCHEDULE_LABELS[activity]} ${shortWeekday(date)}`;
+    if (over(date)) throw new Error(`${weekdayName(date)} has already passed, so nothing can go there.`);
+    noLongerSkipped(activity, [date]);
+    const own = inputs.existing.filter((task) => isOn(task, activity, date));
+    if (own.length > 0 && !applied) {
+      summary.push(`${named} is already in Todoist`);
+      continue;
+    }
+    const session = sessionOn(activity, date) ?? { activity, date };
+    if (!pins.includes(session)) {
+      pins.push(session);
+      inputs.existing = inputs.existing.filter((task) => !own.includes(task));
+      countOnce(activity, Math.max);
+      summary.push(`${named} added`);
+    } else {
+      summary.push(applied ? named : `${named} stays`);
+    }
+    session.explicit = true;
+    comingNow.add(session);
+  }
+
+  // A whole day off, golf included, but for what the user says stays: "skip Friday except the gym".
   for (const ref of changes.skipDays ?? []) {
-    const date = resolvePlanDay(ref, weekStart);
+    const { day, except = [] } = ref && typeof ref === "object" ? ref : { day: ref };
+    if (ref && typeof ref === "object") rejectUnknownKeys(ref, ["day", "except"], "skipDays");
+    if (!Array.isArray(except)) throw new Error('What stays on a skipped day is a list, such as "except": ["gym"].');
+    const date = resolvePlanDay(day, weekStart);
+    const kept = except.map((activity) => (activity === "golf" ? activity : requireTargetKey(activity)));
     if (passed(date)) continue;
     if (!inputs.skipDays.includes(date)) inputs.skipDays.push(date);
-    clearDay(date);
-    summary.push(`Nothing new on ${shortWeekday(date)}`);
+    clearDay(date, `Nothing planned on ${shortWeekday(date)}`, kept);
   }
   for (const ref of changes.unskipDays ?? []) {
     const date = resolvePlanDay(ref, weekStart);
+    // "Friday works after all" is about its golf when nothing else was off.
+    if (inputs.golf && !isOff(date)) allowGolf(inputs.golf, date);
     inputs.skipDays = inputs.skipDays.filter((candidate) => candidate !== date);
+    reopenDay(date);
     summary.push(`${shortWeekday(date)} available again${applied && !applied.replan ? ", with nothing added by itself" : ""}`);
   }
   inputs.skipDays.sort();
@@ -1152,8 +1267,9 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     for (const [date, entry] of Object.entries(loads)) {
       if (passed(date)) continue;
       inputs.days[date] = entry;
-      if (entry.load === "unavailable") clearDay(date, (pin) => !pin.explicit);
-      summary.push(`${shortWeekday(date)}: ${entry.load}`);
+      if (entry.load === "unavailable") clearDay(date, `${shortWeekday(date)}: unavailable`);
+      else summary.push(`${shortWeekday(date)}: ${entry.load}`);
+      reopenDay(date);
     }
   }
 
@@ -1244,13 +1360,18 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     summary.push(`Shopping − ${capitalize(name)}`);
   }
 
+  let golfLeftOut = [];
   if (changes.golf !== undefined) {
     if (!inputs.golf) throw new Error("This plan has no golf week to change.");
-    const result = applyGolfChanges(inputs.golf, changes.golf, { ...golfContext, weekStart, plan: previousPlan.golf ?? null });
+    const daysOff = weekDates(weekStart).filter(isOff);
+    const result = applyGolfChanges(inputs.golf, changes.golf, { ...golfContext, weekStart, plan: previousPlan.golf ?? null, daysOff });
     if (result.problems.length > 0) throw new GolfInputError(result.problems);
     inputs.golf = result.golf;
+    golfLeftOut = result.leftOut;
     summary.push(...result.summary);
   }
+  // A round the same change moves or names again says so itself.
+  for (const { date, at, off } of offWithDay) if (inputs.golf.calledOff?.some(({ entry }) => entry.date === date)) summary[at] += offText(off);
 
   // A dish added before every dish needed its own session (a plan's "extras")
   // gets one now, as if it had just been added.
@@ -1278,6 +1399,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     summary,
     note: normalizeOptionalText(changes.note, "note", 200),
     moves: pins.filter((pin) => pin.was && pin.was !== pin.date).map(({ activity, was, date }) => ({ activity, from: was, to: date })),
+    golfLeftOut,
   };
 }
 
