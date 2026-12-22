@@ -20,7 +20,7 @@
  * writes Todoist: the result is a proposal like any other, and changes nothing
  * before the user approves it.
  */
-import { word } from "./golf-week.mjs";
+import { clausesOf, saysNo, word } from "./plan-words.mjs";
 import { PLACEMENT_ORDER, classifyExistingTask, golfWeekOf, placementCost } from "./weekly-plan.mjs";
 import { weekDates } from "./weekly-plan-dates.mjs";
 
@@ -54,20 +54,22 @@ const ONE_ACTIVITY = word(
   "gym\\p{L}*|train\\p{L}*|workouts?|sessions?|golf\\p{L}*|rounds?|lessons?|practi[cs]e\\p{L}*|stretch\\p{L}*|cook\\p{L}*|meals?|dish\\p{L}*|shopping|groceries|trän\\p{L}*|pass\\p{L}*|rund\\p{L}*|lektion\\p{L}*|matlag\\p{L}*|handl\\p{L}*|sali\\p{L}*|treeni\\p{L}*|kierro\\p{L}*|venyt\\p{L}*|ruoanlait\\p{L}*|ostok\\p{L}*",
 );
 const ONE_DAY = word("\\p{L}+day|tomorrow|idag|imorgon|\\p{L}+dag\\p{L}*|tänään|huomen\\p{L}*|(?:maanan|tiis|tors|perjan|lauan|sunnun)tai\\p{L}*|keskiviik\\p{L}*");
-// "Don't", "without" and the like, right before the planning but for the small words between; Finnish puts more there.
-const SMALL = "(?:\\s+(?:you|me|us|we|it|to|that|have|need|want|think|should|really|the|att|du|vi|jag|vill|behöver|ska))*";
-const NOT_THAT = new RegExp(
-  `(?<!\\p{L})(?:(?:don['’]?t|do not|not|never|no|without|instead of|rather than|inte|ingen|slipp\\p{L}*|i ?stället för|utan|ei|eikä)${SMALL}(?:\\s+\\p{L}+)?${SMALL}\\s*|(?:älä|älkää|ilman|ei tarvi\\p{L}*)(?!\\p{L}).*)$`,
-  "iu",
-);
+// Said of the planning itself, after it: "re-planning the week isn't necessary", but not "re-plan the week, I'm not well".
+const NOT_WANTED = /^(?:\s+(?!(?:i|we|you|jag|vi|du)(?!\p{L}))\p{L}+){0,3}?\s*(?:(?:is|was|would|will|does|should|feels|seems)(?:n['’]?t| not| un\p{L}+| point\p{L}+)|(?:behövs|är|känns|verkar|låter) (?:inte|onödig\p{L}*)|(?:ei|eivät|tuntuu turhalta|on turha\p{L}*))(?!\p{L})/iu;
+// Something that happened isn't something to do.
+const HAPPENED = word("(?:did|have|has|had) (?:you|it|we|i)|(?:you|we|i)(?: (?:just|already|have|had)|['’]ve)* re-?\\p{L}+ed|har (?:du|vi|jag)|(?:du|vi|jag)(?: har)?(?: redan)? (?:om)?planera(?:de|t)|suunnitteli(?:t|n|mme|tte)|olet\\p{L}*|olen|olemme");
 
 /** Whether the user's own words ask for the rest of the week to be planned again. */
 export function asksToReplan(words) {
   if (typeof words !== "string") return false;
-  return words.split(/[,;:.!?\n]|\s[–—-]\s|(?<!\p{L})(?:but|men|mutta|vaan)(?!\p{L})/iu).some((clause) => {
+  // "Re-plan the week? No, just move the gym."
+  const text = words.replace(/[^.!?\n]*\?\s*(?:no|nope|nah|nej|nä|ei)\s*(?=[,.!–—-]|$)/giu, " ");
+  return clausesOf(text).some((clause) => {
     const rest = REST_OF_WEEK.exec(clause);
     const again = AGAIN.exec(clause) ?? (rest ? ADJUST.exec(clause) : null);
-    if (!again || NOT_THAT.test(clause.slice(0, again.index))) return false;
+    if (!again) return false;
+    const asked = [again, rest].filter(Boolean).map((match) => match.index + match[0].length);
+    if (saysNo(clause, again.index) || HAPPENED.test(clause) || NOT_WANTED.test(clause.slice(Math.max(...asked)))) return false;
     if (rest) {
       // "Reschedule gym to the rest of the week" is about the gym.
       const [first, second] = again.index < rest.index ? [again, rest] : [rest, again];
