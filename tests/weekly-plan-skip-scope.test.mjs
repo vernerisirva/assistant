@@ -54,6 +54,7 @@ describe("a plan that waits: skipping a day, skipping one session and moving one
     ["skips Friday's cooking", { skip: [{ activity: "mealPrep", day: "friday" }] }, "Meal prep Fri skipped", { ...DEFAULT, mealPrep: "tue" }],
     ["skips Friday's golf, and gives it to no other day", golf("Skip Friday's golf", { skip: ["friday"] }), "Golf: Fri skipped", { ...DEFAULT, golf: "mon tue wed thu sat" }],
     ["skips two sessions of one day", { skip: [{ activity: "stretch", day: "friday" }, { activity: "mealPrep", day: "friday" }] }, "Stretch Fri skipped · Meal prep Fri skipped", { ...DEFAULT, stretch: "wed sun", mealPrep: "tue" }],
+    ["skips every session of one activity it names", { skip: [{ activity: "gym", day: "monday" }, { activity: "gym", day: "thursday" }] }, "Gym Mon skipped · Gym Thu skipped", { ...DEFAULT, gym: "" }],
     ["moves Thursday's gym", { moves: [{ activity: "gym", from: "thursday", to: "saturday" }] }, "Gym Thu → Sat", { ...DEFAULT, gym: "mon sat" }],
     ["adds one session", { add: [{ activity: "stretch", day: "tuesday" }] }, "Stretch Tue added", { ...DEFAULT, stretch: "tue wed fri sun" }],
     ["clears the whole Friday, golf included, and plans around it", { skipDays: ["friday"] }, "Nothing planned on Fri", { golf: "mon tue wed thu sat sun", gym: "mon thu", stretch: "mon wed sun", mealPrep: "tue sat" }],

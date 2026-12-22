@@ -31,6 +31,7 @@ describe("an applied plan: only the day, or only the session, they mean", () => 
 
   for (const [title, change, expected] of [
     ["skips Thursday's gym", { skip: [{ activity: "gym", day: "thursday" }] }, ["- gym:thu"]],
+    ["skips both gym sessions", { skip: [{ activity: "gym", day: "saturday" }, { activity: "gym", day: "thursday" }] }, ["- gym:thu"]],
     ["skips Friday's stretching", { skip: [{ activity: "stretch", day: "friday" }] }, ["- stretch:fri"]],
     ["skips Friday's cooking, and its groceries", { skip: [{ activity: "mealPrep", day: "friday" }] }, ["- mealPrep:fri", "shopping:tue"]],
     ["skips Friday's golf", golf("Skip Friday's golf", { skip: ["friday"] }), ["- golf:fri"]],
@@ -237,6 +238,14 @@ describe("an applied plan: what they say holds, also when it changes no task", (
     assert.match((await week.reconcile(EVERY_DAY)).telegramText, /Golf: every day except Fri(?:,| and) Sun/);
     const cooking = await week.reconcile({ targets: { mealPrep: 4 } });
     assert.doesNotMatch(cooking.telegramText, /lax|kalkon/i);
+  });
+
+  it("keeps a session skipped in what waits, and another skipped meanwhile", async () => {
+    const waiting = await week.reconcile(skipGym);
+    await nothing({ skip: [{ activity: "stretch", day: "tuesday" }] });
+    assert.equal((await week.approve(waiting)).status, "applied");
+    await week.reconcile({ targets: { gym: 7, stretch: 7 } });
+    assert.deepEqual(week.changes(), ["+ gym:fri", "+ gym:sat", "+ gym:sun", "+ gym:tue", "+ gym:wed", "+ stretch:sat", "+ stretch:thu"]);
   });
 
   it("buys for a day that is off before it", async () => {
