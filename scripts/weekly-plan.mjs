@@ -87,9 +87,11 @@ import {
   versionEntry,
 } from "./lib/weekly-plan-store.mjs";
 import { applyWeeklyPlan, createWeeklyPlanTodoistGateway, readOpenTasksWithRetry } from "./lib/weekly-plan-apply.mjs";
+import { exactWeek, withSessionNames } from "./lib/weekly-plan-exact.mjs";
 import {
   addReconciliation,
   applyReconciliation,
+  changeableOperations,
   closeInterruptedReconciliations,
   closedTaskState,
   createReconciliationRecord,
@@ -1264,11 +1266,11 @@ async function applyDue(options, context) {
 
 /**
  * A change after the plan was applied. Its tasks exist, so nothing is
- * revised or undone: the week the user now wants is built with the same
- * planner from the applied version and their change (grounded in their words),
- * compared with the plan's tasks as Todoist holds them now, and the exact
- * changes are stored as one proposal for the user's approval. Nothing in
- * Todoist changes here.
+ * revised or undone: the week the user now wants is the plan's own tasks plus
+ * exactly their change (grounded in their words, weekly-plan-exact.mjs), and
+ * nothing else is planned again. It is compared with the plan's tasks as
+ * Todoist holds them now, and the exact changes are stored as one proposal
+ * for the user's approval. Nothing in Todoist changes here.
  */
 async function reconcile(options, context) {
   const changes = await readJsonOption(options.changesJson, options.changesJsonStdin, context.stdin, "changes");
@@ -1295,20 +1297,20 @@ async function reconcile(options, context) {
     document = await store.mutatePlan(planId, (current) => (cutOff(current) ? closeInterruptedReconciliations(current, now) : null), { waitMs: context.lockWaitMs });
   }
   const base = reconciliationBase(document);
+  base.plan ??= buildWeeklyPlan(base.inputs, { config, food, today: localDateInTimeZone(new Date(base.plannedAt), timezone) });
+  base.plan = withSessionNames(base.plan, base.operations, config);
   const routines = changes.golf ? readSavedGolfRoutines(context.memoryPath) : null;
   const golfContext = routines
     ? { today, previousWeek: previousGolfWeek(store.listPlans(), document.weekStart), normalWeekText: routines.normalWeek, saved: routines.saved }
     : { today };
   let changed;
   try {
-    changed = applyWeeklyPlanChanges(base.inputs, base.plan ?? buildWeeklyPlan(base.inputs, { config, food, today }), changes, { config, food, golfContext });
+    changed = applyWeeklyPlanChanges(base.inputs, base.plan, changes, { config, food, golfContext, applied: { today } });
   } catch (error) {
     if (error instanceof GolfInputError) return clarification(planId, error.problems);
     if (error instanceof RecipeInputError) return recipeClarification(planId, error);
     throw error;
   }
-  const target = buildWeeklyPlan(changed.inputs, { config, food, today });
-  await resolveConfiguredTarget(target, config, context);
 
   const todoist = createReconciliationTodoistGateway(context.todoist());
   const read = await readOpenTasksWithRetry(todoist, {
@@ -1319,8 +1321,11 @@ async function reconcile(options, context) {
   const open = new Set(read.tasks.map((task) => String(task.id)));
   const closed = await closedTaskStates(todoist, Object.values(base.expected).map((entry) => entry.taskId).filter((taskId) => !open.has(taskId)));
   const named = namedOperations(changes, document.weekStart);
-  const planned = planReconciliation({ expected: base.expected, target: target.operations, openTasks: read.tasks, closed, named, today });
-  const record = createReconciliationRecord(document, { base, summary: changed.summary, targetInputs: changed.inputs, targetOperations: target.operations, planned, now });
+  const week = exactWeek({ base, changes, changed, named, canChange: changeableOperations(base, read.tasks), today, config, food });
+  await resolveConfiguredTarget(week, config, context);
+  const planned = planReconciliation({ expected: base.expected, target: week.operations, openTasks: read.tasks, closed, named, moves: week.moves, today });
+  const summary = [...new Set([...changed.summary, ...week.notes])];
+  const record = createReconciliationRecord(document, { base, summary, targetInputs: week.inputs, targetPlan: week.plan, targetOperations: week.operations, planned, now });
   if (record.changes.length === 0) {
     return { status: "unchanged", planId, proposalId: null, changes: 0, telegramText: formatReconciliationProposal(document, record) };
   }

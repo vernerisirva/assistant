@@ -434,7 +434,10 @@ describe("agent configuration", () => {
     assert.match(guide, /If `revise` reports an error, the change is still open and the plan stays on hold/);
     // After a plan was applied: honest, reuse what fits, one approval for the whole proposal, no new authorization.
     assert.match(guide, /## After A Plan Was Applied\n\n- A change or golf answer after the plan was applied cannot go through `revise`: its tasks already exist, and nothing is undone\./);
-    assert.match(guide, /it keeps every task that already fits, proposes exactly what to add, change \(title, details or date\) or remove, never creates the week again, adds nothing for an activity that day already has, and leaves tasks the user changed, completed, made themselves, or removed \(unless the change names that day or changes that task\) as they are, saying so\. It changes nothing in Todoist\./);
+    assert.match(guide, /with the same change JSON `revise` takes, holding only what the user asked for/);
+    assert.match(guide, /It makes that change and what the change itself needs, such as groceries for a new dish, and doesn't plan the rest of the week again: moving a gym session moves one task\./);
+    assert.match(guide, /It keeps every task that already fits, proposes exactly what to add, change \(title, details or date\) or remove, adds nothing for an activity that day already has, and leaves days that have passed and tasks the user changed, completed, made themselves, or removed \(unless the change names that day or changes that task\) as they are, saying so\. It changes nothing in Todoist\./);
+    assert.match(guide, /A session missed on a day that has passed can still move: `I missed Monday's gym, I'll do it Friday` → `\{"moves":\[\{"activity":"gym","from":"monday","to":"friday"\}\]\}`/);
     assert.match(guide, /Only an explicit approval of that proposal \(`Approve`, `Yes`, `OK`\) carries it out: `npm run --silent weekly-plan -- reconcile-apply --plan-id ID --proposal-id rN --reply-text "EXACT_REPLY"`/);
     assert.match(guide, /If Todoist changed in between, it changes nothing and says so/);
     assert.match(guide, /This is the normal Todoist approval, not this routine's standing authorization: never edit, move or delete the plan's tasks any other way\./);

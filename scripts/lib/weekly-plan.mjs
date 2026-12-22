@@ -375,11 +375,15 @@ function normalizeShoppingItem(item, { language } = {}) {
  * @param today the local date the plan is built on, or null. Nothing new is
  *   placed before it, which matters when golf answers arrive after the week
  *   has started.
+ * @param newFrom for a plan whose tasks exist: the sessions it has stay on
+ *   their days, passed ones too, and only new ones start from this date
+ * @param keepDishes for such a plan, when the change is not about the menu:
+ *   every session keeps its dish, also one the menu wouldn't offer now
  * @returns the complete plan for one version: targets, the golf week,
  *   day-by-day schedule, food, shopping list and the exact Todoist operations
  *   to create.
  */
-export function buildWeeklyPlan(inputs, { config, food: foodConfig, today = null }) {
+export function buildWeeklyPlan(inputs, { config, food: foodConfig, today = null, newFrom = null, keepDishes = false }) {
   const dates = weekDates(inputs.weekStart);
   const notes = [...inputs.notes];
   const golf = inputs.golf
@@ -396,14 +400,14 @@ export function buildWeeklyPlan(inputs, { config, food: foodConfig, today = null
   const golfDays = new Map((golf?.days ?? []).map((day) => [day.date, day]));
   // Every meal-prep session cooks a dish with a complete recipe, so there are
   // never more sessions than such dishes.
-  const menu = planMenu(inputs, foodConfig);
+  const menu = planMenu(inputs, foodConfig, { newFrom, keepDishes });
   const wantedMealPrep = Math.max(0, inputs.targets.mealPrep - inputs.existing.filter((entry) => entry.activity === "mealPrep").length);
-  if (wantedMealPrep > menu.queue.length) {
+  if (wantedMealPrep > menu.dishes) {
     notes.push(
-      `Only ${menu.queue.length} dish${menu.queue.length === 1 ? "" : "es"} with a complete recipe ${menu.queue.length === 1 ? "is" : "are"} left after your changes, so meal prep is ${menu.queue.length} instead of ${wantedMealPrep}. Name a dish or send me a recipe to add one.`,
+      `Only ${menu.dishes} dish${menu.dishes === 1 ? "" : "es"} with a complete recipe ${menu.dishes === 1 ? "is" : "are"} left after your changes, so meal prep is ${menu.dishes} instead of ${wantedMealPrep}. Name a dish or send me a recipe to add one.`,
     );
   }
-  const placements = schedulePlacements({ dates, inputs, notes, golfDays, today, menu });
+  const placements = schedulePlacements({ dates, inputs, notes, golfDays, today, newFrom, menu });
   const mealPrepDates = placements.filter((entry) => entry.activity === "mealPrep").map((entry) => entry.date).sort();
   const { food: foodPlan, recipes } = planFood({ placements, menu, notes, target: inputs.targets.mealPrep });
   const shopping = planShopping({ inputs, foodPlan, recipes });
@@ -455,7 +459,7 @@ export function buildWeeklyPlan(inputs, { config, food: foodConfig, today = null
   };
 }
 
-function schedulePlacements({ dates, inputs, notes, golfDays, today, menu }) {
+function schedulePlacements({ dates, inputs, notes, golfDays, today, newFrom, menu }) {
   const occupancy = new Map(dates.map((date) => [date, new Set()]));
   for (const entry of inputs.existing) {
     if (entry.activity !== "shopping") occupancy.get(entry.date)?.add(entry.activity);
@@ -463,25 +467,27 @@ function schedulePlacements({ dates, inputs, notes, golfDays, today, menu }) {
   const placements = [];
   const skip = new Set(inputs.skipDays);
 
-  const blocked = (activity, date, { explicit = false } = {}) => {
-    if (!occupancy.has(date) || skip.has(date) || occupancy.get(date).has(activity)) return true;
-    if (today && date < today) return true;
+  const blocked = (activity, date, { explicit = false, task = false } = {}) => {
+    if (!occupancy.has(date) || occupancy.get(date).has(activity)) return true;
+    if (task) return false;
+    if (skip.has(date) || (today && date < today) || (newFrom && date < newFrom)) return true;
     if (explicit) return false;
     if (inputs.days[date]?.load === "unavailable") return true;
     return inputs.preferences[activity]?.avoidDays.includes(date) ?? false;
   };
-  // A meal-prep session keeps its dish across revisions.
-  const place = (activity, date, explicit, mealId) => {
+  // A meal-prep session keeps its dish across revisions, and a gym or
+  // stretching session that is already a task keeps its exercises.
+  const place = (activity, date, explicit, { mealId = null, session = null } = {}) => {
     occupancy.get(date).add(activity);
-    placements.push({ activity, date, ...(explicit ? { explicit: true } : {}), ...(mealId ? { mealId } : {}) });
+    placements.push({ activity, date, ...(explicit ? { explicit: true } : {}), ...(mealId ? { mealId } : {}), ...(session ? { session } : {}) });
   };
-  const keepsDish = (pin) => Number(Boolean(pin.mealId && menu.eligible.has(pin.mealId)));
+  const keepsDish = (pin) => Number(menu.keeps(pin));
 
   for (const activity of PLACEMENT_ORDER) {
     const target = inputs.targets[activity];
     const existingCount = inputs.existing.filter((entry) => entry.activity === activity).length;
     let need = Math.max(0, target - existingCount);
-    if (activity === "mealPrep") need = Math.min(need, menu.queue.length);
+    if (activity === "mealPrep") need = Math.min(need, menu.dishes);
 
     const pins = inputs.pins
       .filter((pin) => pin.activity === activity)
@@ -493,8 +499,8 @@ function schedulePlacements({ dates, inputs, notes, golfDays, today, menu }) {
       );
     for (const pin of pins) {
       if (need === 0) break;
-      if (blocked(activity, pin.date, { explicit: pin.explicit })) continue;
-      place(activity, pin.date, pin.explicit, activity === "mealPrep" ? pin.mealId : null);
+      if (blocked(activity, pin.date, { explicit: pin.explicit, task: Boolean(newFrom) })) continue;
+      place(activity, pin.date, pin.explicit, { mealId: activity === "mealPrep" ? pin.mealId : null, session: pin.session });
       need -= 1;
     }
 
@@ -518,7 +524,7 @@ function schedulePlacements({ dates, inputs, notes, golfDays, today, menu }) {
         notes.push(`Only room for ${placed + existingCount} of ${target} ${SCHEDULE_LABELS[activity].toLowerCase()} sessions.`);
         break;
       }
-      place(activity, candidates[0].date, false, null);
+      place(activity, candidates[0].date, false);
       need -= 1;
     }
   }
@@ -627,7 +633,7 @@ function pickShoppingDate({ dates, inputs, mealPrepDates, today }) {
  * catalog. Dishes the user added that cannot be cooked are reported, never
  * planned without a recipe.
  */
-function planMenu(inputs, foodConfig) {
+function planMenu(inputs, foodConfig, { newFrom = null, keepDishes = false } = {}) {
   const language = inputs.food.language ?? defaultLanguage(foodConfig);
   const catalog = foodConfig.weeklyMealPlan.meals;
   const known = [...catalog, ...inputs.food.customMeals, ...inputs.food.addedMeals.filter((meal) => typeof meal === "object")];
@@ -661,13 +667,21 @@ function planMenu(inputs, foodConfig) {
     }
   }
   const queue = [...new Set([...added, ...preferred, ...catalog.map((meal) => meal.id)])].filter((id) => usable(byId.get(id)));
+  const eligible = new Set(queue);
+  // What has been cooked was cooked, whatever the menu is now.
+  const keeps = ({ date, mealId }) => Boolean(mealId) && (eligible.has(mealId) || Boolean(newFrom && (keepDishes || date < newFrom) && byId.has(mealId)));
+  const kept = (inputs.pins ?? []).filter((pin) => pin.activity === "mealPrep" && keeps(pin)).map((pin) => pin.mealId);
   return {
     language,
     byId,
     known,
     added,
     queue,
-    eligible: new Set(queue),
+    eligible,
+    /** Whether a session (`date`, `mealId`) keeps the dish it has. */
+    keeps,
+    /** How many sessions there are dishes for. */
+    dishes: new Set([...queue, ...kept]).size,
     issues: [...new Set(issues)],
     portionsFor: (meal) => inputs.food.portions?.[meal.id] ?? meal.portions ?? meal.servings,
   };
@@ -683,7 +697,7 @@ function planFood({ placements, menu, notes, target }) {
   const sessions = placements.filter((entry) => entry.activity === "mealPrep");
   const used = new Set();
   for (const session of sessions) {
-    if (session.mealId && menu.eligible.has(session.mealId) && !used.has(session.mealId)) used.add(session.mealId);
+    if (menu.keeps(session) && !used.has(session.mealId)) used.add(session.mealId);
     else delete session.mealId;
   }
   for (const session of sessions) {
@@ -745,6 +759,22 @@ function planShopping({ inputs, foodPlan, recipes }) {
   });
 }
 
+/**
+ * The grocery task for some cooking sessions (`mealId`, `date`, `portions`) and
+ * some of the user's own items, in a plan whose tasks exist. `extra` when it
+ * adds to a list that can't change any more.
+ */
+export function planGroceryTask({ inputs, sessions, items, food: foodConfig, extra = false }) {
+  const { byId, language } = planMenu(inputs, foodConfig);
+  const shopping = buildShoppingList({
+    dishes: sessions.map(({ mealId, date, portions }) => ({ mealId, date, recipe: resolveRecipe(byId.get(mealId), { language, portions }) })),
+    extras: items,
+    removed: inputs.food.removedShopping,
+    language,
+  });
+  return shoppingTask(shopping, { weekdayOf: (date) => localWeekday(weekdayIndex(date), language), extra });
+}
+
 /** "round" or "competition" when golf of that kind is planned or already in Todoist on `date`. */
 function golfEventOn(date, { golfDays, inputs }) {
   const day = golfDays.get(date);
@@ -767,11 +797,15 @@ function buildOperations({ inputs, config, placements, golf, golfDays, recipes, 
   const operations = [];
   let stretchCount = 0;
   const golfTomorrow = (date) => golfEventOn(addDays(date, 1), { golfDays, inputs });
+  const gym = placements.filter((entry) => entry.activity === "gym");
   const gymSessions = assignGymSessions(
-    placements.filter((entry) => entry.activity === "gym").map((entry) => entry.date),
+    gym.map((entry) => entry.date),
     activities.gym.sessions,
-    { golfTomorrow },
+    { golfTomorrow, kept: new Map(gym.filter((entry) => entry.session).map((entry) => [entry.date, entry.session])) },
   );
+
+  // Next to stretching that is already a task, a new session gets a routine the week doesn't have yet.
+  const routinesTaken = new Set(placements.filter((entry) => entry.activity === "stretch" && entry.session).map((entry) => entry.session));
 
   const add = (activity, date, content, description) => {
     const plan = buildTodoistCreatePlan({ content, description, dueString: date });
@@ -806,7 +840,12 @@ function buildOperations({ inputs, config, placements, golf, golfDays, recipes, 
       }
       case "stretch": {
         const routines = activities.stretch.routines;
-        const task = stretchTask(routines[stretchCount % routines.length], activities.stretch, { weekdayIndex: weekdayIndex(date) });
+        const routine =
+          routines.find((candidate) => candidate.name === entry.session) ??
+          (routinesTaken.size > 0 ? routines.find((candidate) => !routinesTaken.has(candidate.name)) : null) ??
+          routines[stretchCount % routines.length];
+        if (routinesTaken.size > 0) routinesTaken.add(routine.name);
+        const task = stretchTask(routine, activities.stretch, { weekdayIndex: weekdayIndex(date) });
         stretchCount += 1;
         add(activity, date, task.content, task.description);
         break;
@@ -861,11 +900,19 @@ const GOLF_CHANGE_HINT =
  * one (meal prep +1, shown in the change summary), so no dish is ever on the
  * food plan or the shopping list without its own cooking task.
  *
+ * In a plan whose tasks exist (`applied`), only what the change is about
+ * moves. The days before `applied.today` are over: what they had stays and
+ * counts, so nothing missed is caught up, and a change can't put anything
+ * there. A session the change takes away is not placed on another day.
+ *
  * @param golfContext `{ today, previousWeek, normalWeekText }` for golf changes
+ * @param applied `{ today }` when the plan's tasks already exist
+ * @returns `{ inputs, summary, note, moves }`: the changed inputs, what changed
+ *   in the user's terms, and each session that goes to another day
  * @throws GolfInputError when a golf change cannot be traced to the user's words
  * @throws RecipeInputError when a recipe the user supplied is incomplete
  */
-export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges, { config, food, golfContext = {} } = {}) {
+export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges, { config, food, golfContext = {}, applied = null } = {}) {
   const changes = requireObject(rawChanges ?? {}, "Weekly plan changes");
   rejectUnknownKeys(changes, CHANGE_KEYS, "weekly plan changes");
   const substantive = Object.keys(changes).filter((key) => key !== "note");
@@ -883,10 +930,28 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
   inputs.food.portions ??= {};
   let pins = previousPlan.placements.map((entry) => {
     const mealId = entry.activity === "mealPrep" ? entry.mealId ?? previousPlan.food?.prep?.find((session) => session.date === entry.date)?.mealId : null;
-    return { ...entry, ...(mealId ? { mealId } : {}) };
+    return { ...entry, ...(mealId ? { mealId } : {}), was: entry.date };
   });
   if (inputs.golf && previousPlan.golf) inputs.golf = keepCurrentGolfWeek(inputs.golf, previousPlan.golf);
   const addedIds = () => inputs.food.addedMeals.map((meal) => (typeof meal === "string" ? meal : meal.id));
+
+  const over = (date) => Boolean(applied) && date < applied.today;
+  const passed = (date) => {
+    if (over(date)) summary.push(`${shortWeekday(date)} has passed, so it stays as it is`);
+    return over(date);
+  };
+  const existingOf = (activity) => inputs.existing.filter((entry) => entry.activity === activity).length;
+  let settled = pins.filter((pin) => over(pin.date));
+  pins = pins.filter((pin) => !over(pin.date));
+  const settledOf = (activity) => settled.filter((pin) => pin.activity === activity).length;
+  // A change to an applied plan starts from the sessions the plan has: "gym 3 times" counts them, and none is added to make up a number.
+  if (applied) for (const key of TARGET_KEYS) inputs.targets[key] = existingOf(key) + settledOf(key) + pins.filter((pin) => pin.activity === key).length;
+  const counted = new Set([...Object.keys(changes.targets ?? {}), ...Object.keys(changes.activityDays ?? {})]);
+  const clearDay = (date, goes = () => true) => {
+    const gone = pins.filter((pin) => pin.date === date && goes(pin));
+    pins = pins.filter((pin) => !gone.includes(pin));
+    if (applied) for (const pin of gone) if (!counted.has(pin.activity)) inputs.targets[pin.activity] -= 1;
+  };
 
   for (const [key, value] of Object.entries(changes.targets ?? {})) {
     if (LEGACY_GOLF_TARGETS.includes(key)) throw new Error(GOLF_CHANGE_HINT);
@@ -897,7 +962,6 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     inputs.targets[activity] = next;
     summary.push(`${TARGET_LABELS[activity]} ${before} → ${next}`);
     if (next < before) {
-      const existingCount = inputs.existing.filter((entry) => entry.activity === activity).length;
       // Sessions cooking a dish the user asked for go last.
       const asked = new Set(addedIds());
       const keep = pins
@@ -908,7 +972,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
             Number(Boolean(b.explicit)) - Number(Boolean(a.explicit)) ||
             a.date.localeCompare(b.date),
         )
-        .slice(0, Math.max(0, next - existingCount));
+        .slice(0, Math.max(0, next - existingOf(activity) - settledOf(activity)));
       pins = pins.filter((pin) => pin.activity !== activity || keep.includes(pin));
     }
   }
@@ -920,7 +984,8 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     const activity = requireTargetKey(move.activity);
     const from = resolvePlanDay(move.from, weekStart);
     const to = resolvePlanDay(move.to, weekStart);
-    const pin = pins.find((candidate) => candidate.activity === activity && candidate.date === from);
+    if (over(to)) throw new Error(`${weekdayName(to)} has already passed, so nothing can move there.`);
+    const pin = [...pins, ...settled].find((candidate) => candidate.activity === activity && candidate.date === from);
     if (!pin) {
       const existing = inputs.existing.find((entry) => entry.activity === activity && entry.date === from);
       throw new Error(
@@ -932,6 +997,11 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     if (pins.some((candidate) => candidate !== pin && candidate.activity === activity && candidate.date === to) ||
         inputs.existing.some((entry) => entry.activity === activity && entry.date === to)) {
       throw new Error(`${weekdayName(to)} already has ${SCHEDULE_LABELS[activity].toLowerCase()}.`);
+    }
+    // A session missed on a day that has passed can still be moved to one that hasn't.
+    if (settled.includes(pin)) {
+      settled = settled.filter((candidate) => candidate !== pin);
+      pins.push(pin);
     }
     pin.date = to;
     pin.explicit = true;
@@ -946,14 +1016,23 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     for (const [key, refs] of Object.entries(requireObject(changes.activityDays, "activityDays"))) {
       if (key === "golf" || LEGACY_GOLF_TARGETS.includes(key)) throw new Error(GOLF_CHANGE_HINT);
       const activity = requireTargetKey(key);
-      const dates = [...new Set(normalizeTextList(refs, `activityDays.${key}`, { max: 7 }).map((ref) => resolvePlanDay(ref, weekStart)))].sort();
-      if (dates.length === 0) throw new Error(`activityDays.${key} needs at least one day; set the count to 0 with targets for none.`);
+      const named = [...new Set(normalizeTextList(refs, `activityDays.${key}`, { max: 7 }).map((ref) => resolvePlanDay(ref, weekStart)))].sort();
+      if (named.length === 0) throw new Error(`activityDays.${key} needs at least one day; set the count to 0 with targets for none.`);
+      if (named.every(over)) throw new Error(`${named.map(weekdayName).join(" and ")} ${named.length === 1 ? "has" : "have"} already passed, so nothing can go there.`);
+      const dates = named.filter((date) => !passed(date));
       const existingDates = inputs.existing.filter((entry) => entry.activity === activity).map((entry) => entry.date);
-      const next = requireTargetCount(dates.length + existingDates.filter((date) => !dates.includes(date)).length, key, config);
+      const next = requireTargetCount(dates.length + existingDates.filter((date) => !dates.includes(date)).length + settledOf(activity), key, config);
       const kept = new Map(pins.filter((pin) => pin.activity === activity).map((pin) => [pin.date, pin]));
+      // In an applied plan the nearest session that leaves its day is the one that goes to a new day.
+      const leaving = applied ? [...kept.values()].filter((pin) => !dates.includes(pin.date)) : [];
+      const nearest = (date) => {
+        const gap = (pin) => Math.abs(weekdayIndex(pin.date) - weekdayIndex(date));
+        const pin = [...leaving].sort((a, b) => gap(a) - gap(b) || a.date.localeCompare(b.date))[0];
+        return pin && leaving.splice(leaving.indexOf(pin), 1)[0];
+      };
       pins = [
         ...pins.filter((pin) => pin.activity !== activity),
-        ...dates.filter((date) => !existingDates.includes(date)).map((date) => ({ ...kept.get(date), activity, date, explicit: true })),
+        ...dates.filter((date) => !existingDates.includes(date)).map((date) => ({ ...(kept.get(date) ?? nearest(date)), activity, date, explicit: true })),
       ];
       inputs.skipDays = inputs.skipDays.filter((date) => !dates.includes(date));
       inputs.targets[activity] = next;
@@ -963,22 +1042,24 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
 
   for (const ref of changes.skipDays ?? []) {
     const date = resolvePlanDay(ref, weekStart);
+    if (passed(date)) continue;
     if (!inputs.skipDays.includes(date)) inputs.skipDays.push(date);
-    pins = pins.filter((pin) => pin.date !== date);
+    clearDay(date);
     summary.push(`Nothing new on ${shortWeekday(date)}`);
   }
   for (const ref of changes.unskipDays ?? []) {
     const date = resolvePlanDay(ref, weekStart);
     inputs.skipDays = inputs.skipDays.filter((candidate) => candidate !== date);
-    summary.push(`${shortWeekday(date)} available again`);
+    summary.push(`${shortWeekday(date)} available again${applied ? ", with nothing added by itself" : ""}`);
   }
   inputs.skipDays.sort();
 
   if (changes.dayLoads !== undefined) {
     const loads = normalizeDayLoads(changes.dayLoads, weekStart);
     for (const [date, entry] of Object.entries(loads)) {
+      if (passed(date)) continue;
       inputs.days[date] = entry;
-      if (entry.load === "unavailable") pins = pins.filter((pin) => pin.date !== date || pin.explicit);
+      if (entry.load === "unavailable") clearDay(date, (pin) => !pin.explicit);
       summary.push(`${shortWeekday(date)}: ${entry.load}`);
     }
   }
@@ -1084,20 +1165,23 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
       pins,
       onlyIds: waiting,
       explicitTarget: changes.targets?.mealPrep !== undefined,
+      settled: settled.filter((pin) => pin.activity === "mealPrep"),
       summary,
     });
   }
 
-  inputs.pins = pins.map(({ activity, date, explicit, mealId }) => ({
+  inputs.pins = [...settled, ...pins].map(({ activity, date, explicit, mealId, session }) => ({
     activity,
     date,
     ...(explicit ? { explicit: true } : {}),
     ...(mealId ? { mealId } : {}),
+    ...(session ? { session } : {}),
   }));
   return {
     inputs,
     summary,
     note: normalizeOptionalText(changes.note, "note", 200),
+    moves: pins.filter((pin) => pin.was && pin.was !== pin.date).map(({ activity, was, date }) => ({ activity, from: was, to: date })),
   };
 }
 
@@ -1151,14 +1235,15 @@ export function applyClearWeeklyPlanChanges(previousInputs, previousPlan, rawCha
  * change also set the number of sessions, that number stands: the latest
  * sessions give up their automatically chosen dish instead.
  * @param onlyIds the dishes added in this change; all added dishes when null
+ * @param settled the sessions on days that are over: none of them is free
  * @returns the pins, possibly with dishes released
  */
-function makeRoomForAddedMeals(inputs, foodConfig, { config, pins = [], onlyIds = null, explicitTarget = false, summary }) {
+function makeRoomForAddedMeals(inputs, foodConfig, { config, pins = [], onlyIds = null, explicitTarget = false, settled = [], summary }) {
   const menu = planMenu(inputs, foodConfig);
-  const sessions = Math.max(0, inputs.targets.mealPrep - inputs.existing.filter((entry) => entry.activity === "mealPrep").length);
+  const sessions = Math.max(0, inputs.targets.mealPrep - inputs.existing.filter((entry) => entry.activity === "mealPrep").length - settled.length);
   const mealPins = pins.filter((pin) => pin.activity === "mealPrep");
   const kept = new Set(mealPins.map((pin) => pin.mealId).filter((id) => id && menu.eligible.has(id)));
-  const waiting = menu.added.filter((id) => !kept.has(id) && (!onlyIds || onlyIds.includes(id)));
+  const waiting = menu.added.filter((id) => !kept.has(id) && !settled.some((pin) => pin.mealId === id) && (!onlyIds || onlyIds.includes(id)));
   const missing = waiting.length - (sessions - kept.size);
   if (missing <= 0) return pins;
   if (!explicitTarget) {
