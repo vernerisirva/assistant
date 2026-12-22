@@ -116,6 +116,7 @@ describe("changing a Todoist task by its title", () => {
       ["dad call", ["en", "en-longer"]],
       ["Boka tee time", ["emoji"]],
       ["Ring tandläkaren", ["sv"]],
+      ["Fråga om mammas\u00b4 nycklar - och katten...", ["phone"]],
       ["Ring tandlakaren pa Ostra sjukhuset", []],
       ["Städa garaget", []],
     ]) {
@@ -204,11 +205,10 @@ describe("comparing Todoist titles", () => {
     const same = [
       ["Köp ägg", "Köp ägg".normalize("NFD")],
       ["Dad's car", "Dad’s car"],
-      ["Dad's car", "Dad´s car"],
       ["Gym – Helkropp A", "gym - helkropp a"],
       ["Läs “Boken”…", "läs \"boken\"..."],
       ["Golf ⛳️", "Golf ⛳"],
-      ["Call\u00a0dad\u200b", "call dad"],
+      ["Call\u00a0dad\u200b\u200e", "call dad"],
     ];
     for (const [a, b] of same) assert.equal(comparableTaskTitle(a), comparableTaskTitle(b), `${a} = ${b}`);
     // Different letters, words, punctuation and Markdown are different titles.
@@ -221,6 +221,9 @@ describe("comparing Todoist titles", () => {
       ["Köp mjölk, ägg", "Köp mjölk ägg"],
       ["Order 5 kg", "Order 50 kg"],
       ["Run 5-10 km", "Run 5 10 km"],
+      ["Measure 5' of rope", "Measure 5\u2032 of rope"],
+      ["Order a 7\" screen", "Order a 7\u2033 screen"],
+      ["Dad's car", "Dad\u00b4s car"],
     ];
     for (const [a, b] of different) assert.notEqual(comparableTaskTitle(a), comparableTaskTitle(b), `${a} ≠ ${b}`);
   });
