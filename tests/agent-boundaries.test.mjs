@@ -423,6 +423,9 @@ describe("agent configuration", () => {
     for (const phrase of ["`I don't need a rest day`", "`Ingen vilodag`", "`Golfia joka päivä`", "`En tarvitse lepopäivää`", "`Golf every day`", "`Seven golf days`"]) {
       assert.ok(guide.includes(phrase), phrase);
     }
+    // However they put it, and the days they leave out.
+    for (const phrase of ["`Every single day`", "`Varenda dag`", "`Joka ikinen päivä`", "`Every day except Sunday`", "`Golf only on weekdays`"]) assert.ok(guide.includes(phrase), phrase);
+    assert.match(guide, /`Every day, but I can't on Friday` → `"activeDays": 7, "unavailableDays": \["friday"\]`/);
     assert.match(guide, /Never ask them to pick a rest day they didn't ask for\./);
     assert.match(guide, /A round they only might play \(`Maybe 9 holes on Friday`, `kanske`, `ehkä`\) is `"tentative": true`: it is never planned as a round/);
     assert.match(guide, /`practiceDays`: the days they name for practice/);

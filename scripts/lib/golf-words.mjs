@@ -241,6 +241,11 @@ function isAllWeek(clause, sentence) {
 /** Whether a refused thing is refused altogether: "not every day" and "not all week" leave some, "no golf all week" doesn't. */
 const isAltogether = (clause, mark) => !clause.marks.some((time) => time.no && (time.kind === "everyDay" || (time.kind === "week" && !mark.direct)));
 
+// Golf or practice as a whole, not one part of it: "putting only on Monday" leaves the other golf where it is.
+const isGolfAtAll = (mark) => mark.kind === "golf" || (mark.kind === "practice" && /^(?:golf|practi|train|trän|harjoit|treen|reen)/iu.test(mark.text));
+// "I can only practise on Monday" limits the days; "only practice on Monday" says what Monday is for.
+const CAN_ONLY = word("(?:i|we|can|could|jag|vi|kan|hinner|voin|ehdin|pääsen|pystyn) (?:only|bara|endast|vain)");
+
 /**
  * What a golf message says about the week, from the user's words alone:
  *
@@ -248,6 +253,7 @@ const isAltogether = (clause, mark) => !clause.marks.some((time) => time.no && (
  * - `asked`: the weekdays they ask for golf on, by name or by covering them
  *   ("every day except Sunday"); `covers` when that says how many golf days
  *   there are, which "I play on Saturday" doesn't.
+ * - `limitedTo`: the only weekdays they want golf on: "golf only on weekdays".
  * - `out`: the weekdays that can't have golf.
  * - `isRefused(day, kinds)`: golf of these kinds is turned down on a day.
  * - `isOtherRest(day)`: a rest day from something else, like the gym.
@@ -269,6 +275,7 @@ export function readGolf(text) {
   );
 
   const asked = new Set();
+  const limitedTo = new Set();
   const out = new Set();
   const refusals = [];
   let covers = false;
@@ -279,6 +286,7 @@ export function readGolf(text) {
       for (const mark of times) if (!isForGolf(clause, mark)) daysOfMark(mark, clause).days.forEach((day) => out.add(day));
     }
     // "Every day until Friday", "daily Monday to Friday".
+    const isOnlyThen = clause.marks.some((mark) => !mark.no && isGolfAtAll(mark) && (times.some((time) => time.only) || (mark.only && CAN_ONLY.test(clause.text))));
     const limits = times.filter((mark) => isDay(mark) && !mark.no && isForGolf(clause, mark)).map((mark) => daysOfMark(mark, clause)).filter((limit) => limit.covers);
     for (const mark of times) {
       const { days, covers: isCover } = daysOfMark(mark, clause);
@@ -288,8 +296,10 @@ export function readGolf(text) {
         if (isCertain(clause)) days.forEach((day) => refusals.push({ day, by: mark.by }));
         if (["golf", "play", "practice", "day", "weekdays", "away", "except"].includes(mark.by)) days.forEach((day) => out.add(day));
       } else if (isCertain(clause) && !mark.almost && !namesNoDay(clause, mark) && isForGolf(clause, mark)) {
-        for (const day of days) if (isDay(mark) || limits.length === 0 || limits.some((limit) => limit.days.includes(day))) asked.add(day);
-        if (isCover || clause.marks.some((other) => other.kind === "golf" && other.only)) covers = true;
+        const wanted = isDay(mark) || limits.length === 0 ? days : days.filter((day) => limits.some((limit) => limit.days.includes(day)));
+        wanted.forEach((day) => asked.add(day));
+        if (isOnlyThen) wanted.forEach((day) => limitedTo.add(day));
+        if (isCover || isOnlyThen || clause.marks.some((other) => other.kind === "golf" && other.only)) covers = true;
       }
     }
   }
@@ -299,6 +309,7 @@ export function readGolf(text) {
     noRest: !isAboutOthers(clauses.flatMap((clause) => clause.marks)) && clauses.some((clause) => isCertain(clause) && !namesDays(clause) && clause.marks.some((mark) => mark.kind === "rest" && mark.no)),
     asked: new Set([...asked].filter((day) => !out.has(day))),
     covers,
+    limitedTo,
     out,
     isRefused: (day, kinds) => !asked.has(day) && refusals.some((refusal) => refusal.day === day && kinds.includes(refusal.by)),
     isOtherRest: (day) => clauses.some(({ marks, ...clause }) => isAboutOthers(marks) && marks.some(isRest) && marks.some((mark) => isDay(mark) && daysOfMark(mark, { marks, ...clause }).days.includes(day))),

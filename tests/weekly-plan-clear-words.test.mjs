@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { applyGolfChanges, emptyGolfInputs } from "../scripts/lib/golf-week.mjs";
+import { applyGolfChanges, deriveGolfWeek, emptyGolfInputs } from "../scripts/lib/golf-week.mjs";
 import { createWeek } from "./fixtures/applied-week.mjs";
 
 const config = JSON.parse(readFileSync("config/weekly-plan.json", "utf8"));
@@ -466,10 +466,73 @@ describe("weekly plan: what a golf answer changes is said once", () => {
     assert.deepEqual(summary(4, "Golf every day except Sunday", exceptSunday), ["Golf days 4 → 6", "Golf: rest day Sun"]);
     assert.deepEqual(summary(7, "Sunday off", { restDay: "sunday" }), ["Golf days 7 → 6", "Golf: rest day Sun"]);
   });
+  it("doesn't call it seven golf days when the user can't on one of them", () => {
+    assert.deepEqual(summary(6, "Golf every day, but I can't on Friday", { activeDays: 7, unavailableDays: ["friday"] }), ["Golf: every day except Fri"]);
+    assert.deepEqual(summary(4, "Golf varje dag men jag är bortrest måndag och tisdag", { activeDays: 7, unavailableDays: ["monday", "tuesday"] }), ["Golf: every day except Mon, Tue"]);
+  });
   it("finds a lesson and a competition in the saved normal week the user asks for", () => {
     const change = { from: "normal-week", rounds: [{ day: "saturday", competition: true }], lessons: [{ day: "thursday" }] };
     const context = { weekStart: WEEK, normalWeekText: "Lesson on Thursday, competition on Saturday" };
     assert.deepEqual(applyGolfChanges(emptyGolfInputs(config), { replyText: "My normal golf week", ...change }, context).problems, []);
+  });
+});
+
+describe("weekly plan: golf only on the days the user names", () => {
+  // The golf days of the week a change makes, from a default of six.
+  const change = (before, replyText, asked) => {
+    const { golf, problems } = applyGolfChanges(before, { replyText, ...asked }, { weekStart: WEEK });
+    assert.deepEqual(problems, []);
+    return golf;
+  };
+  const golfDays = (replyText, asked, { before = {}, dayLoads = {} } = {}) => {
+    const golf = change({ ...emptyGolfInputs(config), ...before }, replyText, asked);
+    const { days } = deriveGolfWeek({ golf, weekStart: WEEK, dayLoads, config });
+    return days.filter((day) => !["rest", "off"].includes(day.role)).map((day) => DAYS[days.indexOf(day)]);
+  };
+  const twoDays = practice("monday", "wednesday");
+  for (const [replyText, asked, expected] of [
+    ["Golf only on weekdays", practice(...WEEKDAYS), WEEKDAYS],
+    ["Golf only on weekdays", { activeDays: 5 }, WEEKDAYS],
+    ["Golf only on weekdays", { unavailableDays: ["saturday", "sunday"] }, WEEKDAYS],
+    ["Golf on weekdays only", { ...practice(...WEEKDAYS), activeDays: 5 }, WEEKDAYS],
+    ["Practise only on Monday and Wednesday", twoDays, ["monday", "wednesday"]],
+    ["Practise only on Monday and Wednesday", { ...twoDays, activeDays: 2 }, ["monday", "wednesday"]],
+    ["I can only practise on Monday and Wednesday", twoDays, ["monday", "wednesday"]],
+    ["Golf practice Monday and Wednesday only, and a round on Saturday", { ...twoDays, ...round("saturday") }, ["monday", "wednesday", "saturday"]],
+    ["Golf bara på helgen", practice("saturday", "sunday"), ["saturday", "sunday"]],
+    ["Jag kan bara träna golf måndag och onsdag", twoDays, ["monday", "wednesday"]],
+    ["Golfträning endast på vardagar", practice(...WEEKDAYS), WEEKDAYS],
+    ["Golfia vain arkisin", practice(...WEEKDAYS), WEEKDAYS],
+    ["Ehdin treenata golfia vain maanantaina ja keskiviikkona", twoDays, ["monday", "wednesday"]],
+    ["Golfia pelkästään viikonloppuna", practice("saturday", "sunday"), ["saturday", "sunday"]],
+  ]) {
+    it(`${replyText} → ${JSON.stringify(asked)}`, () => assert.deepEqual(golfDays(replyText, asked), expected));
+  }
+  // An "only" about something else, and days without one, leave the rest of the week as it was.
+  for (const [replyText, asked] of [
+    ["Practise on Monday and Wednesday", twoDays],
+    ["Golf on Friday, only 30 minutes", { ...practice("friday"), minutes: { friday: 30 } }],
+    ["Golf on Friday only 30 minutes", { ...practice("friday"), minutes: { friday: 30 } }],
+    ["Only putting on Monday", practice("monday")],
+    ["Putting only on Monday", practice("monday")],
+    ["Only 9 holes on Saturday", round("saturday", 9)],
+    ["I only play rounds on Saturday", round("saturday")],
+    ["Pelaan kierroksen vain lauantaina", round("saturday")],
+    ["Bara wedgar på måndag", practice("monday")],
+  ]) {
+    it(`${replyText} keeps six golf days`, () => assert.equal(golfDays(replyText, asked).length, 6));
+  }
+  it("keeps a round the user named before", () => {
+    const before = { rounds: [{ date: "2026-10-31", holes: 18, competition: false }] };
+    assert.deepEqual(golfDays("Practise only on Monday and Wednesday", twoDays, { before }), ["monday", "wednesday", "saturday"]);
+  });
+  it("doesn't trade a weekday for the weekend because work is heavy that day", () => {
+    assert.deepEqual(golfDays("Golf only on weekdays", { activeDays: 5 }, { dayLoads: { "2026-10-28": { load: "heavy" } } }), WEEKDAYS);
+  });
+  it("lets the user change their mind", () => {
+    const before = change(emptyGolfInputs(config), "Golf only on weekdays", practice(...WEEKDAYS));
+    assert.deepEqual(golfDays("Golf every day after all", { activeDays: 7 }, { before }), DAYS);
+    assert.deepEqual(golfDays("I'm playing on Saturday too", { addRounds: [{ day: "saturday" }] }, { before }), DAYS.slice(0, 6));
   });
 });
 
@@ -518,6 +581,14 @@ describe("weekly plan: clear golf answers over several messages", () => {
     assert.deepEqual([asked.status, asked.telegramText.includes("How much time do you have for golf on Monday?")], ["clarify", true]);
     const answered = await week.revise(1, { golf: { replyText: "En halvtimme", minutes: { monday: 30 } } });
     assert.deepEqual([answered.status, answered.version, week.plan().revisionHold], ["pending", 2, null], answered.telegramText);
+  });
+
+  it("takes away only the golf outside the days named, when the plan is applied already", async () => {
+    await week.apply();
+    week.on("mon");
+    const proposal = await week.reconcile({ golf: { replyText: "Golf bara på vardagar den här veckan", practiceDays: WEEKDAYS } });
+    assert.equal(proposal.status, "proposed", proposal.telegramText);
+    assert.deepEqual(week.changes(), ["- golf:sat"]);
   });
 
   it("adds only the golf-free day when the plan is applied already", async () => {

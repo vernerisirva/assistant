@@ -140,6 +140,8 @@ const CANNOT = word(
   ].join("|"),
 );
 const TAKEN_BACK = new Set(["out", "only", "away"]);
+const AMOUNT = /^\s*(?:\d|(?:an?|one|half|some|en|ett|halv|lite|puoli|puolen|yksi|yhden|pari|vähän)(?!\p{L}))/iu;
+const ONLY_THEN = /^\s*(?:(?:on|for|at|during|in|the|på|om|under|de|den)\s+)*$/iu;
 export const TIMES = Object.freeze({ week: WHOLE_WEEK, everyDay: EVERY_DAY, weekdays: WEEKDAYS });
 const isTime = (mark) => mark.kind in TIMES || mark.kind === "day";
 
@@ -152,6 +154,7 @@ const isTime = (mark) => mark.kind in TIMES || mark.kind === "day";
  * `{ kind, text, no, by, only, almost, direct }`, where `no` says the user
  * turns it down, `by` is the thing the no is about, and `direct` that nothing
  * stands between them: "no golf all week", not "I don't want golf all week".
+ * A time with `only` is the only one meant: "only on weekdays".
  */
 export function reader(things, alike, isReal = () => true) {
   const kinds = { ...SIGNS, ...TIMES, ...things };
@@ -178,8 +181,14 @@ export function reader(things, alike, isReal = () => true) {
       if (sign.kind === "almost") {
         if (following[0] && isTime(following[0]) && !clause.slice(sign.end, following[0].index).trim()) following[0].almost = true;
       } else if (sign.kind === "only") {
+        // "Friday only 30 minutes" is about the minutes.
+        if (AMOUNT.test(clause.slice(sign.end))) return;
         const target = following.find((mark) => !isTime(mark)) ?? nearestBefore(at, (mark) => !isTime(mark));
         if (target) target.only = true;
+        // "Only on weekdays", "Monday and Wednesday only".
+        const isLast = !/\p{L}/u.test(clause.slice(sign.end));
+        const time = isLast ? marks[at - 1] : next;
+        if (time && isTime(time) && ONLY_THEN.test(isLast ? clause.slice(time.end, sign.index) : clause.slice(sign.end, time.index))) time.only = true;
       } else if (sign.kind === "away" || sign.kind === "except") {
         const wanted = sign.kind === "away" ? isTime : (mark) => mark.kind === "day";
         const target = following.find(wanted) ?? nearestBefore(at, wanted);
