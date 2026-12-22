@@ -88,7 +88,7 @@ describe("weekly plan: a number of sessions the user asks for beats the days the
   it("keeps a day the user skips, or that the Calendar has as unavailable, free all the same", () => {
     const week = conversation({ preferences, days: { wednesday: "unavailable" } }).say({ skipDays: ["thursday"] }).say({ targets: { gym: 7 } });
     assert.deepEqual(week.days("gym"), ["mon", "tue", "fri", "sat", "sun"]);
-    assert.match(week.notes().join(" "), /Only room for 5 of 7 gym sessions\./);
+    assert.match(week.notes().join(" "), /Only room for 5 of 7 gym sessions, as you skip Thu\./);
   });
 
   it("does the same for stretching and cooking", () => {

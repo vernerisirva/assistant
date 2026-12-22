@@ -180,9 +180,15 @@ const SOME = word("once|twice|some|a few|en gång|några|kerran|kahdesti|muutam\
 const SOME_OF = /(?:\d|two|three|four|couple of|två|tre|fyra|ett par|kaksi|kahtena|kolme|kolmena|neljä|neljänä|pari|parina)\s*$/iu;
 const namesNoDay = (clause, mark) => (mark.kind === "weekdays" || mark.kind === "week") && (SOME.test(clause.text) || SOME_OF.test(clause.text.slice(0, mark.index)));
 
-const PART_OF_DAY = /^[\s-]*(?:på )?(?:morning|forenoon|afternoon|evening|night|before|after|until|förmiddag|eftermiddag|kväll|morgon|aamu|ilta|päivällä)|(?:morgon|kväll|middag|natt|aamu|ilta)\p{L}*$/iu;
-/** Whether a mark names only a part of its day: "Friday morning", "fredagskväll", "perjantai-iltana". */
-const isPartOfDay = (clause, mark) => PART_OF_DAY.test(clause.text.slice(mark.end)) || PART_OF_DAY.test(mark.text);
+const PART_AFTER = /^[\s-]*(?:på )?(?:morning|forenoon|afternoon|evening|night|before|after|until|förmiddag|eftermiddag|kväll|morgon|aamu|ilta|päivällä)/iu;
+const PART_WITHIN = /(?:morgon|kväll|middag|natt|aamu|ilta)\p{L}*$/iu;
+/**
+ * Whether a mark names only a part of its day: "Friday morning",
+ * "fredagskväll", "perjantai-iltana". "Not until Wednesday" leaves Wednesday
+ * open; "away until Wednesday" is every day up to it.
+ */
+const isPartOfDay = (clause, mark) =>
+  PART_AFTER.test(clause.text.slice(mark.end)) || PART_WITHIN.test(mark.text) || (/^until/iu.test(mark.text) && !["away", "busy"].includes(mark.by));
 
 // "Last Saturday" and "i lördags" aren't days of the week that is planned.
 const PAST_DAY = word(`(?:last|past|förra|senaste|viime) ${DAY}|i \\p{L}+dags`, "giu");
@@ -259,6 +265,16 @@ const isGolfAtAll = (mark) => mark.kind === "golf" || (mark.kind === "practice" 
 // "I can only practise on Monday" limits the days; "only practice on Monday" says what Monday is for.
 const CAN_ONLY = word("(?:i|we|can|could|jag|vi|kan|hinner|voin|ehdin|pääsen|pystyn) (?:only|bara|endast|vain)");
 
+// "I'm away on Friday, but I play there", "skip Friday, but keep the golf".
+const THAT_DAY = word("there|then|that day|still|keep\\p{L}*|stays?|remains?|där|då|den dagen|ändå|behåll\\p{L}*|(?:står|ligger|är) kvar|siellä|silloin|sinä päivänä|silti|pysyy|säily\\p{L}*|pidä\\p{L}*|pidetään");
+/** Whether golf stays on a day that a clause takes off as a whole: as its exception, or in what the sentence goes on to say about that day. */
+function isGolfKept(clause, sentence) {
+  const isGolf = (mark) => GOLF_KINDS.includes(mark.kind) && !mark.no;
+  const isExcepted = ({ marks }) => marks.some((mark) => mark.exception && isGolf(mark));
+  const later = sentence.slice(sentence.indexOf(clause) + 1).filter((next) => isCertain(next) && !next.marks.some(isTime));
+  return isExcepted(clause) || later.some((next) => isExcepted(next) || (THAT_DAY.test(next.text) && next.marks.some(isGolf)));
+}
+
 /**
  * What a golf message says about the week, from the user's words alone:
  *
@@ -270,6 +286,8 @@ const CAN_ONLY = word("(?:i|we|can|could|jag|vi|kan|hinner|voin|ehdin|pääsen|p
  * - `out`: the weekdays that can't have golf.
  * - `isRefused(day, kinds)`: golf of these kinds is turned down on a day, and
  *   the day isn't asked for by its name as well.
+ * - `isAway(day)`: they aren't there that day, so the whole day is off. Not
+ *   when golf is what they rule out, or what is away ("my clubs are away").
  * - `isOtherRest(day)`: a rest day from something else, like the gym.
  * - `hasCompetition` and `hasLesson`: one is named.
  */
@@ -309,9 +327,14 @@ export function readGolf(text) {
       if (mark.no) {
         // "Not every day" takes out no day in particular, and "not on Friday morning" leaves the afternoon.
         if (mark.kind === "everyDay" || mark.kind === "week" || isPartOfDay(clause, mark)) continue;
+        if (["day", "away", "busy"].includes(mark.by) && isCertain(clause) && isGolfKept(clause, sentences.find((sentence) => sentence.includes(clause)))) {
+          for (const day of days) [asked, named].forEach((set) => set.add(day));
+          continue;
+        }
         // "I play every day but Sunday" is about golf of any kind, unlike "I'm not playing on Sunday".
-        if (isCertain(clause)) days.forEach((day) => refusals.push({ day, by: mark.excepted && mark.by === "play" ? "golf" : mark.by }));
-        if (["golf", "play", "practice", "day", "weekdays", "away", "except"].includes(mark.by)) days.forEach((day) => out.add(day));
+        const isAway = mark.by === "away" && !clause.marks.some((other) => GOLF_KINDS.includes(other.kind));
+        if (isCertain(clause)) days.forEach((day) => refusals.push({ day, by: mark.excepted && mark.by === "play" ? "golf" : mark.by, isAway }));
+        if (["golf", "play", "practice", "day", "weekdays", "away", "busy", "except"].includes(mark.by)) days.forEach((day) => out.add(day));
       } else if (isCertain(clause) && !mark.almost && !namesNoDay(clause, mark) && isForGolf(clause, mark)) {
         const wanted = isDay(mark) || limits.length === 0 ? days : days.filter((day) => limits.some((limit) => limit.days.includes(day)));
         wanted.forEach((day) => asked.add(day));
@@ -330,6 +353,7 @@ export function readGolf(text) {
     limitedTo,
     out,
     isRefused: (day, kinds) => !named.has(day) && refusals.some((refusal) => refusal.day === day && kinds.includes(refusal.by)),
+    isAway: (day) => refusals.some((refusal) => refusal.day === day && refusal.isAway) && !clauses.some((clause) => clause.marks.some((mark) => mark.no && GOLF_KINDS.includes(mark.kind))),
     isOtherRest: (day) => clauses.some(({ marks, ...clause }) => isAboutOthers(marks) && marks.some(isRest) && marks.some((mark) => isDay(mark) && daysOfMark(mark, { marks, ...clause }).days.includes(day))),
     hasCompetition: names("competition", /tävling|match|mästerskap|kilpailu|kis[ao]|turnau/iu),
     hasLesson: names("lesson", /lektion|tun(?:ti|n[ie])/iu),

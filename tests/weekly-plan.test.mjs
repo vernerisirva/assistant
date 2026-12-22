@@ -405,7 +405,7 @@ describe("weekly plan modifications", () => {
     const after = revise(planFor({}, { golf: GOLF_ANSWER }), { skipDays: ["saturday"] });
     assert.ok(after.plan.placements.every((entry) => entry.date !== "2026-10-03"));
     assert.ok(after.plan.operations.every((operation) => operation.date !== "2026-10-03"));
-    assert.match(after.plan.golf.notes.join(" "), /Saturday is skipped, so its round isn't in the plan/);
+    assert.deepEqual(after.summary, ["Nothing planned on Sat (18 holes off)"]);
   });
 
   it("rejects empty or unknown changes instead of guessing", () => {

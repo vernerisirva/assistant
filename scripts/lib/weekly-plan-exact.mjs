@@ -26,7 +26,7 @@
  * shown for approval, in weekly-plan-reconcile.mjs.
  */
 import { GOLF_ROLES_WITH_TASKS } from "./golf-week.mjs";
-import { buildWeeklyPlan, planGroceryTask } from "./weekly-plan.mjs";
+import { buildWeeklyPlan, keepsOff, planGroceryTask, shoppingDay } from "./weekly-plan.mjs";
 import { resolvePlanDay, shortWeekday, weekdayName } from "./weekly-plan-dates.mjs";
 import { placeAgain } from "./weekly-plan-replan.mjs";
 
@@ -59,6 +59,8 @@ export function withSessionNames(plan, operations, { activities }) {
  * @param golf the golf inputs after the change
  * @param days the golf week the plan has now
  * @param replan the rest of the week is planned again: every day left is open
+ * @param daysOff days the user skips or isn't available on
+ * @param leftOut days the change makes golf-free by naming the only ones for golf
  * @returns `days`: what each such day gets, "practice", "rest" or "open" (a
  *   round, a lesson, a blocked day, or a day the planner may choose);
  *   `worded`: days whose task may be reworded while it stays; `details`: true
@@ -67,7 +69,7 @@ export function withSessionNames(plan, operations, { activities }) {
  *   that goes to another day, `needs` naming the move it makes room for;
  *   `notes`: what the change asked for that a passed day can't have
  */
-export function golfChangeDays(changes, { golf, days, weekStart, today, replan = false }) {
+export function golfChangeDays(changes, { golf, days, weekStart, today, replan = false, daysOff = [], leftOut = [] }) {
   const change = changes.golf ?? {};
   const scope = { days: new Map(), worded: new Set(), details: false, replan, sessions: new Map(), moves: [], notes: [] };
   const at = new Map(days.map((day) => [day.date, day]));
@@ -94,7 +96,7 @@ export function golfChangeDays(changes, { golf, days, weekStart, today, replan =
   }
   scope.details = wholeWeek || change.focus !== undefined || change.technicalPriority !== undefined;
   // "Golf only on weekdays" makes the other days golf-free. (One golf-free day that moves is below.)
-  if (change.restDay === undefined) for (const day of days) if (day.date >= today && day.role === "practice" && golf.restDays.includes(day.date)) set(day.date, "rest");
+  if (change.restDay === undefined) for (const date of leftOut) if (date >= today && role(date) === "practice") set(date, "rest");
 
   // A round or lesson that is off leaves its day golf-free: a practice instead would be a session nobody asked for.
   if (!wholeWeek && !replan) for (const day of days) if (day.date >= today && PLAYING.has(day.role) && !plays(day.date)) set(day.date, "rest");
@@ -108,42 +110,56 @@ export function golfChangeDays(changes, { golf, days, weekStart, today, replan =
     else scope.worded.add(date);
   }
   for (const date of listed("practiceDays")) if (!passed(date)) set(date, plays(date) ? "open" : "practice");
-  for (const date of listed("unavailableDays", "availableDays")) if (!passed(date)) set(date, "open");
+  for (const date of listed("unavailableDays", "availableDays", "skip")) if (!passed(date)) set(date, "open");
   for (const date of [...Object.keys(change.minutes ?? {}), ...Object.keys(changes.dayLoads ?? {})].map(resolve)) if (!passed(date)) scope.worded.add(date);
-  // A day the change takes away from the whole plan takes its golf too.
+  // A day the change takes away from the whole plan takes its golf too, unless that is to stay.
   const taken = Object.entries(changes.dayLoads ?? {}).filter(([, load]) => (load?.load ?? load) === "unavailable").map(([ref]) => ref);
-  for (const date of [...(changes.skipDays ?? []), ...taken].map(resolve)) if (date >= today) set(date, "open");
+  const skipped = (changes.skipDays ?? []).filter((ref) => !ref?.except?.includes("golf"));
+  for (const date of [...skipped, ...taken].map(resolve)) if (date >= today) set(date, "open");
 
   const moves = (change.moves ?? []).map((move) => ({ from: resolve(move.from), to: resolve(move.to) })).filter(({ from, to }) => from !== to);
   const goesTo = (date) => moves.filter((move) => move.to === date);
   const leaves = (date) => moves.some((move) => move.from === date);
+  const isOff = (date) => daysOff.includes(date) || golf.unavailableDays.includes(date);
+  // The golf-free day that moves to another one: the practice it takes there goes to the old one.
+  const golfFree = change.restDay === undefined || passed(resolve(change.restDay)) ? null : resolve(change.restDay);
+  const oldRestDay = () => {
+    const old = days.filter((day) => day.role === "rest" && day.date >= today && day.date !== golfFree && !scope.days.has(day.date));
+    return old.length === 1 ? old[0].date : null;
+  };
   for (const { from, to } of moves) {
     if (to < today) throw new Error(`${weekdayName(to)} has already passed, so nothing can move there.`);
     if (goesTo(to).length > 1) throw new Error(`Only one golf session can go to ${weekdayName(to)}.`);
     set(to, plays(to) ? "open" : "practice");
-    scope.moves.push({ from, to });
+    const staysThere = role(to) === "practice" && !leaves(to);
     if (role(from) === "practice") scope.sessions.set(to, session(from));
-    if (role(to) === "practice" && !leaves(to)) {
-      // The day it goes to has a practice that stays in the week, so the two trade places.
-      if (from < today) throw new Error(`${weekdayName(to)} already has golf practice, and ${weekdayName(from)} has passed, so they can't trade places. Pick a day without golf.`);
-      set(from, "practice");
-      scope.sessions.set(from, session(to));
-      scope.moves.push({ from: to, to: from, needs: to });
-    } else if (goesTo(from).length === 0) {
+    // A practice that stays in the week goes to the day this one leaves, so the two trade places, or to the old golf-free day
+    // when the user wants the one it leaves golf-free. With no day for it, what comes takes its place.
+    const trade = from === golfFree ? oldRestDay() : from;
+    const takesPlace = staysThere && (!trade || (plays(to) && isOff(from)));
+    // A round or lesson that was off already has no task to move.
+    const hasNoTask = plays(to) && isOff(from) && !GOLF_ROLES_WITH_TASKS.includes(role(from));
+    if (takesPlace || hasNoTask) continue;
+    scope.moves.push({ from, to });
+    if (staysThere) {
+      const why = isOff(from) ? "is off" : from < today ? "has passed" : null;
+      if (why) throw new Error(`${weekdayName(to)} already has golf practice, and ${weekdayName(from)} ${why}, so they can't trade places. Pick a day without golf.`);
+      set(trade, "practice");
+      scope.sessions.set(trade, session(to));
+      scope.moves.push({ from: to, to: trade, needs: to });
+    } else if (goesTo(from).length === 0 && !isOff(from)) {
       set(from, plays(from) ? "open" : "rest");
     }
   }
 
-  // The golf-free day moves: the practice on its new day goes to the old one.
-  if (change.restDay !== undefined && !passed(resolve(change.restDay))) {
-    const date = resolve(change.restDay);
-    const old = days.filter((day) => day.role === "rest" && day.date >= today && day.date !== date && !scope.days.has(day.date));
-    if (!leaves(date) && role(date) === "practice" && at.get(date).kind !== "comp-prep" && old.length === 1) {
-      set(old[0].date, "practice");
-      scope.sessions.set(old[0].date, session(date));
-      scope.moves.push({ from: date, to: old[0].date });
+  if (golfFree) {
+    const old = oldRestDay();
+    if (!leaves(golfFree) && role(golfFree) === "practice" && at.get(golfFree).kind !== "comp-prep" && old) {
+      set(old, "practice");
+      scope.sessions.set(old, session(golfFree));
+      scope.moves.push({ from: golfFree, to: old });
     }
-    set(date, "rest");
+    set(golfFree, "rest");
   }
   return scope;
 }
@@ -197,7 +213,8 @@ export function holdGolfWeek(golf, { before, days, scope, today }) {
 export function exactWeek({ base, changes, changed: asked, named, canChange, today, config, food, replan = false, openTasks = [] }) {
   const { plan: before } = base;
   const golfDays = new Map((before.golf?.days ?? []).map((day) => [day.date, day]));
-  const scope = before.golf ? golfChangeDays(changes, { golf: asked.inputs.golf, days: before.golf.days, weekStart: before.weekStart, today, replan }) : null;
+  const daysOff = [...golfDays.keys()].filter((date) => keepsOff(asked.inputs, "golf", date));
+  const scope = before.golf ? golfChangeDays(changes, { golf: asked.inputs.golf, days: before.golf.days, weekStart: before.weekStart, today, replan, daysOff, leftOut: asked.golfLeftOut }) : null;
   const golf = scope ? holdGolfWeek(asked.inputs.golf, { before: base.inputs.golf, days: before.golf.days, scope, today }) : asked.inputs.golf;
   const changed = replan ? placeAgain({ base, changes, changed: asked, golf, canChange, openTasks, today, config }) : asked;
   // Only a change to the menu gives a session another dish.
@@ -291,7 +308,7 @@ function groceryTasks({ base, after, inputs, canChange, today, food, replan }) {
   const unmade = (list) => replan && !tasks.some((operation) => operation.opId === list.opId);
   const open = lists.findLast((list) => (list.date >= today || replan) && (canChange.has(list.opId) || unmade(list))) ?? null;
   const overdue = Boolean(open) && open.date < today;
-  const free = (date, { skipDays, days } = inputs) => !skipDays.includes(date) && days[date]?.load !== "unavailable";
+  const free = (date, from = inputs) => !keepsOff(from, "shopping", date);
   const displaced = overdue || (Boolean(open) && !free(open.date) && free(open.date, base.inputs));
   // The same cooking and the same own items need the same groceries. The user's own grocery task, if they made one, covers the week.
   const needs = (plan, { food: { extraShopping, removedShopping } }) => JSON.stringify([plan.food.language, plan.food.prep.map(({ date, mealId, portions }) => [date, mealId, portions]), extraShopping, removedShopping]);
@@ -307,8 +324,8 @@ function groceryTasks({ base, after, inputs, canChange, today, food, replan }) {
 
   // The list keeps its day while the change leaves that free, but shopping comes no later than the first cooking it is for.
   const cooking = sessions[0]?.date;
-  const day = after.schedule.map((entry) => entry.date).find((date) => date >= today && free(date));
-  const date = [displaced ? null : open?.date, cooking].filter(Boolean).sort()[0] ?? day ?? today;
+  const day = shoppingDay({ dates: after.schedule.map((entry) => entry.date), inputs, cooking, today });
+  const date = !open || displaced || (cooking && day < open.date) ? day : open.date;
   const opId = freeOpId(`shopping:${date}`, (id) => closed.some((list) => list.opId === id));
   const extra = closed.length > 0;
   const task = planGroceryTask({ inputs, sessions, items, food, extra });

@@ -154,10 +154,13 @@ const SIGNS = Object.freeze({
     "hoppar? över|står? över|skippa\\p{L}*|slopa\\p{L}*|stryk(?:a|er)?|ställ(?:a|er)? in|tar? bort|noll|paus\\p{L}*|uppehåll|vilar? från|(?:får|kan) (?:vila|vänta)",
     "(?:jät|jää)\\p{L}*(?=[^,.!?]*?\\s(?:pois|väliin)(?!\\p{L}))|saa(?:vat)? (?:jäädä|levätä|huilata|odottaa)|(?<!(?:jät|jää)\\p{L}*[^,.!?]*?\\s)(?:pois|väliin)|skippa\\p{L}*|peru(?!s)\\p{L}*|poista\\p{L}*|unohda\\p{L}*|nolla|tau(?:ko|on|olla|koa|olle|koja)",
   ].join("|"),
+  // Not there at all, as opposed to busy or ill. A golf trip is golf.
   away: [
-    "away|travel\\p{L}*|abroad|busy|sick|ill|injured|bortrest|iväg|på resa|reser|upptagen|sjuk|skadad",
-    "reissu\\p{L}*|matkoilla|matkalla|matkustan|kiire\\p{L}*|kipeä\\p{L}*|sairaana|poissa|olen pois",
+    "(?<!(?:right|straight|far|put|throw|give|take|walk) )away|travel\\p{L}*|abroad|out of town|on the road(?! course)|(?:not|won['’]?t)(?: be)?(?: at)? home|on (?:a|my|our) (?!golf)(?:\\p{L}+ )?trip",
+    "bortrest\\p{L}*|iväg|borta|utomlands|inte hemma|på (?!golf)\\p{L}*resa|reser|ska resa|resdag\\p{L}*|åker bort",
+    "reissu\\p{L}*|(?:työ|loma)?mat(?:koilla|kalla|kalle)|matkapäiv\\p{L}*|matkusta\\p{L}*|ulkomailla|poissa|(?:olen|oon|olemme|ollaan) pois|(?:en|ei|emme) (?:ole|oo|olla) kotona",
   ].join("|"),
+  busy: "busy|sick|ill|injured|upptagen|sjuk|skadad|kiire\\p{L}*|kipeä\\p{L}*|sairaana",
   no: `${NO_WORDS}|en|too (?:much|many|often)|för (?:mycket|ofta)|liikaa|liian (?:paljon|usein)`,
 });
 const CANNOT = word(
@@ -167,7 +170,7 @@ const CANNOT = word(
     "pääs\\p{L}*|ehdi\\p{L}*|käy|onnistu\\p{L}*|sovi|passaa|voi|pysty\\p{L}*|toimi|mahdu",
   ].join("|"),
 );
-const TAKEN_BACK = new Set(["out", "only", "away"]);
+const TAKEN_BACK = new Set(["out", "only", "away", "busy"]);
 const WITHOUT = /^(?:without|utan|ilman)$/iu;
 // "No golf", "not any golf", "inte en enda runda".
 const ANY = /^(?:any|an?|single|en|ett|enda|någon|nån|något|nåt|mitään|yhtään|[^\p{L}])*$/iu;
@@ -188,7 +191,8 @@ const isTime = (mark) => mark.kind in TIMES || mark.kind === "day";
  * turns it down, `by` is the thing the no is about, and `direct` that nothing
  * stands between them: "no golf all week", not "I don't want golf all week".
  * A time with `only` is the only one meant ("only on weekdays"), and one that
- * is `excepted` is left out of the others ("every day but Sunday").
+ * is `excepted` is left out of the others ("every day but Sunday"). A thing
+ * that is an `exception` stays when the rest goes ("skip Friday except golf").
  */
 export function reader(things, alike, isReal = () => true) {
   const kinds = { ...SIGNS, ...TIMES, ...things };
@@ -227,10 +231,14 @@ export function reader(things, alike, isReal = () => true) {
         const isLast = !/\p{L}/u.test(clause.slice(sign.end));
         const time = isLast ? marks[at - 1] : next;
         if (time && isTime(time) && ONLY_THEN.test(isLast ? clause.slice(time.end, sign.index) : clause.slice(sign.end, time.index))) time.only = true;
-      } else if (sign.kind === "away" || sign.kind === "except") {
-        const wanted = sign.kind === "away" ? isTime : (mark) => mark.kind === "day";
+      } else if (["away", "busy", "except"].includes(sign.kind)) {
+        const wanted = sign.kind === "except" ? (mark) => mark.kind === "day" : isTime;
         const target = following.find(wanted) ?? nearestBefore(at, wanted);
-        if (!target) return;
+        if (!target) {
+          // "Nothing on Friday except golf".
+          if (sign.kind === "except" && following[0]) following[0].exception = true;
+          return;
+        }
         // "Practise every day but Sunday" leaves Sunday free for a round; being away doesn't.
         const isActivity = (mark) => !isTime(mark);
         const about = sign.kind === "except" ? nearestBefore(at, isActivity) ?? following.find(isActivity) : null;
