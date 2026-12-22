@@ -51,7 +51,7 @@ npm run todoist -- update --match-content "Gym workout" --due friday
 npm run todoist -- close --task-id TASK_ID
 ```
 
-`exact-update` and `update` first resolve exactly one task by `--task-id` or by its title with `--match-content`. For a title they read every open task and compare the titles themselves: letter case, spacing, how accented letters are encoded, invisible formatting characters, and curly or straight quotes and dashes don't matter; letters, all other punctuation, Markdown and wording do. If no task or more than one has that title, or part of the list can't be read, nothing changes and the result is `clarification_needed`. `matches` then lists the tasks to ask about, with their due dates: the ones that share the title, or the ones that only come close. `close`, `reopen` and `delete` take only an id.
+`exact-update` and `update` first resolve exactly one task by `--task-id` or by its title with `--match-content`. For a title they read every open task and compare the titles themselves: letter case, spacing, how accented letters are encoded, invisible formatting characters, and curly or straight quotes and dashes don't matter; letters, all other punctuation, Markdown and wording do. If no task or more than one has that title, or single entries in the list can't be read, nothing changes and the result is `clarification_needed`; if Todoist can't be reached at all, the command fails with that error. `matches` then lists the tasks to ask about, with their due dates: the ones that share the title, or the ones that only come close. `close`, `reopen` and `delete` take only an id.
 
 A title with an apostrophe, quotes, `$` or backticks goes through stdin, so the shell never sees it:
 
