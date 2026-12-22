@@ -5,8 +5,9 @@
  * Each source is a small provider over state that already exists; nothing new
  * is stored. The weekly plan store gives a plan awaiting review with its
  * deadline, one waiting for an explicit OK, one held for a change the user
- * asked for (with the plan's question, if any), or an older one waiting for
- * golf answers, and the focus record gives a running session. Approval
+ * asked for (with the plan's question, if any), one whose tasks couldn't be
+ * created, or an older one waiting for golf answers, and the focus record
+ * gives a running session. Approval
  * prompts and other clarifying questions asked in chat are not stored
  * anywhere, so this view cannot list them and says so. Recommendations,
  * Todoist tasks, and memory are not pending actions and are never read here.
@@ -19,7 +20,9 @@
  */
 import { formatFocusStatus, isFocusSessionCurrent, readFocusSession, resolveFocusSessionPath } from "./focus.mjs";
 import { redactSensitiveText } from "./assistant-status.mjs";
-import { formatLocalDateTime, formatWeekLabel } from "./weekly-plan.mjs";
+import { localDateInTimeZone } from "./routine-skips.mjs";
+import { formatLocalDateTime, formatWeekLabel, nameTasks } from "./weekly-plan.mjs";
+import { missingTasks, recoverablePlans } from "./weekly-plan-recovery.mjs";
 import { createWeeklyPlanStore } from "./weekly-plan-store.mjs";
 
 const TYPE_ORDER = Object.freeze(["weekly_plan", "focus_session"]);
@@ -32,7 +35,7 @@ export function redactPendingText(text, secrets = []) {
   return redactSensitiveText(String(text ?? ""), secrets).replace(secretShapedPattern, "<redacted>");
 }
 
-/** A weekly plan that was shown and waits for the user's OK, change, or cancel, or an older one waiting for golf answers. */
+/** A weekly plan that was shown and waits for the user's OK, change, or cancel, also when its tasks couldn't be created, or an older one waiting for golf answers. */
 export const weeklyPlanPendingProvider = Object.freeze({
   id: "weekly-plan",
   label: "the weekly plan",
@@ -41,6 +44,21 @@ export const weeklyPlanPendingProvider = Object.freeze({
     const items = [];
     const notes = [];
 
+    const today = localDateInTimeZone(now, timezone);
+    for (const plan of recoverablePlans(plans, today)) {
+      const nothing = plan.status === "failed";
+      items.push({
+        type: "weekly_plan",
+        source: "weekly-plan",
+        summary: `Weekly plan for ${formatWeekLabel(plan.weekStart)} (v${plan.apply.version})`,
+        detail: nothing
+          ? `It couldn't be created at ${formatLocalDateTime(plan.apply.finishedAt, timezone)}, so none of its tasks exist, and nothing is tried again by itself.`
+          : `Some of its tasks couldn't be created: ${nameTasks(missingTasks(plan, today))}.`,
+        since: plan.apply.finishedAt,
+        deadline: null,
+        requiredAction: nothing ? "Reply OK to create it now, ask for a change, or cancel it." : "Say “create the missing ones” to get them.",
+      });
+    }
     for (const plan of plans) {
       const week = formatWeekLabel(plan.weekStart);
       if (plan.status === "pending" && plan.revisionHold) {

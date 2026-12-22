@@ -455,6 +455,20 @@ describe("weekly plan: a change after the plan was applied", () => {
     assert.equal(todoist.mutations(), before, "still nothing changed");
   });
 
+  it("refuses it as well when the user moved a session the change keeps to that day", async () => {
+    await applyWeek();
+    const proposal = await reconcile({ add: [{ activity: "gym", day: "saturday" }] });
+    const { changes, kept } = recordOf(proposal.proposalId);
+    assert.deepEqual(changes.map((change) => [change.action, change.opId]), [["create", `gym:${DAY.sat}`]]);
+    const monday = kept.find((entry) => entry.opId === `gym:${DAY.mon}`);
+    todoist.edit(monday.taskId, { due: { date: DAY.sat, string: DAY.sat } });
+    const before = todoist.mutations();
+    const stale = await approve(proposal.proposalId);
+    assert.equal(stale.status, "stale");
+    assert.match(stale.telegramText, /\n• Sat: Gym – Helkropp A, måndag is in Todoist now\.\n/);
+    assert.equal(todoist.mutations(), before, "nothing was changed");
+  });
+
   it("counts a time the user gave a plan task as their change, so it is never erased", async () => {
     await applyWeek();
     const proposal = await reconcile(CHANGE);
@@ -690,6 +704,10 @@ describe("weekly plan reconciliation, planned", () => {
     assert.deepEqual(staleReasons(moved, open(task("1", plan.content, DAY.mon), tuesdayGym), DAY.mon), ["Tue: Gym – eget pass is in Todoist now."]);
     const added = record({ action: "create", opId: `gym:${DAY.tue}`, activity: "gym", date: DAY.tue, payload: { content: "Gym – Helkropp A, tisdag", description: "", due_string: DAY.tue } });
     assert.deepEqual(staleReasons(added, open(tuesdayGym), DAY.mon), ["Tue: Gym – eget pass is in Todoist now."]);
+    // One the proposal keeps is only expected on the day it was kept on.
+    const keeping = { ...added, kept: [{ opId: `gym:${DAY.mon}`, taskId: "1", date: DAY.mon, title: plan.content }] };
+    assert.deepEqual(staleReasons(keeping, open(task("1", plan.content, DAY.mon)), DAY.mon), []);
+    assert.deepEqual(staleReasons(keeping, open(task("1", plan.content, DAY.tue)), DAY.mon), ["Tue: Gym – Helkropp A, måndag is in Todoist now."]);
     const inPlace = record({ action: "update", opId: `gym:${DAY.mon}`, activity: "gym", date: DAY.mon, taskId: "1", before: plan, after: { ...plan, description: "New details" } });
     assert.deepEqual(staleReasons(inPlace, open(task("1", plan.content, DAY.mon), { ...tuesdayGym, due: { date: DAY.mon } }), DAY.mon), []);
     // Recorded now: a same-day task that was there when it was proposed is fine, a new one is not.

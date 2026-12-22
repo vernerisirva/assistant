@@ -26,8 +26,12 @@
  * - applied: every operation was created, already existed, or had a date in
  *   the past.
  * - applied_with_errors: at least one operation failed and at least one
- *   succeeded. Final; failed items are reported, not retried automatically.
- * - failed: nothing could be created. Final.
+ *   succeeded. Failed items are reported and never retried automatically: only
+ *   when the user asks does it go back to applying, for those alone
+ *   (`beginRetry`).
+ * - failed: nothing could be created. It stays that way until the user says
+ *   what to do with it: create it after all (`beginRetry`), see it again or
+ *   change it (`reopenPlan`), or skip the week.
  * - cancelled: final; never applies.
  */
 import { randomBytes } from "node:crypto";
@@ -442,9 +446,16 @@ export function recordApplyHold(document, { unaccounted, now }) {
  * The user asked to change the shown version. This is written before the
  * change is worked out, so whatever happens next (a question, a failed step,
  * a crash or a restart) the version they asked to change cannot apply on its
- * own until the change is shown as a new version, kept or cancelled.
+ * own until the change is shown as a new version, kept or cancelled. A plan
+ * that couldn't be created is opened again for the change (`reopened`): what
+ * the user saw may not fit the days left, so even without the change it is
+ * shown again before anything else.
  */
 export function holdForRevision(document, { now, fromVersion }) {
+  if (document.status === "failed") {
+    const held = holdForRevision({ ...reopenPlan(document, { now }), status: "pending" }, { now, fromVersion });
+    return { ...held, revisionHold: { ...held.revisionHold, reopened: true } };
+  }
   if (document.status !== "pending") throw new Error(`Weekly plan ${document.planId} is ${document.status}, not a shown plan.`);
   const at = toIso(now);
   return {
@@ -553,7 +564,7 @@ export function addPlanRevision(document, { expectedVersion, inputs, plan, chang
 }
 
 export function cancelPlan(document, { now, reason = null }) {
-  if (!["awaiting_input", "draft", "pending"].includes(document.status)) {
+  if (!["awaiting_input", "draft", "pending", "failed"].includes(document.status)) {
     throw new Error(
       document.status === "cancelled"
         ? `Weekly plan ${document.planId} is already cancelled.`
@@ -611,15 +622,78 @@ export function beginApply(document, { trigger, now }) {
 }
 
 /**
+ * A plan that couldn't be created is a draft again, to be shown for the days
+ * that are left: it never applies before that, and what was tried stays on
+ * record.
+ */
+export function reopenPlan(document, { now }) {
+  if (document.status !== "failed") throw new Error(`Weekly plan ${document.planId} is ${document.status}, so it can't be opened again.`);
+  const at = toIso(now);
+  const { failureReason, ...rest } = document;
+  return {
+    ...rest,
+    status: "draft",
+    updatedAt: at,
+    reviewDeadline: null,
+    applyDeferrals: null,
+    applyHold: null,
+    apply: null,
+    earlierApplies: [...(document.earlierApplies ?? []), { ...document.apply, ...(failureReason ? { failureReason } : {}) }],
+    history: [...document.history, { at, event: "reopened", version: document.currentVersion }],
+  };
+}
+
+/**
+ * The user asked for the tasks that couldn't be created. Only those are tried
+ * again (`apply.retried`): what succeeded is done. An add that was sent and
+ * failed may have reached Todoist all the same, so it counts as interrupted,
+ * which looks for the task before making it.
+ */
+export function beginRetry(document, { now }) {
+  if (!["failed", "applied_with_errors"].includes(document.status)) throw new Error(`Weekly plan ${document.planId} is ${document.status}, so there is nothing to try again.`);
+  const at = toIso(now);
+  const { failureReason, ...rest } = document;
+  const outcomes = { ...document.apply.outcomes };
+  const retried = Object.keys(outcomes).filter((opId) => outcomes[opId].status === "failed");
+  for (const opId of retried) {
+    if (outcomes[opId].attempts > 0) outcomes[opId] = { status: "in_progress", attempts: outcomes[opId].attempts, updatedAt: at };
+    else delete outcomes[opId];
+  }
+  return {
+    ...rest,
+    status: "applying",
+    updatedAt: at,
+    applyDeferrals: null,
+    apply: { ...document.apply, finishedAt: null, outcomes, retried },
+    earlierApplies: [...(document.earlierApplies ?? []), { ...document.apply, ...(failureReason ? { failureReason } : {}) }],
+    history: [...document.history, { at, event: "apply-retried", version: document.apply.version }],
+  };
+}
+
+/** Whether the stored plan is exactly the one that was shown. */
+export function isAsShown(document, version) {
+  const entry = versionEntry(document, version);
+  return digestPlan(entry.plan) === document.displayedDigest && entry.digest === document.displayedDigest;
+}
+
+/**
  * Recomputes the digest from the stored plan content. Comparing only the
  * stored digest fields would miss an operation added to the file after the
  * plan was shown.
  */
 export function assertUnchangedSinceDisplay(document, version) {
-  const entry = versionEntry(document, version);
-  if (digestPlan(entry.plan) !== document.displayedDigest || entry.digest !== document.displayedDigest) {
-    throw new Error(`Weekly plan ${document.planId} changed after it was shown; it will not be applied.`);
-  }
+  if (!isAsShown(document, version)) throw new Error(`Weekly plan ${document.planId} changed after it was shown; it will not be applied.`);
+}
+
+/** An explicit OK came while Todoist couldn't be reached. The plan stays as it was; "try again" is about this. */
+export function recordAcceptanceFailure(document, { now }) {
+  const at = toIso(now);
+  return { ...document, updatedAt: at, history: [...document.history, { at, event: "acceptance-failed", version: document.currentVersion }] };
+}
+
+/** Whether the user's last OK to the shown version couldn't be carried out. */
+export function hasFailedAcceptance(document) {
+  return document.history.findLast(({ event }) => ["displayed", "acceptance-failed"].includes(event))?.event === "acceptance-failed";
 }
 
 /** Todoist could not be reached for this check; the next check tries again. */

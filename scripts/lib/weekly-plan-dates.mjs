@@ -38,6 +38,12 @@ export function shortWeekday(date) {
   return weekdayName(date).slice(0, 3);
 }
 
+/** "Mon, Tue and Wed". */
+export function weekdayList(dates) {
+  const days = dates.map(shortWeekday);
+  return days.length < 2 ? days.join("") : `${days.slice(0, -1).join(", ")} and ${days.at(-1)}`;
+}
+
 export function weekDates(weekStart) {
   if (weekdayIndex(weekStart) !== 0) throw new Error(`Weekly plan must start on a Monday: ${weekStart}`);
   return Array.from({ length: 7 }, (_, index) => addDays(weekStart, index));

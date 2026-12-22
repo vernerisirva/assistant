@@ -493,6 +493,7 @@
         "no-unrelated-actions"
       ],
       "explicitAcceptanceAppliesImmediately": true,
+      "retryAfterFailureRequires": "explicit-user-request-for-the-displayed-versions-missing-tasks",
       "notAuthorized": [
         "delete-todoist-task",
         "complete-todoist-task",

@@ -604,7 +604,7 @@ describe("weekly plan workflow", () => {
       assert.equal(plan().apply.outcomes[target.opId].attempts, 1, "a 400 is not retried");
       assert.match(result.text, /^Applied weekly plan, with errors/);
       assert.match(result.text, /Failed: 1/);
-      assert.match(result.text, new RegExp(`- ${target.payload.content}: Todoist API request failed: 400`));
+      assert.match(result.text, new RegExp(`\\n- [A-Z][a-z]{2} ${target.payload.content}: Todoist API request failed: 400`));
     });
 
     it("retries a transient failure a bounded number of times with the same request id", async () => {

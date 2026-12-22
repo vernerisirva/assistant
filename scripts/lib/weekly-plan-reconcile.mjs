@@ -197,7 +197,9 @@ export function changeableOperations({ operations, expected }, openTasks) {
  *   operation ids; one with `needs` only makes room for that move
  * @param today nothing before this local date is added, changed or removed,
  *   except that a session missed before it may be moved
- * @returns `{ changes, kept, leftAlone, gone }`; `gone` names the plan's
+ * @returns `{ changes, kept, leftAlone, covered, gone }`; `covered` names the
+ *   operations another task for the same activity stands in for that day,
+ *   also when `leftAlone` lists that task for another reason; `gone` the plan's
  *   tasks the user removed that the wanted week doesn't have, or has afresh
  */
 export function planReconciliation({ expected, target, openTasks, closed = new Map(), named = new Set(), moves = [], today }) {
@@ -297,6 +299,7 @@ export function planReconciliation({ expected, target, openTasks, closed = new M
 
   const claimed = new Set([...changes.map((change) => change.taskId), ...obsolete.map((entry) => entry.taskId)]);
   const leaving = new Set([...moving.values()].map((move) => String(move.task.id)));
+  const covered = [];
   for (const operation of missing) {
     // The same title on the same day is this task already; the same title on
     // another day (last week's session) is a different one. A task for the
@@ -313,6 +316,7 @@ export function planReconciliation({ expected, target, openTasks, closed = new M
       continue;
     }
     if (there) {
+      covered.push(operation.opId);
       note({ ...operation, title: there.covering.content }, "covered", there.covering);
       continue;
     }
@@ -337,7 +341,7 @@ export function planReconciliation({ expected, target, openTasks, closed = new M
   const gone = Object.entries(expected)
     .filter(([opId, { taskId }]) => !open.has(taskId) && closed.get(taskId) === "gone" && !removed.has(opId) && (departures.has(opId) || !today || splitOpId(opId)[1] >= today))
     .map(([opId]) => opId);
-  return { changes: ordered, kept: kept.sort(byDate), leftAlone: leftAlone.sort(byDate), gone };
+  return { changes: ordered, kept: kept.sort(byDate), leftAlone: leftAlone.sort(byDate), covered, gone };
 }
 
 /**
@@ -429,6 +433,7 @@ export function createReconciliationRecord(document, { base, summary, targetInpu
     kept: planned.kept,
     ...(planned.gone?.length > 0 ? { gone: planned.gone } : {}),
     leftAlone: planned.leftAlone,
+    ...(planned.covered?.length > 0 ? { covered: planned.covered } : {}),
     outcomes: {},
     approvedAt: null,
     finishedAt: null,
@@ -676,11 +681,12 @@ export async function applyReconciliation({
  */
 export function staleReasons(record, open, todayDate, changes = record.changes) {
   const parents = parentsOf(open.values());
-  // Tasks the proposal itself changes, keeps or has made: never news on their day.
+  // Tasks the proposal itself changes, keeps or has made: no news on the day it has them, only where the user put them since.
   const own = new Set(
-    [...record.changes.map((change) => change.taskId), ...(record.kept ?? []).map((entry) => entry.taskId), ...Object.values(record.outcomes ?? {}).map((outcome) => outcome?.taskId)]
-      .filter(Boolean)
-      .map(String),
+    [
+      ...record.changes.flatMap((change) => [[change.taskId, change.before?.due], [change.taskId ?? record.outcomes?.[change.id]?.taskId, change.date]]),
+      ...(record.kept ?? []).map((entry) => [entry.taskId, entry.date]),
+    ].map(([taskId, date]) => `${taskId}:${date}`),
   );
   const reasons = [];
   for (const change of changes) {
@@ -712,7 +718,7 @@ export function staleReasons(record, open, todayDate, changes = record.changes) 
 
 /**
  * A task for the change's activity that turned up on its day after the
- * proposal: not one the proposal changes, keeps or made, nor, for a change in
+ * proposal: not one the proposal has there itself, nor, for a change in
  * place, one that day already had then. A change in place proposed before
  * that was recorded can't tell, so it is judged as it was then.
  */
@@ -720,7 +726,7 @@ function newcomerOn(change, open, own) {
   const inPlace = change.action === "update" && change.before.due === change.date;
   if (inPlace && !Array.isArray(change.sameDay)) return null;
   const known = new Set(change.sameDay ?? []);
-  return sameActivityOn(change, open).find((task) => !own.has(String(task.id)) && !known.has(String(task.id))) ?? null;
+  return sameActivityOn(change, open).find((task) => !own.has(`${task.id}:${change.date}`) && !known.has(String(task.id))) ?? null;
 }
 
 /**

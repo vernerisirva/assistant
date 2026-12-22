@@ -553,6 +553,8 @@ describe("weekly plan authorization", () => {
     assert.equal(entry.reviewWindowHours, WEEKLY_PLAN_AUTHORIZATION.reviewWindowHours);
     // A change the user asked for holds the shown version until it is shown, kept or cancelled.
     assert.ok(entry.autoApplyRequires.includes("no-unfinished-change-requested-by-user"));
+    // What couldn't be created is never tried again without the user.
+    assert.equal(entry.retryAfterFailureRequires, "explicit-user-request-for-the-displayed-versions-missing-tasks");
     for (const forbidden of [
       "delete-todoist-task",
       "complete-todoist-task",

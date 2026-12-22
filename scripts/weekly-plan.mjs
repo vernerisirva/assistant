@@ -13,8 +13,9 @@
  *                    change needs (add, change, remove), stored for approval; changes nothing.
  *                    Plans the rest of the week again only when the user's words ask for it (replan)
  *   reconcile-apply  make exactly a stored proposal's changes after the user's explicit approval
- *   accept    apply the displayed version now after an explicit OK
- *   cancel    cancel a draft or pending plan; nothing is created
+ *   accept    apply the displayed version now after an explicit OK; for a plan whose tasks
+ *             couldn't be created, all or some, get those, once the user asks for them
+ *   cancel    cancel a draft or pending plan, or one that couldn't be created; nothing is created
  *   show      print the current version
  *   status    read-only summary: pending? when? which version? applied?
  *   apply-due deterministic check used by the scheduled command job: sends an
@@ -42,6 +43,7 @@ import {
   buildInitialPlanInputs,
   buildWeeklyPlan,
   computeReviewDeadline,
+  countTodoistTasks,
   digestPlan,
   formatApplySummary,
   formatLocalDateTime,
@@ -51,8 +53,8 @@ import {
   formatWeekLabel,
   isWeeklyPlanAcceptance,
   isoWeekId,
+  nameTasks,
   nextWeekStart,
-  normalizeExistingTasks,
   usualTargets,
   weekdayIndex,
 } from "./lib/weekly-plan.mjs";
@@ -74,7 +76,9 @@ import {
   createPlanDocument,
   createWeeklyPlanStore,
   deliveryErrorText,
+  hasFailedAcceptance,
   holdForRevision,
+  isAsShown,
   isDeliveryRetryDue,
   isPlanDue,
   isRevisionHoldReportDue,
@@ -86,11 +90,13 @@ import {
   recordRevisionHoldReported,
   recordRevisionQuestion,
   releaseRevisionHold,
+  reopenPlan,
   summarizeWeeklyPlans,
   versionEntry,
 } from "./lib/weekly-plan-store.mjs";
 import { applyWeeklyPlan, createWeeklyPlanTodoistGateway, readOpenTasksWithRetry } from "./lib/weekly-plan-apply.mjs";
 import { exactWeek, withSessionNames } from "./lib/weekly-plan-exact.mjs";
+import { asksToCreate, canCreateAsShown, lastFailedChange, missingTasks, namesMissing, planDaysLeft, recoverablePlans } from "./lib/weekly-plan-recovery.mjs";
 import { asksToReplan } from "./lib/weekly-plan-replan.mjs";
 import {
   addReconciliation,
@@ -109,6 +115,7 @@ import {
 } from "./lib/weekly-plan-reconcile.mjs";
 import { buildWeeklyPlanCronCommands, buildWeeklyPlanCronJobs, weeklyPlanJobStatus } from "./lib/weekly-plan-cron.mjs";
 import { localDateInTimeZone } from "./lib/routine-skips.mjs";
+import { shortWeekday } from "./lib/weekly-plan-dates.mjs";
 import { listMemoryEntries } from "./lib/memory.mjs";
 import { DEFAULT_RECIPE_LANGUAGE, RecipeInputError, formatRecipeClarification, localizedMealName, parseRecipeLanguage } from "./lib/recipes.mjs";
 
@@ -119,10 +126,6 @@ const COMMANDS = ["propose", "answer", "revise", "keep", "accept", "cancel", "sh
 /** How long a chat command waits for a check that is applying the same plan. */
 const CHAT_LOCK_WAIT_MS = 60_000;
 export const WEEKLY_PLAN_GUIDE_PATH = "agents/personal/guides/weekly-plan.md";
-const TODOIST_UNREADABLE_NOTE =
-  "I couldn't retrieve your Todoist tasks, so I can't safely rule out duplicates. I'll check again before creating anything, and ask you first if that week already has tasks this plan didn't account for.";
-/** Earlier wordings of the same note, still in stored plans. */
-const TODOIST_UNREADABLE_NOTES = Object.freeze([TODOIST_UNREADABLE_NOTE, "I couldn't read Todoist just now; duplicates are re-checked before anything is created."]);
 const GOLF_TOPIC = /\b(golf\w*|rounds?|holes?|practi[cs]\w*|putt\w*|wedges?|range|competitions?|tee times?|lessons?)\b/i;
 
 export function parseWeeklyPlanArgs(argv) {
@@ -390,7 +393,10 @@ async function propose(options, context) {
     if (active.status === "awaiting_input" && (options.send || options.reply)) {
       return completeAwaiting(active.planId, options.reply && golfAnswer ? { golf: golfAnswer } : {}, options, context);
     }
-    if (active.status === "draft" && (options.send || options.reply)) {
+    // One that couldn't be created is shown again too, before anything is.
+    const isFailed = active.status === "failed";
+    const saysMore = Boolean(options.reply) && Object.keys(input).some((key) => key !== "weekStart");
+    if ((active.status === "draft" || (isFailed && !saysMore)) && (options.send || options.reply)) {
       return display(active.planId, options, context);
     }
     return {
@@ -401,23 +407,19 @@ async function propose(options, context) {
       reviewDeadline: active.reviewDeadline,
       sent: false,
       telegramText: null,
-      message: `A weekly plan for ${formatWeekLabel(weekStart)} already exists (${active.status}, v${active.currentVersion}).`,
+      message: isFailed
+        ? `The weekly plan for ${formatWeekLabel(weekStart)} (v${active.currentVersion}) couldn't be created and is still open. Nothing was stored: what the user asks for goes into that plan with revise --expect-version ${active.currentVersion}, which shows it again before anything is created.`
+        : `A weekly plan for ${formatWeekLabel(weekStart)} already exists (${active.status}, v${active.currentVersion}).`,
     };
   }
 
   const { config, food } = context.planning();
-  const notes = [];
   let existingTasks = planInput.existingTasks;
   let existingUnchecked = false;
   if (existingTasks === undefined) {
     const read = await readTodoistTasks(context);
     existingTasks = read.tasks ?? [];
-    if (read.error) {
-      // Not silently "no tasks": the plan says so, and its automatic apply
-      // waits for an OK if that week turns out to have tasks it didn't count.
-      existingUnchecked = true;
-      notes.push(TODOIST_UNREADABLE_NOTE);
-    }
+    existingUnchecked = Boolean(read.error);
   }
 
   const previous = plans
@@ -440,8 +442,8 @@ async function propose(options, context) {
     if (error instanceof RecipeInputError) return recipeClarification(null, error);
     throw error;
   }
-  inputs.notes.push(...notes);
-  if (existingUnchecked) inputs.existingUnchecked = true;
+  // Not silently "no tasks".
+  if (existingUnchecked) countTodoistTasks(inputs, null);
 
   if (config.golf?.enabled) {
     // The plan asks its own optional golf questions; a golf question the
@@ -549,15 +551,7 @@ async function completeAwaiting(planId, payload, options, context) {
     // Stored before the scheduled run lost its food additions, or before recipes had a language.
     if (document.awaiting.source === "scheduled") base.food = { ...base.food, addedMeals: [], customMeals: [], extraShopping: [], portions: {} };
     base.food.language ??= savedRecipeLanguage(context.memoryPath) ?? food.weeklyMealPlan?.defaultLanguage ?? DEFAULT_RECIPE_LANGUAGE;
-    base.notes = base.notes.filter((note) => !TODOIST_UNREADABLE_NOTES.includes(note));
-    delete base.existingUnchecked;
-    const read = await readTodoistTasks(context);
-    if (read.error) {
-      base.notes.push(TODOIST_UNREADABLE_NOTE);
-      base.existingUnchecked = true;
-    } else {
-      base.existing = normalizeExistingTasks(read.tasks, document.weekStart);
-    }
+    countTodoistTasks(base, (await readTodoistTasks(context)).tasks);
     let inputs = { ...base, golf: { ...golf, saved: routines.saved } };
     let plan = buildWeeklyPlan(inputs, { config, food, today });
     if (payload.changes) {
@@ -680,11 +674,13 @@ async function supersedeEarlierWeeks(store, weekStart, context) {
  * reply (--reply). Only a send that reached Telegram, or the reply itself,
  * makes it pending and starts its review window. A failed send leaves the
  * draft unshown and records it, so the apply check sends it again later.
+ * A plan that couldn't be created is opened again for it (`reopen`).
  */
 async function display(planId, options, context) {
   const { timezone, reviewWindowHours, roundMinutes } = context.settings();
   return context.store.withPlanLock(planId, async () => {
     let document = context.store.readPlan(planId);
+    if (document.status === "failed" || document.revisionHold?.reopened) document = await reopen(document, options, context);
     const version = document.currentVersion;
     const now = context.now();
     const displayedAt = now.toISOString();
@@ -733,7 +729,37 @@ async function display(planId, options, context) {
         ? "Sent to Telegram. Return NO_REPLY."
         : "Reply to the user with telegramText exactly.",
     };
-  });
+  }, { waitMs: options.reply ? context.lockWaitMs : 0 });
+}
+
+/**
+ * A plan that couldn't be created, ready to be shown again: the version the
+ * user saw while that still is the plan for the days left, else a new one.
+ * Nothing is created before they have seen it.
+ */
+async function reopen(document, { tasks }, context) {
+  const now = context.now();
+  const again = await planAgain(document, tasks ?? (await readTodoistTasks(context)).tasks, context);
+  const open = document.status === "failed" ? reopenPlan(document, { now }) : releaseRevisionHold(document, { now, outcome: "kept" });
+  // One planned without Todoist's tasks says so, which no longer holds.
+  if (again.asShown && !versionEntry(document, document.currentVersion).inputs.existingUnchecked) return open;
+  return addPlanRevision(open, { expectedVersion: open.currentVersion, inputs: again.inputs, plan: again.plan, changeSummary: again.changes, now });
+}
+
+/** The plan for the days left (planDaysLeft), and whether it is exactly what the user saw (`asShown`). */
+async function planAgain(document, tasks, context) {
+  const { config, food } = context.planning();
+  const today = localDateInTimeZone(context.now(), context.settings().timezone);
+  const plan = async (options) => {
+    const again = planDaysLeft(document, { tasks, today, config, food, ...options });
+    await resolveConfiguredTarget(again.plan, config, context);
+    return again;
+  };
+  const same = await plan({ own: true });
+  if (isAsShown(document, document.currentVersion) && digestPlan(same.plan) === document.displayedDigest) return { ...same, asShown: true };
+  // When the plan is another one, a task of the old one that did get through is there to plan around.
+  const other = await plan();
+  return { ...other, changes: other.changes.length > 0 ? other.changes : ["Planned again since you saw it"], asShown: false };
 }
 
 /**
@@ -750,6 +776,8 @@ async function display(planId, options, context) {
  * complete change is shown as a new version: that restarts the 12-hour window
  * and ends the hold. A change that alters nothing ends it too and keeps the
  * deadline. A plan that was applied first is reported as such, never revised.
+ * One that couldn't be created is opened again for the change, for the days
+ * that are left, and is shown whatever comes of it.
  */
 async function revise(options, context) {
   const raw = await readJsonOption(options.changesJson, options.changesJsonStdin, context.stdin, "changes");
@@ -766,7 +794,8 @@ async function revise(options, context) {
   const held = await store.mutatePlan(
     planId,
     async (current) => {
-      if (current.status !== "pending" || current.revisionHold) return null;
+      const isOpen = current.status === "pending" || (current.status === "failed" && current.weekEnd >= localDateInTimeZone(context.now(), timezone));
+      if (!isOpen || current.revisionHold) return null;
       // A plan that can never be changed has no change to wait for.
       assertRevisable(versionEntry(current, current.currentVersion).inputs);
       return holdForRevision(current, { now: context.now(), fromVersion: options.expectVersion });
@@ -807,20 +836,23 @@ async function revise(options, context) {
         : { today };
       // What an earlier message of this change already made clear, else the shown version.
       let previousInputs = hold?.pendingInputs ?? entry.inputs;
+      let previousPlan = entry.plan;
       const checked = [];
-      // A plan made while Todoist could not be read counts its tasks now if it can.
-      if (previousInputs.existingUnchecked) {
+      if (hold?.reopened && !hold.pendingInputs) {
+        const again = await planAgain(current, (await readTodoistTasks(context)).tasks, context);
+        previousInputs = again.inputs;
+        previousPlan = again.plan;
+        checked.push(...again.changes.filter(() => !again.asShown));
+      } else if (previousInputs.existingUnchecked) {
+        // A plan made while Todoist could not be read counts its tasks now if it can.
         const read = await readTodoistTasks(context);
         if (!read.error) {
-          previousInputs = structuredClone(previousInputs);
-          previousInputs.existing = normalizeExistingTasks(read.tasks, current.weekStart);
-          previousInputs.notes = previousInputs.notes.filter((note) => !TODOIST_UNREADABLE_NOTES.includes(note));
-          delete previousInputs.existingUnchecked;
+          previousInputs = countTodoistTasks(structuredClone(previousInputs), read.tasks);
           const found = previousInputs.existing.length;
           checked.push(found > 0 ? `Counted ${found} task${found === 1 ? "" : "s"} already in Todoist` : "Todoist checked: nothing to count");
         }
       }
-      const previousPlan = hold?.pendingInputs ? buildWeeklyPlan(previousInputs, { config, food, today }) : entry.plan;
+      if (hold?.pendingInputs) previousPlan = buildWeeklyPlan(previousInputs, { config, food, today });
       const applied = applyClearWeeklyPlanChanges(previousInputs, previousPlan, changes, { config, food, golfContext });
       const understood = [...(hold?.understood ?? []), ...applied.summary, ...checked];
       const question =
@@ -834,20 +866,23 @@ async function revise(options, context) {
       }
       const plan = buildWeeklyPlan(applied.inputs, { config, food, today });
       await resolveConfiguredTarget(plan, config, context);
-      if (digestPlan(plan) === entry.digest) {
+      const isSame = digestPlan(plan) === entry.digest && isAsShown(current, current.currentVersion);
+      if (isSame && !hold?.reopened) {
         outcome = { unchanged: true, noted: understood };
         if (understood.length === 0) return hold ? releaseRevisionHold(current, { now, outcome: "no-change" }) : null;
         return releaseRevisionHold(noteForLaterChanges(current, { inputs: applied.inputs, changeSummary: understood, now }), { now, outcome: "no-change" });
       }
-      outcome = { changed: true };
-      const revised = addPlanRevision(current, {
-        expectedVersion: options.expectVersion,
-        inputs: applied.inputs,
-        plan,
-        changeSummary: understood,
-        note: applied.note,
-        now,
-      });
+      outcome = { changed: !isSame, understood };
+      const revised = isSame
+        ? noteForLaterChanges(current, { inputs: applied.inputs, changeSummary: understood, now })
+        : addPlanRevision(current, {
+            expectedVersion: options.expectVersion,
+            inputs: applied.inputs,
+            plan,
+            changeSummary: understood,
+            note: applied.note,
+            now,
+          });
       // The revised plan is the chat reply, so it is displayed now and its
       // review window starts over; that ends the hold.
       return markPlanDisplayed(releaseRevisionHold(revised, { now, outcome: "revised" }), {
@@ -900,13 +935,13 @@ async function revise(options, context) {
     status: document.status,
     planId,
     version,
-    changed: true,
+    changed: outcome.changed,
     reviewDeadline: document.reviewDeadline,
     reviewDeadlineLocal: formatLocalDateTime(document.reviewDeadline, timezone),
     telegramText: formatPlanMessage(document, {
       version,
       deadline: document.reviewDeadline,
-      changeSummary: versionEntry(document, version).changeSummary,
+      changeSummary: outcome.understood,
       timezone,
       today: localDateInTimeZone(context.now(), timezone),
     }),
@@ -916,7 +951,8 @@ async function revise(options, context) {
 /**
  * The user keeps the shown version as it is (`Keep the plan`, `Forget the
  * change`): the change they asked for is dropped, and the plan applies at its
- * deadline, or at the next check if that has passed.
+ * deadline, or at the next check if that has passed. One that couldn't be
+ * created before is shown again instead.
  */
 async function keep(options, context) {
   const planId = resolveOpenPlanId(options.planId, context.store, ["pending"]);
@@ -931,10 +967,11 @@ async function keep(options, context) {
       }
       if (!current.revisionHold) return null;
       dropped = true;
-      return releaseRevisionHold(current, { now: context.now(), outcome: "kept" });
+      return current.revisionHold.reopened ? null : releaseRevisionHold(current, { now: context.now(), outcome: "kept" });
     },
     { waitMs: context.lockWaitMs },
   );
+  if (document.revisionHold?.reopened) return { ...(await display(planId, { reply: true }, context)), kept: dropped };
   const version = document.currentVersion;
   const count = versionEntry(document, version).plan.operations.length;
   const when = formatLocalDateTime(applyTime(document, context), timezone);
@@ -975,12 +1012,15 @@ function notRevisable(document, timezone) {
   if (document.status === "cancelled") {
     return { ...base, message: `The plan for ${week} was cancelled, so there is nothing to change. Ask whether they want a new plan for that week.` };
   }
+  if (document.status === "failed") {
+    return { ...base, message: `The plan for ${week} couldn't be created, and that week is over, so there is nothing to change.` };
+  }
   const counts = document.apply ? countCreated(document) : null;
   return {
     ...base,
     appliedAt: document.apply?.finishedAt ?? null,
     appliedVersion: document.apply?.version ?? null,
-    message: `v${document.apply?.version ?? document.currentVersion} of the plan for ${week} was ${document.status === "failed" ? "not applied (it failed)" : `applied at ${formatLocalDateTime(document.apply?.finishedAt ?? document.updatedAt, timezone)}${counts === null ? "" : ` (${counts} task${counts === 1 ? "" : "s"} created)`}`} before this change could be made, so revise can't change it and nothing was undone. Say so plainly, then follow the guide's "After A Plan Was Applied" section.`,
+    message: `v${document.apply?.version ?? document.currentVersion} of the plan for ${week} was applied at ${formatLocalDateTime(document.apply?.finishedAt ?? document.updatedAt, timezone)}${counts === null ? "" : ` (${counts} task${counts === 1 ? "" : "s"} created)`} before this change could be made, so revise can't change it and nothing was undone. Say so plainly, then follow the guide's "After A Plan Was Applied" section.`,
   };
 }
 
@@ -996,8 +1036,11 @@ function requireQuestion(value) {
 }
 
 async function accept(options, context) {
-  const planId = resolveOpenPlanId(options.planId, context.store, ["awaiting_input", "draft", "pending"]);
-  if (!isWeeklyPlanAcceptance(options.replyText)) {
+  const planId = resolveAcceptedPlanId(options, context);
+  const shown = context.store.readPlan(planId);
+  if (["failed", "applied", "applied_with_errors"].includes(shown.status)) return createMissing(shown, options, context);
+  // Once an OK couldn't be carried out, "try again" is one too.
+  if (!isWeeklyPlanAcceptance(options.replyText) && !(hasFailedAcceptance(shown) && asksToCreate(options.replyText))) {
     return {
       status: "not_accepted",
       planId,
@@ -1006,11 +1049,15 @@ async function accept(options, context) {
       message: "The reply is not an explicit acceptance. Treat it as a change or ask one short question; nothing was created.",
     };
   }
+  return applyNow(planId, { trigger: "accepted", expectedVersion: options.version }, context);
+}
+
+async function applyNow(planId, { trigger, expectedVersion }, context) {
   const result = await applyWeeklyPlan({
     store: context.store,
     planId,
-    trigger: "accepted",
-    expectedVersion: options.version,
+    trigger,
+    expectedVersion,
     todoist: createWeeklyPlanTodoistGateway(context.todoist()),
     now: context.now,
     ...(context.sleep ? { sleep: context.sleep } : {}),
@@ -1044,11 +1091,63 @@ async function accept(options, context) {
   };
 }
 
+/**
+ * The user's go-ahead for a plan whose tasks couldn't be created, all of them
+ * or some. They are created as they were shown while that still fits the
+ * week. Else the user sees first what would be: a plan with no tasks yet as a
+ * new version, and what a week with tasks still misses as a proposal, like
+ * any change to it.
+ */
+async function createMissing(document, options, context) {
+  const { planId, status } = document;
+  const { version } = document.apply;
+  const today = localDateInTimeZone(context.now(), context.settings().timezone);
+  const week = formatWeekLabel(document.weekStart);
+  const nothingDone = (telegramText) => ({ status, planId, applied: false, telegramText });
+  if (!asksToCreate(options.replyText)) {
+    return {
+      status: "not_accepted",
+      planId,
+      applied: false,
+      telegramText: null,
+      message: `The reply is not a plain go-ahead to create ${status === "failed" ? `v${version} of the plan for ${week}` : `what is missing from the plan for ${week}`}, so nothing was created. A change goes through ${status === "failed" ? `revise --expect-version ${version}, and if they don't want the plan, cancel it` : "reconcile"}; else ask one short question.`,
+    };
+  }
+  if (options.version !== version) throw new Error(`The user was looking at v${options.version}, but v${version} is the plan for ${week} whose tasks couldn't be created. Show it first; nothing was created.`);
+  if (document.weekEnd < today) return nothingDone(`The week of ${week} is over, so nothing was created.`);
+  const missing = missingTasks(document, today);
+  if (status !== "failed" && missing.length === 0) {
+    const change = lastFailedChange(document);
+    if (change) {
+      return {
+        ...nothingDone(null),
+        message: `Every task of the plan for ${week} was created, but part of the user's last change (${change.summary.join(" · ")}) wasn't made. If they mean that, run reconcile with the same change again: it proposes what is left of it. Nothing was created.`,
+      };
+    }
+    return nothingDone(`Nothing is missing from the plan for ${week}, so nothing new was created.\n\n${formatApplySummary(document, { offer: false })}`);
+  }
+  const { tasks, error } = await readTodoistTasks(context);
+  if (error) return nothingDone(`I still can't read Todoist (${deliveryErrorText(error.message)}), so nothing was created and the plan for ${week} stays as it is. Say “try again” when it works.`);
+  if (status === "failed") {
+    const { asShown } = await planAgain(document, tasks, context);
+    if (!asShown) return { ...(await display(planId, { reply: true, tasks }, context)), applied: false };
+  } else {
+    const { asShown, own } = canCreateAsShown(document, { missing, tasks, today });
+    const notes = own.map((task) => `${shortWeekday(task.date)} has your own ${task.title}`);
+    if (!asShown) return { ...(await proposeChanges({ planId, changes: {}, retry: true, notes }, context)), applied: false };
+  }
+  return applyNow(planId, { trigger: "retry", expectedVersion: version }, context);
+}
+
 async function cancel(options, context) {
-  const planId = resolveOpenPlanId(options.planId, context.store, ["awaiting_input", "draft", "pending"]);
+  const planId = resolvePlanId(options.planId, context, ["awaiting_input", "draft", "pending"]);
+  let failed = false;
   const document = await context.store.mutatePlan(
     planId,
-    async (current) => cancelPlan(current, { now: context.now(), reason: options.reason ?? null }),
+    async (current) => {
+      failed = current.status === "failed";
+      return cancelPlan(current, { now: context.now(), reason: options.reason ?? null });
+    },
     { waitMs: context.lockWaitMs },
   );
   return {
@@ -1057,7 +1156,7 @@ async function cancel(options, context) {
     telegramText:
       document.currentVersion === 0
         ? `Cancelled the weekly plan for ${formatWeekLabel(document.weekStart)}. Nothing was created in Todoist.`
-        : `Cancelled the weekly plan for ${formatWeekLabel(document.weekStart)} (v${document.currentVersion}). Nothing was created in Todoist.`,
+        : `Cancelled the weekly plan for ${formatWeekLabel(document.weekStart)} (v${document.currentVersion}). ${failed ? "Its tasks couldn't be created, and I won't try again." : "Nothing was created in Todoist."}`,
   };
 }
 
@@ -1107,12 +1206,13 @@ async function show(options, context) {
           ? "Waiting for your OK: I couldn't read Todoist when I made this plan, and that week has tasks it didn't account for, so nothing is created automatically."
           : null
       : `Status: ${document.status}${document.apply ? ` (v${document.apply.version})` : ""}.`;
+  const today = localDateInTimeZone(context.now(), timezone);
   const text = formatPlanMessage(document, {
     version,
     deadline,
     changeSummary: versionEntry(document, version).changeSummary,
     timezone,
-    today: localDateInTimeZone(context.now(), timezone),
+    today,
     held: changeOpen,
   });
   return {
@@ -1120,7 +1220,7 @@ async function show(options, context) {
     planId: document.planId,
     version,
     reviewDeadline: document.reviewDeadline,
-    telegramText: header ? `${header}\n\n${document.apply ? formatApplySummary(document) : text}` : text,
+    telegramText: header ? `${header}\n\n${document.apply ? formatApplySummary(document, { offer: recoverablePlans([document], today).length > 0 }) : text}` : text,
   };
 }
 
@@ -1132,6 +1232,8 @@ async function status(options, context) {
     now,
     currentWeekStart: nextWeekStart(now, timezone),
   });
+  const today = localDateInTimeZone(now, timezone);
+  const recoverable = recoverablePlans(plans, today);
   const localize = (entry) =>
     entry && {
       ...entry,
@@ -1143,12 +1245,15 @@ async function status(options, context) {
     pending: summary.pending.map(localize),
     latest: localize(summary.latest),
     upcomingWeek: localize(summary.upcomingWeek),
+    ...(recoverable.length > 0
+      ? { notCreated: recoverable.map((plan) => ({ planId: plan.planId, weekStart: plan.weekStart, status: plan.status, version: plan.apply.version, tasks: plan.status === "failed" ? "all" : nameTasks(missingTasks(plan, today)) })) }
+      : {}),
     unreadablePlanFiles: issues,
     telegramText: [
-      describeStatus(summary, timezone),
+      describeStatus(summary, { timezone, today, recoverable }),
       ...(issues.length > 0 ? [`${issues.length} weekly plan file(s) could not be read and are ignored.`] : []),
     ].join("\n"),
-    ...(summary.pending.length > 0
+    ...(summary.pending.length + recoverable.length > 0
       ? { guidance: "Before answering, changing, accepting or cancelling, run npm run --silent weekly-plan -- guide and follow it." }
       : {}),
   };
@@ -1158,7 +1263,8 @@ async function status(options, context) {
   return result;
 }
 
-function describeStatus(summary, timezone) {
+/** @param recoverable this and next week's plans with tasks that couldn't be created (recoverablePlans) */
+function describeStatus(summary, { timezone, today, recoverable }) {
   const lines = [];
   for (const plan of summary.pending) {
     const week = formatWeekLabel(plan.weekStart);
@@ -1186,9 +1292,17 @@ function describeStatus(summary, timezone) {
       );
     } else lines.push(`Weekly plan for ${week} is pending (v${plan.currentVersion}); I'll create its tasks at ${formatLocalDateTime(plan.reviewDeadline, timezone)} unless you change or cancel it.`);
   }
-  if (summary.pending.length === 0) lines.push("No weekly plan is pending.");
+  const failed = recoverable.filter((plan) => plan.status === "failed");
+  for (const plan of failed) {
+    const outcomes = Object.values(plan.apply.outcomes);
+    lines.push(
+      `Weekly plan for ${formatWeekLabel(plan.weekStart)} (v${plan.currentVersion}) couldn't be created at ${formatLocalDateTime(plan.apply.finishedAt, timezone)}, so none of its ${outcomes.length} tasks exist. It's still open, but nothing is tried again by itself. Reply OK to create it now, tell me what to change, or skip the week.`,
+      `Reason: ${plan.failureReason ?? outcomes.find((outcome) => outcome.error)?.error}`,
+    );
+  }
+  if (summary.pending.length + failed.length === 0) lines.push("No weekly plan is pending.");
   const latest = summary.latest;
-  if (latest && !OPEN_STATUSES.includes(latest.status)) {
+  if (latest && !OPEN_STATUSES.includes(latest.status) && !failed.some((plan) => plan.planId === latest.planId)) {
     const week = formatWeekLabel(latest.weekStart);
     const outcome = {
       applied: "applied",
@@ -1202,6 +1316,10 @@ function describeStatus(summary, timezone) {
         : `Last plan (${week}) was ${outcome}${latest.currentVersion === 0 ? " before it was built" : ""}.`,
     );
     if (latest.failureReason) lines.push(`Reason: ${latest.failureReason}`);
+  }
+  for (const plan of recoverable.filter((entry) => entry.status !== "failed")) {
+    const of = plan.planId === latest.planId ? "" : ` from the plan for ${formatWeekLabel(plan.weekStart)}`;
+    lines.push(`Still missing in Todoist${of}: ${nameTasks(missingTasks(plan, today))}. Say “create the missing ones” to get them.`);
   }
   return lines.join("\n");
 }
@@ -1292,18 +1410,25 @@ async function reconcile(options, context) {
   if (replan && !asksToReplan(words)) {
     throw new Error("replan holds the user's exact words asking for the rest of the week to be planned again, and these don't ask for that. Leave it out, so only what the user asked for changes.");
   }
+  const planId = options.planId ?? resolveAppliedPlanId(context.store, localDateInTimeZone(context.now(), context.settings().timezone));
+  return proposeChanges({ planId, changes, replan }, context);
+}
+
+/**
+ * @param retry the user asked for the tasks that couldn't be created
+ *   (weekly-plan-recovery.mjs), which come along with the changes
+ * @param notes what the proposal should say besides
+ */
+async function proposeChanges({ planId, changes, replan = false, retry = false, notes = [] }, context) {
   const store = context.store;
   const { config, food } = context.planning();
   const { timezone } = context.settings();
   const now = context.now();
   const today = localDateInTimeZone(now, timezone);
-  const planId = options.planId ?? resolveAppliedPlanId(store, today);
   let document = store.readPlan(planId);
   if (!isReconcilable(document)) {
     throw new Error(
-      ["draft", "pending"].includes(document.status)
-        ? "That plan hasn't been applied yet; change it with revise."
-        : `The weekly plan for ${formatWeekLabel(document.weekStart)} is ${document.status}, so its tasks can't be reconciled.`,
+      ["draft", "pending", "failed"].includes(document.status) ? notAppliedYet(document) : `The weekly plan for ${formatWeekLabel(document.weekStart)} is ${document.status}, so its tasks can't be reconciled.`,
     );
   }
   // An approval that was cut off ends here, so this comparison starts from what it did and it is never resumed on top of it.
@@ -1313,14 +1438,15 @@ async function reconcile(options, context) {
   }
   const base = reconciliationBase(document);
   base.plan ??= buildWeeklyPlan(base.inputs, { config, food, today: localDateInTimeZone(new Date(base.plannedAt), timezone) });
-  base.plan = withSessionNames(base.plan, base.operations, config);
+  // A session that was never created keeps the workout it was shown with.
+  base.plan = withSessionNames(base.plan, [...versionEntry(document, document.apply.version).plan.operations, ...base.operations], config);
   const routines = changes.golf ? readSavedGolfRoutines(context.memoryPath) : null;
   const golfContext = routines
     ? { today, previousWeek: previousGolfWeek(store.listPlans(), document.weekStart), normalWeekText: routines.normalWeek, saved: routines.saved }
     : { today };
   let changed;
   try {
-    changed = applyWeeklyPlanChanges(base.inputs, base.plan, changes, { config, food, golfContext, applied: { today, replan } });
+    changed = applyWeeklyPlanChanges(base.inputs, base.plan, changes, { config, food, golfContext, applied: { today, replan, retry } });
   } catch (error) {
     if (error instanceof GolfInputError) return clarification(planId, error.problems);
     if (error instanceof RecipeInputError) return recipeClarification(planId, error);
@@ -1336,13 +1462,14 @@ async function reconcile(options, context) {
   const open = new Set(read.tasks.map((task) => String(task.id)));
   const closed = await closedTaskStates(todoist, Object.values(base.expected).map((entry) => entry.taskId).filter((taskId) => !open.has(taskId)));
   const named = namedOperations(changes, document.weekStart);
-  const week = exactWeek({ base, changes, changed, named, canChange: changeableOperations(base, read.tasks), today, config, food, replan, openTasks: read.tasks });
+  const week = exactWeek({ base, changes, changed, named, canChange: changeableOperations(base, read.tasks), today, config, food, replan, retry, openTasks: read.tasks });
   await resolveConfiguredTarget(week, config, context);
   const planned = planReconciliation({ expected: base.expected, target: week.operations, openTasks: read.tasks, closed, named, moves: week.moves, today });
-  const summary = [...new Set([...changed.summary, ...(replan ? ["The rest of the week, planned again"] : []), ...week.notes])];
+  const asked = [...(replan ? ["The rest of the week, planned again"] : []), ...(retry ? ["The tasks that couldn't be created"] : [])];
+  const summary = [...new Set([...changed.summary, ...asked, ...notes, ...week.notes])];
   const record = createReconciliationRecord(document, { base, summary, targetInputs: week.inputs, targetPlan: week.plan, targetOperations: week.operations, planned, now });
   if (record.changes.length === 0) {
-    if (changed.summary.length > 0) {
+    if (changed.summary.length > 0 || retry) {
       const isSame = (current) => isReconcilable(current) && reconciliationBase(current).from === base.from && !cutOff(current);
       await store.mutatePlan(planId, (current) => (isSame(current) ? finishUnchanged(current, record, { now }) : null), { waitMs: context.lockWaitMs });
     }
@@ -1410,9 +1537,14 @@ function resolveAppliedPlanId(store, today) {
   const plans = current.filter(isReconcilable);
   if (plans.length === 1) return plans[0].planId;
   if (plans.length > 1) throw new Error(`Several applied weekly plans are current (${plans.map((plan) => plan.planId).join(", ")}); pass --plan-id.`);
-  if (current.some((plan) => ["draft", "pending"].includes(plan.status))) throw new Error("That plan hasn't been applied yet; change it with revise.");
-  throw new Error("There is no applied weekly plan for this or next week.");
+  const open = current.findLast((plan) => ["draft", "pending"].includes(plan.status)) ?? current.findLast((plan) => plan.status === "failed");
+  throw new Error(open ? notAppliedYet(open) : "There is no applied weekly plan for this or next week.");
 }
+
+const notAppliedYet = (plan) =>
+  plan.status === "failed"
+    ? `The weekly plan for ${formatWeekLabel(plan.weekStart)} couldn't be created, so it has no tasks to change; change the plan with revise --expect-version ${plan.currentVersion}.`
+    : "That plan hasn't been applied yet; change it with revise.";
 
 /** The plan a proposal belongs to: the one where it is open, else the only one that has it (so a repeat says what became of it). */
 function resolveProposalPlanId(store, proposalId) {
@@ -1499,6 +1631,34 @@ async function resolveConfiguredTarget(plan, config, context) {
 }
 
 /**
+ * The plan a go-ahead is for: the open one, or, when none is open or the user
+ * asks for "the missing ones", this or next week's whose tasks couldn't be
+ * created. With neither, it may be about a change that couldn't be made.
+ */
+function resolveAcceptedPlanId({ planId, replyText }, context) {
+  if (planId) return planId;
+  const plans = context.store.listPlans();
+  const today = localDateInTimeZone(context.now(), context.settings().timezone);
+  const statuses = ["awaiting_input", "draft", "pending"];
+  const isOpen = plans.some((plan) => statuses.includes(plan.status));
+  const recoverable = recoverablePlans(plans, today);
+  const changed = plans.findLast((plan) => plan.weekEnd >= today && lastFailedChange(plan));
+  if (!isOpen && recoverable.length === 0 && changed) return changed.planId;
+  if (recoverable.length === 0 || (isOpen && !namesMissing(replyText))) return resolveOpenPlanId(null, context.store, statuses);
+  if (recoverable.length > 1) throw new Error(`Several weekly plans have tasks that couldn't be created (${recoverable.map((plan) => plan.planId).join(", ")}); pass --plan-id.`);
+  return recoverable[0].planId;
+}
+
+/** The open plan, or, when none is open, this or next week's that couldn't be created. */
+function resolvePlanId(planId, context, statuses) {
+  if (planId) return planId;
+  const plans = context.store.listPlans();
+  const today = localDateInTimeZone(context.now(), context.settings().timezone);
+  const failed = plans.filter((plan) => plan.status === "failed" && plan.weekEnd >= today);
+  return failed.length === 1 && !plans.some((plan) => statuses.includes(plan.status)) ? failed[0].planId : resolveOpenPlanId(null, context.store, statuses);
+}
+
+/**
  * The plan a change is for: the open one, or, when none is open, this or next
  * week's plan that was applied (or is being applied) before the change came,
  * so the reply can say so instead of "no pending plan".
@@ -1550,10 +1710,9 @@ function guide(context) {
   try {
     const now = context.now();
     const { timezone } = context.settings();
-    statusText = describeStatus(
-      summarizeWeeklyPlans(context.store.listPlansWithIssues().plans, { now, currentWeekStart: nextWeekStart(now, timezone) }),
-      timezone,
-    );
+    const { plans } = context.store.listPlansWithIssues();
+    const today = localDateInTimeZone(now, timezone);
+    statusText = describeStatus(summarizeWeeklyPlans(plans, { now, currentWeekStart: nextWeekStart(now, timezone) }), { timezone, today, recoverable: recoverablePlans(plans, today) });
   } catch (error) {
     statusText = `The weekly plan store could not be read: ${error.message}`;
   }

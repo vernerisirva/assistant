@@ -461,6 +461,13 @@ describe("agent configuration", () => {
     assert.match(guide, /Only an explicit approval of that proposal \(`Approve`, `Yes`, `OK`\) carries it out: `npm run --silent weekly-plan -- reconcile-apply --plan-id ID --proposal-id rN --reply-text "EXACT_REPLY"`/);
     assert.match(guide, /If Todoist changed in between, it changes nothing and says so/);
     assert.match(guide, /This is the normal Todoist approval, not this routine's standing authorization: never edit, move or delete the plan's tasks any other way\./);
+    assert.match(guide, /Failed changes are reported, never retried on their own: when the user asks for them, run `reconcile` with that same change again, which proposes what is left of it\./);
+    // What couldn't be created comes only on the user's word, as they were shown it, or after they have seen what would be.
+    assert.match(guide, /## When Something Went Wrong\n\n- Nothing that failed is tried again before the user asks for it, and you never do it on your own\./);
+    assert.match(guide, /Then run `npm run --silent weekly-plan -- accept --version N --reply-text "EXACT_REPLY"` with the version `status` gives, and reply with `telegramText` exactly\./);
+    assert.match(guide, /An `OK` to something else, a question \(`What is missing\?`\) or a go-ahead with more in it \(`but not the gym`, `on Friday`\) isn't one\./);
+    assert.match(guide, /`accept` creates it exactly as shown while that still fits the days left and what Todoist has\. Else it returns a new version of the plan for the days left: nothing is created before their OK to that one, or the end of its window\./);
+    assert.match(guide, /`accept` creates just those, as they were shown\. If the week has changed since, it returns a proposal \(`status` is `proposed`\) that goes through `reconcile-apply` like any other\./);
     // The everyday replies to a pending plan, each with where it goes.
     for (const reply of ["Gym three days instead", "Play 18 holes Saturday", "No salmon", "Make recipes in Finnish", "Move the rest day to Friday", "Looks good", "Skip this week"]) {
       assert.ok(guide.includes(`\`${reply}\``), reply);
