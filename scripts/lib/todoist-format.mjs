@@ -133,12 +133,25 @@ export function dropDuplicateTitleLine(title = "", description = "") {
 }
 
 /**
- * Strict title comparison for matching an existing task: only surrounding and
- * repeated whitespace plus letter case are ignored. Punctuation, Markdown and
- * wording all still have to match, so task matching never becomes fuzzy.
+ * Strict title comparison for matching an existing task. Only letter case,
+ * surrounding and repeated whitespace, and what nobody typed on purpose are
+ * ignored: how an accented letter is encoded, invisible formatting characters,
+ * and the curly quotes and long dashes that phones and keyboards put in by
+ * themselves. Letters, all other punctuation (a prime or an accent is not a
+ * quote), Markdown and wording still have to match, so task matching never
+ * becomes fuzzy.
  */
 export function comparableTaskTitle(value = "") {
-  return String(value).trim().replace(/\s+/g, " ").toLowerCase();
+  return String(value)
+    .normalize("NFC")
+    .replace(/[\u00ad\u200b\u200c\u200e\u200f\u2060\ufe0e\ufe0f\ufeff]/g, "")
+    .replace(/[\u2018\u2019\u201a\u201b\u02bc]/g, "'")
+    .replace(/[\u201c-\u201f]/g, '"')
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .replace(/\u2026/g, "...")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
 }
 
 export function containsUrl(value = "") {

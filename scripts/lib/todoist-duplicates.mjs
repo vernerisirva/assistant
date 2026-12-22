@@ -4,10 +4,10 @@
  * Hilla should not silently create a second copy of a task when the same
  * Telegram request arrives twice or a create call is retried. Matching is
  * deliberately strict: the normalized title from the creation plan must match
- * an open task exactly, ignoring only letter case and repeated whitespace. No
- * fuzzy distance, no embeddings, no model judgement, and no punctuation or word
- * stripping, because wrongly blocking a genuinely new task is worse than
- * missing a vague duplicate.
+ * an open task exactly, as comparableTaskTitle defines it. No fuzzy distance,
+ * no embeddings, no model judgement, and no punctuation or word stripping,
+ * because wrongly blocking a genuinely new task is worse than missing a vague
+ * duplicate.
  *
  * Due dates are compared only as faithfully as the API allows. A new task
  * carries a natural-language `due_string`, while Todoist stores both the
@@ -49,7 +49,7 @@ export function findTodoistDuplicates(payload = {}, tasks) {
   const unreadableEntries = tasks.length - usable.length;
 
   const candidates = usable
-    .filter((task) => isOpen(task))
+    .filter((task) => isOpenTask(task))
     .filter((task) => comparableTaskTitle(task.content) === wantedTitle);
 
   if (candidates.length === 0) {
@@ -98,7 +98,7 @@ export function describeDuplicateOutcome({ status, matches = [], unreadableEntri
  * `checked`, while other Todoist endpoints and versions report `is_completed`
  * or `completed_at`, so all of them are honoured rather than assuming one.
  */
-function isOpen(task) {
+export function isOpenTask(task) {
   if (task.checked === true || task.is_completed === true || task.is_deleted === true) return false;
   return !task.completed_at;
 }

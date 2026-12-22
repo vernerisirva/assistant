@@ -47,10 +47,19 @@ npm run todoist -- exact-update --task-id TASK_ID --action format-description
 npm run todoist -- exact-update --task-id TASK_ID --action wording-description --replacement-description "Same meaning, cleaner wording"
 npm run todoist -- exact-update --task-id TASK_ID --action append-detail --detail "User-provided detail"
 npm run todoist -- exact-update --match-content "Gym workout" --action complete
+npm run todoist -- update --match-content "Gym workout" --due friday
 npm run todoist -- close --task-id TASK_ID
 ```
 
-`exact-update` first resolves exactly one task by `--task-id` or exact `--match-content`. If more than one task matches, it returns `clarification_needed` instead of guessing.
+`exact-update` and `update` first resolve exactly one task by `--task-id` or by its title with `--match-content`. For a title they read every open task and compare the titles themselves: letter case, spacing, how accented letters are encoded, invisible formatting characters, and curly or straight quotes and dashes don't matter; letters, all other punctuation, Markdown and wording do. If no task or more than one has that title, or single entries in the list can't be read, nothing changes and the result is `clarification_needed`; if Todoist can't be reached at all, the command fails with that error. `matches` then lists the tasks to ask about, with their due dates: the ones that share the title, or the ones that only come close. `close`, `reopen` and `delete` take only an id.
+
+A title with an apostrophe, quotes, `$` or backticks goes through stdin, so the shell never sees it:
+
+```bash
+npm run todoist -- exact-update --match-content-stdin --action complete <<'TITLE'
+Buy "eko" milk & Dad's $5 card
+TITLE
+```
 
 ## Creating A Task
 
@@ -245,8 +254,9 @@ TEXT
 ```
 
 The comment action uses the same exact-target rules as every other
-`exact-update` action: the task is resolved by `--task-id` or an exact
-`--match-content`, and an ambiguous title returns `clarification_needed` without
+`exact-update` action: the task is resolved by `--task-id` or an exact title
+(`--match-content`, or `--match-content-stdin`, which can't be combined with
+`--detail-stdin`), and an ambiguous title returns `clarification_needed` without
 writing anything. Missing comment text clarifies rather than writing an empty
 comment. The approval gates that already apply to exact updates apply here too,
 so sensitive content, anything affecting other people, and inferred content all
