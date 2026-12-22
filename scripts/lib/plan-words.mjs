@@ -28,8 +28,8 @@ export function clausesOf(text) {
 const NO_WORDS = [
   "no|not|never|cannot|\\p{L}+n['’]t|(?:do|does|did|ca|wo|is|are|was|should|would|could|need|have|has)nt|nobody|no[- ]one|none|nothing|nope|nah",
   "without|instead of|rather than|avoid\\p{L}*|refrain\\p{L}*|stop|hardly|barely|unnecessary|needless|pointless",
-  "nej|nä|nää|inte|ej|aldrig|ingen|inget|inga|ingenting|utan|i ?stället för|slipp\\p{L}*|undvik\\p{L}*|sluta|låt(?:er)? bli|onödigt|knappast",
-  "ei|eikä|eivät|et|emme|ette|enkä|etkä|emmekä|älä|äläkä|älkää|ilman|väl(?:tä|ttä)\\p{L}*|lopeta|turha\\p{L}*|tuskin",
+  "nej|nä|nää|inte|int|ej|aldrig|ingen|inget|inga|ingenting|utan|i ?stället för|slipp\\p{L}*|undvik\\p{L}*|sluta|låt(?:er)? bli|onödigt|knappast",
+  "ei|eikä|eipä|eivät|et|emmä|enpä|emme|ette|enkä|etkä|emmekä|älä|äläkä|älkää|ilman|väl(?:tä|ttä)\\p{L}*|lopeta|turha\\p{L}*|tuskin",
 ].join("|");
 const NO = word(NO_WORDS);
 // "En" is Finnish for "I don't", and Swedish for "a": "en ny plan", "en hel runda". Finnish shows in its small words, its
@@ -44,13 +44,14 @@ const FINNISH = word(
 );
 /** Whether a text is Finnish, as far as its words show. */
 export const isFinnish = (text) => /^\P{L}*en\P{L}*$/iu.test(text) || (FINNISH.test(text) && !NOT_FINNISH.test(text));
-// Asked as a "couldn't you", a request is no less of one, and "no problem" or "no exceptions" is a yes.
+// Asked as a "couldn't you", a request is no less of one, "no problem" or "no exceptions" is a yes, and "no actually" or
+// "it doesn't matter" turns nothing down.
 const POLITE = word(
   [
     "why (?:don|can|couldn)['’]?t (?:you|we)|why not|(?:can|couldn|won|wouldn)['’]?t (?:you|we)|(?:can['’]?t|cannot) wait",
-    "no (?:problem|worries|doubt|matter|excuses)|(?:not|isn['’]?t) a problem|(?:no|without) (?:any )?exceptions?",
-    "(?:kan|kunde|skulle) (?:du|vi) inte|kan inte vänta|varför inte|(?:inga|inget) problem|(?:inga|utan) undantag",
-    "miksi (?:et|emme|ei)|mikä ettei|e[ni] malta odottaa|ei (?:haittaa|ongelmaa|hätää)|(?:ei|ilman) poikkeuk\\p{L}*",
+    "no (?:problem|worries|doubt|matter|excuses)|(?:not|isn['’]?t) a problem|(?:no|without) (?:any )?exceptions?|no,? (?:actually|wait|sorry)|(?:doesn|don)['’]?t (?:matter|mind)",
+    "(?:kan|kunde|skulle) (?:du|vi) inte|kan inte vänta|varför inte|(?:inga|inget) problem|(?:inga|utan) undantag|(?:nej|nä),? (?:förresten|vänta)|spelar ingen roll|gör inget",
+    "miksi (?:et|emme|ei)|mikä ettei|e[ni] malta odottaa|ei (?:haittaa|ongelmaa|hätää)|(?:ei|ilman) poikkeuk\\p{L}*|eikun?|ei (?:ole |oo )?väliä",
   ].join("|"),
   "giu",
 );
@@ -69,13 +70,37 @@ export function says(text, pattern) {
 
 const UNSURE = word(
   [
-    "maybe|might|perhaps|possibl\\p{L}*|potentially|tentative\\p{L}*|not sure|unsure|(?:don['’]?t|do not) know|should (?:i|we)|what if|i wish",
-    "kanske|eventuell\\p{L}*|möjligen|möjligtvis|inte säker|osäker\\p{L}*|vet inte|(?:ska|borde) (?:jag|vi)|tänk om",
-    "ehkä|ehkäpä|kenties|mahdollisesti|saatan|saattaa|en ole varma|epävarm\\p{L}*|en tiedä|pitäisikö|kannattaako|entä jos|kunpa",
+    "maybe|might|perhaps|possibl\\p{L}*|potentially|tentative\\p{L}*|not sure|unsure|(?:don['’]?t|do not) know|should (?:i|we)|what if|wish (?:i|we)|i wish|if only",
+    "kanske|eventuell\\p{L}*|möjligen|möjligtvis|inte säker|osäker\\p{L}*|vet inte|borde (?:jag|vi)|tänk om|önskar (?:att )?(?:jag|vi)|om (?:jag|vi) bara",
+    // "Ska jag spela?" wonders; "på lördag ska jag spela" doesn't.
+    "(?<=^\\P{L}*)(?:ska|hade) (?:jag|vi)",
+    "ehkä|ehkäpä|kenties|mahdollisesti|saatan|saattaa|en ole varma|epävarm\\p{L}*|en tiedä|pitäisikö|kannattaako|entä jos|kunpa|jospa|olisipa",
   ].join("|"),
 );
-/** Whether something is only thought about: "maybe", "I might", "should I". */
+/** Whether something is only thought about: "maybe", "I might", "should I", "I wish I could". */
 export const isUnsure = (clause) => UNSURE.test(clause);
+
+// A question and a condition ask for nothing yet: "is golf every day too much?", "no golf if it rains". A request put as a
+// question does ("can you …?", "golf every day, ok?"), and so does one with a polite condition ("if that's fine").
+const REQUEST = word(
+  [
+    "(?:can|could|would) (?:you|i|we)|will you|may i|please|how about|why (?:not|don['’]?t)|possible|ok(?:ay)?|right|is that (?:fine|alright)",
+    "snälla|(?:kan|kunde|skulle) (?:du|jag|vi|man)|vad sägs om|varför inte|går det|möjligt|okej|passar det|funkar det|är det bra",
+    "voi(?:si)?(?:tko|nko|ko|mmeko)|sa(?:a|isi)(?:nko|ko)|miten ois(?:i)?|miks(?:i)? ei|miksei|mahdollista|onnistu(?:u|isi)ko|käykö|kävisikö|sopiiko|passaako",
+  ].join("|"),
+);
+const CONDITION = word(
+  "(?<!even )(?:if|unless|as long as|provided|assuming|depend(?:s|ing))|(?<!även )(?:om(?= (?:jag|du|vi|det|vädret|inte)(?!\\p{L}))|ifall|såvida|förutsatt|beroende)|(?<=^\\s*)(?!när|där|här|för|eller)\\p{L}+r (?:det|jag|vi)(?=\\s.*\\sså\\s)|jos|ellei|mikäli|kunhan|riippu\\p{L}*|voi(?:pa)? kun",
+);
+const IF_FINE = word(
+  [
+    "if (?:at all )?possible|as (?:much|many|often) as possible|if (?:that|it|this)(?:['’]?s| is| works| would be)(?: at all| still)?(?: (?:all right|alright|ok(?:ay)?|fine|possible|good|doable|not too much))?|if you (?:can|could|would|don['’]?t mind)",
+    "om möjligt|om det (?:går|funkar|passar|är (?:möjligt|ok(?:ej)?|bra|lugnt))|om du (?:kan|hinner|vill)",
+    "jos (?:(?:se|vain|vaan|mitenkään|suinkin|millään) )*(?:mahdollista|sopii|käy|passaa|onnistuu|voit|pystyt|viitsit|saa)",
+  ].join("|"),
+  "giu",
+);
+const isOpen = (sentence, end) => (end.includes("?") && !REQUEST.test(sentence)) || CONDITION.test(sentence.replace(IF_FINE, " "));
 // A little of something, less of it or a part of the week is neither all nor nothing, and what happened last week isn't asked for now.
 const VAGUE = word(
   [
@@ -103,9 +128,12 @@ const WHOLE_WEEK = [
   "hela(?: (?:den|här|denna|nästa|kommande|min))* veckan?",
   "(?:koko|läpi)(?: (?:koko|ensi|tämän?|tuleva\\p{L}*|seuraava\\p{L}*))* viik(?:ko|on|koa|olle|oksi|koon|kona)",
 ].join("|");
-const EVERY_DAY = [...every("day", "dag", "(?:viikon)?päiv"), "daily|dagligen|daglig\\p{L}*|päivittäi\\p{L}*"].join("|");
+const EVERY_DAY = [
+  ...every("(?:day|evening|night|morning)", "(?:dag|kväll|morgon)", "(?:viikon)?päiv"),
+  "joka (?:ikinen |ainoa )?(?:ilta|aamu)|jokaisena (?:iltana|aamuna)|7/7|daily|dagligen|daglig\\p{L}*|päivittäi\\p{L}*",
+].join("|");
 const WEEKDAYS = [
-  ...every("(?:(?:week|work|business|working) ?day|week ?night)", "(?:var|arbets)dag", "(?:arki|työ)päiv"),
+  ...every("(?:(?:week|work|business|working) ?day|week ?night)", "(?:var|arbets)dag(?:skväll)?", "(?:arki|työ)päiv"),
   "weekdays|work(?:ing)? ?days|week ?nights|(?:during|in) the week(?! (?:of|after|before))|(?:var|arbets)dagar\\p{L}*|arkipäivi\\p{L}*|arkisin|arkena|arki-?ilto\\p{L}*",
 ].join("|");
 
@@ -122,7 +150,7 @@ const SIGNS = Object.freeze({
   except: "except(?:ing)?(?: for)?|excluding|apart from|aside from|other than|besides|minus|utom|förutom|exklusive|bortsett från|undantaget|med undantag (?:av|för)|paitsi|lukuun ottamatta|pois ?lukien",
   almost: "almost|nearly|practically|virtually|basically|pretty much|more or less|just about|nästan|i princip|i stort sett|så gott som|typ|ungefär|melkein|lähes|miltei|jokseenkin|suunnilleen|käytännössä",
   out: [
-    "skip(?:ping)?|drop(?:ping)?|leav(?:e|ing)(?=(?: \\p{L}+){0,5} out(?!\\p{L}))|left out|cut(?:ting)?|cancel\\p{L}*|forget|remove|ditch|zero|0|breaks?|paus(?:e|ing)|(?:week|time) off(?= (?:from )?golf)|(?:is|are|['’]s) off(?! the)|can (?:rest|wait)",
+    "skip(?:ping)?|drop(?:ping)?|leav(?:e|ing)(?=(?: \\p{L}+){0,5} out(?!\\p{L}))|left out|cut(?:ting)?|cancel\\p{L}*|forget|remove|ditch|zero|0|breaks?|paus(?:e|ing)|(?:week|time) off(?= (?:from )?golf)|(?:is|are|['’]s) off(?! the(?! (?:table|cards|menu|agenda)(?!\\p{L})))|scrap(?:ping)?|can (?:rest|wait)",
     "hoppar? över|står? över|skippa\\p{L}*|slopa\\p{L}*|stryk(?:a|er)?|ställ(?:a|er)? in|tar? bort|noll|paus\\p{L}*|uppehåll|vilar? från|(?:får|kan) (?:vila|vänta)",
     "(?:jät|jää)\\p{L}*(?=[^,.!?]*?\\s(?:pois|väliin)(?!\\p{L}))|saa(?:vat)? (?:jäädä|levätä|huilata|odottaa)|(?<!(?:jät|jää)\\p{L}*[^,.!?]*?\\s)(?:pois|väliin)|skippa\\p{L}*|peru(?!s)\\p{L}*|poista\\p{L}*|unohda\\p{L}*|nolla|tau(?:ko|on|olla|koa|olle|koja)",
   ].join("|"),
@@ -140,6 +168,11 @@ const CANNOT = word(
   ].join("|"),
 );
 const TAKEN_BACK = new Set(["out", "only", "away"]);
+const WITHOUT = /^(?:without|utan|ilman)$/iu;
+// "No golf", "not any golf", "inte en enda runda".
+const ANY = /^(?:any|an?|single|en|ett|enda|någon|nån|något|nåt|mitään|yhtään|[^\p{L}])*$/iu;
+// "Not at all" ends with its no.
+const AT_ALL = word("at all|whatsoever|alls|överhuvudtaget|ollenkaan|lainkaan|yhtään|kiitos|thanks|thank you|tack", "giu");
 const AMOUNT = /^\s*(?:\d|(?:an?|one|half|some|en|ett|halv|lite|puoli|puolen|yksi|yhden|pari|vähän)(?!\p{L}))/iu;
 const ONLY_THEN = /^\s*(?:(?:on|for|at|during|in|the|på|om|under|de|den)\s+)*$/iu;
 export const TIMES = Object.freeze({ week: WHOLE_WEEK, everyDay: EVERY_DAY, weekdays: WEEKDAYS });
@@ -154,7 +187,8 @@ const isTime = (mark) => mark.kind in TIMES || mark.kind === "day";
  * `{ kind, text, no, by, only, almost, direct }`, where `no` says the user
  * turns it down, `by` is the thing the no is about, and `direct` that nothing
  * stands between them: "no golf all week", not "I don't want golf all week".
- * A time with `only` is the only one meant: "only on weekdays".
+ * A time with `only` is the only one meant ("only on weekdays"), and one that
+ * is `excepted` is left out of the others ("every day but Sunday").
  */
 export function reader(things, alike, isReal = () => true) {
   const kinds = { ...SIGNS, ...TIMES, ...things };
@@ -168,6 +202,8 @@ export function reader(things, alike, isReal = () => true) {
       .filter((mark) => (finnish || mark.kind !== "no" || !/^en$/iu.test(mark.text)) && isReal(mark, message));
     const isSign = (mark) => mark.kind in SIGNS;
     const nearestBefore = (at, wanted) => marks.slice(0, at).findLast((mark) => !isSign(mark) && !mark.no && wanted(mark));
+    // The time a no is about, unless it is ruled out already: "every day except Wednesday, when I rest from golf".
+    const lastTime = (at) => [marks.slice(0, at).findLast(isTime)].find((mark) => mark && !mark.no);
     marks.forEach((sign, at) => {
       if (!isSign(sign) || sign.undone) return;
       const next = marks[at + 1];
@@ -175,6 +211,8 @@ export function reader(things, alike, isReal = () => true) {
         next.undone = true;
         return;
       }
+      // "I can't do a week without a rest day" wants one.
+      if (WITHOUT.test(sign.text) && marks.slice(0, at).some((mark) => mark.kind === "no" && !mark.undone)) return;
       const rest = marks.slice(at + 1);
       const following = rest.slice(0, rest.findIndex(isSign) < 0 ? undefined : rest.findIndex(isSign));
       const refuse = (mark, by) => Object.assign(mark, { no: true, by });
@@ -192,7 +230,12 @@ export function reader(things, alike, isReal = () => true) {
       } else if (sign.kind === "away" || sign.kind === "except") {
         const wanted = sign.kind === "away" ? isTime : (mark) => mark.kind === "day";
         const target = following.find(wanted) ?? nearestBefore(at, wanted);
-        if (target) refuse(target, sign.kind);
+        if (!target) return;
+        // "Practise every day but Sunday" leaves Sunday free for a round; being away doesn't.
+        const isActivity = (mark) => !isTime(mark);
+        const about = sign.kind === "except" ? nearestBefore(at, isActivity) ?? following.find(isActivity) : null;
+        refuse(target, about?.kind ?? sign.kind);
+        target.excepted = sign.kind === "except";
       } else if (sign.kind === "no" || sign.kind === "out") {
         const [first] = following;
         const previous = marks[at - 1];
@@ -200,8 +243,11 @@ export function reader(things, alike, isReal = () => true) {
         if (!first) {
           const target = nearestBefore(at, () => true);
           // "Friday isn't possible" rules the day out; "Friday isn't a competition" doesn't.
-          const isMeant = target?.kind !== "day" || !/\p{L}/u.test(clause.slice(sign.end)) || CANNOT.test(clause.slice(target.end));
+          const isMeant = target?.kind !== "day" || !/\p{L}/u.test(clause.slice(sign.end).replace(AT_ALL, "")) || CANNOT.test(clause.slice(target.end));
           if (target && isMeant) Object.assign(refuse(target, target.kind), { direct: isOut });
+          // "Thursday's practice is off".
+          const when = target && isAlike(target) ? lastTime(marks.indexOf(target)) : null;
+          if (when) refuse(when, target.kind);
         } else if (!isAlike(first)) {
           refuse(first, first.kind);
           // "Golf isn't possible on Friday", "golf tauolle koko viikoksi".
@@ -214,19 +260,22 @@ export function reader(things, alike, isReal = () => true) {
           const end = following.findIndex((mark) => !isAlike(mark) && !isTime(mark));
           const covered = following.slice(0, end < 0 ? undefined : end);
           covered.forEach((mark) => refuse(mark, first.kind));
-          const when = covered.some(isTime) ? null : nearestBefore(at, isTime);
+          const when = covered.some(isTime) ? null : lastTime(at);
           if (when) refuse(when, first.kind);
-          first.direct = isOut || !/\p{L}/u.test(clause.slice(sign.end, first.index));
+          first.direct = isOut || ANY.test(clause.slice(sign.end, first.index));
         }
       }
     });
-    return { text: clause, marks: marks.filter((mark) => !isSign(mark)), unsure: isUnsure(clause.replace(IF_POSSIBLE, " ")), vague: VAGUE.test(clause) };
+    return { text: clause, marks: marks.filter((mark) => !isSign(mark)), unsure: isUnsure(clause.replace(IF_FINE, " ")), vague: VAGUE.test(clause) };
   }
 
-  return (text) =>
-    String(text ?? "")
-      .split(/[.!?;\n]+(?!\d)/)
-      .map((sentence) => clausesOf(sentence).map((clause) => readClause(clause, String(text))))
-      .filter((clauses) => clauses.length > 0);
+  return (text) => {
+    // Each sentence, and what it ends with.
+    const parts = String(text ?? "").split(/([.!?;\n]+)(?!\d)/u);
+    const sentences = parts.filter((_, at) => at % 2 === 0).map((sentence, at) => {
+      const open = isOpen(sentence, parts[at * 2 + 1] ?? "");
+      return clausesOf(sentence).map((clause) => readClause(clause, String(text))).map((clause) => (open ? { ...clause, unsure: true } : clause));
+    });
+    return sentences.filter((clauses) => clauses.length > 0);
+  };
 }
-const IF_POSSIBLE = word("if (?:at all )?possible|as (?:much|many|often) as possible|om möjligt|jos mahdollista", "giu");

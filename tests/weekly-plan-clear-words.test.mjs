@@ -457,6 +457,56 @@ describe("weekly plan: answers to a question the plan asked", () => {
   }
 });
 
+describe("weekly plan: rounds said in plain words, and possible ones", () => {
+  const rounds = (replyText, change) => {
+    const { golf, problems } = read(replyText, change);
+    assert.deepEqual(problems, []);
+    return [golf.rounds.length, golf.tentativeRounds?.length ?? 0];
+  };
+  for (const [replyText, change] of [
+    ["På lördag ska jag spela 18 hål", round("saturday", 18)],
+    ["På fredag hade jag tänkt gå 9 hål", round("friday", 9)],
+    ["18 holes on Saturday, if that's ok", round("saturday", 18)],
+    ["Can you add 18 holes on Saturday?", round("saturday", 18)],
+    ["Lauantaina aion pelata täyden kierroksen", round("saturday", 18)],
+    ["Laitatko lauantaille 18 reikää, jos sopii", round("saturday", 18)],
+  ]) {
+    it(`${replyText}: a round`, () => assert.deepEqual(rounds(replyText, change), [1, 0]));
+  }
+  for (const [replyText, change] of [
+    ["Maybe 9 holes on Friday", round("friday", 9)],
+    ["Ska jag spela 18 hål på lördag?", round("saturday", 18)],
+    ["Kanske 9 hål på fredag", round("friday", 9)],
+    ["Ehkä ysi perjantaina", round("friday", 9)],
+    ["Should I play 18 on Saturday?", round("saturday", 18)],
+  ]) {
+    it(`${replyText}: only a possible one`, () => assert.deepEqual(rounds(replyText, change), [0, 1]));
+  }
+});
+
+// Written without sight of the code: how people put these things, and near misses a mapping could get wrong.
+describe("weekly plan: golf answers in the wild", () => {
+  const phrases = JSON.parse(readFileSync("tests/fixtures/golf-phrases.json", "utf8"));
+  for (const [text, change] of phrases.clear) it(`needs no question: ${text} → ${JSON.stringify(change)}`, () => assert.deepEqual(reasons(text, change), []));
+  for (const [text, change] of phrases.unclear) it(`isn't in the words: ${text} → ${JSON.stringify(change)}`, () => assert.notDeepEqual(reasons(text, change), []));
+});
+
+describe("weekly plan: a day the user leaves out gets no golf from the mapping", () => {
+  for (const replyText of ["Golf every day except Sunday", "I play golf every day but Sunday", "Golf varje dag utom söndag", "Golfia joka päivä paitsi sunnuntaina", "Golf every day, I can't on Sunday"]) {
+    for (const change of [round("sunday", null), practice("sunday"), { addRounds: [{ day: "sunday" }] }]) {
+      it(`${replyText} → ${JSON.stringify(change)}`, () => assert.deepEqual(reasons(replyText, change), ["Sunday is not in the user's words."]));
+    }
+  }
+  it("Golf Monday to Friday but not Wednesday, and no lesson then", () => {
+    assert.deepEqual(reasons("Golf Monday to Friday, but not Wednesday", practice("monday", "tuesday", "wednesday", "thursday", "friday")), ["Wednesday is not in the user's words."]);
+    assert.deepEqual(reasons("My golf lesson isn't on Wednesday", { lessons: [{ day: "wednesday" }] }), ["Wednesday is not in the user's words."]);
+    assert.deepEqual(reasons("I can practise, but not on weekdays", practice("tuesday")), ["Tuesday is not in the user's words."]);
+  });
+  it("Practise every day but Sunday, when I play 18 holes", () => {
+    assert.deepEqual(reasons("Practise every day but Sunday, when I play 18 holes", round("sunday", 18)), []);
+  });
+});
+
 describe("weekly plan: what a golf answer changes is said once", () => {
   const summary = (golfDays, replyText, change, context) =>
     applyGolfChanges({ ...emptyGolfInputs(config), activeDays: golfDays }, { replyText, ...change }, { weekStart: WEEK, ...context }).summary;

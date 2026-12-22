@@ -17,13 +17,13 @@ import { addDays, weekDates, weekdayIndex } from "./weekly-plan-dates.mjs";
 // Finnish abbreviations count in a Finnish message, a list ("ti/to") or a range
 // ("ma–pe"), because "to" and "la" are ordinary words elsewhere.
 const DAY_WORDS = Object.freeze([
-  { words: ["monday", "mon", "mån"], swedish: ["måndag", "mandag"], finnish: "maanantai" },
-  { words: ["tuesday", "tue", "tues", "tis"], swedish: ["tisdag"], finnish: "tiistai" },
-  { words: ["wednesday", "wed", "weds", "ons"], swedish: ["onsdag"], finnish: "keskiviik" },
-  { words: ["thursday", "thu", "thur", "thurs", "tors", "tor"], swedish: ["torsdag"], finnish: "torstai" },
-  { words: ["friday", "fri", "fre"], swedish: ["fredag"], finnish: "perjantai" },
-  { words: ["saturday", "sat", "lör"], swedish: ["lördag", "lordag"], finnish: "lauantai" },
-  { words: ["sunday", "sun", "sön"], swedish: ["söndag", "sondag"], finnish: "sunnuntai" },
+  { words: ["monday", "mon", "mån"], swedish: ["måndag", "mandag", "månda"], finnish: "maanantai" },
+  { words: ["tuesday", "tue", "tues", "tis"], swedish: ["tisdag", "tisda"], finnish: "tiistai" },
+  { words: ["wednesday", "wed", "weds", "ons"], swedish: ["onsdag", "onsda"], finnish: "keskiviik" },
+  { words: ["thursday", "thu", "thur", "thurs", "tors", "tor"], swedish: ["torsdag", "torsda"], finnish: "torstai" },
+  { words: ["friday", "fri", "fre"], swedish: ["fredag", "freda"], finnish: "perjantai" },
+  { words: ["saturday", "sat", "lör"], swedish: ["lördag", "lordag", "lörda"], finnish: "lauantai" },
+  { words: ["sunday", "sun", "sön"], swedish: ["söndag", "sondag", "sönda"], finnish: "sunnuntai" },
 ]);
 const MONTH_WORDS = Object.freeze([
   ["jan", "january", "januari", "tammikuu", "tammikuuta", "tammikuun"],
@@ -59,7 +59,7 @@ const NUMBER_WORDS = Object.freeze({
 });
 const HOLE_WORDS = Object.freeze({
   9: "nine|nio|nian?|niohål\\p{L}*|(?:9|nio)[- ]?håls\\p{L}*|half (?:a )?round|(?:a )?half round|halv(?:a)? rund\\p{L}*|yh(?:d)?eksän(?:reikäi\\p{L}*)?|ysi|ysin|puoli(?:kas|kkaan)? kierro\\p{L}*",
-  18: "eighteen|(?:full|whole|complete|entire|proper) (?:18|rounds?)|arton|adertonhål\\p{L}*|artonhål\\p{L}*|(?:hel|hela|full|fulla) rund\\p{L}*|kah(?:d)?eksantoista(?:reikäi\\p{L}*)?|kasitoista|(?:täysi|täyden|täyttä|täydet|täyspitkä\\p{L}*|kokonai\\p{L}*|koko) kierro\\p{L}*",
+  18: "eighteen|(?:full|whole|complete|entire|proper) (?:18|rounds?)|arton|adertonhål\\p{L}*|artonhål\\p{L}*|(?:hel|hela|full|fulla) rund\\p{L}*|kah(?:d)?eksantoista(?:reikäi\\p{L}*)?|kasitoista|(?:täysi|täys|täyden|täyttä|täydet|täyspitkä\\p{L}*|kokonai\\p{L}*|koko) kierro\\p{L}*",
 });
 const HOUR = "(?:h|hrs?|hours?|t|tim(?:me|mar|mars)?|tunti\\p{L}*|tunt\\p{L}*|tunn\\p{L}*)(?!\\p{L})";
 const MINUTE = "(?:m|min\\p{L}*)(?!\\p{L})";
@@ -78,9 +78,12 @@ const LENGTHS = Object.freeze([
   ["tunti|tunnin|timme", () => 60],
 ]);
 
-export const BALANCE = word("balance\\p{L}*|balanced|choose|you (?:can |could |may |should )?(?:choose|pick|decide)|pick for me|up to you|your call|whatever|(?:doesn|don)['’]?t (?:matter|mind|care)|spelar ingen roll|no specific|no particular|nothing specific|nothing in particular|anything|(?:a (?:bit|little) of|some of) everything|decide for me|mixed|a mix|välj\\p{L}*|du (?:får |kan )?(?:själv )?(?:väljer?|välja|bestämmer|bestämma)|bestäm du|lite av (?:varje|allt)|blandat|valfritt|valitse\\p{L}*|sinä (?:valitset|päätät)|päätä (?:sinä|itse|puolestani)|saat (?:itse |sinä |sä )?(?:valita|päättää)|vähän kaikkea|kaikkea (?:vähän|mahdollista)|tasapain\\p{L}*|tasapuoli\\p{L}*|tasaisesti|monipuoli\\p{L}*|sekalai\\p{L}*|ei mitään erityis\\p{L}*|ei erityis\\p{L}*|mitä tahansa|ihan sama");
+export const BALANCE = word("(?<!(?:my|min) )balance\\p{L}*|balanced|(?:leave|leaving) (?:\\p{L}+ ){0,3}(?:up )?to you|(?:lämnar|överlåter) (?:\\p{L}+ ){0,3}(?:åt|till) dig|jät\\p{L}+ (?:\\p{L}+ ){0,3}(?:sinulle|sulle)|choose|you (?:can |could |may |should )?(?:choose|pick|decide)|pick for me|up to you|your call|whatever|(?:doesn|don)['’]?t (?:matter|mind|care)|spelar ingen roll|no specific|no particular|nothing specific|nothing in particular|anything|(?:a (?:bit|little) of|some of) everything|decide for me|mixed|a mix|välj\\p{L}*|du (?:får |kan )?(?:själv )?(?:väljer?|välja|bestämmer|bestämma)|bestäm du|lite av (?:varje|allt)|blandat|valfritt|valitse\\p{L}*|sinä (?:valitset|päätät)|päätä (?:sinä|itse|puolestani)|saat (?:itse |ite |sinä |sä )?(?:valita|päättää)|vähän kaikkea|kaikkea (?:vähän|mahdollista)|(?<!(?:mun|minun|oma) )tasapain(?!oni)\\p{L}*|tasapuoli\\p{L}*|tasaisesti|monipuoli\\p{L}*|sekalai\\p{L}*|ei mitään erityis\\p{L}*|ei erityis\\p{L}*|mitä tahansa|ihan sama");
 export const SAME = word("same(?! time)|samma(?! tid)|(?<!same time )(?:like|as) last week|as before|(?<!samma tid )som förra veckan|unchanged|oförändrat|sama\\p{L}*(?! aika\\p{L}*)|(?<!sama\\p{L}* aika\\p{L}* )(?:kuin|kuten) viime viikolla|ennallaan");
-export const NORMAL = word("normal|usual|regular|typical|standard|as always|som alltid|(?:niin )?ku(?:in|ten) aina|normi\\p{L}*|vanlig\\p{L}*|normaal\\p{L}*|tavalli\\p{L}*|tavanomai\\p{L}*");
+// "A normal work week" is about work.
+export const NORMAL = word(
+  "(?:normal|usual|regular|typical|standard)(?! (?:work|office|job|school)\\p{L}*)|as always|som alltid|vanlig\\p{L}*(?! (?:arbets|jobb|skol)\\p{L}*)|(?:niin ?)?ku(?:in|n|ten)? (?:aina|yleensä|ennen|tavallisesti)\\p{L}*|perus(?=(?: \\p{L}+)? ?(?:golf|viik))\\p{L}*|(?:normi|normaal|tavalli|tavanomai)\\p{L}*(?! (?:työ|duuni|koulu)\\p{L}*)(?<!(?:työ|duuni|koulu)\\p{L}*)",
+);
 
 const escapeRegExp = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const WEEK = Object.freeze([0, 1, 2, 3, 4, 5, 6]);
@@ -92,7 +95,8 @@ const MONTHS = MONTH_WORDS.flat().join("|");
 // Any day by name, or the weekend; a list or a range of them; and one open at an end: "until Friday", "from Wednesday on".
 const DAY = `(?:${DAY_WORDS.map((day) => `(?:${day.words.join("|")})s?|(?:${day.swedish.join("|")})(?:s\\p{L}*|en|ens|ar|arna)?|${day.finnish}\\p{L}*`).join("|")}|${WEEKEND})(?!\\p{L})`;
 const ON = "(?:(?:for|on|the|next|this|at|på|den|nästa|ensi)\\s+)*";
-const DAYS = `${DAY}(?:\\s*(?:[,&/+–-]|and|or|to|through|thru|och|eller|till|ja|tai|sekä|(?<=st[aä]\\s+))\\s*${ON}${DAY})*`;
+const TO = "(?:(?:right|all the way|straight) )?(?:(?:through|thru|up) )?(?:to|until|till)|through|thru|(?:(?:ända|fram|hela vägen) )?till(?: och med)?|tom|asti";
+const DAYS = `${DAY}(?:\\s*(?:[,&/+–-]|and|or|${TO}|och|eller|ja|tai|sekä|(?<=st[aä]\\s+)(?:aina(?!\\p{L}))?)\\s*${ON}${DAY})*`;
 const UNTIL = "until|till(?=\\s+(?:next\\s+)?\\p{L}+day)|up to|through|thru|till och med|t\\.?o\\.?m\\.?|fram till";
 const FROM = "from|starting|från(?: och med)?|fr\\.?o\\.?m\\.?";
 const DAY_MARK = [
@@ -106,8 +110,9 @@ const DAY_MARK = [
 // practice, before either is golf; and strength training isn't golf practice.
 const THINGS = Object.freeze({
   day: DAY_MARK,
-  golfFree: "golf[- ]?free(?![- ]?days?)|free (?:from|of) golf|golffri(?:a|tt)?(?! dag)|fri(?:tt)? från golf\\p{L}*|golfvapaa\\p{L}*(?! päiv)|vapaa(?!päiv)\\p{L}* golff?ista",
-  rest: "(?:golf )?rest[- ]?days?|days? of rest|(?<!the )rest(?:ing)?(?! of)|recovery(?: days?)?|(?:golf[- ]?)?free[- ]?days?|days? off|off[- ]?days?|breaks? days?|vila|pausdag\\p{L}*|vilodag\\p{L}*|vildag\\p{L}*|återhämtning\\p{L}*|(?:ledig|golffri|fri)\\p{L}* dag\\p{L}*|lepo\\p{L}*|levätä|lepäi\\p{L}*|huili\\p{L}*|palautu\\p{L}*|(?:vapaa|väli|tauko)päiv\\p{L}*|golfvapaa\\p{L}* päiv\\p{L}*",
+  golfFree:
+    "golf[- ]?free(?![- ]?days?)|free (?:from|of) golf|golf ban|banned from golf\\p{L}*|golffri(?:a|tt)?(?! dag)|golfledig\\p{L}*|golfförbud\\p{L}*|fri(?:tt)? från golf\\p{L}*|golfvapaa\\p{L}*(?! päiv)|golfkiel\\p{L}*|vapaa(?!päiv)\\p{L}* golff?ista",
+  rest: "(?:golf )?rest[- ]?days?|days? of rest|(?<!the )rest(?:ing)?(?! of)|recovery(?: days?)?|(?:golf[- ]?)?free[- ]?days?|days? off|off[- ]?days?|off(?= (?:from )?work(?!\\p{L}))|breaks? days?|days? without (?:any )?golf|dag(?:ar)? utan golf|ledig\\p{L}*(?= från (?:jobb|arbet))|vila|pausdag\\p{L}*|vilodag\\p{L}*|vildag\\p{L}*|återhämtning\\p{L}*|(?:ledig|golffri|fri)\\p{L}* dag\\p{L}*|lepo\\p{L}*|levätä|lepäi\\p{L}*|huili\\p{L}*|palautu\\p{L}*|(?:vapaa|väli|tauko)päiv\\p{L}*|(?:golfvapaa|golfiton|golfitt)\\p{L}* päiv\\p{L}*|päiv\\p{L}* ilman golf\\p{L}*",
   // The user has to name a competition or a lesson: an "important round" is an ordinary round, a coach's advice is not a
   // booked lesson, and a Finnish "tunti" is only an hour, unless something says what kind.
   competition:
@@ -115,16 +120,16 @@ const THINGS = Object.freeze({
   lesson:
     "(?:golf[- ]?)?lesson\\p{L}*|(?:golf|privat|grupp|tränar)?lektion\\p{L}*|coaching session|session with (?:my|the) (?:coach|pro|instructor|trainer|tränare)|tränarpass|(?:pass|träning) med (?:min |en )?(?:pron?|tränaren?|coachen)|(?:golf|oppi|yksityis|ryhmä|valmennus|opetus|pro)-?tun(?:ti\\p{L}*|n[ie]\\p{L}*)|(?:pron|valmentajan) tun\\p{L}*|tun(?:ti|nin|nilla|nille) (?:pro|valmentaja)(?:n|lla|lle)|valmennu\\p{L}*|valmentaja(?:n|ni)? kanssa",
   other: `(?<!(?<!\\p{L})(?:after|before|between|efter|före|innan|ennen) (?:the |my )?)(?:${[
-    "strength\\p{L}*(?: training)?|gym\\p{L}*|weights|workouts?|working|(?<=(?<!\\p{L})(?:i|we|have|has|at|to|for|from|my|got|with|of|the|much|more|some) )work|stretch\\p{L}*|yoga|cook\\p{L}*|meals?|runs?|running|swim\\p{L}*|cycl\\p{L}*|school|driv\\p{L}*|commut\\p{L}*|meetings?",
+    "strength\\p{L}*(?: training)?|gym\\p{L}*|weights|workouts?|working|(?<=(?<!\\p{L})(?:i|we|have|has|at|to|for|from|off|my|got|with|of|the|much|more|some) )work|stretch\\p{L}*|yoga|cook\\p{L}*|meals?|runs?|running|swim\\p{L}*|cycl\\p{L}*|school|driv\\p{L}*|commut\\p{L}*|meetings?",
     "styrk\\p{L}*|rörlighet\\p{L}*|jobb\\p{L}*|laga\\p{L}*|spring(?:a|er)|löp\\p{L}*|skola\\p{L}*|möte\\p{L}*|bilresa\\p{L}*|pendl\\p{L}*",
     "(?:kunto)?sali\\p{L}*|voima\\p{L}*|punt\\p{L}*|venyt\\p{L}*|jooga\\p{L}*|töi\\p{L}*|työ\\p{L}*|kokka\\p{L}*|ruoan?laito\\p{L}*|juoks\\p{L}*|lenk\\p{L}*|koulu\\p{L}*|aja(?:n|a|mme)|ajomatka\\p{L}*|kokou\\p{L}*|palaveri\\p{L}*",
   ].join("|")})(?!\\p{L})(?! (?:jälkeen|välissä))`,
   // How long a round is, which a no may be about: "no time for 18 on Friday, 9 is fine".
   holes: `(?:\\d+|nine|eighteen|nio|arton|yhdeksän|kahdeksantoista)?[- ]?(?:holes?|hål\\p{L}*|reikä(?:ä|n)?|reiän|reikiä|reikäi\\p{L}*)|${HOLE_WORDS[9]}|${HOLE_WORDS[18]}|(?:9|18)(?![.:]?\\d)`,
   round: "(?:golf ?)?rounds?|(?:golf)?rund\\p{L}*|rond\\p{L}*|(?:golf)?kierro\\p{L}*|tee times?|games?",
-  practice: "(?:golf[- ]?)?(?:practi[cs]\\p{L}*|train(?:ing)?|drills?)|(?:the )?range|putt\\p{L}*|chip\\p{L}*|wedg\\p{L}*|(?:golf)?trän\\p{L}*|rangen?|\\p{L}*harjoit\\p{L}*|(?:golf)?treen\\p{L}*|reen\\p{L}*",
+  practice: "(?:simulator|sim|indoor|mini)[- ]?golf|(?:golf[- ]?)?(?:practi[cs]\\p{L}*|train(?:ing)?|drills?)|(?:the )?range|putt\\p{L}*|chip\\p{L}*|wedg\\p{L}*|(?:golf)?trän\\p{L}*|rangen?|\\p{L}*harjoit\\p{L}*|(?:golf)?treen\\p{L}*|reen\\p{L}*",
   play: "play(?:s|ing|ed)?|spela\\p{L}*|spel|pelaa\\p{L}*|pela(?:ta|n)\\p{L}*|pelai\\p{L}*|pelejä|peliä|peli",
-  golf: "golf\\p{L}*",
+  golf: "golf\\p{L}*|clubs|klubb(?:a|an|or|orna)|mailoihin|mailaan",
 });
 const GOLF_KINDS = Object.freeze(["golf", "play", "practice", "round", "competition", "holes", "lesson"]);
 const ACTIVITIES = new Set([...GOLF_KINDS, "other", "rest", "golfFree"]);
@@ -140,7 +145,7 @@ function dayOfWord(text, { short = false } = {}) {
   return index >= 0 || !short ? index : SHORT_DAYS.indexOf(text.toLowerCase());
 }
 
-const RANGE = /^\s*(?:[-–—]|to|till|until|through|thru|tom|asti)\s*$/iu;
+const RANGE = new RegExp(`^\\s*(?:[-–—]|${TO})\\s*$`, "iu");
 const MOVING = word("mov\\p{L}*|shift\\p{L}*|swap\\p{L}*|switch\\p{L}*|reschedul\\p{L}*|flytt\\p{L}*|byt(?:a|er)?|siir\\p{L}*|vaih\\p{L}*");
 
 /** The weekdays one mark names, and whether it covers them without naming each: "Mon–Fri", "until Friday". */
@@ -156,7 +161,7 @@ function daysOfMark(mark, clause) {
     names.slice(1).forEach((to, position) => {
       const from = names[position];
       const between = mark.text.slice(from.at + from.text.length, to.at);
-      if (!RANGE.test(between) && !(/^\s+$/u.test(between) && /st[aä]$/iu.test(from.text))) return;
+      if (!RANGE.test(between) && !(/^\s+(?:aina\s+)?$/iu.test(between) && /st[aä]$/iu.test(from.text))) return;
       for (let step = 0, index = from.index; step < 7; step += 1, index = (index + 1) % 7) {
         covered.push(index);
         if (index === to.index) break;
@@ -179,10 +184,14 @@ const PART_OF_DAY = /^[\s-]*(?:på )?(?:morning|forenoon|afternoon|evening|night
 /** Whether a mark names only a part of its day: "Friday morning", "fredagskväll", "perjantai-iltana". */
 const isPartOfDay = (clause, mark) => PART_OF_DAY.test(clause.text.slice(mark.end)) || PART_OF_DAY.test(mark.text);
 
+// "Last Saturday" and "i lördags" aren't days of the week that is planned.
+const PAST_DAY = word(`(?:last|past|förra|senaste|viime) ${DAY}|i \\p{L}+dags`, "giu");
+const withoutPast = (text) => String(text).replace(PAST_DAY, (day) => " ".repeat(day.length));
+
 /** A message as clauses: "every day but Sunday" is an exception, and a list of days stays together. */
 function sentencesOf(text) {
   return readMarks(
-    String(text)
+    withoutPast(text)
       .replace(/['’]s (?=off(?!\p{L}))/giu, " is ")
       .replace(BUT_DAY, "except")
       .replace(SPACED_RANGE, "–")
@@ -223,7 +232,11 @@ const isDay = (mark) => mark.kind === "day";
 const isTime = (mark) => isDay(mark) || mark.kind in TIMES;
 const isRest = (mark) => mark.kind === "rest" || mark.kind === "golfFree";
 const isCertain = (clause) => !clause.unsure && !clause.vague;
-const namesDays = (clause) => clause.marks.some((mark) => isDay(mark) || mark.kind === "weekdays");
+/** Whether a clause is about some days of the week, not all of it: "Friday", but not "Monday to Sunday". */
+function namesDays(clause) {
+  const times = clause.marks.filter((mark) => isDay(mark) || mark.kind === "weekdays");
+  return times.length > 0 && new Set(times.flatMap((mark) => daysOfMark(mark, clause).days)).size < WEEK.length;
+}
 /** Whether marks are about other things than golf, and don't turn them down: "I work every day, no days off". */
 const isAboutOthers = (marks) => marks.some((mark) => mark.kind === "other" && !mark.no) && !marks.some((mark) => GOLF_KINDS.includes(mark.kind) || mark.kind === "golfFree");
 
@@ -255,7 +268,8 @@ const CAN_ONLY = word("(?:i|we|can|could|jag|vi|kan|hinner|voin|ehdin|pääsen|p
  *   there are, which "I play on Saturday" doesn't.
  * - `limitedTo`: the only weekdays they want golf on: "golf only on weekdays".
  * - `out`: the weekdays that can't have golf.
- * - `isRefused(day, kinds)`: golf of these kinds is turned down on a day.
+ * - `isRefused(day, kinds)`: golf of these kinds is turned down on a day, and
+ *   the day isn't asked for by its name as well.
  * - `isOtherRest(day)`: a rest day from something else, like the gym.
  * - `hasCompetition` and `hasLesson`: one is named.
  */
@@ -263,7 +277,8 @@ export function readGolf(text) {
   const sentences = sentencesOf(text);
   const clauses = sentences.flat();
   const allWeek = sentences.flatMap((sentence) => sentence.filter((clause) => isAllWeek(clause, sentence)));
-  const names = (kind) => clauses.some((clause) => clause.marks.some((mark) => mark.kind === kind && !mark.no));
+  // "Onsdagstävlingen" names a day and a competition in one word.
+  const names = (kind, inDay) => clauses.some((clause) => clause.marks.some((mark) => !mark.no && (mark.kind === kind || (isDay(mark) && inDay.test(mark.text)))));
   const refuses = (...kinds) => allWeek.some((clause) => clause.marks.some((mark) => mark.no && kinds.includes(mark.kind) && isAltogether(clause, mark)));
   const golfFree = allWeek.some((clause) => clause.marks.some((mark) => mark.kind === "golfFree" && !mark.no));
   const onlyPractice = clauses.some(
@@ -275,6 +290,7 @@ export function readGolf(text) {
   );
 
   const asked = new Set();
+  const named = new Set();
   const limitedTo = new Set();
   const out = new Set();
   const refusals = [];
@@ -285,19 +301,21 @@ export function readGolf(text) {
     if (clause.marks.some((mark) => isRest(mark) && !mark.no) && times.every(isDay)) {
       for (const mark of times) if (!isForGolf(clause, mark)) daysOfMark(mark, clause).days.forEach((day) => out.add(day));
     }
-    // "Every day until Friday", "daily Monday to Friday".
     const isOnlyThen = clause.marks.some((mark) => !mark.no && isGolfAtAll(mark) && (times.some((time) => time.only) || (mark.only && CAN_ONLY.test(clause.text))));
+    // "Every day until Friday", "daily Monday to Friday".
     const limits = times.filter((mark) => isDay(mark) && !mark.no && isForGolf(clause, mark)).map((mark) => daysOfMark(mark, clause)).filter((limit) => limit.covers);
     for (const mark of times) {
       const { days, covers: isCover } = daysOfMark(mark, clause);
       if (mark.no) {
         // "Not every day" takes out no day in particular, and "not on Friday morning" leaves the afternoon.
         if (mark.kind === "everyDay" || mark.kind === "week" || isPartOfDay(clause, mark)) continue;
-        if (isCertain(clause)) days.forEach((day) => refusals.push({ day, by: mark.by }));
+        // "I play every day but Sunday" is about golf of any kind, unlike "I'm not playing on Sunday".
+        if (isCertain(clause)) days.forEach((day) => refusals.push({ day, by: mark.excepted && mark.by === "play" ? "golf" : mark.by }));
         if (["golf", "play", "practice", "day", "weekdays", "away", "except"].includes(mark.by)) days.forEach((day) => out.add(day));
       } else if (isCertain(clause) && !mark.almost && !namesNoDay(clause, mark) && isForGolf(clause, mark)) {
         const wanted = isDay(mark) || limits.length === 0 ? days : days.filter((day) => limits.some((limit) => limit.days.includes(day)));
         wanted.forEach((day) => asked.add(day));
+        if (!isCover) wanted.forEach((day) => named.add(day));
         if (isOnlyThen) wanted.forEach((day) => limitedTo.add(day));
         if (isCover || isOnlyThen || clause.marks.some((other) => other.kind === "golf" && other.only)) covers = true;
       }
@@ -311,10 +329,10 @@ export function readGolf(text) {
     covers,
     limitedTo,
     out,
-    isRefused: (day, kinds) => !asked.has(day) && refusals.some((refusal) => refusal.day === day && kinds.includes(refusal.by)),
+    isRefused: (day, kinds) => !named.has(day) && refusals.some((refusal) => refusal.day === day && kinds.includes(refusal.by)),
     isOtherRest: (day) => clauses.some(({ marks, ...clause }) => isAboutOthers(marks) && marks.some(isRest) && marks.some((mark) => isDay(mark) && daysOfMark(mark, { marks, ...clause }).days.includes(day))),
-    hasCompetition: names("competition"),
-    hasLesson: names("lesson"),
+    hasCompetition: names("competition", /tävling|match|mästerskap|kilpailu|kis[ao]|turnau/iu),
+    hasLesson: names("lesson", /lektion|tun(?:ti|n[ie])/iu),
   };
 }
 
@@ -353,7 +371,7 @@ export function dayMentioned(date, sources, { today = null } = {}) {
   if (index >= 5) patterns.push(word(WEEKEND));
   if (today && date === today) patterns.push(word("today|tonight|idag|i dag|ikväll|i kväll|tänään|tänä iltana"));
   if (today && date === addDays(today, 1)) patterns.push(word("tomorrow|imorgon|i morgon|imorrn|huomenna"));
-  return sources.some((source) => patterns.some((pattern) => pattern.test(source)) || shortDays(source).has(index) || coveredDays(source).has(index));
+  return sources.map(withoutPast).some((source) => patterns.some((pattern) => pattern.test(source)) || shortDays(source).has(index) || coveredDays(source).has(index));
 }
 
 /** Days named in a clause that also hedges ("Maybe 9 holes on Friday, 18 on Saturday" hedges only Friday). */
@@ -368,10 +386,10 @@ export function hedgedDates(weekStart, text, { today = null } = {}) {
   return hedged;
 }
 
-// A club or a time of day is no number of anything ("7 iron", "klo 18"), nor is one the user turns down ("18, not 9").
+// A club, a time or a date is no number of anything ("7 iron", "klo 18", "the 18th"), nor is one the user turns down ("18, not 9").
 const numbers = (value, words) =>
   new RegExp(
-    `(?<!(?<!\\p{L})(?:no|not|inte|ej|ei|inga|klo|kl|kello|at)\\.?\\s)(?:(?<![\\p{L}\\d.,:])${value}(?!\\d|[.:]\\d|[- ]?(?:iron|wood|hybrid|järn|trä|rauta|puu|am|pm)(?!\\p{L}))${words[value] ? `|(?<![\\p{L}\\p{N}])(?:${words[value]})(?![\\p{L}\\p{N}])` : ""})`,
+    `(?<!(?<!\\p{L})(?:no|not|inte|ej|ei|inga|ingen|klo|kl|klockan|kello|at)\\.?\\s)(?:(?<![\\p{L}\\d.,:/])${value}(?!\\d|[.:/]\\d|(?:st|nd|rd|th|:e)(?!\\p{L})|\\.? (?:${MONTHS})(?!\\p{L})|[- ]?(?:iron|wood|hybrid|järn|trä|rauta|puu|am|pm)(?!\\p{L}))${words[value] ? `|(?<![\\p{L}\\p{N}])(?:${words[value]})(?![\\p{L}\\p{N}])` : ""})`,
     "giu",
   );
 const numberMentioned = (value, sources, words) => sources.some((source) => numbers(value, words).test(source));
@@ -388,11 +406,16 @@ function isOfGolf(clause, start, end) {
   return !about || GOLF_KINDS.includes(about.kind);
 }
 
-/** Whether a number of golf days is said: "four days", "golf twice", but not "3 gym sessions", "2 hours" or "every 7 days". */
-export function countMentioned(count, sources) {
+/**
+ * Whether a number of golf days is said: "four days", "golf twice", but not
+ * "3 gym sessions", "2 hours" or "every 7 days"; with `certain`, not "maybe
+ * seven" either.
+ */
+export function countMentioned(count, sources, { certain = false } = {}) {
   return sources.some((source) =>
     sentencesOf(source)
       .flat()
+      .filter((clause) => !certain || isCertain(clause))
       .some((clause) =>
         [...clause.text.matchAll(numbers(count, NUMBER_WORDS))].some((match) => {
           const end = match.index + match[0].length;
@@ -402,6 +425,7 @@ export function countMentioned(count, sources) {
   );
 }
 
+const NOT_MINUTES = /^\s*(?:balls?|boll\p{L}*|pallo\p{L}*|putt\p{L}*|shots?|slag|lyön\p{L}*|holes?|hål|reik\p{L}*|m|met(?:er|re)s?|metri\p{L}*|y(?:ar)?ds?|kr|€|%)(?!\p{L})/iu;
 /** Whether a length of time for golf is said, in any way: "1,5 tuntia", "en halvtimme". A bare number counts as minutes. */
 export function minutesMentioned(minutes, sources) {
   return sources.some((source) =>
@@ -416,7 +440,10 @@ export function minutesMentioned(minutes, sources) {
             return " ".repeat(match.length);
           });
         }
-        for (const match of rest.matchAll(numbers(minutes, NUMBER_WORDS))) found.push({ minutes, start: match.index, end: match.index + match[0].length });
+        for (const match of rest.matchAll(numbers(minutes, NUMBER_WORDS))) {
+          const end = match.index + match[0].length;
+          if (!NOT_MINUTES.test(rest.slice(end))) found.push({ minutes, start: match.index, end });
+        }
         return found.some((length) => length.minutes === minutes && isOfGolf(clause, length.start, length.end));
       }),
   );

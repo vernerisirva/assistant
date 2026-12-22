@@ -222,7 +222,9 @@ const GOLF_CHANGE_KEYS = Object.freeze([
  *
  * Six golf days are the default, not a limit: seven come from the user, said
  * outright (seven days, every day, no rest day) or by naming golf on every
- * day. A round on a day the user hedges ("Maybe 9 holes on Friday") is only a
+ * day, and "golf only on weekdays" leaves the other days golf-free. What the
+ * words rule out never gets golf from the mapping ("every day except Sunday").
+ * A round on a day the user hedges ("Maybe 9 holes on Friday") is only a
  * possibility, whatever the mapping says. A reply to the question the plan
  * asked about this change (`context.question`) is read together with it, so
  * "Yes" or "18" can answer it, unless the reply says no.
@@ -241,10 +243,10 @@ export function applyGolfChanges(previous, rawChanges, context) {
   const problems = [];
   // A reply that starts with a no never borrows the question it answers, unless
   // it picks one of the numbers asked about ("not 9, 18"). The question itself
-  // gives neither of them.
+  // gives neither of them, and once answered it is no question any more.
   const choices = String(question ?? "").match(/\d+(?= or \d)|(?<=\d or )\d+/g) ?? [];
   const picks = choices.some((choice) => holesMentioned(Number(choice), [replyText]));
-  const answered = question && (picks || !saysNo(clausesOf(replyText)[0] ?? "")) ? [String(question).replace(/\d+ or \d+/g, " ")] : [];
+  const answered = question && (picks || !saysNo(clausesOf(replyText)[0] ?? "")) ? [String(question).replace(/\d+ or \d+/g, " ").replaceAll("?", ".")] : [];
   const said = [replyText, ...answered].join("\n");
   const sources = [replyText, ...answered];
   const words = readGolf(said);
@@ -253,7 +255,7 @@ export function applyGolfChanges(previous, rawChanges, context) {
   const resolve = (ref) => resolvePlanDay(ref, weekStart);
   const flag = (field, reason, question, drop) => problems.push({ field, reason, question, drop });
   const mentioned = (date) => dayMentioned(date, sources, { today });
-  const isRefused = (date, kinds) => words.isRefused(weekdayIndex(date), [...kinds, "day", "away", "except"]);
+  const isRefused = (date, kinds) => words.isRefused(weekdayIndex(date), [...kinds, "day", "weekdays", "away", "except"]);
   // "Golf only on weekdays" says that the weekend is golf-free.
   const isLeftOut = (date) => words.limitedTo.size > 0 && !words.limitedTo.has(weekdayIndex(date));
   const name = (date) => weekdayName(date);
@@ -388,7 +390,7 @@ export function applyGolfChanges(previous, rawChanges, context) {
   }
 
   const groundLesson = (lesson, where) => {
-    if (!mentioned(lesson.date)) flag("lessons", `${name(lesson.date)} is not in the user's words.`, `Which day is the lesson?`, where);
+    if (!mentioned(lesson.date) || isRefused(lesson.date, ["golf", "lesson"])) flag("lessons", `${name(lesson.date)} is not in the user's words.`, `Which day is the lesson?`, where);
     if (!names("hasLesson")) flag("lessons", "A lesson is not in the user's words.", `Do you have a lesson on ${name(lesson.date)}?`, where);
   };
   if (changes.lessons !== undefined) {
@@ -560,7 +562,7 @@ export function applyGolfChanges(previous, rawChanges, context) {
     if (count < MAX_GOLF_DAYS) return covers && inWeek(asked).filter((date) => !taken.has(date)).length === count;
     const settled = new Set([...named, ...taken]);
     if (inWeek(out).some((date) => !settled.has(date))) return false;
-    return countMentioned(count, sources) || noRest || words.noRest || new Set([...inWeek(asked), ...settled]).size === count;
+    return countMentioned(count, sources, { certain: true }) || noRest || words.noRest || new Set([...inWeek(asked), ...settled]).size === count;
   };
   if (golf.activeDays > 0 && named.size > golf.activeDays) {
     if (activeDaysSet && Number(changes.activeDays) < MAX_GOLF_DAYS) {
