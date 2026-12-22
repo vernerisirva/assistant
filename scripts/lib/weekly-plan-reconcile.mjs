@@ -121,6 +121,24 @@ export function reconciliationBase(document) {
   return { from: null, inputs: entry.inputs, plan: entry.plan, operations: Object.entries(expected).map(operationOf), expected };
 }
 
+/**
+ * What the user won't eat, or will again, holds for later changes also when
+ * this one leaves every task as it is: "no turkey" while none is planned.
+ */
+export function noteFoodForLaterChanges(document, food, { now }) {
+  const { from } = reconciliationBase(document);
+  const noted = (inputs) => ({ ...inputs, food: { ...inputs.food, excludeIngredients: food.excludeIngredients, allowIngredients: food.allowIngredients, exemptMealIds: food.exemptMealIds } });
+  const at = toIso(now);
+  return {
+    ...document,
+    updatedAt: at,
+    ...(from
+      ? { reconciliations: document.reconciliations.map((record) => (record.id === from ? { ...record, targetInputs: noted(record.targetInputs) } : record)) }
+      : { versions: document.versions.map((entry) => (entry.version === document.apply.version ? { ...entry, inputs: noted(entry.inputs) } : entry)) }),
+    history: [...document.history, { at, event: "noted" }],
+  };
+}
+
 function operationOf([opId, { content, description, due }]) {
   const [activity, date] = splitOpId(opId);
   return { opId, kind: "create-task", activity, date, payload: { content, description, due_string: due } };

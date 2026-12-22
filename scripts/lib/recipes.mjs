@@ -216,6 +216,9 @@ export function ingredientNames(ingredient) {
   return [...new Set([ingredient.id, ...allNames(ingredient.name)].filter(Boolean).map((name) => String(name).toLowerCase()))];
 }
 
+// Compounds that only start like another food: juustokumina is cumin, not cheese, and kananmuna is an egg.
+const OTHER_FOODS = new Map([["juusto", /^juustokumin/u], ["kana", /^kananmun/u]]);
+
 /**
  * Whether the user's term names this thing. A term matches a whole word or the
  * start or end of one, so "lax" matches "laxfilé" and "ris" matches "jasminris"
@@ -232,7 +235,7 @@ export function termMatches(term, names) {
     if (/[^\p{L}\p{N}]/u.test(wanted)) return text.includes(wanted);
     return text
       .split(/[^\p{L}\p{N}]+/u)
-      .some((word) => word === wanted || (wanted.length >= 3 && (word.startsWith(wanted) || word.endsWith(wanted))));
+      .some((word) => word === wanted || (wanted.length >= 3 && ((word.startsWith(wanted) && !OTHER_FOODS.get(wanted)?.test(word)) || word.endsWith(wanted))));
   });
 }
 
@@ -240,6 +243,11 @@ export function localizedMealName(meal, language) {
   if (meal.custom) return meal.name;
   if (typeof meal.name === "string") return meal.name;
   return meal.name?.[language] ?? meal.name?.[DEFAULT_RECIPE_LANGUAGE] ?? meal.id;
+}
+
+/** An ingredient's plain name in a language: "gul lök", "krossade tomater". */
+export function localizedIngredientName(ingredient, language) {
+  return nameForms(ingredientName(ingredient, language))[0].replace(/\s*\(.*\)$/u, "");
 }
 
 export function slugify(value) {

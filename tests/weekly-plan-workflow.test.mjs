@@ -402,7 +402,7 @@ describe("weekly plan workflow", () => {
       at("2026-09-26T08:00:00.000Z");
       const revised = await run(["revise", "--expect-version", "1", "--changes-json", '{"excludeIngredients":["durian"]}']);
       assert.equal(revised.version, 2);
-      assert.match(revised.telegramText, /\nChanges: No durian · Counted 1 task already in Todoist\n/);
+      assert.match(revised.telegramText, /\nChanges: No durian \(no dish lists it\) · Counted 1 task already in Todoist\n/);
       assert.doesNotMatch(revised.telegramText, /couldn't retrieve your Todoist tasks/);
       const entry = versionEntry(plan(), 2);
       assert.equal(entry.inputs.existingUnchecked, undefined);

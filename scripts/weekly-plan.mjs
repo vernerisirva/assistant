@@ -79,6 +79,7 @@ import {
   isRevisionHoldReportDue,
   markPlanDisplayed,
   newPlanId,
+  noteForLaterChanges,
   recordDeliveryFailure,
   recordGolfAnswer,
   recordRevisionHoldReported,
@@ -101,6 +102,7 @@ import {
   formatReconciliationProposal,
   isReconcilable,
   namedOperations,
+  noteFoodForLaterChanges,
   planReconciliation,
   reconciliationBase,
 } from "./lib/weekly-plan-reconcile.mjs";
@@ -430,6 +432,7 @@ async function propose(options, context) {
         weekStart,
         previousTargets: previous ? versionEntry(previous, previous.currentVersion).plan.targets : null,
         language: savedRecipeLanguage(context.memoryPath),
+        asked: Boolean(options.reply),
       },
     );
   } catch (error) {
@@ -830,8 +833,9 @@ async function revise(options, context) {
       const plan = buildWeeklyPlan(applied.inputs, { config, food, today });
       await resolveConfiguredTarget(plan, config, context);
       if (digestPlan(plan) === entry.digest) {
-        outcome = { unchanged: true };
-        return hold ? releaseRevisionHold(current, { now, outcome: "no-change" }) : null;
+        outcome = { unchanged: true, noted: understood };
+        if (understood.length === 0) return hold ? releaseRevisionHold(current, { now, outcome: "no-change" }) : null;
+        return releaseRevisionHold(noteForLaterChanges(current, { inputs: applied.inputs, changeSummary: understood, now }), { now, outcome: "no-change" });
       }
       outcome = { changed: true };
       const revised = addPlanRevision(current, {
@@ -881,7 +885,7 @@ async function revise(options, context) {
       version,
       changed: false,
       reviewDeadline: document.reviewDeadline,
-      telegramText: `That doesn't change the plan (still v${version}).${
+      telegramText: `That doesn't change the plan (still v${version})${outcome.noted.length > 0 ? `, but it's noted: ${outcome.noted.join(" · ")}` : ""}.${
         waiting
           ? " It's waiting for your OK before anything is created."
           : document.reviewDeadline
@@ -1336,6 +1340,10 @@ async function reconcile(options, context) {
   const summary = [...new Set([...changed.summary, ...(replan ? ["The rest of the week, planned again"] : []), ...week.notes])];
   const record = createReconciliationRecord(document, { base, summary, targetInputs: week.inputs, targetPlan: week.plan, targetOperations: week.operations, planned, now });
   if (record.changes.length === 0) {
+    if (changes.excludeIngredients !== undefined || changes.allowIngredients !== undefined) {
+      const isSame = (current) => isReconcilable(current) && reconciliationBase(current).from === base.from && !cutOff(current);
+      await store.mutatePlan(planId, (current) => (isSame(current) ? noteFoodForLaterChanges(current, week.inputs.food, { now }) : null), { waitMs: context.lockWaitMs });
+    }
     return { status: "unchanged", planId, proposalId: null, changes: 0, telegramText: formatReconciliationProposal(document, record) };
   }
   let proposal = record;

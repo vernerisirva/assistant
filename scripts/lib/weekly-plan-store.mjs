@@ -514,6 +514,21 @@ export function recordRevisionHoldReported(document, { now }) {
   };
 }
 
+/**
+ * What the user said leaves the shown version as it is, but holds for the
+ * changes after it: "no turkey" while none is planned, a day off that had
+ * nothing on it. The version, what it shows and its deadline don't change.
+ */
+export function noteForLaterChanges(document, { inputs, changeSummary, now }) {
+  const at = toIso(now);
+  return {
+    ...document,
+    updatedAt: at,
+    versions: document.versions.map((entry) => (entry.version === document.currentVersion ? { ...entry, inputs } : entry)),
+    history: [...document.history, { at, event: "noted", version: document.currentVersion, changeSummary }],
+  };
+}
+
 export function addPlanRevision(document, { expectedVersion, inputs, plan, changeSummary, note, now }) {
   if (!["draft", "pending"].includes(document.status)) {
     throw new Error(`Weekly plan ${document.planId} is ${document.status} and can no longer be changed.`);
