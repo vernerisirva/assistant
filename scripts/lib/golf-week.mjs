@@ -28,7 +28,19 @@
  * in the user's (or their coach's) words.
  */
 import { listMemoryEntries } from "./memory.mjs";
-import { word } from "./plan-words.mjs";
+import {
+  BALANCE,
+  NORMAL,
+  SAME,
+  countMentioned,
+  dayMentioned,
+  hedgedDates,
+  holesMentioned,
+  minutesMentioned,
+  readGolf,
+  sharesWords,
+} from "./golf-words.mjs";
+import { clausesOf, says, saysNo } from "./plan-words.mjs";
 import { listPlaybooks } from "./playbooks.mjs";
 import {
   addDays,
@@ -100,192 +112,6 @@ export function golfFocusKind(text) {
   return FOCUS_KIND_PATTERNS.find(([, pattern]) => pattern.test(String(text ?? "")))?.[0] ?? "general";
 }
 
-// ---------------------------------------------------------------------------
-// Grounding: is a value in the user's words? Lenient about phrasing and
-// language (English, Swedish and Finnish), strict about substance: a weekday
-// that was never mentioned cannot become a playing day.
-
-// Day names and abbreviations take only a short ending, so "sun" never
-// matches "sunny". A Swedish day name also starts a compound through the
-// genitive s: "onsdagskvällen", "lördagsmorgon". A Finnish day name takes its
-// case endings ("keskiviikkona", "keskiviikosta", "lauantain"); the two-letter
-// Finnish abbreviations count only inside a range ("ma–pe"), because "to" and
-// "la" are ordinary words.
-const DAY_WORDS = Object.freeze([
-  { words: ["monday", "mon", "mån"], swedish: ["måndag", "mandag"], finnish: "maanantai" },
-  { words: ["tuesday", "tue", "tues", "tis"], swedish: ["tisdag"], finnish: "tiistai" },
-  { words: ["wednesday", "wed", "weds", "ons"], swedish: ["onsdag"], finnish: "keskiviik" },
-  { words: ["thursday", "thu", "thur", "thurs", "tors", "tor"], swedish: ["torsdag"], finnish: "torstai" },
-  { words: ["friday", "fri", "fre"], swedish: ["fredag"], finnish: "perjantai" },
-  { words: ["saturday", "sat", "lör"], swedish: ["lördag", "lordag"], finnish: "lauantai" },
-  { words: ["sunday", "sun", "sön"], swedish: ["söndag", "sondag"], finnish: "sunnuntai" },
-]);
-const MONTH_WORDS = Object.freeze([
-  ["jan", "january", "januari", "tammikuu", "tammikuuta", "tammikuun"],
-  ["feb", "february", "februari", "helmikuu", "helmikuuta", "helmikuun"],
-  ["mar", "march", "mars", "maaliskuu", "maaliskuuta", "maaliskuun"],
-  ["apr", "april", "huhtikuu", "huhtikuuta", "huhtikuun"],
-  ["may", "maj", "toukokuu", "toukokuuta", "toukokuun"],
-  ["jun", "june", "juni", "kesäkuu", "kesäkuuta", "kesäkuun"],
-  ["jul", "july", "juli", "heinäkuu", "heinäkuuta", "heinäkuun"],
-  ["aug", "august", "augusti", "elokuu", "elokuuta", "elokuun"],
-  ["sep", "sept", "september", "syyskuu", "syyskuuta", "syyskuun"],
-  ["oct", "october", "okt", "oktober", "lokakuu", "lokakuuta", "lokakuun"],
-  ["nov", "november", "marraskuu", "marraskuuta", "marraskuun"],
-  ["dec", "december", "joulukuu", "joulukuuta", "joulukuun"],
-]);
-const NUMBER_WORDS = Object.freeze({
-  1: ["one", "single", "yksi", "yhden"],
-  2: ["two", "couple", "två", "kaksi", "kahden"],
-  3: ["three", "tre", "kolme"],
-  4: ["four", "fyra", "neljä"],
-  5: ["five", "fem", "viisi"],
-  6: ["six", "sex", "kuusi"],
-  7: ["seven", "sju", "seitsemän"],
-  9: ["nine", "nio", "yhdeksän"],
-  15: ["fifteen", "femton", "a quarter of an hour", "kvart", "viisitoista", "vartti", "varttitunti"],
-  18: ["eighteen", "arton", "full round", "full rounds", "kahdeksantoista", "täysi kierros", "täyden kierroksen"],
-  20: ["twenty", "tjugo", "kaksikymmentä"],
-  30: ["thirty", "trettio", "half an hour", "half hour", "halvtimme", "kolmekymmentä", "puoli tuntia", "puolen tunnin"],
-  40: ["forty", "fyrtio", "neljäkymmentä"],
-  45: ["forty-five", "forty five", "fyrtiofem", "three quarters of an hour", "neljäkymmentäviisi", "kolme varttia"],
-  60: ["sixty", "an hour", "one hour", "1 hour", "1 h", "1h", "en timme", "1 timme", "kuusikymmentä", "tunti", "tunnin", "yksi tunti"],
-  90: ["ninety", "nittio", "an hour and a half", "one and a half hours", "1.5 hours", "1.5 h", "1,5 h", "1,5 timme", "en och en halv timme", "yhdeksänkymmentä", "puolitoista tuntia", "puolentoista tunnin"],
-  120: ["two hours", "2 hours", "2 h", "2h", "två timmar", "kaksi tuntia", "kahden tunnin"],
-});
-
-// A competition or a lesson needs the user to name one: an "important round"
-// is an ordinary round, and a coach's advice is not a booked lesson. A Finnish
-// "tunti" is only an hour; it is a lesson with a prefix that says so.
-const COMPETITION_PATTERN = word(
-  "competition\\p{L}*|comps?|tournament\\p{L}*|\\p{L}*tävling\\p{L}*|(?:serie|lag|klubb)?match\\p{L}*|qualif\\p{L}*|championship\\p{L}*|\\p{L}*mästerskap\\p{L}*|club champs|cup|medal|stableford|scramble|kilpailu\\p{L}*|kilpaile\\p{L}*|(?:seura|golf|joukkue)?kis[ao]\\p{L}*|turnau\\p{L}*|\\p{L}*mestaruu\\p{L}*|karsin\\p{L}*|reikäpel\\p{L}*",
-);
-const LESSON_PATTERN = word(
-  "lesson\\p{L}*|(?:golf|privat|grupp|tränar)?lektion\\p{L}*|coaching session|session with (?:my|the) (?:coach|pro|instructor|trainer|tränare)|tränarpass|(?:golf|oppi|yksityis|ryhmä|valmennus|pro)-?tun(?:ti\\p{L}*|n[ie]\\p{L}*)|valmennu\\p{L}*|valmentaja(?:n|ni)? kanssa",
-);
-const BALANCE_PATTERN = word("balance\\p{L}*|balanced|choose|you choose|you pick|pick for me|up to you|your call|whatever|no specific|no particular|nothing specific|nothing in particular|anything|mixed|a mix|välj\\p{L}*|du väljer|blandat|valfritt|valitse\\p{L}*|sinä valitset|saat valita|tasapain\\p{L}*|monipuoli\\p{L}*|sekalai\\p{L}*|ei mitään erityis\\p{L}*|ei erityis\\p{L}*|mitä tahansa|ihan sama");
-const SAME_PATTERN = word("same|samma|like last week|as last week|as before|som förra veckan|unchanged|oförändrat|sama\\p{L}*|kuin viime viikolla|kuten viime viikolla|ennallaan");
-const NORMAL_PATTERN = word("normal|usual|regular|typical|vanlig\\p{L}*|normaal\\p{L}*|tavalli\\p{L}*|tavanomai\\p{L}*");
-const NO_ROUNDS_PATTERN = word("no (?:full )?rounds?|not playing|won['’]?t (?:be )?play\\p{L}*|will not play|not going to play|no 18|no 9|inga rundor|ingen runda|spelar inte|inte spela|just practi[cs]e|only practi[cs]e|practi[cs]e only|en pelaa|ei kierroks\\p{L}*|ei kierrosta|ei yhtään kierrosta|vain harjoittel\\p{L}*|pelkkää harjoittelua|pelkästään harjoittel\\p{L}*");
-const NO_GOLF_PATTERN = word("no golf|not playing golf|no golfing|skip golf|skipping golf|without golf|ingen golf|inte golf|golf[- ]?free|break from golf|pause golf|ei golfia|ei golffia|en golfaa|en pelaa golfia|golfvapaa\\p{L}*|golftauko|tauko golfista|ilman golfia");
-// Golf on all seven days, said outright: the user need not repeat a number
-// when they say every day or that they don't need a rest day.
-const SEVEN_DAYS_PATTERN = word("(?:7|seven|sju|seitsemän\\p{L}*)\\s+(?:golf\\s*)?(?:days?|dagar\\p{L}*|golfdagar\\p{L}*|päiv\\p{L}*|golfpäiv\\p{L}*)");
-const EVERY_DAY_PATTERN = word("every ?day|each day|all week|the whole week|all (?:seven|7) days|varje dag|alla dagar\\p{L}*|alla (?:sju|7) dagar|hela veckan|joka päivä|jokaisena päivänä|päivittäin|koko viikon|kaikkina päivinä");
-const NO_REST_PATTERN = word(
-  [
-    "no (?:rest|recovery|golf[- ]?free) ?days?|no days? off|without (?:a |any )?(?:(?:rest|recovery|golf[- ]?free) ?days?|days? off)",
-    "(?:don['’]?t|do not|doesn['’]?t|does not|won['’]?t|will not) need (?:a |any |the )?(?:(?:rest|recovery|golf[- ]?free) ?days?|days? off)",
-    "no need for (?:a |any )?(?:rest|recovery|golf[- ]?free) ?days?|skip(?:ping)? the rest ?day",
-    "(?:ingen|inga|utan|behöver (?:ingen|inga|inte någon|inte en)) (?:vilodag|återhämtningsdag|ledig dag|lediga dagar|golffri dag|golffria dagar)\\p{L}*",
-    "(?:ei|en tarvitse|ei tarvita|ei tarvitse|emme tarvitse|ilman) (?:yhtään |mitään )?(?:lepopäiv|palautuspäiv|vapaapäiv|golfvapaa)\\p{L}*",
-    "(?:lepopäiv|palautuspäiv|vapaapäiv)\\p{L}* (?:ei|en) (?:tarvita|tarvitse)",
-  ].join("|"),
-);
-// A reply that says no never borrows the question it answers.
-const DENIAL_PATTERN = word("no|nope|nah|not|don['’]?t|do not|nej|nä|nää|inte|ei|en");
-const WEEKDAYS_PATTERN = word("weekdays|every weekday|vardagar\\p{L}*|varje vardag|arkipäivi\\p{L}*|arkisin");
-// A round the user only might play: "Maybe 9 holes on Friday". A day named
-// with one of these in the same clause is a possibility, not a round.
-const HEDGE_PATTERN = word("maybe|might|perhaps|possibl\\p{L}*|potentially|tentative\\p{L}*|not sure|unsure|kanske|eventuell\\p{L}*|möjligen|möjligtvis|inte säker|osäker\\p{L}*|ehkä|ehkäpä|kenties|mahdollisesti|saatan|saattaa|en ole varma|epävarm\\p{L}*");
-
-const STOPWORDS = new Set(
-  (
-    "a an the and or but for with from into in on at to of by as is are was were be been am i me my mine you your we our it its this that " +
-    "these those next last week weeks day days some more less much very really just also want wants would like get getting bit lot lots " +
-    "inside under within over around about between " +
-    "focus focusing work working practice practise practicing practising improve improving better main second primary secondary " +
-    "thing things area areas game games shot shots play playing golf m meter meters metre metres yard yards yds " +
-    "och att på med för vill jobba träna träning fokus mer min mitt mina nästa vecka veckan spel spelet slag golfen " +
-    "ja tai että haluan haluaisin keskity keskityn keskittyä keskitytään harjoitella harjoittelen harjoittelu harjoitus harjoituksia " +
-    "treenata treeni enemmän vähemmän ensi viikko viikolla viikon viikkoa pelata pelaan golfia golffia lyönti lyönnit parantaa"
-  ).split(" "),
-);
-
-function escapeRegExp(text) {
-  return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function dayMentioned(date, sources, { today = null } = {}) {
-  const index = weekdayIndex(date);
-  const dayOfMonth = Number(date.slice(8, 10));
-  const month = Number(date.slice(5, 7));
-  const months = MONTH_WORDS[month - 1].join("|");
-  const patterns = [
-    word(`(?:${DAY_WORDS[index].words.join("|")})(?:s|en|ens|ar|arna)?`),
-    word(`(?:${DAY_WORDS[index].swedish.join("|")})(?:s\\p{L}*|en|ens|ar|arna)?`),
-    word(`${DAY_WORDS[index].finnish}\\p{L}*`),
-    new RegExp(escapeRegExp(date)),
-    new RegExp(`(?<!\\d)${dayOfMonth}(?:st|nd|rd|th|:e)(?![\\p{L}\\p{N}])`, "iu"),
-    new RegExp(`(?<![\\d.])${dayOfMonth}\\s*[./]\\s*${month}(?![\\d])`, "u"),
-    new RegExp(`(?<![\\d.])${dayOfMonth}\\.?\\s+(?:${months})(?![\\p{L}])`, "iu"),
-    new RegExp(`(?<![\\p{L}])(?:${months})\\.?\\s+${dayOfMonth}(?!\\d)`, "iu"),
-  ];
-  if (index >= 5) patterns.push(word("weekends?|helg(?:en)?|viikonlop\\p{L}*"));
-  if (today && date === today) patterns.push(word("today|tonight|idag|i dag|ikväll|i kväll|tänään|tänä iltana"));
-  if (today && date === addDays(today, 1)) patterns.push(word("tomorrow|imorgon|i morgon|imorrn|huomenna"));
-  return sources.some((source) => patterns.some((pattern) => pattern.test(source)) || coveredDays(source).has(index));
-}
-
-const FINNISH_SHORT_DAYS = Object.freeze(["ma", "ti", "ke", "to", "pe", "la", "su"]);
-const DAY_WORD_PATTERNS = DAY_WORDS.map(
-  (day) => new RegExp(`^(?:(?:${day.words.join("|")})s?|(?:${day.swedish.join("|")})(?:s\\p{L}*|en|ens|ar|arna)?|${day.finnish}\\p{L}*)$`, "iu"),
-);
-const RANGE_SEPARATOR = /^\s*(?:[-–—]|to|till|until|through|thru|tom|asti)\s*$/iu;
-
-/** The weekday (0 = Monday) one word names, or -1; a two-letter Finnish abbreviation only with `short`. */
-function dayOfWord(text, { short = false } = {}) {
-  const index = DAY_WORD_PATTERNS.findIndex((pattern) => pattern.test(text));
-  if (index >= 0 || !short) return index;
-  return FINNISH_SHORT_DAYS.indexOf(text.toLowerCase());
-}
-
-/**
- * Weekdays a text covers without naming each one: a range ("mon-friday",
- * "Monday to Friday", "mån–fre", "maanantaista perjantaihin", "ma–pe"),
- * weekdays, or every day.
- */
-function coveredDays(text) {
-  const source = String(text ?? "");
-  const covered = new Set();
-  if (EVERY_DAY_PATTERN.test(source)) return new Set([0, 1, 2, 3, 4, 5, 6]);
-  if (WEEKDAYS_PATTERN.test(source)) [0, 1, 2, 3, 4].forEach((index) => covered.add(index));
-  const words = [...source.matchAll(/\p{L}+/gu)];
-  for (let first = 0; first < words.length; first += 1) {
-    const from = dayOfWord(words[first][0], { short: true });
-    if (from < 0) continue;
-    for (const second of [first + 1, first + 2]) {
-      if (second >= words.length) break;
-      const to = dayOfWord(words[second][0], { short: true });
-      if (to < 0) continue;
-      const between = source.slice(words[first].index + words[first][0].length, words[second].index);
-      const abbreviated = dayOfWord(words[first][0]) < 0 || dayOfWord(words[second][0]) < 0;
-      const dash = /^\s*[-–—]\s*$/u.test(between);
-      // Finnish says a range with cases alone: "maanantaista perjantaihin".
-      const finnish = second === first + 1 && /^\s+$/u.test(between) && /st[aä]$/iu.test(words[first][0]) && !abbreviated;
-      if (abbreviated ? !dash : !RANGE_SEPARATOR.test(between) && !finnish) continue;
-      for (let step = 0, index = from; step < 7; step += 1, index = (index + 1) % 7) {
-        covered.add(index);
-        if (index === to) break;
-      }
-      break;
-    }
-  }
-  return covered;
-}
-
-/** Days named in a clause that also hedges ("Maybe 9 holes on Friday, 18 on Saturday" hedges only Friday). */
-function hedgedDates(weekStart, text, { today = null } = {}) {
-  const hedged = new Set();
-  for (const clause of String(text ?? "").split(/[.!?;\n]+|,|\s(?:but|men|mutta)\s/iu)) {
-    if (!HEDGE_PATTERN.test(clause)) continue;
-    for (const date of weekDates(weekStart)) {
-      if (dayMentioned(date, [clause], { today })) hedged.add(date);
-    }
-  }
-  return hedged;
-}
-
 /** "Mon–Fri" for three or more days in a row, otherwise "Mon, Wed". */
 function dayList(dates) {
   const sorted = [...dates].sort();
@@ -298,30 +124,6 @@ function dayList(dates) {
     start = end + 1;
   }
   return parts.join(", ");
-}
-
-function numberMentioned(value, sources) {
-  const patterns = [
-    new RegExp(`(?<![\\d.,])${value}(?!\\d)`),
-    ...(NUMBER_WORDS[value] ?? []).map((phrase) => word(escapeRegExp(phrase))),
-  ];
-  return sources.some((source) => patterns.some((pattern) => pattern.test(source)));
-}
-
-/** Meaningful words, cut to four letters so "putting" and "putts", or "wedge" and "wedges", match. */
-function stemsOf(text) {
-  return String(text ?? "")
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter((token) => token && !STOPWORDS.has(token) && (/^\d+$/.test(token) || token.length >= 3))
-    .map((token) => (/^\d+$/.test(token) ? token : token.slice(0, 4)));
-}
-
-function sharesWords(value, sources) {
-  const wanted = stemsOf(value);
-  if (wanted.length === 0) return false;
-  const available = new Set(sources.flatMap(stemsOf));
-  return wanted.some((stem) => available.has(stem));
 }
 
 // ---------------------------------------------------------------------------
@@ -434,18 +236,27 @@ export function applyGolfChanges(previous, rawChanges, context) {
   if (plan) keepCurrentWeek(golf, plan);
   const summary = [];
   const problems = [];
-  const answered = question && !DENIAL_PATTERN.test(replyText) ? [String(question)] : [];
+  // A reply that starts with a no never borrows the question it answers, unless
+  // it picks one of the numbers asked about ("not 9, 18"). The question itself
+  // gives neither of them.
+  const choices = String(question ?? "").match(/\d+(?= or \d)|(?<=\d or )\d+/g) ?? [];
+  const picks = choices.some((choice) => holesMentioned(Number(choice), [replyText]));
+  const answered = question && (picks || !saysNo(clausesOf(replyText)[0] ?? "")) ? [String(question).replace(/\d+ or \d+/g, " ")] : [];
   const said = [replyText, ...answered].join("\n");
   const sources = [replyText, ...answered];
+  const words = readGolf(said);
+  // The saved normal week can name a lesson or a competition too.
+  const names = (what) => sources.some((source) => readGolf(source)[what]);
   const resolve = (ref) => resolvePlanDay(ref, weekStart);
   const flag = (field, reason, question, drop) => problems.push({ field, reason, question, drop });
   const mentioned = (date) => dayMentioned(date, sources, { today });
+  const isRefused = (date, kinds) => words.isRefused(weekdayIndex(date), [...kinds, "day", "away", "except"]);
   const name = (date) => weekdayName(date);
   const hedged = hedgedDates(weekStart, replyText, { today });
 
   if (changes.from !== undefined) {
     if (changes.from !== "normal-week") throw new Error(`Unknown golf answer source: ${changes.from}. Use "normal-week".`);
-    if (!NORMAL_PATTERN.test(said)) {
+    if (!says(said, NORMAL)) {
       flag("from", "The user did not refer to their normal golf week.", GOLF_QUESTIONS.rounds, { key: "from" });
     } else if (!normalWeekText) {
       flag("from", "No normal golf week is saved.", `I don't have your normal golf week saved. ${GOLF_QUESTIONS.rounds}`, { key: "from" });
@@ -454,20 +265,26 @@ export function applyGolfChanges(previous, rawChanges, context) {
     }
   }
 
-  // Seven golf days need the user's say-so: said outright, or golf named on
-  // every day, which is checked once all of this answer's days are in.
+  // How many golf days needs the user's say-so: a number, no golf or no rest
+  // day; or the days themselves ("every day but Sunday", golf named on three
+  // days), which is checked once all of this answer's days are in.
   let activeDaysSet = false;
-  let sevenFromNamedDays = false;
+  let countFromDays = null;
+  // One line says how the number of golf days changes, however many of the
+  // answer's parts change it ("every day except Sunday").
+  const daysBefore = golf.activeDays;
+  let daysLine = null;
+  const setActiveDays = (count) => {
+    golf.activeDays = count;
+    if (daysLine === null && count > 0) daysLine = summary.push(null) - 1;
+  };
   if (changes.activeDays !== undefined) {
     const count = Number(changes.activeDays);
     if (!Number.isInteger(count) || count < 0 || count > MAX_GOLF_DAYS) throw new Error(`activeDays must be a whole number from 0 to ${MAX_GOLF_DAYS}.`);
-    if (count === 0 && !NO_GOLF_PATTERN.test(said)) {
+    if (count === 0 && !words.noGolf) {
       flag("activeDays", "The user did not say no golf.", "No golf at all next week?", { key: "activeDays" });
-    } else if (count > 0 && count < MAX_GOLF_DAYS && !numberMentioned(count, sources)) {
-      flag("activeDays", `The user did not ask for ${count} golf days.`, "How many golf days do you want next week?", { key: "activeDays" });
     } else {
-      sevenFromNamedDays =
-        count === MAX_GOLF_DAYS && !numberMentioned(count, sources) && ![SEVEN_DAYS_PATTERN, EVERY_DAY_PATTERN, NO_REST_PATTERN].some((pattern) => pattern.test(said));
+      if (count === MAX_GOLF_DAYS || (count > 0 && !countMentioned(count, sources))) countFromDays = count;
       if (count === 0) {
         golf.rounds = [];
         golf.lessons = [];
@@ -476,11 +293,9 @@ export function applyGolfChanges(previous, rawChanges, context) {
         setOptional(golf, "practiceDays", []);
         golf.roundsKnown = true;
         summary.push("No golf this week");
-      } else if (count !== golf.activeDays) {
-        summary.push(`Golf days ${golf.activeDays} → ${count}`);
       }
       if (count === MAX_GOLF_DAYS) golf.restDays = [];
-      golf.activeDays = count;
+      setActiveDays(count);
       golf.activeDaysExplicit = true;
       activeDaysSet = true;
     }
@@ -489,11 +304,11 @@ export function applyGolfChanges(previous, rawChanges, context) {
   // Only what the answer adds needs the user's words: "Saturday is now a
   // competition" keeps Saturday's known hole count without repeating it.
   const groundRound = (round, before, where) => {
-    if (!mentioned(round.date)) flag("rounds", `${name(round.date)} is not in the user's words.`, GOLF_QUESTIONS.rounds, where);
-    if (round.holes !== null && round.holes !== before?.holes && !numberMentioned(round.holes, sources)) {
+    if (!mentioned(round.date) || isRefused(round.date, ["golf", "play", "round"])) flag("rounds", `${name(round.date)} is not in the user's words.`, GOLF_QUESTIONS.rounds, where);
+    if (round.holes !== null && round.holes !== before?.holes && !holesMentioned(round.holes, sources)) {
       flag("holes", `${round.holes} holes is not in the user's words.`, `Roughly 9 or 18 holes on ${name(round.date)}?`, { ...where, field: "holes" });
     }
-    if (round.competition && !before?.competition && !COMPETITION_PATTERN.test(sources.join("\n"))) {
+    if (round.competition && !before?.competition && !names("hasCompetition")) {
       flag("competition", `A competition on ${name(round.date)} is not in the user's words.`, `Is ${name(round.date)}'s round a competition?`, { ...where, field: "competition" });
     }
   };
@@ -519,7 +334,7 @@ export function applyGolfChanges(previous, rawChanges, context) {
 
   if (changes.rounds !== undefined) {
     if (changes.rounds === "same-as-last-week") {
-      if (!SAME_PATTERN.test(said)) {
+      if (!says(said, SAME)) {
         flag("rounds", "The user did not ask for last week's playing days.", GOLF_QUESTIONS.rounds, { key: "rounds" });
       } else if (!previousWeek?.golf?.roundsKnown) {
         flag("rounds", "Last week's playing days are not saved.", `I don't have last week's playing days. ${GOLF_QUESTIONS.rounds}`, { key: "rounds" });
@@ -537,7 +352,7 @@ export function applyGolfChanges(previous, rawChanges, context) {
     } else {
       const given = requireList(changes.rounds, "rounds", 7).map((raw) => normalizeRound(raw, resolve));
       const rounds = given.map((round) => merged(round, null));
-      if (rounds.length === 0 && !NO_ROUNDS_PATTERN.test(said) && !NO_GOLF_PATTERN.test(said)) {
+      if (rounds.length === 0 && !words.noRounds) {
         flag("rounds", "The user did not say they are not playing.", GOLF_QUESTIONS.rounds, { key: "rounds" });
       }
       rounds.forEach((round, index) => groundRound(round, null, { key: "rounds", index }));
@@ -569,7 +384,7 @@ export function applyGolfChanges(previous, rawChanges, context) {
 
   const groundLesson = (lesson, where) => {
     if (!mentioned(lesson.date)) flag("lessons", `${name(lesson.date)} is not in the user's words.`, `Which day is the lesson?`, where);
-    if (!LESSON_PATTERN.test(sources.join("\n"))) flag("lessons", "A lesson is not in the user's words.", `Do you have a lesson on ${name(lesson.date)}?`, where);
+    if (!names("hasLesson")) flag("lessons", "A lesson is not in the user's words.", `Do you have a lesson on ${name(lesson.date)}?`, where);
   };
   if (changes.lessons !== undefined) {
     const lessons = requireList(changes.lessons, "lessons", 7).map((raw) => normalizeLesson(raw, resolve));
@@ -596,7 +411,7 @@ export function applyGolfChanges(previous, rawChanges, context) {
     const named = [];
     for (const [index, ref] of requireList(changes.practiceDays, "practiceDays", 7).entries()) {
       const date = resolve(ref);
-      if (mentioned(date)) named.push(date);
+      if (mentioned(date) && !isRefused(date, ["golf", "practice"])) named.push(date);
       else flag("practiceDays", `${name(date)} is not in the user's words.`, "Which days do you want to practise?", { key: "practiceDays", index });
     }
     const days = [...new Set(named)].sort();
@@ -608,11 +423,11 @@ export function applyGolfChanges(previous, rawChanges, context) {
 
   if (changes.focus !== undefined) {
     if (changes.focus === "balance") {
-      if (!BALANCE_PATTERN.test(said)) flag("focus", "The user did not ask you to choose the practice balance.", GOLF_QUESTIONS.focus, { key: "focus" });
+      if (!says(said, BALANCE)) flag("focus", "The user did not ask you to choose the practice balance.", GOLF_QUESTIONS.focus, { key: "focus" });
       golf.focus = { mode: "balance", areas: [] };
       summary.push("Golf: balanced practice");
     } else if (changes.focus === "same-as-last-week") {
-      if (!SAME_PATTERN.test(said)) {
+      if (!says(said, SAME)) {
         flag("focus", "The user did not ask for last week's focus.", GOLF_QUESTIONS.focus, { key: "focus" });
       } else if (!previousWeek?.golf?.focus) {
         flag("focus", "Last week's focus is not saved.", `I don't have last week's focus. ${GOLF_QUESTIONS.focus}`, { key: "focus" });
@@ -653,7 +468,7 @@ export function applyGolfChanges(previous, rawChanges, context) {
 
   if (changes.restDay !== undefined) {
     const date = resolve(changes.restDay);
-    if (!mentioned(date)) flag("restDay", `${name(date)} is not in the user's words.`, "Which day should be golf-free?", { key: "restDay" });
+    if (!mentioned(date) || words.isOtherRest(weekdayIndex(date))) flag("restDay", `${name(date)} is not in the user's words.`, "Which day should be golf-free?", { key: "restDay" });
     if (golf.rounds.some((round) => round.date === date) || golf.lessons.some((lesson) => lesson.date === date)) {
       flag("restDay", `The user plays or has a lesson on ${name(date)}.`, `You're playing on ${name(date)}. Which day should be golf-free?`, { key: "restDay" });
     }
@@ -661,10 +476,7 @@ export function applyGolfChanges(previous, rawChanges, context) {
     golf.pins = golf.pins.filter((pin) => pin.date !== date);
     setOptional(golf, "practiceDays", (golf.practiceDays ?? []).filter((day) => day !== date));
     // Naming a golf-free day ends a week of golf every day.
-    if (golf.activeDays >= MAX_GOLF_DAYS) {
-      summary.push(`Golf days ${golf.activeDays} → ${DEFAULT_GOLF_DAYS}`);
-      golf.activeDays = DEFAULT_GOLF_DAYS;
-    }
+    if (golf.activeDays >= MAX_GOLF_DAYS) setActiveDays(DEFAULT_GOLF_DAYS);
     summary.push(`Golf: rest day ${shortWeekday(date)}`);
   }
 
@@ -694,7 +506,7 @@ export function applyGolfChanges(previous, rawChanges, context) {
       if (!Number.isInteger(minutes) || minutes < 10 || minutes > 240) throw new Error("minutes must be whole minutes from 10 to 240.");
       const question = `How much time do you have for golf on ${name(date)}?`;
       if (!mentioned(date)) flag("minutes", `${name(date)} is not in the user's words.`, question, { key: "minutes", day: ref });
-      if (!numberMentioned(minutes, sources)) flag("minutes", `${minutes} minutes is not in the user's words.`, question, { key: "minutes", day: ref });
+      if (!minutesMentioned(minutes, sources)) flag("minutes", `${minutes} minutes is not in the user's words.`, question, { key: "minutes", day: ref });
       golf.minutes = { ...golf.minutes, [date]: minutes };
       summary.push(`Golf: ${shortWeekday(date)} ${minutes} min`);
     }
@@ -735,20 +547,35 @@ export function applyGolfChanges(previous, rawChanges, context) {
   // Golf named on every day of the week is the user's own seven-day week, and
   // more named days than the week had raise its count: the newer words win.
   const named = new Set([...golf.rounds, ...golf.lessons].map((entry) => entry.date).concat(golf.practiceDays ?? []));
+  // Whether the days in the user's words come to this many. A day they leave out must be out of the change as well.
+  const isAskedFor = (count) => {
+    const inWeek = (days) => weekDates(weekStart).filter((date) => days.has(weekdayIndex(date)));
+    const taken = new Set([changes.restDay, ...(changes.unavailableDays ?? [])].filter((ref) => ref !== undefined).map(resolve));
+    const { asked, out, covers, noRest } = readGolf(replyText);
+    if (count < MAX_GOLF_DAYS) return covers && inWeek(asked).filter((date) => !taken.has(date)).length === count;
+    const settled = new Set([...named, ...taken]);
+    if (inWeek(out).some((date) => !settled.has(date))) return false;
+    return countMentioned(count, sources) || noRest || words.noRest || new Set([...inWeek(asked), ...settled]).size === count;
+  };
   if (golf.activeDays > 0 && named.size > golf.activeDays) {
-    if (activeDaysSet && !sevenFromNamedDays) {
+    if (activeDaysSet && Number(changes.activeDays) < MAX_GOLF_DAYS) {
       flag("activeDays", `The user named golf on ${named.size} days but asked for ${golf.activeDays}.`, `You've named golf on ${named.size} days. How many golf days do you want?`, { key: "activeDays" });
     } else {
-      summary.push(named.size >= MAX_GOLF_DAYS ? "Golf: every day, no golf-free day" : `Golf days ${golf.activeDays} → ${named.size}`);
-      golf.activeDays = named.size;
+      if (named.size >= MAX_GOLF_DAYS) summary.push("Golf: every day, no golf-free day");
+      setActiveDays(named.size);
       golf.activeDaysExplicit = true;
       if (named.size >= MAX_GOLF_DAYS) golf.restDays = [];
     }
   }
-  if (sevenFromNamedDays && named.size < MAX_GOLF_DAYS) {
-    flag("activeDays", "The user did not ask for golf every day.", "Golf on all seven days next week, with no golf-free day?", { key: "activeDays" });
+  if (countFromDays !== null && !isAskedFor(countFromDays)) {
+    if (countFromDays === MAX_GOLF_DAYS) flag("activeDays", "The user did not ask for golf every day.", "Golf on all seven days next week, with no golf-free day?", { key: "activeDays" });
+    else flag("activeDays", `The user did not ask for ${countFromDays} golf days.`, "How many golf days do you want next week?", { key: "activeDays" });
   }
 
+  if (daysLine !== null) {
+    const isSaid = golf.activeDays === daysBefore || summary.includes("Golf: every day, no golf-free day");
+    summary.splice(daysLine, 1, ...(isSaid ? [] : [`Golf days ${daysBefore} → ${golf.activeDays}`]));
+  }
   return { golf, summary, problems };
 }
 
