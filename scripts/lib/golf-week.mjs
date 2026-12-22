@@ -28,6 +28,7 @@
  * in the user's (or their coach's) words.
  */
 import { listMemoryEntries } from "./memory.mjs";
+import { word } from "./plan-words.mjs";
 import { listPlaybooks } from "./playbooks.mjs";
 import {
   addDays,
@@ -153,7 +154,6 @@ const NUMBER_WORDS = Object.freeze({
   120: ["two hours", "2 hours", "2 h", "2h", "två timmar", "kaksi tuntia", "kahden tunnin"],
 });
 
-const word = (body) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${body})(?![\\p{L}\\p{N}])`, "iu");
 // A competition or a lesson needs the user to name one: an "important round"
 // is an ordinary round, and a coach's advice is not a booked lesson. A Finnish
 // "tunti" is only an hour; it is a lesson with a prefix that says so.

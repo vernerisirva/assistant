@@ -132,10 +132,11 @@
     "appliesTo": "the-applied-weekly-plans-own-tasks-for-its-week",
     "writesRequire": "explicit-approval-of-the-exact-stored-proposal",
     "changesOnly": "what-the-user-asked-for-and-what-that-needs",
+    "plansTheRestOfTheWeekAgain": "only-when-the-users-own-words-ask-for-it",
     "allowedChanges": ["create-task", "change-title-description-or-date", "delete-task"],
     "refusesStaleApproval": true,
     "leavesAlone": [
-      "tasks-on-days-that-have-passed-unless-the-user-moves-them",
+      "tasks-on-days-that-have-passed-unless-the-user-moves-them-or-asks-for-the-rest-of-the-week-to-be-planned-again",
       "tasks-changed-since-the-plan-made-them",
       "completed-tasks",
       "tasks-the-user-removed-unless-the-change-is-about-them",

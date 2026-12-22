@@ -438,6 +438,10 @@ describe("agent configuration", () => {
     assert.match(guide, /It makes that change and what the change itself needs, such as groceries for a new dish, and doesn't plan the rest of the week again: moving a gym session moves one task\./);
     assert.match(guide, /It keeps every task that already fits, proposes exactly what to add, change \(title, details or date\) or remove, adds nothing for an activity that day already has, and leaves days that have passed and tasks the user changed, completed, made themselves, or removed \(unless the change names that day or changes that task\) as they are, saying so\. It changes nothing in Todoist\./);
     assert.match(guide, /A session missed on a day that has passed can still move: `I missed Monday's gym, I'll do it Friday` → `\{"moves":\[\{"activity":"gym","from":"monday","to":"friday"\}\]\}`/);
+    // Planning the rest of the week again is the user's request, in their words, and never the agent's idea.
+    assert.match(guide, /Only when the user asks for the rest of the week to be planned again \(`Re-plan the rest of the week`, `Planera om resten av veckan`, `Suunnittele loppuviikko uusiksi`\), add `"replan": "EXACT USER WORDS"` to that JSON/);
+    assert.match(guide, /What is done, what the user changed and the days they chose stay\./);
+    assert.match(guide, /Never add `replan` on your own/);
     assert.match(guide, /Only an explicit approval of that proposal \(`Approve`, `Yes`, `OK`\) carries it out: `npm run --silent weekly-plan -- reconcile-apply --plan-id ID --proposal-id rN --reply-text "EXACT_REPLY"`/);
     assert.match(guide, /If Todoist changed in between, it changes nothing and says so/);
     assert.match(guide, /This is the normal Todoist approval, not this routine's standing authorization: never edit, move or delete the plan's tasks any other way\./);

@@ -10,7 +10,8 @@
  *             holds the shown version first, and keeps it held while a question is open
  *   keep      the user keeps the shown version and drops the change they asked for
  *   reconcile        after the plan was applied: propose the exact Todoist changes a new
- *                    change needs (add, change, remove), stored for approval; changes nothing
+ *                    change needs (add, change, remove), stored for approval; changes nothing.
+ *                    Plans the rest of the week again only when the user's words ask for it (replan)
  *   reconcile-apply  make exactly a stored proposal's changes after the user's explicit approval
  *   accept    apply the displayed version now after an explicit OK
  *   cancel    cancel a draft or pending plan; nothing is created
@@ -88,6 +89,7 @@ import {
 } from "./lib/weekly-plan-store.mjs";
 import { applyWeeklyPlan, createWeeklyPlanTodoistGateway, readOpenTasksWithRetry } from "./lib/weekly-plan-apply.mjs";
 import { exactWeek, withSessionNames } from "./lib/weekly-plan-exact.mjs";
+import { asksToReplan } from "./lib/weekly-plan-replan.mjs";
 import {
   addReconciliation,
   applyReconciliation,
@@ -1268,14 +1270,21 @@ async function applyDue(options, context) {
  * A change after the plan was applied. Its tasks exist, so nothing is
  * revised or undone: the week the user now wants is the plan's own tasks plus
  * exactly their change (grounded in their words, weekly-plan-exact.mjs), and
- * nothing else is planned again. It is compared with the plan's tasks as
- * Todoist holds them now, and the exact changes are stored as one proposal
+ * nothing else is planned again, unless they ask for the rest of the week to
+ * be (`replan`, weekly-plan-replan.mjs). It is compared with the plan's tasks
+ * as Todoist holds them now, and the exact changes are stored as one proposal
  * for the user's approval. Nothing in Todoist changes here.
  */
 async function reconcile(options, context) {
-  const changes = await readJsonOption(options.changesJson, options.changesJsonStdin, context.stdin, "changes");
-  if (!changes || typeof changes !== "object" || Array.isArray(changes)) {
+  const given = await readJsonOption(options.changesJson, options.changesJsonStdin, context.stdin, "changes");
+  if (!given || typeof given !== "object" || Array.isArray(given)) {
     throw new Error("reconcile needs --changes-json or --changes-json-stdin with a JSON object.");
+  }
+  // Planning the rest of the week again is only ever the user's own request.
+  const { replan: words, ...changes } = given;
+  const replan = words !== undefined;
+  if (replan && !asksToReplan(words)) {
+    throw new Error("replan holds the user's exact words asking for the rest of the week to be planned again, and these don't ask for that. Leave it out, so only what the user asked for changes.");
   }
   const store = context.store;
   const { config, food } = context.planning();
@@ -1305,7 +1314,7 @@ async function reconcile(options, context) {
     : { today };
   let changed;
   try {
-    changed = applyWeeklyPlanChanges(base.inputs, base.plan, changes, { config, food, golfContext, applied: { today } });
+    changed = applyWeeklyPlanChanges(base.inputs, base.plan, changes, { config, food, golfContext, applied: { today, replan } });
   } catch (error) {
     if (error instanceof GolfInputError) return clarification(planId, error.problems);
     if (error instanceof RecipeInputError) return recipeClarification(planId, error);
@@ -1321,10 +1330,10 @@ async function reconcile(options, context) {
   const open = new Set(read.tasks.map((task) => String(task.id)));
   const closed = await closedTaskStates(todoist, Object.values(base.expected).map((entry) => entry.taskId).filter((taskId) => !open.has(taskId)));
   const named = namedOperations(changes, document.weekStart);
-  const week = exactWeek({ base, changes, changed, named, canChange: changeableOperations(base, read.tasks), today, config, food });
+  const week = exactWeek({ base, changes, changed, named, canChange: changeableOperations(base, read.tasks), today, config, food, replan, openTasks: read.tasks });
   await resolveConfiguredTarget(week, config, context);
   const planned = planReconciliation({ expected: base.expected, target: week.operations, openTasks: read.tasks, closed, named, moves: week.moves, today });
-  const summary = [...new Set([...changed.summary, ...week.notes])];
+  const summary = [...new Set([...changed.summary, ...(replan ? ["The rest of the week, planned again"] : []), ...week.notes])];
   const record = createReconciliationRecord(document, { base, summary, targetInputs: week.inputs, targetPlan: week.plan, targetOperations: week.operations, planned, now });
   if (record.changes.length === 0) {
     return { status: "unchanged", planId, proposalId: null, changes: 0, telegramText: formatReconciliationProposal(document, record) };
