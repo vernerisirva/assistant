@@ -39,6 +39,7 @@ export function parseTodoistArgs(argv) {
   let taskJson = null;
   let taskJsonStdin = false;
   let detailStdin = false;
+  let matchContentStdin = false;
   let dryRun = false;
   let text = false;
   /**
@@ -75,6 +76,10 @@ export function parseTodoistArgs(argv) {
     }
     if (arg === "--detail-stdin") {
       detailStdin = true;
+      continue;
+    }
+    if (arg === "--match-content-stdin") {
+      matchContentStdin = true;
       continue;
     }
 
@@ -160,19 +165,27 @@ export function parseTodoistArgs(argv) {
   if (text) parsed.text = true;
   if (taskJsonStdin) parsed.taskJsonStdin = true;
   if (detailStdin) parsed.detailStdin = true;
+  if (matchContentStdin) parsed.matchContentStdin = true;
 
   if (detailStdin && options.detail !== undefined) {
     throw new Error("Use either --detail or --detail-stdin, not both.");
   }
+  if (matchContentStdin && options.matchContent !== undefined) {
+    throw new Error("Use either --match-content or --match-content-stdin, not both.");
+  }
+  if (matchContentStdin && (detailStdin || taskJsonStdin)) {
+    throw new Error("Only one of --match-content-stdin, --detail-stdin and --task-json-stdin can read stdin. Find the task by title first, then use --task-id.");
+  }
 
-  if (["close", "reopen", "delete", "update"].includes(command) && !parsed.options.taskId) {
+  if (["close", "reopen", "delete"].includes(command) && !parsed.options.taskId) {
     throw new Error("--task-id is required.");
   }
 
+  if (["update", "exact-update"].includes(command) && !parsed.options.taskId && !parsed.options.matchContent && !matchContentStdin) {
+    throw new Error("--task-id or --match-content is required.");
+  }
+
   if (command === "exact-update") {
-    if (!parsed.options.taskId && !parsed.options.matchContent) {
-      throw new Error("--task-id or --match-content is required.");
-    }
     if (!parsed.options.action) {
       throw new Error("--action is required.");
     }
@@ -193,7 +206,11 @@ export async function runTodoistCli(argv, {
   }
 
   if (parsed.detailStdin) {
-    parsed.options = { ...parsed.options, detail: await readDetailFromStdin(stdin) };
+    parsed.options = { ...parsed.options, detail: await readTextFromStdin(stdin, "--detail-stdin", "the text to add") };
+  }
+
+  if (parsed.matchContentStdin) {
+    parsed.options = { ...parsed.options, matchContent: await readTextFromStdin(stdin, "--match-content-stdin", "the task's title") };
   }
 
   if (parsed.command === "help") {
@@ -205,8 +222,15 @@ export async function runTodoistCli(argv, {
         "npm run todoist -- add --content \"Ask about pricing\" --project \"Work\" --section \"Interviews\" --dry-run",
         "npm run todoist -- add --task-json-stdin --dry-run --text <<'JSON'\n{\"content\":\"Review AI research updates\",\"description\":\"Goal:\\nFind 1-3 updates.\"}\nJSON",
         "npm run todoist -- exact-update --task-id TASK_ID --action format-description --dry-run",
+        "npm run todoist -- exact-update --match-content \"Exact task title\" --action complete --dry-run",
       ],
     };
+  }
+
+  if (parsed.command === "update" && !parsed.options.taskId) {
+    const resolution = await resolveExactTarget(client ?? createTodoistClient({ token: env.TODOIST_API_TOKEN }), parsed.options);
+    if (resolution.status !== "exact") return resolution;
+    parsed.options = { ...parsed.options, taskId: resolution.task.id };
   }
 
   if (parsed.dryRun && writeCommands.has(parsed.command)) {
@@ -576,15 +600,15 @@ async function readTaskJsonFromStdin(stream) {
 }
 
 /**
- * Comment and detail text straight from stdin. Nothing is quoted, escaped or
- * parsed, so apostrophes, quotes, backslashes and real line breaks all arrive
- * exactly as written. This is the same principle as --task-json-stdin: text the
- * user wrote never travels through a shell argument.
+ * Comment and detail text, or a task's title, straight from stdin. Nothing is
+ * quoted, escaped or parsed, so apostrophes, quotes, backslashes and real line
+ * breaks all arrive exactly as written. This is the same principle as
+ * --task-json-stdin: text the user wrote never travels through a shell argument.
  */
-async function readDetailFromStdin(stream) {
+async function readTextFromStdin(stream, flag, what) {
   if (!stream || stream.isTTY) {
     throw new Error(
-      "--detail-stdin needs text on stdin. Pipe it in, for example with a quoted heredoc.",
+      `${flag} needs text on stdin. Pipe it in, for example with a quoted heredoc.`,
     );
   }
 
@@ -593,7 +617,7 @@ async function readDetailFromStdin(stream) {
   const raw = Buffer.concat(chunks).toString("utf8");
 
   if (!raw.trim()) {
-    throw new Error("--detail-stdin received empty stdin. Provide the text to add.");
+    throw new Error(`${flag} received empty stdin. Provide ${what}.`);
   }
 
   return raw;
@@ -604,17 +628,19 @@ function mergeTaskJson(taskJson, options) {
   return { ...taskJson, ...options };
 }
 
+/**
+ * The one task a command is for, by its id or its title. A title is compared
+ * here with every open task: sent to Todoist as a filter it is refused, because
+ * the filter language is not a text search.
+ */
+async function resolveExactTarget(client, { taskId, matchContent }) {
+  const tasks = taskId ? [await client.getTask(taskId)] : await client.getTasks({});
+  if (!Array.isArray(tasks)) throw new Error("Todoist returned an unreadable task list, so nothing was changed.");
+  return resolveExactTodoistTask(tasks, { taskId, content: matchContent });
+}
+
 async function runExactUpdate(client, parsed) {
-  const task = parsed.options.taskId
-    ? await client.getTask(parsed.options.taskId)
-    : null;
-  const tasks = task
-    ? [task]
-    : await client.getTasks({ filter: parsed.options.matchContent });
-  const resolution = resolveExactTodoistTask(tasks, {
-    taskId: parsed.options.taskId,
-    content: parsed.options.matchContent,
-  });
+  const resolution = await resolveExactTarget(client, parsed.options);
 
   if (resolution.status !== "exact") {
     return resolution;

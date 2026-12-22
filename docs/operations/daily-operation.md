@@ -223,7 +223,7 @@ npm run todoist -- exact-update --task-id TASK_ID --action append-detail --detai
 npm run todoist -- exact-update --match-content "Gym workout" --action complete
 ```
 
-If `--match-content` resolves multiple tasks, ask one clarifying question instead of editing.
+`--match-content` needs the task's whole title and acts only when exactly one open task has it. Otherwise nothing changes and the result lists the tasks to choose from: ask one clarifying question, then use `--task-id`.
 
 ## Weekly Plan
 
