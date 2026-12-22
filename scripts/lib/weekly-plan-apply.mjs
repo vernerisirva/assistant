@@ -24,9 +24,11 @@ import {
   abandonApply,
   assertUnchangedSinceDisplay,
   beginApply,
+  beginRetry,
   finishApply,
   isOutcomeDone,
   isPlanDue,
+  recordAcceptanceFailure,
   recordApplyDeferral,
   recordApplyHold,
   recordOutcome,
@@ -54,11 +56,14 @@ export function createWeeklyPlanTodoistGateway(client) {
 }
 
 /**
- * @param trigger "deadline" (review window elapsed) or "accepted" (explicit OK
- *   for `expectedVersion`). A plan left in `applying` by a crash is resumed by
- *   either trigger. While a change the user asked for is open (`revisionHold`)
- *   neither applies the shown version: an OK then most likely answers the
- *   open question, so it comes back as `change-open`.
+ * @param trigger "deadline" (review window elapsed), "accepted" (explicit OK
+ *   for `expectedVersion`) or "retry" (the user asked for the tasks of
+ *   `expectedVersion` that couldn't be created: only those are tried again,
+ *   and when Todoist still can't be read the plan stays as it was). A plan
+ *   left in `applying` by a crash is resumed by any of them. While a change
+ *   the user asked for is open (`revisionHold`) none applies the shown
+ *   version: an OK then most likely answers the open question, so it comes
+ *   back as `change-open`.
  * @param lockWaitMs how long an OK in chat waits for a check that holds the plan
  * @returns `{ applied, reason, document, summary }`
  */
@@ -75,15 +80,19 @@ export async function applyWeeklyPlan({
   timezone = WEEKLY_PLAN_TIMEZONE,
   lockWaitMs = 0,
 }) {
-  if (!["deadline", "accepted"].includes(trigger)) throw new Error(`Unknown apply trigger: ${trigger}`);
+  if (!["deadline", "accepted", "retry"].includes(trigger)) throw new Error(`Unknown apply trigger: ${trigger}`);
 
   return store.withPlanLock(planId, async () => {
     let document = store.readPlan(planId);
+    const retry = trigger === "retry" && ["failed", "applied_with_errors"].includes(document.status);
 
-    if (FINAL_STATUSES.includes(document.status)) {
+    if (retry) {
+      if (expectedVersion !== document.apply.version) throw new Error(`Version v${document.apply.version} is the one whose tasks couldn't be created, not v${expectedVersion}; nothing was created.`);
+      assertUnchangedSinceDisplay(document, expectedVersion);
+    } else if (FINAL_STATUSES.includes(document.status) || (trigger === "retry" && document.status !== "applying")) {
       return { applied: false, reason: `already ${document.status}`, document, summary: null };
     }
-    if (document.status !== "applying") {
+    if (document.status !== "applying" && !retry) {
       if (trigger === "deadline" && !isPlanDue(document, now())) {
         return { applied: false, reason: "not due", document, summary: null };
       }
@@ -106,16 +115,18 @@ export async function applyWeeklyPlan({
     } catch (error) {
       // Final and reported once; a tampered plan is never retried.
       document = store.writePlan(abandonApply(document, { reason: error.message, trigger, now: now() }));
-      return { applied: false, reason: "changed-after-display", document, summary: formatApplySummary(document) };
+      return { applied: false, reason: "changed-after-display", document, summary: summaryOf(document) };
     }
 
     const operations = versionEntry(document, version).plan.operations;
     let openTasks = [];
-    if (operations.some((operation) => !isOutcomeDone(document.apply?.outcomes?.[operation.opId]))) {
+    if (retry || operations.some((operation) => !isOutcomeDone(document.apply?.outcomes?.[operation.opId]))) {
       const read = await readOpenTasksWithRetry(todoist, { sleep, retryDelaysMs });
       if (read.error) {
         const message = shorten(read.error.message);
+        if (retry) throw new Error(`Could not reach Todoist, so nothing was created and the plan stays as it was: ${message}`);
         if (trigger === "accepted" && document.status === "pending") {
+          store.writePlan(recordAcceptanceFailure(document, { now: now() }));
           throw new Error(`Could not reach Todoist, so nothing was created and the plan stays pending: ${message}`);
         }
         const attempts = (document.applyDeferrals?.count ?? 0) + 1;
@@ -130,7 +141,7 @@ export async function applyWeeklyPlan({
             now: now(),
           }),
         );
-        return { applied: false, reason: "todoist-unavailable", document, summary: formatApplySummary(document) };
+        return { applied: false, reason: "todoist-unavailable", document, summary: summaryOf(document) };
       }
       openTasks = read.tasks;
     }
@@ -149,7 +160,7 @@ export async function applyWeeklyPlan({
       }
     }
 
-    document = store.writePlan(beginApply(document, { trigger, now: now() }));
+    document = store.writePlan(retry ? beginRetry(document, { now: now() }) : beginApply(document, { trigger, now: now() }));
     const today = localDateInTimeZone(now(), timezone);
     const save = (opId, outcome) => {
       document = store.writePlan(recordOutcome(document, opId, outcome, now()));
@@ -223,9 +234,12 @@ export async function applyWeeklyPlan({
     }
 
     document = store.writePlan(finishApply(document, now()));
-    return { applied: true, reason: null, document, summary: formatApplySummary(document) };
+    return { applied: true, reason: null, document, summary: summaryOf(document) };
   }, { waitMs: lockWaitMs });
 }
+
+/** What this run did: a second try for what was missing says nothing about the tasks that were there. */
+const summaryOf = (document) => formatApplySummary(document, { only: document.apply.retried });
 
 /**
  * Reuses the shared duplicate guard. An exact title match with the same due

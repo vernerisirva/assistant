@@ -314,6 +314,28 @@ export function normalizeExistingTasks(tasks, weekStart) {
   return result.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
 }
 
+const TODOIST_UNREADABLE_NOTE =
+  "I couldn't retrieve your Todoist tasks, so I can't safely rule out duplicates. I'll check again before creating anything, and ask you first if that week already has tasks this plan didn't account for.";
+/** Earlier wordings of the same note, still in stored plans. */
+const TODOIST_UNREADABLE_NOTES = Object.freeze([TODOIST_UNREADABLE_NOTE, "I couldn't read Todoist just now; duplicates are re-checked before anything is created."]);
+
+/**
+ * Has these inputs planned around the user's open Todoist tasks. When those
+ * can't be read (null) the plan says so, and its automatic apply waits for an
+ * OK if the week turns out to have tasks it didn't count (`existingUnchecked`).
+ */
+export function countTodoistTasks(inputs, tasks) {
+  inputs.notes = inputs.notes.filter((note) => !TODOIST_UNREADABLE_NOTES.includes(note));
+  delete inputs.existingUnchecked;
+  if (tasks) {
+    inputs.existing = normalizeExistingTasks(tasks, inputs.weekStart);
+  } else {
+    inputs.notes.push(TODOIST_UNREADABLE_NOTE);
+    inputs.existingUnchecked = true;
+  }
+  return inputs;
+}
+
 /**
  * A custom meal must be a complete recipe in the week's recipe language
  * (recipes.mjs refuses anything less, saying what is missing). Shopping items
@@ -1020,10 +1042,11 @@ const GOLF_CHANGE_HINT =
  * counts, so nothing missed is caught up, and a change can't put anything
  * there. A session the change takes away is not placed on another day, unless
  * the rest of the week is planned again along with it (`applied.replan`,
- * weekly-plan-replan.mjs); then a change of its own isn't needed either.
+ * weekly-plan-replan.mjs). Then a change of its own isn't needed, nor when it
+ * is only about the tasks that couldn't be created (`applied.retry`).
  *
  * @param golfContext `{ today, previousWeek, normalWeekText }` for golf changes
- * @param applied `{ today, replan }` when the plan's tasks already exist
+ * @param applied `{ today, replan, retry }` when the plan's tasks already exist
  * @returns `{ inputs, summary, note, moves, golfLeftOut }`: the changed inputs,
  *   what changed in the user's terms, each session that goes to another day,
  *   and the days "golf only on …" leaves out
@@ -1034,7 +1057,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
   const changes = requireObject(rawChanges ?? {}, "Weekly plan changes");
   rejectUnknownKeys(changes, CHANGE_KEYS, "weekly plan changes");
   const substantive = Object.keys(changes).filter((key) => key !== "note");
-  if (substantive.length === 0 && !applied?.replan) throw new Error("A weekly plan revision needs at least one change.");
+  if (substantive.length === 0 && !applied?.replan && !applied?.retry) throw new Error("A weekly plan revision needs at least one change.");
   assertRevisable(previousInputs);
 
   if (!food?.weeklyMealPlan) throw new Error("The food config is required to change a weekly plan.");
@@ -1046,11 +1069,9 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
   // and keep each session's dish only in food.prep.
   inputs.food.language ??= defaultLanguage(food);
   inputs.food.portions ??= {};
-  let pins = previousPlan.placements.map((entry) => {
-    const mealId = entry.activity === "mealPrep" ? entry.mealId ?? previousPlan.food?.prep?.find((session) => session.date === entry.date)?.mealId : null;
-    return { ...entry, ...(mealId ? { mealId } : {}), was: entry.date };
-  });
-  if (inputs.golf && previousPlan.golf) inputs.golf = keepCurrentGolfWeek(inputs.golf, previousPlan.golf);
+  const shown = keepShownWeek(inputs, previousPlan);
+  let pins = shown.pins.map((pin) => ({ ...pin, was: pin.date }));
+  if (shown.golf) inputs.golf = shown.golf;
   const addedIds = () => inputs.food.addedMeals.map((meal) => (typeof meal === "string" ? meal : meal.id));
 
   const over = (date) => Boolean(applied) && date < applied.today;
@@ -1403,6 +1424,16 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
   };
 }
 
+/** The inputs with every session of a plan, golf included, on the day it has there. */
+export function keepShownWeek(inputs, plan) {
+  const dishOn = (date) => plan.food?.prep?.find((session) => session.date === date)?.mealId;
+  const pins = plan.placements.map((entry) => {
+    const mealId = entry.activity === "mealPrep" ? entry.mealId ?? dishOn(entry.date) : null;
+    return { ...entry, ...(mealId ? { mealId } : {}) };
+  });
+  return { ...inputs, pins, golf: inputs.golf && plan.golf ? keepCurrentGolfWeek(inputs.golf, plan.golf) : inputs.golf };
+}
+
 /** A plan made before the golf week planner can be accepted or cancelled, never changed. */
 export function assertRevisable(inputs) {
   if (inputs.golf === undefined && LEGACY_GOLF_TARGETS.some((key) => inputs.targets?.[key] > 0)) {
@@ -1717,50 +1748,62 @@ export function formatRevisionHold(document, { timezone = WEEKLY_PLAN_TIMEZONE }
   ].join("\n");
 }
 
-const HELD_LABELS = Object.freeze({ shopping: "groceries", mealPrep: "cooking", gym: "gym", golf: "golf", stretch: "stretching" });
+const TASK_LABELS = Object.freeze({ shopping: "groceries", mealPrep: "cooking", gym: "gym", golf: "golf", stretch: "stretching" });
+
+/** "groceries Tue, gym Thu", for tasks given as `{ activity, date }`; one without a date is named without a day. */
+export function nameTasks(tasks) {
+  return [...new Set(tasks.map(({ activity, date }) => `${TASK_LABELS[activity] ?? activity}${date ? ` ${shortWeekday(date)}` : ""}`))].join(", ");
+}
 
 /** The one message for a plan held at its deadline: it was built without Todoist, and that week has tasks it didn't count. */
 export function formatApplyHold(document) {
-  const found = [
-    ...new Set((document.applyHold?.unaccounted ?? []).map(({ activity, date }) => `${HELD_LABELS[activity] ?? activity} ${shortWeekday(date)}`)),
-  ];
   return [
     `Weekly plan · ${formatWeekLabel(document.weekStart)} · v${document.currentVersion}: nothing created yet`,
-    `I couldn't read Todoist when I made this plan, and that week already has tasks it didn't account for (${found.join(", ")}). To avoid doubling up, I didn't create anything automatically.`,
+    `I couldn't read Todoist when I made this plan, and that week already has tasks it didn't account for (${nameTasks(document.applyHold?.unaccounted ?? [])}). To avoid doubling up, I didn't create anything automatically.`,
     "Reply OK to create the plan as shown anyway, tell me what to change, or Skip this week to cancel.",
   ].join("\n");
 }
 
-export function formatApplySummary(document) {
+/**
+ * What an apply did, task by task, and what the user can do about what failed:
+ * nothing is tried again before they say so.
+ *
+ * @param only the operations a second try was for; all of them by default
+ * @param offer false once there is nothing left to create
+ */
+export function formatApplySummary(document, { only = null, offer = true } = {}) {
   const entry = document.versions.find((candidate) => candidate.version === document.apply?.version);
   const outcomes = document.apply?.outcomes ?? {};
-  const operations = entry?.plan.operations ?? [];
+  const all = entry?.plan.operations ?? [];
+  const operations = only ? all.filter((operation) => only.includes(operation.opId)) : all;
+  const others = all.length - operations.length;
   const byStatus = (status) => operations.filter((operation) => outcomes[operation.opId]?.status === status);
   const created = byStatus("created");
   const existing = byStatus("already_exists");
   const failed = byStatus("failed");
   const past = byStatus("skipped_past_date");
-  const title =
-    document.status === "applied"
-      ? "Applied weekly plan"
-      : document.status === "applied_with_errors"
-        ? "Applied weekly plan, with errors"
-        : "Weekly plan could not be applied";
+  const title = {
+    applied: others > 0 ? "Created what was missing" : "Applied weekly plan",
+    applied_with_errors: others > 0 ? "Created what was missing, but not all" : "Applied weekly plan, with errors",
+  }[document.status] ?? "Weekly plan could not be applied";
 
   const counts = [`Created: ${created.length}`, `Already existed: ${existing.length}`, `Failed: ${failed.length}`];
   if (past.length > 0) counts.push(`Skipped (date passed): ${past.length}`);
   const lines = [`${title} · ${formatWeekLabel(document.weekStart)} · v${document.apply.version}`, counts.join(" · ")];
+  if (others > 0) lines.push(`The plan's other ${others} task${others === 1 ? " stays as it is" : "s stay as they are"}.`);
   const errors = new Set(failed.map((operation) => outcomes[operation.opId].error));
-  if (failed.length > 1 && errors.size === 1) {
-    lines.push("", `Reason: ${[...errors][0]}`);
-  } else if (failed.length > 0) {
-    lines.push("", "Failed:");
-    for (const operation of failed) lines.push(`- ${operation.payload.content}: ${outcomes[operation.opId].error}`);
-  } else if (document.failureReason) {
-    lines.push("", `Reason: ${document.failureReason}`);
+  const shared = failed.length > 1 && errors.size === 1;
+  // When nothing was created, what is missing is the plan itself.
+  const nothing = document.status === "failed";
+  if (failed.length > 0 && !(nothing && shared)) {
+    lines.push("", "Not created:");
+    for (const operation of failed) lines.push(`- ${shortWeekday(operation.date)} ${operation.payload.content}${shared ? "" : `: ${outcomes[operation.opId].error}`}`);
   }
-  if (failed.length > 0) {
-    lines.push("", "Failed items are not retried automatically. Ask me if you want them created.");
+  if (shared) lines.push(...(nothing ? [""] : []), `Reason: ${[...errors][0]}`);
+  else if (failed.length === 0 && document.failureReason) lines.push("", `Reason: ${document.failureReason}`);
+  if (failed.length > 0 && offer) {
+    const reply = nothing ? "Reply OK and I'll create it now, tell me what to change, or Skip this week." : `Reply OK and I'll create the missing one${failed.length === 1 ? "" : "s"} now.`;
+    lines.push("", `Nothing is tried again by itself. ${reply}`);
   }
   return lines.join("\n");
 }
