@@ -750,7 +750,7 @@ describe("weekly plan workflow", () => {
       const lockStore = createWeeklyPlanStore({ stateDir });
       await lockStore.withPlanLock("wp-2026-W40-abc123", async () => {
         assert.equal((await run(["apply-due"])).text, "NO_REPLY");
-        await assert.rejects(run(["accept", "--version", "1", "--reply-text", "OK"]), /being updated right now/);
+        await assert.rejects(run(["accept", "--version", "1", "--reply-text", "OK"], { lockWaitMs: 200 }), /being updated right now/);
       });
       assert.equal(todoist.calls.addTask.length, 0);
       assert.match((await run(["apply-due"])).text, /^Applied weekly plan/);

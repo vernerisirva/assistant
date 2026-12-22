@@ -7,17 +7,18 @@
  * apply is an ordinary Todoist change that needs the user's explicit approval
  * of exactly what will happen:
  *
- * - `planReconciliation` compares the week the user now wants (the same
- *   planner, from the applied version plus their change) with what the plan
+ * - `planReconciliation` compares the week the user now wants (the plan's own
+ *   tasks plus exactly their change, weekly-plan-exact.mjs) with what the plan
  *   expects to be in Todoist and what Todoist really holds. A task that
  *   already fits is kept. A task the plan created and nobody has touched
  *   since may get a new title, description or date, or be removed. A missing
  *   one is added, unless that day already has a task for the same activity;
- *   one the user removed comes back only when the change is about it. A task
- *   the user changed, completed or made themselves is left as it is, and
- *   said so. Anything only the user gives a task (a time, recurrence,
- *   duration, deadline, priority, label, parent, subtask or comment) counts
- *   as their change.
+ *   one the user removed comes back only when the change is about it. A
+ *   session the change moves is its own task on a new day, or it stays: when
+ *   it is done or the user's, no second one is made. A task the user changed,
+ *   completed or made themselves is left as it is, and said so. Anything only
+ *   the user gives a task (a time, recurrence, duration, deadline, priority,
+ *   label, parent, subtask or comment) counts as their change.
  * - The proposal is stored with what each task it touches looked like, and
  *   shown as one approval prompt.
  * - `applyReconciliation` acts only on an explicit approval of that stored
@@ -42,7 +43,9 @@ import { createHash } from "node:crypto";
 import { isApprovalMessage } from "./approval-language.mjs";
 import { findTodoistDuplicates } from "./todoist-duplicates.mjs";
 import { localDateInTimeZone } from "./routine-skips.mjs";
+import { GOLF_ROLES_WITH_TASKS } from "./golf-week.mjs";
 import { readOpenTasksWithRetry } from "./weekly-plan-apply.mjs";
+import { freeOpId, groceryLists } from "./weekly-plan-exact.mjs";
 import { WEEKLY_PLAN_TIMEZONE, classifyExistingTask, formatWeekLabel, operationRequestId } from "./weekly-plan.mjs";
 import { MONTHS, resolvePlanDay, shortWeekday } from "./weekly-plan-dates.mjs";
 import { versionEntry } from "./weekly-plan-store.mjs";
@@ -92,10 +95,21 @@ const notOwnedReason = (entry) => (entry.unconfirmed ? "unconfirmed" : "yours");
  * task the plan is known to have created is `owned`, and only an owned task
  * may ever be changed or removed: one the apply found already in Todoist is
  * the user's, and one it found after its own add was cut off is unconfirmed.
+ *
+ * `operations` are the tasks the next change starts from: the ones the plan
+ * has, so a change never brings along one that failed before (that was said,
+ * and isn't retried), except after a run that was cut off, whose approved
+ * changes nobody has reported yet.
+ *
+ * A reconciliation stored before it kept its plan has `plan: null`; it was
+ * planned on `plannedAt`.
  */
 export function reconciliationBase(document) {
   const last = (document.reconciliations ?? []).filter((record) => RECONCILABLE_STATUSES.includes(record.status) || record.interrupted).at(-1);
-  if (last) return { from: last.id, inputs: last.targetInputs, plan: null, expected: structuredClone(last.expected) };
+  if (last) {
+    const states = last.interrupted ? last.targetOperations.map(({ opId, ...state }) => [opId, state]) : Object.entries(last.expected);
+    return { from: last.id, inputs: last.targetInputs, plan: last.targetPlan ?? null, plannedAt: last.createdAt, operations: states.map(operationOf), expected: structuredClone(last.expected) };
+  }
   const entry = versionEntry(document, document.apply.version);
   const expected = {};
   for (const operation of entry.plan.operations) {
@@ -104,7 +118,20 @@ export function reconciliationBase(document) {
     const owner = outcome.status !== "created" ? USERS : outcome.recovered ? UNCONFIRMED : OWNED;
     expected[operation.opId] = { taskId: String(outcome.taskId), ...taskState(operation.payload), ...owner };
   }
-  return { from: null, inputs: entry.inputs, plan: entry.plan, expected };
+  return { from: null, inputs: entry.inputs, plan: entry.plan, operations: Object.entries(expected).map(operationOf), expected };
+}
+
+function operationOf([opId, { content, description, due }]) {
+  const [activity, date] = splitOpId(opId);
+  return { opId, kind: "create-task", activity, date, payload: { content, description, due_string: due } };
+}
+
+/** The base's operations a change may alter: the task is the plan's own, still open and exactly as the plan left it, or not made yet. */
+export function changeableOperations({ operations, expected }, openTasks) {
+  const open = byId(openTasks);
+  const parents = parentsOf(open.values());
+  const alterable = (entry) => !entry || (entry.owned && open.has(entry.taskId) && untouched(open.get(entry.taskId), entry, parents));
+  return new Set(operations.map((operation) => operation.opId).filter((opId) => alterable(expected[opId])));
 }
 
 /**
@@ -116,11 +143,15 @@ export function reconciliationBase(document) {
  * @param closed for expected tasks that are no longer open: "done", "gone" or "unknown"
  * @param named the operations the change names by day (namedOperations): a task
  *   the user removed comes back for these, or when the change alters it
- * @param today nothing before this local date is added, changed or removed
- * @returns `{ changes, kept, leftAlone }`
+ * @param moves the sessions that go to another day, as `{ from, to, needs }`
+ *   operation ids; one with `needs` only makes room for that move
+ * @param today nothing before this local date is added, changed or removed,
+ *   except that a session missed before it may be moved
+ * @returns `{ changes, kept, leftAlone, gone }`; `gone` names the plan's
+ *   tasks the user removed that the wanted week doesn't have, or has afresh
  */
-export function planReconciliation({ expected, target, openTasks, closed = new Map(), named = new Set(), today }) {
-  const open = new Map(openTasks.filter((task) => task && task.id !== undefined).map((task) => [String(task.id), task]));
+export function planReconciliation({ expected, target, openTasks, closed = new Map(), named = new Set(), moves = [], today }) {
+  const open = byId(openTasks);
   const parents = parentsOf(open.values());
   const targetIds = new Set(target.map((operation) => operation.opId));
   const changes = [];
@@ -134,82 +165,104 @@ export function planReconciliation({ expected, target, openTasks, closed = new M
     if (task) noted.add(String(task.id));
     leftAlone.push({ opId: entry.opId, date: task ? dueDate(task) || entry.date : entry.date, title: task?.content ?? entry.title, reason });
   };
+  // Why one of the plan's tasks has to stay as it is; null when a change may alter it, or when it is gone.
+  const heldBack = (before) => {
+    if (!before.owned) return notOwnedReason(before);
+    if (open.has(before.taskId)) return untouched(open.get(before.taskId), before, parents) ? null : "edited";
+    const state = closed.get(before.taskId) ?? "unknown";
+    return state === "gone" ? null : state === "done" ? "done" : "unchecked";
+  };
 
+  // A session the change moves is its own task on its new day. When it can't
+  // go, because it is done, the user's, or its new day isn't free, it stays,
+  // and so does the one that would have made room for it. One that was never
+  // made, or is gone, is simply added on its new day.
+  const operationAt = new Map(target.map((operation) => [operation.opId, operation]));
+  const moving = new Map();
+  const added = new Set();
+  for (const move of moves) {
+    const before = expected[move.from];
+    const reason = before ? heldBack(before) : null;
+    const task = before ? open.get(before.taskId) : null;
+    if (reason) note({ opId: move.from, date: splitOpId(move.from)[1], title: before.content }, reason, task);
+    else if (task) moving.set(move.to, { ...move, task });
+    else added.add(move.to);
+  }
+  for (let checked = false; !checked; ) {
+    checked = true;
+    const leaving = new Set([...moving.values()].map((move) => String(move.task.id)));
+    for (const [to, move] of moving) {
+      const roomless = move.needs && !moving.has(move.needs) && !added.has(move.needs);
+      const there = roomless ? null : standingOn(operationAt.get(to), open, { leaving });
+      if (!roomless && !there) continue;
+      if (there) note({ opId: move.from }, there.unreadable ? "unreadable" : "occupied", move.task);
+      moving.delete(to);
+      checked = false;
+      break;
+    }
+  }
+  for (const [to, move] of moving) {
+    changes.push({ ...update(operationAt.get(to), move.task.id, move.task, move.from), ...(today && dueDate(move.task) < today ? { overdue: true } : {}) });
+  }
+
+  const arrivals = new Set(moves.map((move) => move.to));
+  const left = new Set([...moving.values()].map((move) => move.from));
   for (const operation of [...target].sort(byDate)) {
     if (today && operation.date < today) continue;
-    const before = expected[operation.opId];
+    if (arrivals.has(operation.opId)) {
+      if (added.has(operation.opId)) missing.push(operation);
+      continue;
+    }
+    // A day whose session goes elsewhere gets a task of its own.
+    const before = left.has(operation.opId) ? undefined : expected[operation.opId];
     const task = before ? open.get(before.taskId) : null;
-    if (before && task) {
-      if (fits(task, operation.payload)) kept.push({ opId: operation.opId, taskId: before.taskId, date: operation.date, title: task.content, ...(before.owned ? {} : ownerOf(before)) });
-      else if (!before.owned) note({ ...operation, title: task.content }, notOwnedReason(before), task);
-      else if (untouched(task, before, parents)) changes.push(update(operation, before.taskId, task));
-      else note({ ...operation, title: task.content }, "edited", task);
+    if (task && fits(task, operation.payload)) {
+      kept.push({ opId: operation.opId, taskId: before.taskId, date: operation.date, title: task.content, ...(before.owned ? {} : ownerOf(before)) });
       continue;
     }
-    if (before && !before.owned) {
-      note({ ...operation, title: before.content }, notOwnedReason(before));
-      continue;
-    }
-    if (before) {
-      const state = closed.get(before.taskId) ?? "unknown";
-      if (state === "done") {
-        note({ ...operation, title: before.content }, "done");
-        continue;
-      }
-      if (state !== "gone") {
-        note({ ...operation, title: before.content }, "unchecked");
-        continue;
-      }
-      // Removed in Todoist: it comes back only when this change is about it.
-      if (fits(before, operation.payload) && !named.has(operation.opId)) {
-        note({ ...operation, title: before.content }, "removed");
-        continue;
-      }
-    }
-    missing.push(operation);
+    const reason = before ? heldBack(before) : null;
+    if (reason) note({ ...operation, title: before.content }, reason, task);
+    else if (task) changes.push(update(operation, before.taskId, task));
+    // Removed in Todoist: it comes back only when this change is about it.
+    else if (before && fits(before, operation.payload) && !named.has(operation.opId)) note({ ...operation, title: before.content }, "removed");
+    else missing.push(operation);
   }
 
-  // Tasks the plan made that the wanted week no longer has: moved or removed,
-  // unless they changed since, which leaves them to the user.
+  // Tasks the plan made that the wanted week no longer has: replaced or
+  // removed, unless they changed since, which leaves them to the user.
   const obsolete = [];
+  const departures = new Set(moves.map((move) => move.from));
   for (const [opId, before] of Object.entries(expected)) {
     const [activity, date] = splitOpId(opId);
-    if (targetIds.has(opId) || (today && date < today)) continue;
+    if (targetIds.has(opId) || departures.has(opId) || (today && date < today)) continue;
     const task = open.get(before.taskId);
     if (!task) continue;
-    if (!before.owned) {
-      note({ opId, date, title: task.content }, notOwnedReason(before), task);
-      continue;
-    }
-    if (!untouched(task, before, parents)) {
-      note({ opId, date, title: task.content }, "edited", task);
-      continue;
-    }
-    obsolete.push({ opId, activity, date, taskId: before.taskId, task });
+    const reason = heldBack(before);
+    if (reason) note({ opId, date, title: task.content }, reason, task);
+    else obsolete.push({ opId, activity, date, taskId: before.taskId, task });
   }
 
-  const claimed = new Set([...kept.map((entry) => entry.taskId), ...changes.map((change) => change.taskId)]);
+  const claimed = new Set([...changes.map((change) => change.taskId), ...obsolete.map((entry) => entry.taskId)]);
+  const leaving = new Set([...moving.values()].map((move) => String(move.task.id)));
+  // The plan's own lists don't cover what a change needs on top of them.
+  const lists = new Set(Object.entries(expected).filter(([opId]) => splitOpId(opId)[0] === "shopping").map(([, before]) => before.taskId));
   for (const operation of missing) {
     // The same title on the same day is this task already; the same title on
-    // another day (last week's session) is a different one.
-    const duplicate = findTodoistDuplicates(operation.payload, [...open.values()]);
-    const same = duplicate.matches.find((match) => String(match.dueDate ?? "").slice(0, 10) === operation.date || match.recurring);
-    if (same) {
-      claimed.add(String(same.id));
-      kept.push({ opId: operation.opId, taskId: String(same.id), date: operation.date, title: operation.payload.content, owned: false });
+    // another day (last week's session) is a different one. A task for the
+    // same activity on that day, made by the user or by an earlier change,
+    // covers it too: one per activity and day.
+    const there = standingOn(operation, open, { leaving: operation.activity === "shopping" ? lists : leaving, claimed });
+    if (there?.same) {
+      claimed.add(String(there.same.id));
+      kept.push({ opId: operation.opId, taskId: String(there.same.id), date: operation.date, title: operation.payload.content, owned: false });
       continue;
     }
-    if (duplicate.unreadableEntries > 0) {
+    if (there?.unreadable) {
       note(operation, "unreadable");
       continue;
     }
-    // A task for the same activity on that day, made by the user or by an
-    // earlier change, already covers it: one per activity and day.
-    const covering = [...open.values()].find(
-      (task) => !claimed.has(String(task.id)) && dueDate(task) === operation.date && classifyExistingTask(task.content) === operation.activity && !obsolete.some((entry) => entry.taskId === String(task.id)),
-    );
-    if (covering) {
-      note({ ...operation, title: covering.content }, "covered", covering);
+    if (there) {
+      note({ ...operation, title: there.covering.content }, "covered", there.covering);
       continue;
     }
     const nearest = obsolete
@@ -229,18 +282,41 @@ export function planReconciliation({ expected, target, openTasks, closed = new M
   const ordered = changes
     .sort((a, b) => ACTION_ORDER.indexOf(a.action) - ACTION_ORDER.indexOf(b.action) || a.date.localeCompare(b.date) || a.opId.localeCompare(b.opId))
     .map((change, index) => ({ id: `c${index + 1}`, ...change, ...sameDayOf(change, open) }));
-  return { changes: ordered, kept: kept.sort(byDate), leftAlone: leftAlone.sort(byDate) };
+  const removed = new Set(leftAlone.filter((entry) => entry.reason === "removed").map((entry) => entry.opId));
+  const gone = Object.entries(expected)
+    .filter(([opId, { taskId }]) => !open.has(taskId) && closed.get(taskId) === "gone" && !removed.has(opId) && (departures.has(opId) || !today || splitOpId(opId)[1] >= today))
+    .map(([opId]) => opId);
+  return { changes: ordered, kept: kept.sort(byDate), leftAlone: leftAlone.sort(byDate), gone };
+}
+
+/**
+ * What already stands where a task would go: the `same` task, another one
+ * `covering` the activity that day, or `unreadable` when part of the list
+ * can't rule out either; null when the day is free. A task in `leaving`
+ * doesn't stand in the way, and one that is `claimed` covers only its own
+ * operation.
+ */
+function standingOn(operation, open, { leaving = new Set(), claimed = new Set() }) {
+  const others = without(open, leaving);
+  const duplicate = findTodoistDuplicates(operation.payload, [...others.values()]);
+  const same = duplicate.matches.find((match) => String(match.dueDate ?? "").slice(0, 10) === operation.date || match.recurring);
+  if (same) return { same };
+  if (duplicate.unreadableEntries > 0) return { unreadable: true };
+  const covering = sameActivityOn(operation, without(others, claimed))[0];
+  return covering ? { covering } : null;
 }
 
 /**
  * For a change in place, the other tasks for the same activity its day
  * already has (`sameDay`): one that turns up there after the proposal makes
  * it stale, as it would double the session. An add or a move only ever goes
- * to a day without one, so any found there later is new.
+ * to a day without one, so any found there later is new; only a small extra
+ * grocery list may be added next to one.
  */
 function sameDayOf(change, open) {
-  if (change.action !== "update" || change.before.due !== change.date) return {};
-  return { sameDay: sameActivityOn(change, open).map((task) => String(task.id)).sort() };
+  const sameDay = sameActivityOn(change, open).map((task) => String(task.id)).sort();
+  if (change.action === "create") return change.activity === "shopping" && sameDay.length > 0 ? { sameDay } : {};
+  return change.action === "update" && change.before.due === change.date ? { sameDay } : {};
 }
 
 /** Open tasks for the change's activity on its day, other than the task it changes. */
@@ -284,8 +360,8 @@ export function namedOperations(changes, weekStart) {
   return named;
 }
 
-/** A stored proposal: what changes, from what, and what stays. */
-export function createReconciliationRecord(document, { base, summary, targetInputs, targetOperations, planned, now }) {
+/** A stored proposal: what changes, from what, and what stays. `targetPlan` is the week a later change starts from. */
+export function createReconciliationRecord(document, { base, summary, targetInputs, targetPlan, targetOperations, planned, now }) {
   const ids = (document.reconciliations ?? []).length + 1;
   const record = {
     id: `r${ids}`,
@@ -294,9 +370,11 @@ export function createReconciliationRecord(document, { base, summary, targetInpu
     base: { version: document.apply.version, reconciliation: base.from },
     summary,
     targetInputs,
+    ...(targetPlan ? { targetPlan } : {}),
     targetOperations: targetOperations.map(({ opId, activity, date, payload }) => ({ opId, activity, date, ...taskState(payload) })),
     changes: planned.changes,
     kept: planned.kept,
+    ...(planned.gone?.length > 0 ? { gone: planned.gone } : {}),
     leftAlone: planned.leftAlone,
     outcomes: {},
     approvedAt: null,
@@ -332,6 +410,8 @@ export function formatReconciliationProposal(document, record) {
   const line = (date, text) => `• ${shortWeekday(date)} ${Number(date.slice(8, 10))} ${MONTHS[Number(date.slice(5, 7)) - 1]} — ${text}`;
   const lines = [`Weekly plan · ${week}: ${record.changes.length === 0 ? "nothing to change in Todoist" : "changes for your approval"}`];
   if (record.summary.length > 0) lines.push(`Your change: ${record.summary.join(" · ")}`);
+  const cutOff = (document.reconciliations ?? []).find((entry) => entry.id === record.base.reconciliation && entry.interrupted);
+  if (cutOff) lines.push(`Your earlier change was cut off, so what is left of it is included: ${cutOff.summary.join(" · ")}`);
   const of = (action) => record.changes.filter((change) => change.action === action);
   if (of("create").length > 0) lines.push("", "Add:", ...of("create").map((change) => line(change.date, withGist(change.payload.content, change.payload.description))));
   if (of("update").length > 0) {
@@ -389,6 +469,7 @@ const LEFT_ALONE = Object.freeze({
   removed: "removed from Todoist, so not added back",
   unchecked: "no longer open, and I couldn't check why",
   covered: "that day already has this activity in Todoist",
+  occupied: "its new day already has this activity in Todoist, so it isn't moved",
   yours: "the plan didn't make it, so it stays as it is",
   unconfirmed: "I couldn't confirm the plan made it, so it stays as it is",
   unreadable: "part of the Todoist list couldn't be read, so I can't rule out a duplicate",
@@ -551,14 +632,14 @@ export function staleReasons(record, open, todayDate, changes = record.changes) 
   const reasons = [];
   for (const change of changes) {
     const day = shortWeekday(change.date);
-    // A move's old day counts as much as its new one.
-    const passed = [change.date, change.before?.due].filter((date) => date && todayDate && date < todayDate).sort()[0];
+    // A move's old day counts as much as its new one, unless it had passed when the move was proposed.
+    const passed = [change.date, change.overdue ? null : change.before?.due].filter((date) => date && todayDate && date < todayDate).sort()[0];
     if (passed) {
       reasons.push(`${shortWeekday(passed)}: that day has passed.`);
       continue;
     }
     if (change.action === "create") {
-      const duplicate = findTodoistDuplicates(change.payload, [...open.values()]);
+      const duplicate = findTodoistDuplicates(change.payload, [...without(open, new Set(change.sameDay)).values()]);
       const same = duplicate.matches.find((match) => String(match.dueDate ?? "").slice(0, 10) === change.date || match.recurring);
       const covering = newcomerOn(change, open, own);
       if (same || covering) reasons.push(`${day}: ${(covering ?? same).content} is in Todoist now.`);
@@ -597,7 +678,7 @@ function newcomerOn(change, open, own) {
  */
 async function alreadyDone(change, open, todoist) {
   if (change.action === "create") {
-    const match = findTodoistDuplicates(change.payload, [...open.values()]).matches.find((task) => String(task.dueDate ?? "").slice(0, 10) === change.date);
+    const match = findTodoistDuplicates(change.payload, [...without(open, new Set(change.sameDay)).values()]).matches.find((task) => String(task.dueDate ?? "").slice(0, 10) === change.date);
     return match ? { status: "done", recovered: true, taskId: String(match.id) } : null;
   }
   if (change.action === "update") {
@@ -627,7 +708,43 @@ export async function closedTaskState(todoist, taskId) {
 function finishRecord(document, record, at) {
   const failed = record.changes.filter((change) => record.outcomes[change.id]?.status === "failed").length;
   const status = failed === 0 ? "applied" : failed === record.changes.length ? "failed" : "applied_with_errors";
-  return { ...record, status, finishedAt: at, expected: expectedAfter(record, reconciliationBaseBefore(document, record)) };
+  const before = reconciliationBaseBefore(document, record);
+  const expected = expectedAfter(record, before.expected);
+  // What a run that was cut off hadn't finished is still wanted (reconciliationBase); what failed was reported, so the week is what it is.
+  const targetPlan = record.targetPlan && before.plan && !record.interrupted ? planAsLeft(record, before, expected) : record.targetPlan;
+  return { ...record, status, finishedAt: at, expected, ...(targetPlan ? { targetPlan } : {}) };
+}
+
+/**
+ * The week a finished run leaves, for the next change to start from: what the
+ * change wanted, and where a task didn't get there (its change failed, or it
+ * was the user's to keep) what the plan had before, or nothing.
+ */
+function planAsLeft({ targetPlan, targetOperations }, before, expected) {
+  const wanted = new Map(targetOperations.map((operation) => [operation.opId, operation]));
+  const leftWith = (opId, now, earlier) => {
+    const task = expected[opId];
+    // One that never became a task is planned as it was; one that is gone, or never came, isn't.
+    if (!task) return now && earlier && !before.expected[opId] ? now : null;
+    return now && (!earlier || !wanted.has(opId) || fits(task, wanted.get(opId))) ? now : earlier;
+  };
+  const merge = (now, earlier, opIdOf) => {
+    const [is, was] = [now, earlier].map((entries) => new Map(entries.map((entry) => [opIdOf(entry), entry])));
+    const entries = [...new Set([...is.keys(), ...was.keys()])].map((opId) => leftWith(opId, is.get(opId), was.get(opId)));
+    return entries.filter(Boolean).sort((a, b) => a.date.localeCompare(b.date));
+  };
+  const withTask = (day) => (GOLF_ROLES_WITH_TASKS.includes(day.role) ? day : null);
+  const golfDay = (day) => {
+    const earlier = before.plan.golf.days.find((entry) => entry.date === day.date);
+    return leftWith(`golf:${day.date}`, withTask(day), withTask(earlier)) ?? (withTask(day) ? { date: day.date, role: "rest" } : day);
+  };
+  return {
+    ...targetPlan,
+    placements: merge(targetPlan.placements, before.plan.placements, (entry) => `${entry.activity}:${entry.date}`),
+    ...(targetPlan.golf ? { golf: { ...targetPlan.golf, days: targetPlan.golf.days.map(golfDay) } } : {}),
+    food: { ...targetPlan.food, prep: merge(targetPlan.food.prep, before.plan.food.prep, (entry) => `mealPrep:${entry.date}`) },
+    shopping: { lists: merge(targetPlan.shopping.lists, groceryLists(before.plan, before.inputs), (list) => list.opId) },
+  };
 }
 
 /**
@@ -662,29 +779,36 @@ export function closeInterruptedReconciliations(document, now) {
 /** The expected state a carried-out proposal leaves: its successful changes on top of what it started from. */
 function expectedAfter(record, startExpected) {
   const expected = structuredClone(startExpected);
+  for (const opId of record.gone ?? []) delete expected[opId];
   for (const entry of record.kept) {
     const target = record.targetOperations.find((operation) => operation.opId === entry.opId);
     if (target) expected[entry.opId] = { taskId: entry.taskId, content: target.content, description: target.description, due: target.due, ...ownerOf(entry) };
   }
-  for (const change of record.changes) {
-    const outcome = record.outcomes[change.id];
-    if (outcome?.status !== "done") continue;
-    if (change.action === "create") {
-      if (outcome.taskId) expected[change.opId] = { taskId: outcome.taskId, ...taskState(change.payload), ...(outcome.recovered ? UNCONFIRMED : OWNED) };
-    } else if (change.action === "update") {
-      if (change.fromOpId) delete expected[change.fromOpId];
-      expected[change.opId] = { taskId: change.taskId, ...change.after, owned: true };
-    } else {
-      delete expected[change.opId];
-    }
+  const done = record.changes.filter((change) => record.outcomes[change.id]?.status === "done");
+  // Days are cleared first: sessions may have traded places.
+  for (const change of done) {
+    if (change.action === "delete") delete expected[change.opId];
+    if (change.fromOpId) delete expected[change.fromOpId];
+  }
+  const put = (opId, entry) => {
+    // One that should have left this day but couldn't is still the plan's.
+    const stayed = expected[opId];
+    if (stayed && stayed.taskId !== entry.taskId) expected[freeOpId(opId, (id) => id in expected)] = stayed;
+    expected[opId] = entry;
+  };
+  for (const change of done) {
+    const { taskId, recovered } = record.outcomes[change.id];
+    if (change.action === "update") put(change.opId, { taskId: change.taskId, ...change.after, owned: true });
+    if (change.action === "create" && taskId) put(change.opId, { taskId, ...taskState(change.payload), ...(recovered ? UNCONFIRMED : OWNED) });
   }
   return expected;
 }
 
+/** What the plan had when a proposal was made: `{ inputs, plan, expected }`. */
 function reconciliationBaseBefore(document, record) {
-  if (!record.base.reconciliation) return reconciliationBase({ ...document, reconciliations: [] }).expected;
   const earlier = (document.reconciliations ?? []).find((entry) => entry.id === record.base.reconciliation);
-  return structuredClone(earlier?.expected ?? {});
+  if (!record.base.reconciliation) return reconciliationBase({ ...document, reconciliations: [] });
+  return { inputs: earlier?.targetInputs, plan: earlier?.targetPlan ?? null, expected: structuredClone(earlier?.expected ?? {}) };
 }
 
 export function formatReconciliationSummary(document, record) {
@@ -749,9 +873,17 @@ function dueDate(task) {
   return taskState(task).due;
 }
 
+/** The activity and day of an operation id; a second task of that kind on a day has a number after them. */
 function splitOpId(opId) {
-  const index = opId.indexOf(":");
-  return [opId.slice(0, index), opId.slice(index + 1)];
+  return opId.split(":").slice(0, 2);
+}
+
+function without(open, ids) {
+  return ids.size === 0 ? open : new Map([...open].filter(([id]) => !ids.has(id)));
+}
+
+function byId(tasks) {
+  return new Map(tasks.filter((task) => task && task.id !== undefined).map((task) => [String(task.id), task]));
 }
 
 function distance(a, b) {

@@ -827,15 +827,15 @@ function exact(value) {
 }
 
 /** The single grocery task: which dishes it is for, the list by store section, then staples to check. */
-export function shoppingTask(shopping, { weekdayOf }) {
+export function shoppingTask(shopping, { weekdayOf, extra = false }) {
   const labels = LABELS[shopping.language];
-  const lines = [labels.dishesHeading];
+  const lines = extra && shopping.dishes.length === 0 ? [] : [labels.dishesHeading];
   for (const dish of shopping.dishes) lines.push(`- ${labels.dishLine(dish.name, dish.portions, weekdayOf(dish.date, shopping.language))}`);
   for (const section of shopping.sections) {
     lines.push("", section.label, ...section.items.map((item) => `- ${item.name}${item.quantity ? ` – ${item.quantity}` : ""}`));
   }
   if (shopping.removed.length > 0) lines.push("", labels.removed, ...shopping.removed.map((name) => `- ${name}`));
-  return { content: labels.shoppingTitle, description: lines.join("\n") };
+  return { content: extra ? labels.extraShoppingTitle : labels.shoppingTitle, description: lines.join("\n").trim() };
 }
 
 export function shoppingTaskTitle(language) {
@@ -853,6 +853,7 @@ const LABELS = Object.freeze({
   sv: Object.freeze({
     cookingTitle: "Matlagning",
     shoppingTitle: "Matinköp för veckan",
+    extraShoppingTitle: "Matinköp – komplettering",
     portions: "Portioner",
     time: (minutes) => `Tillagningstid: cirka ${minutes} minuter`,
     oven: "Ugn",
@@ -882,6 +883,7 @@ const LABELS = Object.freeze({
   fi: Object.freeze({
     cookingTitle: "Ruoanlaitto",
     shoppingTitle: "Viikon ruokaostokset",
+    extraShoppingTitle: "Ruokaostokset – täydennys",
     portions: "Annokset",
     time: (minutes) => `Valmistusaika: noin ${minutes} minuuttia`,
     oven: "Uuni",

@@ -83,10 +83,22 @@ export function estimateGymMinutes(session, { beforeGolf = false } = {}) {
  * least leg work: swapped with another gym day when possible, otherwise
  * replaced by it.
  * @param golfTomorrow `(date) => "round" | "competition" | null`
+ * @param kept the sessions that are already tasks, by date and name: they stay
+ *   what they are, and a new one differs from the ones next to it
  */
-export function assignGymSessions(dates, sessions, { golfTomorrow }) {
+export function assignGymSessions(dates, sessions, { golfTomorrow, kept = new Map() }) {
   const legSets = (session) => session.exercises.filter((exercise) => exercise.legs).reduce((total, exercise) => total + exercise.sets, 0);
   const lightest = [...sessions].sort((a, b) => legSets(a) - legSets(b))[0];
+  if (kept.size > 0) {
+    const chosen = dates.map((date) => sessions.find((session) => session.name === kept.get(date)) ?? null);
+    dates.forEach((date, index) => {
+      if (chosen[index]) return;
+      const beside = [chosen[index - 1], chosen[index + 1]].filter(Boolean);
+      const cost = (session) => 10 * beside.filter((other) => other === session).length + chosen.filter((other) => other === session).length;
+      chosen[index] = golfTomorrow(date) ? lightest : [...sessions].sort((a, b) => cost(a) - cost(b))[0];
+    });
+    return new Map(dates.map((date, index) => [date, chosen[index]]));
+  }
   const assignment = dates.map((_, index) => sessions[index % sessions.length]);
   dates.forEach((date, index) => {
     if (!golfTomorrow(date) || legSets(assignment[index]) === legSets(lightest)) return;
