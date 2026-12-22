@@ -75,7 +75,7 @@ export const TARGET_KEYS = Object.freeze(["gym", "stretch", "mealPrep"]);
  */
 const LEGACY_GOLF_TARGETS = Object.freeze(["golfRound", "golfPractice"]);
 /** The least flexible activities are placed first. */
-const PLACEMENT_ORDER = Object.freeze(["gym", "mealPrep", "stretch"]);
+export const PLACEMENT_ORDER = Object.freeze(["gym", "mealPrep", "stretch"]);
 /** Order of activities inside one day and of operations inside one date. */
 const DAY_ORDER = Object.freeze(["shopping", "mealPrep", "gym", "golf", "golfPractice", "golfRound", "stretch"]);
 const DEMANDING = new Set(["gym", "mealPrep"]);
@@ -386,17 +386,7 @@ function normalizeShoppingItem(item, { language } = {}) {
 export function buildWeeklyPlan(inputs, { config, food: foodConfig, today = null, newFrom = null, keepDishes = false }) {
   const dates = weekDates(inputs.weekStart);
   const notes = [...inputs.notes];
-  const golf = inputs.golf
-    ? deriveGolfWeek({
-        golf: inputs.golf,
-        weekStart: inputs.weekStart,
-        existing: inputs.existing.filter((entry) => entry.activity === "golf"),
-        dayLoads: inputs.days,
-        skipDays: inputs.skipDays,
-        today,
-        config,
-      })
-    : null;
+  const golf = golfWeekOf(inputs, { config, today });
   const golfDays = new Map((golf?.days ?? []).map((day) => [day.date, day]));
   // Every meal-prep session cooks a dish with a complete recipe, so there are
   // never more sessions than such dishes.
@@ -457,6 +447,21 @@ export function buildWeeklyPlan(inputs, { config, food: foodConfig, today = null
     notes,
     question: inputs.question,
   };
+}
+
+/** The golf week for these inputs, or null for a plan without one. */
+export function golfWeekOf(inputs, { config, today = null }) {
+  return inputs.golf
+    ? deriveGolfWeek({
+        golf: inputs.golf,
+        weekStart: inputs.weekStart,
+        existing: inputs.existing.filter((entry) => entry.activity === "golf"),
+        dayLoads: inputs.days,
+        skipDays: inputs.skipDays,
+        today,
+        config,
+      })
+    : null;
 }
 
 function schedulePlacements({ dates, inputs, notes, golfDays, today, newFrom, menu }) {
@@ -534,7 +539,13 @@ function schedulePlacements({ dates, inputs, notes, golfDays, today, newFrom, me
   );
 }
 
-function placementCost(activity, date, { dates, inputs, occupancy, golfDays }) {
+/**
+ * How well a session fits a day, lower is better.
+ *
+ * @param occupancy date → the activities planned that day so far
+ * @param golfDays date → the golf week's day
+ */
+export function placementCost(activity, date, { dates, inputs, occupancy, golfDays }) {
   const index = weekdayIndex(date);
   const on = (offset, type) => occupancy.get(addDays(date, offset))?.has(type) ?? false;
   const golf = (offset) => golfLoad(addDays(date, offset), { golfDays, occupancy });
@@ -903,10 +914,12 @@ const GOLF_CHANGE_HINT =
  * In a plan whose tasks exist (`applied`), only what the change is about
  * moves. The days before `applied.today` are over: what they had stays and
  * counts, so nothing missed is caught up, and a change can't put anything
- * there. A session the change takes away is not placed on another day.
+ * there. A session the change takes away is not placed on another day, unless
+ * the rest of the week is planned again along with it (`applied.replan`,
+ * weekly-plan-replan.mjs); then a change of its own isn't needed either.
  *
  * @param golfContext `{ today, previousWeek, normalWeekText }` for golf changes
- * @param applied `{ today }` when the plan's tasks already exist
+ * @param applied `{ today, replan }` when the plan's tasks already exist
  * @returns `{ inputs, summary, note, moves }`: the changed inputs, what changed
  *   in the user's terms, and each session that goes to another day
  * @throws GolfInputError when a golf change cannot be traced to the user's words
@@ -916,7 +929,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
   const changes = requireObject(rawChanges ?? {}, "Weekly plan changes");
   rejectUnknownKeys(changes, CHANGE_KEYS, "weekly plan changes");
   const substantive = Object.keys(changes).filter((key) => key !== "note");
-  if (substantive.length === 0) throw new Error("A weekly plan revision needs at least one change.");
+  if (substantive.length === 0 && !applied?.replan) throw new Error("A weekly plan revision needs at least one change.");
   assertRevisable(previousInputs);
 
   if (!food?.weeklyMealPlan) throw new Error("The food config is required to change a weekly plan.");
@@ -950,7 +963,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
   const clearDay = (date, goes = () => true) => {
     const gone = pins.filter((pin) => pin.date === date && goes(pin));
     pins = pins.filter((pin) => !gone.includes(pin));
-    if (applied) for (const pin of gone) if (!counted.has(pin.activity)) inputs.targets[pin.activity] -= 1;
+    if (applied && !applied.replan) for (const pin of gone) if (!counted.has(pin.activity)) inputs.targets[pin.activity] -= 1;
   };
 
   for (const [key, value] of Object.entries(changes.targets ?? {})) {
@@ -1050,7 +1063,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
   for (const ref of changes.unskipDays ?? []) {
     const date = resolvePlanDay(ref, weekStart);
     inputs.skipDays = inputs.skipDays.filter((candidate) => candidate !== date);
-    summary.push(`${shortWeekday(date)} available again${applied ? ", with nothing added by itself" : ""}`);
+    summary.push(`${shortWeekday(date)} available again${applied && !applied.replan ? ", with nothing added by itself" : ""}`);
   }
   inputs.skipDays.sort();
 

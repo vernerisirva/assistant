@@ -153,7 +153,8 @@ const NUMBER_WORDS = Object.freeze({
   120: ["two hours", "2 hours", "2 h", "2h", "två timmar", "kaksi tuntia", "kahden tunnin"],
 });
 
-const word = (body) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${body})(?![\\p{L}\\p{N}])`, "iu");
+/** A pattern for whole words, in any language: `\b` only knows English letters. */
+export const word = (body) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${body})(?![\\p{L}\\p{N}])`, "iu");
 // A competition or a lesson needs the user to name one: an "important round"
 // is an ordinary round, and a coach's advice is not a booked lesson. A Finnish
 // "tunti" is only an hour; it is a lesson with a prefix that says so.

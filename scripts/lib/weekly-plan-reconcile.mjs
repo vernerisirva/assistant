@@ -188,12 +188,15 @@ export function planReconciliation({ expected, target, openTasks, closed = new M
     else if (task) moving.set(move.to, { ...move, task });
     else added.add(move.to);
   }
+  // The plan's own grocery lists don't stand in each other's way: one more only holds what the others don't.
+  const lists = new Set(Object.entries(expected).filter(([opId]) => splitOpId(opId)[0] === "shopping").map(([, before]) => before.taskId));
   for (let checked = false; !checked; ) {
     checked = true;
     const leaving = new Set([...moving.values()].map((move) => String(move.task.id)));
     for (const [to, move] of moving) {
       const roomless = move.needs && !moving.has(move.needs) && !added.has(move.needs);
-      const there = roomless ? null : standingOn(operationAt.get(to), open, { leaving });
+      const operation = operationAt.get(to);
+      const there = roomless ? null : standingOn(operation, open, { leaving: operation.activity === "shopping" ? lists : leaving });
       if (!roomless && !there) continue;
       if (there) note({ opId: move.from }, there.unreadable ? "unreadable" : "occupied", move.task);
       moving.delete(to);
@@ -244,8 +247,6 @@ export function planReconciliation({ expected, target, openTasks, closed = new M
 
   const claimed = new Set([...changes.map((change) => change.taskId), ...obsolete.map((entry) => entry.taskId)]);
   const leaving = new Set([...moving.values()].map((move) => String(move.task.id)));
-  // The plan's own lists don't cover what a change needs on top of them.
-  const lists = new Set(Object.entries(expected).filter(([opId]) => splitOpId(opId)[0] === "shopping").map(([, before]) => before.taskId));
   for (const operation of missing) {
     // The same title on the same day is this task already; the same title on
     // another day (last week's session) is a different one. A task for the
@@ -311,12 +312,13 @@ function standingOn(operation, open, { leaving = new Set(), claimed = new Set() 
  * already has (`sameDay`): one that turns up there after the proposal makes
  * it stale, as it would double the session. An add or a move only ever goes
  * to a day without one, so any found there later is new; only a small extra
- * grocery list may be added next to one.
+ * grocery list may go next to one.
  */
 function sameDayOf(change, open) {
+  if (change.action === "delete") return {};
   const sameDay = sameActivityOn(change, open).map((task) => String(task.id)).sort();
-  if (change.action === "create") return change.activity === "shopping" && sameDay.length > 0 ? { sameDay } : {};
-  return change.action === "update" && change.before.due === change.date ? { sameDay } : {};
+  if (change.action === "update" && change.before.due === change.date) return { sameDay };
+  return change.activity === "shopping" && sameDay.length > 0 ? { sameDay } : {};
 }
 
 /** Open tasks for the change's activity on its day, other than the task it changes. */

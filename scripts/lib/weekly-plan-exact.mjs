@@ -18,12 +18,17 @@
  *   a change needs on top goes on a small list of its own, never a second full
  *   one.
  *
+ * When the user asks for the rest of the week to be planned again, the days
+ * left are the planner's to choose once more (`replan`, weekly-plan-replan.mjs);
+ * everything else holds as above.
+ *
  * Nothing here reads or writes Todoist; the result is compared with it, and
  * shown for approval, in weekly-plan-reconcile.mjs.
  */
 import { GOLF_ROLES_WITH_TASKS } from "./golf-week.mjs";
 import { buildWeeklyPlan, planGroceryTask } from "./weekly-plan.mjs";
 import { resolvePlanDay, shortWeekday, weekdayName } from "./weekly-plan-dates.mjs";
+import { placeAgain } from "./weekly-plan-replan.mjs";
 
 const PLAYING = new Set(["round", "competition", "lesson"]);
 const dateOf = (entry) => (typeof entry === "string" ? entry : entry.date);
@@ -53,6 +58,7 @@ export function withSessionNames(plan, operations, { activities }) {
  *   the user's words
  * @param golf the golf inputs after the change
  * @param days the golf week the plan has now
+ * @param replan the rest of the week is planned again: every day left is open
  * @returns `days`: what each such day gets, "practice", "rest" or "open" (a
  *   round, a lesson, a blocked day, or a day the planner may choose);
  *   `worded`: days whose task may be reworded while it stays; `details`: true
@@ -61,9 +67,9 @@ export function withSessionNames(plan, operations, { activities }) {
  *   that goes to another day, `needs` naming the move it makes room for;
  *   `notes`: what the change asked for that a passed day can't have
  */
-export function golfChangeDays(changes, { golf, days, weekStart, today }) {
+export function golfChangeDays(changes, { golf, days, weekStart, today, replan = false }) {
   const change = changes.golf ?? {};
-  const scope = { days: new Map(), worded: new Set(), details: false, sessions: new Map(), moves: [], notes: [] };
+  const scope = { days: new Map(), worded: new Set(), details: false, replan, sessions: new Map(), moves: [], notes: [] };
   const at = new Map(days.map((day) => [day.date, day]));
   const role = (date) => at.get(date).role;
   const resolve = (ref) => resolvePlanDay(ref && typeof ref === "object" ? ref.day : ref, weekStart);
@@ -84,12 +90,12 @@ export function golfChangeDays(changes, { golf, days, weekStart, today }) {
   const wholeWeek = change.from !== undefined || change.rounds === "same-as-last-week";
   for (const { date } of days.filter((day) => day.date >= today)) {
     if (wholeWeek) set(date, "open");
-    else if (change.activeDays !== undefined) scope.days.set(date, "open");
+    else if (change.activeDays !== undefined || replan) scope.days.set(date, "open");
   }
   scope.details = wholeWeek || change.focus !== undefined || change.technicalPriority !== undefined;
 
   // A round or lesson that is off leaves its day golf-free: a practice instead would be a session nobody asked for.
-  if (!wholeWeek) for (const day of days) if (day.date >= today && PLAYING.has(day.role) && !plays(day.date)) set(day.date, "rest");
+  if (!wholeWeek && !replan) for (const day of days) if (day.date >= today && PLAYING.has(day.role) && !plays(day.date)) set(day.date, "rest");
   for (const date of listed("rounds", "addRounds", "lessons", "addLessons")) {
     // A list of the week's rounds may well name the ones already played.
     if (date < today && PLAYING.has(role(date))) continue;
@@ -180,15 +186,18 @@ export function holdGolfWeek(golf, { before, days, scope, today }) {
  * @param named the operations the change names by day (namedOperations)
  * @param canChange the operations whose task is the plan's own, still open and
  *   as the plan left it
+ * @param replan the user asked for the rest of the week to be planned again
+ * @param openTasks the user's open Todoist tasks, to plan around
  * @returns `{ inputs, plan, operations, moves, notes }`: the week a later
  *   change starts from, its tasks, the sessions that go to another day, and
  *   what the change asked for that the week can't have
  */
-export function exactWeek({ base, changes, changed, named, canChange, today, config, food }) {
+export function exactWeek({ base, changes, changed: asked, named, canChange, today, config, food, replan = false, openTasks = [] }) {
   const { plan: before } = base;
   const golfDays = new Map((before.golf?.days ?? []).map((day) => [day.date, day]));
-  const scope = before.golf ? golfChangeDays(changes, { golf: changed.inputs.golf, days: before.golf.days, weekStart: before.weekStart, today }) : null;
-  const golf = scope ? holdGolfWeek(changed.inputs.golf, { before: base.inputs.golf, days: before.golf.days, scope, today }) : changed.inputs.golf;
+  const scope = before.golf ? golfChangeDays(changes, { golf: asked.inputs.golf, days: before.golf.days, weekStart: before.weekStart, today, replan }) : null;
+  const golf = scope ? holdGolfWeek(asked.inputs.golf, { before: base.inputs.golf, days: before.golf.days, scope, today }) : asked.inputs.golf;
+  const changed = replan ? placeAgain({ base, changes, changed: asked, golf, canChange, openTasks, today, config }) : asked;
   // Only a change to the menu gives a session another dish.
   const keepDishes = !["excludeIngredients", "removeMeals", "addMeals"].some((key) => changes[key] !== undefined);
   const built = buildWeeklyPlan({ ...changed.inputs, golf }, { config, food, newFrom: today, keepDishes });
@@ -198,8 +207,10 @@ export function exactWeek({ base, changes, changed, named, canChange, today, con
     if (date < today) return false;
     if (scope.worded.has(date)) return true;
     if (was.role !== "practice" || is.role !== "practice") return false;
-    // Without the competition it prepared for, or with its session ruled out, a practice is another one. A new competition's preparation day is left to the user.
-    return scope.details || (is.kind !== "comp-prep" && ["kind", "focusIndex"].some((key) => (was[key] ?? null) !== (is[key] ?? null)));
+    // Without the competition it prepared for, or with its session ruled out, a practice is another one. A new competition's
+    // preparation day, or less practice next to a new round, is left to the user, unless they want the week planned again.
+    const parts = ["kind", "focusIndex", ...(replan ? ["intensity"] : [])];
+    return scope.details || ((replan || is.kind !== "comp-prep") && parts.some((part) => (was[part] ?? null) !== (is[part] ?? null)));
   };
   // The planner's golf week only where the change is about it.
   const golfWeek = scope ? { ...built.golf, days: built.golf.days.map((day) => (scope.days.has(day.date) || golfReworded(day.date) ? day : golfDays.get(day.date))) } : null;
@@ -211,7 +222,9 @@ export function exactWeek({ base, changes, changed, named, canChange, today, con
     if (!has.has(`${activity}:${to}`)) throw new Error(`${weekdayName(to)} isn't free for that this week.`);
     return { from: `${activity}:${from}`, to: `${activity}:${to}`, ...(needs ? { needs: `${activity}:${needs}` } : {}) };
   };
-  const moves = [...changed.moves.map((entry) => move(entry.activity, entry)), ...(scope?.moves ?? []).map((entry) => move("golf", entry))];
+  // A cooking session the planner would move has no place when there is no dish left for it.
+  const placed = changed.moves.filter((entry) => !entry.chosen || has.has(`${entry.activity}:${entry.to}`));
+  const moves = [...placed.map((entry) => move(entry.activity, entry)), ...(scope?.moves ?? []).map((entry) => move("golf", entry))];
   // A day a session goes to or leaves has another one, if it has any.
   const swapped = new Set(moves.flatMap(({ from, to }) => [from, to]));
 
@@ -228,13 +241,13 @@ export function exactWeek({ base, changes, changed, named, canChange, today, con
 
   const known = new Set(base.operations.map((operation) => operation.opId));
   const wanted = new Map(after.operations.filter((operation) => operation.activity !== "shopping").map((operation) => [operation.opId, operation]));
-  const groceries = groceryTasks({ base, after, inputs: changed.inputs, canChange, today, food });
+  const groceries = groceryTasks({ base, after, inputs: changed.inputs, canChange, today, food, replan });
   const operations = [
     ...base.operations
       .filter(({ opId, activity }) => activity !== "shopping" && (has.has(opId) || !had.has(opId)))
       .map((operation) => (has.has(operation.opId) && altered(operation) ? wanted.get(operation.opId) : operation)),
-    // A task the plan should already have but doesn't was never created; it comes only when the change names it.
-    ...[...wanted.values()].filter(({ opId }) => !known.has(opId) && (!had.has(opId) || named.has(opId))),
+    // A task the plan should already have but doesn't was never created; it comes only when the change names it, or the whole rest of the week.
+    ...[...wanted.values()].filter(({ opId }) => !known.has(opId) && (!had.has(opId) || named.has(opId) || replan)),
     ...groceries.operations,
   ];
   return {
@@ -251,8 +264,8 @@ export function exactWeek({ base, changes, changed, named, canChange, today, con
       notes: after.notes,
     },
     operations: operations.sort((a, b) => a.date.localeCompare(b.date) || a.opId.localeCompare(b.opId)),
-    moves,
-    notes: [...(scope?.notes ?? []), ...after.notes.filter((note) => !(before.notes ?? []).includes(note))],
+    moves: [...moves, ...(groceries.moves ?? [])],
+    notes: [...(scope?.notes ?? []), ...(changed.notes ?? []), ...after.notes.filter((note) => !(before.notes ?? []).includes(note))],
   };
 }
 
@@ -267,17 +280,20 @@ function taskIds(plan) {
 /**
  * The grocery tasks after a change. Each of the plan's lists records what it
  * covers, so the one that can still change holds what the week needs beyond
- * the ones that can't, and nothing is ever listed twice.
+ * the ones that can't, and nothing is ever listed twice. When the rest of the
+ * week is planned again, a list that wasn't bought in time goes with it.
  */
-function groceryTasks({ base, after, inputs, canChange, today, food }) {
+function groceryTasks({ base, after, inputs, canChange, today, food, replan }) {
   const tasks = base.operations.filter((operation) => operation.activity === "shopping");
   const lists = groceryLists(base.plan, base.inputs);
-  const open = lists.findLast((list) => list.date >= today && canChange.has(list.opId)) ?? null;
+  const unmade = (list) => replan && !tasks.some((operation) => operation.opId === list.opId);
+  const open = lists.findLast((list) => (list.date >= today || replan) && (canChange.has(list.opId) || unmade(list))) ?? null;
+  const overdue = Boolean(open) && open.date < today;
   const free = (date, { skipDays, days } = inputs) => !skipDays.includes(date) && days[date]?.load !== "unavailable";
-  const displaced = Boolean(open) && !free(open.date) && free(open.date, base.inputs);
+  const displaced = overdue || (Boolean(open) && !free(open.date) && free(open.date, base.inputs));
   // The same cooking and the same own items need the same groceries. The user's own grocery task, if they made one, covers the week.
   const needs = (plan, { food: { extraShopping, removedShopping } }) => JSON.stringify([plan.food.language, plan.food.prep.map(({ date, mealId, portions }) => [date, mealId, portions]), extraShopping, removedShopping]);
-  const same = needs(base.plan, base.inputs) === needs(after, inputs) && !displaced;
+  const same = needs(base.plan, base.inputs) === needs(after, inputs) && !displaced && !(open && unmade(open));
   if (same || inputs.existing.some((entry) => entry.activity === "shopping")) return { operations: tasks, lists };
 
   const closed = lists.filter((list) => list !== open);
@@ -285,7 +301,7 @@ function groceryTasks({ base, after, inputs, canChange, today, food }) {
   const missing = (entry) => entry.portions - closed.reduce((total, list) => total + (list.dishes[entry.mealId] ?? 0), 0);
   const sessions = after.food.prep.filter((entry) => entry.date >= today && missing(entry) > 0).map((entry) => ({ ...entry, portions: missing(entry) }));
   const items = inputs.food.extraShopping.filter((item) => !closed.some((list) => list.items.includes(item.name)));
-  if (sessions.length === 0 && items.length === 0) return { operations: others, lists: closed };
+  if (sessions.length === 0 && items.length === 0) return overdue ? { operations: tasks, lists } : { operations: others, lists: closed };
 
   // The list keeps its day while the change leaves that free, but shopping comes no later than the first cooking it is for.
   const cooking = sessions[0]?.date;
@@ -297,6 +313,7 @@ function groceryTasks({ base, after, inputs, canChange, today, food }) {
   return {
     operations: [...others, { opId, kind: "create-task", activity: "shopping", date, payload: { ...task, due_string: date } }],
     lists: [...closed, { opId, date, dishes: Object.fromEntries(sessions.map((entry) => [entry.mealId, entry.portions])), items: items.map((item) => item.name) }],
+    ...(overdue ? { moves: [{ from: open.opId, to: opId }] } : {}),
   };
 }
 
