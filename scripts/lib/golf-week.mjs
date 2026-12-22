@@ -733,9 +733,9 @@ function describeRound(round, tentative = false) {
 }
 
 /** Optional golf lists stay out of the stored inputs while empty, so plans that never used them keep their shape. */
-function setOptional(golf, key, list) {
-  if (list.length > 0) golf[key] = list;
-  else delete golf[key];
+export function setOptional(inputs, key, list) {
+  if (list.length > 0) inputs[key] = list;
+  else delete inputs[key];
 }
 
 // ---------------------------------------------------------------------------

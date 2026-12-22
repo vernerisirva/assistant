@@ -17,14 +17,15 @@ import { createHash } from "node:crypto";
 import { approvalReplyText, isApprovalMessage } from "./approval-language.mjs";
 import { buildTodoistCreatePlan } from "./todoist-create.mjs";
 import { localDateInTimeZone } from "./routine-skips.mjs";
+import { isFood, namesOfIngredient, namesOfMeal } from "./food-words.mjs";
 import {
   DEFAULT_RECIPE_LANGUAGE,
   RecipeInputError,
   buildShoppingList,
   cookingTask,
   englishFoodWords,
-  ingredientNames,
   localWeekday,
+  localizedIngredientName,
   localizedMealName,
   mealNames,
   normalizeCustomRecipe,
@@ -46,6 +47,7 @@ import {
   formatGolfSection,
   golfTask,
   keepCurrentGolfWeek,
+  setOptional,
   withoutRefusedGolfChanges,
 } from "./golf-week.mjs";
 import {
@@ -166,8 +168,10 @@ export function formatLocalDateTime(iso, timezone = WEEKLY_PLAN_TIMEZONE) {
  *   own cooking sessions
  * @param language the recipe language when the input names none: a saved
  *   preference, else the food config's default
+ * @param asked the user asked for this plan in chat, so the counts and dishes
+ *   in the input are their request and beat the preferences beside them
  */
-export function buildInitialPlanInputs(rawInput = {}, { config, food: foodConfig, weekStart, previousTargets, language } = {}) {
+export function buildInitialPlanInputs(rawInput = {}, { config, food: foodConfig, weekStart, previousTargets, language, asked = false } = {}) {
   const input = requireObject(rawInput ?? {}, "Weekly plan input");
   rejectUnknownKeys(input, [
     "weekStart",
@@ -211,6 +215,7 @@ export function buildInitialPlanInputs(rawInput = {}, { config, food: foodConfig
     question: normalizeOptionalText(input.question, "question", 280),
     notes: normalizeTextList(input.notes, "notes", { max: 5 }),
   };
+  if (asked) setOptional(inputs, "askedCounts", TARGET_KEYS.filter((key) => input.targets?.[key] !== undefined));
   if (foodConfig) {
     const known = [...foodConfig.weeklyMealPlan.meals, ...inputs.food.customMeals, ...inputs.food.addedMeals.filter((meal) => typeof meal === "object")];
     const resolve = (ref) => {
@@ -220,6 +225,7 @@ export function buildInitialPlanInputs(rawInput = {}, { config, food: foodConfig
     };
     inputs.food.addedMeals = inputs.food.addedMeals.map((ref) => (typeof ref === "string" ? resolve(ref) : ref));
     inputs.food.portions = Object.fromEntries(Object.entries(inputs.food.portions).map(([ref, count]) => [resolve(ref), count]));
+    if (asked) for (const ref of inputs.food.addedMeals) wantByName(inputs.food, typeof ref === "string" ? known.find((meal) => meal.id === ref) : ref);
     if (input.targets?.mealPrep === undefined) makeRoomForAddedMeals(inputs, foodConfig, { config, summary: [] });
   }
   return inputs;
@@ -477,8 +483,7 @@ function schedulePlacements({ dates, inputs, notes, golfDays, today, newFrom, me
     if (task) return false;
     if (skip.has(date) || (today && date < today) || (newFrom && date < newFrom)) return true;
     if (explicit) return false;
-    if (inputs.days[date]?.load === "unavailable") return true;
-    return inputs.preferences[activity]?.avoidDays.includes(date) ?? false;
+    return inputs.days[date]?.load === "unavailable" || keepsOff(inputs, activity, date);
   };
   // A meal-prep session keeps its dish across revisions, and a gym or
   // stretching session that is already a task keeps its exercises.
@@ -509,6 +514,7 @@ function schedulePlacements({ dates, inputs, notes, golfDays, today, newFrom, me
       need -= 1;
     }
 
+    const reluctant = [];
     while (need > 0) {
       const candidates = dates
         .filter((date) => !blocked(activity, date))
@@ -529,8 +535,13 @@ function schedulePlacements({ dates, inputs, notes, golfDays, today, newFrom, me
         notes.push(`Only room for ${placed + existingCount} of ${target} ${SCHEDULE_LABELS[activity].toLowerCase()} sessions.`);
         break;
       }
-      place(activity, candidates[0].date, false);
+      const { date } = candidates[0];
+      place(activity, date, false);
+      if (isAvoided(inputs, activity, date)) reluctant.push(date);
       need -= 1;
+    }
+    if (reluctant.length > 0) {
+      notes.push(`${SCHEDULE_LABELS[activity]} is on ${reluctant.sort().map(shortWeekday).join(", ")} too, which you usually avoid: ${target} sessions don't fit otherwise.`);
     }
   }
 
@@ -538,6 +549,14 @@ function schedulePlacements({ dates, inputs, notes, golfDays, today, newFrom, me
     (a, b) => a.date.localeCompare(b.date) || DAY_ORDER.indexOf(a.activity) - DAY_ORDER.indexOf(b.activity),
   );
 }
+
+const isAvoided = (inputs, activity, date) => inputs.preferences[activity]?.avoidDays.includes(date) ?? false;
+/**
+ * Whether a session stays off a day because the user usually avoids it. A
+ * number of sessions they asked for comes first: then such a day is only the
+ * last choice (placementCost).
+ */
+export const keepsOff = (inputs, activity, date) => isAvoided(inputs, activity, date) && !inputs.askedCounts?.includes(activity);
 
 /**
  * How well a session fits a day, lower is better.
@@ -562,6 +581,7 @@ export function placementCost(activity, date, { dates, inputs, occupancy, golfDa
   if (load === "heavy") cost += DEMANDING.has(activity) ? 6 : 2;
   if (load === "light" && DEMANDING.has(activity)) cost -= 1;
   if (inputs.preferences[activity]?.preferredDays.includes(date)) cost -= 4;
+  if (isAvoided(inputs, activity, date)) cost += 100;
 
   // Golf is physical load: no gym on a round day or the day before a
   // competition, little next to a full round, and the golf-free day stays a
@@ -650,9 +670,8 @@ function planMenu(inputs, foodConfig, { newFrom = null, keepDishes = false } = {
   const known = [...catalog, ...inputs.food.customMeals, ...inputs.food.addedMeals.filter((meal) => typeof meal === "object")];
   const byId = new Map(known.map((meal) => [meal.id, meal]));
   const removed = new Set(inputs.food.removedMealIds);
-  const excluded = inputs.food.excludeIngredients;
   const issues = [];
-  const usable = (meal) => !removed.has(meal.id) && !mealIsExcluded(meal, excluded) && recipeIssues(meal, language).length === 0;
+  const usable = (meal) => !removed.has(meal.id) && !exclusionOf(meal, inputs.food) && recipeIssues(meal, language).length === 0;
 
   const added = [];
   for (const ref of inputs.food.addedMeals) {
@@ -664,8 +683,10 @@ function planMenu(inputs, foodConfig, { newFrom = null, keepDishes = false } = {
       issues.push(`${problems[0]} Send me the whole recipe (ingredients with amounts and the steps) to cook it.`);
       continue;
     }
-    if (mealIsExcluded(meal, excluded)) {
-      issues.push(`${localizedMealName(meal, language)} isn't planned: it contains something you excluded.`);
+    const exclusion = exclusionOf(meal, inputs.food);
+    if (exclusion) {
+      const contents = exclusion.ingredient ? `it has ${localizedIngredientName(exclusion.ingredient, language)}, and ` : "";
+      issues.push(`${localizedMealName(meal, language)} isn't planned: ${contents}you said no ${exclusion.term}. Say "Allow ${exclusion.term}" to cook it.`);
       continue;
     }
     added.push(meal.id);
@@ -747,18 +768,70 @@ function planFood({ placements, menu, notes, target }) {
   return { food: { language: menu.language, prep }, recipes };
 }
 
+/** The dish a word names, also inflected or by its kind ("laxen", "fish") when that can only be one of them. */
 function findMealByTerm(meals, term) {
-  return meals.find((meal) => termMatches(term, mealNames(meal))) ?? null;
+  const named = meals.find((meal) => termMatches(term, mealNames(meal)));
+  if (named) return named;
+  const possible = meals.filter((meal) => isFood(term, namesOfMeal(meal)));
+  return possible.length === 1 ? possible[0] : null;
 }
 
-/** A dish is excluded when its name or any of its ingredients matches an excluded term, in any language. */
-function mealIsExcluded(meal, excluded) {
-  if (excluded.length === 0) return false;
-  const names = mealNames(meal);
-  return excluded.some(
-    (term) => termMatches(term, names) || (meal.ingredients ?? []).some((ingredient) => termMatches(term, ingredientNames(ingredient))),
-  );
+/**
+ * What rules a dish out: a food the user excluded, and the ingredient that is
+ * it, or null when only the dish is called that. An ingredient they allowed
+ * doesn't count ("no meat, but chicken is fine"), nor does what a dish they
+ * asked for is called ("the salmon after all").
+ *
+ * @returns `{ term, ingredient }`, or null for a dish that can be cooked
+ */
+function exclusionOf(meal, { excludeIngredients, allowIngredients = [], exemptMealIds = [] }) {
+  const isCalled = (term) => isFood(term, namesOfMeal(meal));
+  for (const term of excludeIngredients) {
+    if (exemptMealIds.includes(meal.id) && isCalled(term)) continue;
+    const found = (meal.ingredients ?? []).filter((ingredient) => isFood(term, namesOfIngredient(ingredient)));
+    const ingredient = found.find((entry) => !allowIngredients.some((allowed) => isFood(allowed, namesOfIngredient(entry)))) ?? null;
+    if (ingredient || (found.length === 0 && isCalled(term))) return { term, ingredient };
+  }
+  return null;
 }
+
+/** A dish the user asks for is wanted whatever they said before about what it is called. Something else in it they may not have thought of. */
+function wantByName(food, meal) {
+  if (!food.excludeIngredients.some((term) => isFood(term, namesOfMeal(meal)))) return;
+  food.exemptMealIds = [...new Set([...(food.exemptMealIds ?? []), meal.id])];
+}
+
+/** The user rules a food out: the newest word, so it also ends what was allowed or asked for before. */
+function excludeFood(food, term, meals) {
+  const about = foodIn(meals, term);
+  food.excludeIngredients = [...new Set([...food.excludeIngredients, term])];
+  setOptional(food, "allowIngredients", (food.allowIngredients ?? []).filter((allowed) => !foodIn(meals, allowed).some((entry) => about.includes(entry))));
+  const isRuledOut = (id) => meals.some((meal) => meal.id === id && exclusionOf(meal, { excludeIngredients: [term] }));
+  setOptional(food, "exemptMealIds", (food.exemptMealIds ?? []).filter((id) => !isRuledOut(id)));
+}
+
+/**
+ * The user allows a food again. What was excluded for it alone is lifted, in
+ * whatever words ("lax", then "salmon is fine"); a wider exclusion stays for
+ * the rest ("no meat", then "chicken is fine").
+ *
+ * @returns whether anything had excluded it
+ */
+function allowFood(food, term, meals) {
+  const allowed = foodIn(meals, term);
+  const isAllowed = (entry) => allowed.includes(entry);
+  const lifted = food.excludeIngredients.filter((excluded) => {
+    const about = foodIn(meals, excluded);
+    return excluded === term || (about.length > 0 && about.every(isAllowed));
+  });
+  food.excludeIngredients = food.excludeIngredients.filter((excluded) => !lifted.includes(excluded));
+  const isStillExcluded = food.excludeIngredients.some((excluded) => foodIn(meals, excluded).some(isAllowed));
+  if (isStillExcluded) food.allowIngredients = [...new Set([...(food.allowIngredients ?? []), term])];
+  return lifted.length > 0 || isStillExcluded;
+}
+
+/** The ingredients of these meals that are the food a term names. */
+const foodIn = (meals, term) => meals.flatMap((meal) => meal.ingredients ?? []).filter((ingredient) => isFood(term, namesOfIngredient(ingredient)));
 
 /** The week's one grocery list: the scaled recipes, the user's additions, minus what they already have. */
 function planShopping({ inputs, foodPlan, recipes }) {
@@ -911,6 +984,11 @@ const GOLF_CHANGE_HINT =
  * one (meal prep +1, shown in the change summary), so no dish is ever on the
  * food plan or the shopping list without its own cooking task.
  *
+ * What the user asks for now beats their preferences and what they said
+ * before: a number of sessions uses the days they usually avoid when it must
+ * (`askedCounts`), and a dish they name is cooked although they had ruled out
+ * what it is called (`exemptMealIds`).
+ *
  * In a plan whose tasks exist (`applied`), only what the change is about
  * moves. The days before `applied.today` are over: what they had stays and
  * counts, so nothing missed is caught up, and a change can't put anything
@@ -971,6 +1049,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     const activity = requireTargetKey(key);
     const next = requireTargetCount(value, key, config);
     const before = inputs.targets[activity];
+    inputs.askedCounts = [...new Set([...(inputs.askedCounts ?? []), activity])];
     if (next === before) continue;
     inputs.targets[activity] = next;
     summary.push(`${TARGET_LABELS[activity]} ${before} → ${next}`);
@@ -983,6 +1062,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
           (a, b) =>
             Number(asked.has(b.mealId)) - Number(asked.has(a.mealId)) ||
             Number(Boolean(b.explicit)) - Number(Boolean(a.explicit)) ||
+            Number(isAvoided(inputs, activity, a.date)) - Number(isAvoided(inputs, activity, b.date)) ||
             a.date.localeCompare(b.date),
         )
         .slice(0, Math.max(0, next - existingOf(activity) - settledOf(activity)));
@@ -1077,17 +1157,18 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     }
   }
 
+  const knownMeals = () => [...food.weeklyMealPlan.meals, ...inputs.food.customMeals, ...inputs.food.addedMeals.filter((meal) => typeof meal === "object")];
   for (const term of normalizeTextList(changes.excludeIngredients, "excludeIngredients", { max: 20 })) {
     const lower = term.toLowerCase();
-    if (!inputs.food.excludeIngredients.includes(lower)) inputs.food.excludeIngredients.push(lower);
-    summary.push(`No ${lower}`);
+    excludeFood(inputs.food, lower, knownMeals());
+    // Said, not silently ignored: it may be a word the recipes don't use.
+    const isKnown = knownMeals().some((meal) => exclusionOf(meal, { excludeIngredients: [lower] }));
+    summary.push(`No ${lower}${isKnown ? "" : " (no dish lists it)"}`);
   }
   for (const term of normalizeTextList(changes.allowIngredients, "allowIngredients", { max: 20 })) {
     const lower = term.toLowerCase();
-    inputs.food.excludeIngredients = inputs.food.excludeIngredients.filter((candidate) => candidate !== lower);
-    summary.push(`${capitalize(lower)} allowed again`);
+    if (allowFood(inputs.food, lower, knownMeals())) summary.push(`${capitalize(lower)} allowed again`);
   }
-  const knownMeals = () => [...food.weeklyMealPlan.meals, ...inputs.food.customMeals, ...inputs.food.addedMeals.filter((meal) => typeof meal === "object")];
   const resolveMealId = (ref) => {
     const meals = knownMeals();
     return meals.find((meal) => meal.id === ref)?.id ?? findMealByTerm(meals, ref)?.id ?? null;
@@ -1127,11 +1208,13 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
       inputs.food.addedMeals.push(meal);
     }
     inputs.food.removedMealIds = inputs.food.removedMealIds.filter((entry) => entry !== id);
+    wantByName(inputs.food, knownMeals().find((entry) => entry.id === id));
     newlyAdded.push(id);
     summary.push(`Added ${mealName(id)}`);
   }
   for (const ref of normalizeTextList(changes.removeMeals, "removeMeals", { max: 10 })) {
-    const id = resolveMealId(ref) ?? ref;
+    const id = resolveMealId(ref);
+    if (!id) throw new Error(`Unknown meal: ${ref}. Use a meal id, or excludeIngredients for something they don't want in any dish.`);
     const name = mealName(id);
     if (!inputs.food.removedMealIds.includes(id)) inputs.food.removedMealIds.push(id);
     inputs.food.addedMeals = inputs.food.addedMeals.filter((meal) => (typeof meal === "string" ? meal : meal.id) !== id);

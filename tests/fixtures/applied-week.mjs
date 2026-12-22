@@ -45,10 +45,10 @@ export function createWeek() {
       clock = new Date(iso);
       return week;
     },
-    /** Tasks whose title matches `failing` can't be created when the plan is applied. */
-    async apply({ saturday = "2026-10-24", revise, failing } = {}) {
+    /** `input` is what the scheduled job gathered. Tasks whose title matches `failing` can't be created when the plan is applied. */
+    async apply({ saturday = "2026-10-24", input = {}, revise, failing } = {}) {
       week.at(`${saturday}T07:01:00.000Z`);
-      planId = (await run(["propose", "--send"])).planId;
+      planId = (await run(["propose", "--send", "--input-json", JSON.stringify(input)])).planId;
       if (revise) assert.equal((await run(["revise", "--expect-version", "1", "--changes-json", JSON.stringify(revise)])).version, 2);
       week.at(`${saturday}T19:15:30.000Z`);
       if (failing) for (const { payload } of plan().versions.at(-1).plan.operations) if (failing.test(payload.content)) todoist.failing.add(payload.content);
@@ -57,10 +57,17 @@ export function createWeek() {
       return todoist.tasks.length;
     },
     /** A shown plan that isn't applied yet, and a change to it. */
-    async propose(changes, { saturday = "2026-10-24" } = {}) {
+    async propose(changes, { saturday = "2026-10-24", input = {} } = {}) {
       week.at(`${saturday}T07:01:00.000Z`);
-      planId = (await run(["propose", "--send"])).planId;
+      planId = (await run(["propose", "--send", "--input-json", JSON.stringify(input)])).planId;
       return run(["revise", "--expect-version", "1", "--changes-json", JSON.stringify(changes)]);
+    },
+    /** A plan the user asks for in chat. */
+    async ask(input, { saturday = "2026-10-24" } = {}) {
+      week.at(`${saturday}T07:01:00.000Z`);
+      const shown = await run(["propose", "--reply", "--input-json", JSON.stringify(input)]);
+      planId = shown.planId;
+      return shown;
     },
     revise: (version, changes) => run(["revise", "--expect-version", String(version), "--changes-json", JSON.stringify(changes)]),
     accept: (reply, version) => run(["accept", "--version", String(version), "--reply-text", reply]),

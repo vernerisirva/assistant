@@ -21,7 +21,7 @@
  * before the user approves it.
  */
 import { clausesOf, saysNo, word } from "./plan-words.mjs";
-import { PLACEMENT_ORDER, classifyExistingTask, golfWeekOf, placementCost } from "./weekly-plan.mjs";
+import { PLACEMENT_ORDER, classifyExistingTask, golfWeekOf, keepsOff, placementCost } from "./weekly-plan.mjs";
 import { weekDates } from "./weekly-plan-dates.mjs";
 
 // "Again", for planning: in one word ("redo", "omplanera", "uusiksi"), or as a verb with it. English, Swedish and Finnish.
@@ -112,7 +112,7 @@ export function placeAgain({ base, changes, changed, golf, canChange, openTasks,
   const taskOf = (session) => open.get(String(base.expected[opIdOf(session)]?.taskId));
   const movable = (session) => canChange.has(opIdOf(session)) || !made.has(opIdOf(session));
   const usable = (activity, date) =>
-    date >= today && !inputs.skipDays.includes(date) && inputs.days[date]?.load !== "unavailable" && !inputs.preferences[activity].avoidDays.includes(date);
+    date >= today && !inputs.skipDays.includes(date) && inputs.days[date]?.load !== "unavailable" && !keepsOff(inputs, activity, date);
 
   const weeks = PLACEMENT_ORDER.map((activity) => {
     const own = inputs.existing.filter((entry) => entry.activity === activity);

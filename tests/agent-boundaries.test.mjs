@@ -403,6 +403,9 @@ describe("agent configuration", () => {
     assert.match(guide, /`Gym 3 times` → `\{"targets":\{"gym":3\}\}`/);
     assert.match(guide, /`Move Friday gym to Sunday` → `\{"moves":\[\{"activity":"gym","from":"friday","to":"sunday"\}\]\}`/);
     assert.match(guide, /`Don't use salmon` → `\{"excludeIngredients":\["salmon"\]\}`/);
+    assert.match(guide, /`Allow salmon` → `\{"allowIngredients":\["salmon"\]\}`/);
+    assert.match(guide, /`No meat, but chicken is fine` → `\{"excludeIngredients":\["meat"\],"allowIngredients":\["chicken"\]\}`/);
+    assert.match(guide, /`Gym every day` uses the days they usually avoid too/);
     assert.match(guide, /npm run --silent weekly-plan -- revise --expect-version 1 --changes-json-stdin <<'JSON'\n\{"golf": \{"replyText": /);
     assert.match(guide, /Never fill a gap\. Playing days, holes, competitions, lessons, focus areas, technical priorities and time limits come only from what the user said in this conversation, never from memory, earlier weeks or habit; whatever they haven't said stays the planner's labelled default/);
     // Answers are optional: the plan is complete without them, and silence lets the shown version apply.
