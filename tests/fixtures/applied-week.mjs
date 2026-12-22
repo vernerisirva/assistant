@@ -62,6 +62,9 @@ export function createWeek() {
       planId = (await run(["propose", "--send"])).planId;
       return run(["revise", "--expect-version", "1", "--changes-json", JSON.stringify(changes)]);
     },
+    revise: (version, changes) => run(["revise", "--expect-version", String(version), "--changes-json", JSON.stringify(changes)]),
+    accept: (reply, version) => run(["accept", "--version", String(version), "--reply-text", reply]),
+    applyDue: () => run(["apply-due"]),
     reconcile: (changes) => run(["reconcile", "--changes-json", JSON.stringify(changes)]),
     approve: (proposal, reply = "Approve") => run(["reconcile-apply", "--proposal-id", proposal.proposalId, "--reply-text", reply]),
     /** The open task a plan operation became: `task("gym:thu")`. */

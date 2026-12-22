@@ -93,6 +93,8 @@ export function golfChangeDays(changes, { golf, days, weekStart, today, replan =
     else if (change.activeDays !== undefined || replan) scope.days.set(date, "open");
   }
   scope.details = wholeWeek || change.focus !== undefined || change.technicalPriority !== undefined;
+  // "Golf only on weekdays" makes the other days golf-free. (One golf-free day that moves is below.)
+  if (change.restDay === undefined) for (const day of days) if (day.date >= today && day.role === "practice" && golf.restDays.includes(day.date)) set(day.date, "rest");
 
   // A round or lesson that is off leaves its day golf-free: a practice instead would be a session nobody asked for.
   if (!wholeWeek && !replan) for (const day of days) if (day.date >= today && PLAYING.has(day.role) && !plays(day.date)) set(day.date, "rest");

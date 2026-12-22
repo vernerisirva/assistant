@@ -26,12 +26,13 @@ const MESSAGE = "Maybe 9 holes on friday, 18 on saturday and sunday. Golf practi
 const DAY = Object.freeze({ mon: "2026-10-26", tue: "2026-10-27", wed: "2026-10-28", thu: "2026-10-29", fri: "2026-10-30", sat: "2026-10-31", sun: "2026-11-01" });
 const QUESTION = "Golf on all seven days next week, with no golf-free day?";
 
-// The 20:55 message as an agent might map it: everything clear, except that
-// "golf practice on mon-friday" became "seven golf days", which those words
-// alone don't say.
+// The 20:55 message without the days it named for practice, so everything is
+// clear except the "seven golf days" an agent made of it. (The whole message
+// names golf on every day, and needs no question: weekly-plan-clear-words.)
+const UNCLEAR_MESSAGE = "Maybe 9 holes on friday, 18 on saturday and sunday. More golf practice, and gym on tuesday and thursday";
 const UNCLEAR_CHANGE = Object.freeze({
   golf: {
-    replyText: MESSAGE,
+    replyText: UNCLEAR_MESSAGE,
     addRounds: [{ day: "friday", holes: 9 }, { day: "saturday", holes: 18 }, { day: "sunday", holes: 18 }],
     activeDays: 7,
   },
