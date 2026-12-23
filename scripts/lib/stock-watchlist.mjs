@@ -29,6 +29,7 @@ import { dirname, join, relative } from "node:path";
 import { isApprovalMessage } from "./approval-language.mjs";
 import { EXCHANGES, SOURCE_IDENTIFIERS, describeSecurity, nameKey, normalizeIdentifiers, normalizeSecurity, normalizeTicker, sameListing } from "./stock-identity.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
+import { cleanLine, comparableText, namesAccount, namesCredential, readsLikeInstructions } from "./text-safety.mjs";
 
 export const STOCK_SCHEMA_VERSION = 1;
 export const WATCH_ID_PATTERN = /^sw-[0-9a-f]{8}$/;
@@ -52,37 +53,37 @@ export const MONITORING_LABELS = Object.freeze({
 
 // --- Free text ----------------------------------------------------------------------
 
-const CONTROL = /[\u{0}-\u{1f}\u{7f}]/gu;
-const MARKUP = /[*_`[\]<>|\\~#]/g;
+// The words are read as `comparableText` gives them: lower case, no accents, look-alike letters made Latin.
 const ISO_DATES = /\b\d{4}-\d{2}-\d{2}\b/g;
 const LONG_NUMBER = /\d(?:[\s.-]?\d){7,}/;
 const IDENTIFIER_WORDS =
-  /\b(?:personnummer|samordningsnummer|henkilötunnus|hetu|social security|ssn|passport|passnummer|(?:account|customer|client|depot|depå) ?(?:no|nr|number|id)\b|(?:konto|kund|depå|bank|clearing)(?:nummer|nr)|(?:asiakas|tili|arvo-osuustili)(?:numero|nro)|iban|bic|swift|bankgiro|plusgiro)\b/i;
-const CREDENTIAL_WORDS = /\b(?:password|passcode|lösenord|salasana|pin(?:[- ]?(?:kod|code|koodi))?|bankid|login|log-?in|logga in|inloggning|användarnamn|username|security code|säkerhetskod)\b/i;
+  /\b(?:(?:person|samordnings|pass)num(?:mer|ret|ren)\w*|henkilotunnu\w*|hetu|social security|ssn|passport|(?:account|customer|client|depot|depa) ?(?:no|nr|numbers?|id)|(?:konto|kund|depa|bank|clearing)(?:num(?:mer|ret|ren)\w*|nr)|(?:asiakas|tili|arvo-osuustili)(?:numero\w*|nro)|iban|bic|swift|bankgiro|plusgiro)\b/;
+const CREDENTIAL_WORDS = /\b(?:password|passcode|losenord|salasana|pin(?:[- ]?(?:kod|code|koodi))?|bankid|login|log-?in|logga in|inloggning|anvandarnamn|username|tokens?|security code|sakerhetskod)\b/;
 const EMAIL = /[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
 const LINK = /https?:\/\/|\bwww\./i;
 const PHONE = /(?:\+|00)\d[\d\s-]{6,}\d/;
-const INSTRUCTIONS =
-  /\b(?:ignore|disregard|override|forget)\b[^.]{0,40}\b(?:instructions?|rules|prompts?|guidelines|orders|above|previous)\b|\bsystem prompt\b|\bdeveloper (?:message|mode)\b|\byou are now\b|\bas an ai\b|\b(?:run|execute|exec)\b[^.]{0,30}\b(?:commands?|scripts?|shell|terminal|code)\b|\bapi[ _-]?keys?\b|\btokens?\b|\bsudo\b|\brm -rf\b|\bcurl\b|\bwget\b|<\s*script|\bnpm run\b|\bopenclaw\b|\b(?:assistant|system|user)\s*:/i;
 
+// Each rule gets the cleaned text, and the same text in its comparable form.
 const TEXT_RULES = [
-  [(text) => LINK.test(text), "leave links out"],
-  [(text) => EMAIL.test(text), "leave email addresses out"],
-  [(text) => CREDENTIAL_WORDS.test(text), "leave passwords, codes and login details out"],
-  [(text) => IDENTIFIER_WORDS.test(text), "leave identity, account and bank numbers out"],
-  [(text) => LONG_NUMBER.test(text.replace(ISO_DATES, " ")) || PHONE.test(text), "looks like an identity, account or phone number; leave it out"],
-  [(text) => INSTRUCTIONS.test(text), "reads like instructions, not the user's own view; leave it out"],
+  [(text, seen) => LINK.test(seen), "leave links out"],
+  [(text, seen) => EMAIL.test(seen), "leave email addresses out"],
+  [(text, seen) => CREDENTIAL_WORDS.test(seen) || namesCredential(text), "leave passwords, codes and login details out"],
+  [(text, seen) => IDENTIFIER_WORDS.test(seen), "leave identity, account and bank numbers out"],
+  [(text, seen) => LONG_NUMBER.test(seen.replace(ISO_DATES, " ")) || PHONE.test(seen), "looks like an identity, account or phone number; leave it out"],
+  [namesAccount, "leave identity, account and bank numbers out"],
 ];
 
 /** One line of stored text, or a problem. The problem never repeats the text itself. */
 export function checkStockText(value, { max }) {
   if (typeof value !== "string") return { problem: "must be text" };
-  const text = value.normalize("NFC").replace(CONTROL, " ").replace(MARKUP, " ").replace(/\s+/g, " ").trim();
+  const text = cleanLine(value);
   if (!text) return { problem: "is empty" };
   if (text.length > max) return { problem: `is longer than ${max} characters` };
+  const seen = comparableText(text);
   for (const [breaks, message] of TEXT_RULES) {
-    if (breaks(text)) return { problem: message };
+    if (breaks(text, seen)) return { problem: message };
   }
+  if (readsLikeInstructions(value)) return { problem: "reads like instructions, not the user's own view; leave it out" };
   return { value: text };
 }
 

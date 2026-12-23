@@ -1,9 +1,11 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { comparableText, namesFinance, namesHealth, namesSecret } from "./text-safety.mjs";
 
 export const feedbackTypes = ["useful", "annoying", "improvement"];
 
-const sensitiveFeedbackPattern = /\b(password|passcode|api key|access token|secret|bank account|bank card|card number|credit card|diagnosis|medication|medical condition|injury|private health)\b/i;
+// Any mention of these keeps a comment out of the log, whatever it says about them.
+const alsoSensitive = /\b(?:passwords?|passcodes?|secrets?|injur(?:y|ies)|private health|hemlighet\w*|privat halsa|salaisuu\w*)\b/;
 
 export function addFeedbackEntry(
   feedbackPath,
@@ -36,7 +38,7 @@ export function listFeedbackEntries(feedbackPath) {
 }
 
 export function isSensitiveFeedbackMessage(message) {
-  return sensitiveFeedbackPattern.test(String(message ?? ""));
+  return namesSecret(message) || namesHealth(message) || namesFinance(message) || alsoSensitive.test(comparableText(message));
 }
 
 export function feedbackTypeFromMessage(message) {

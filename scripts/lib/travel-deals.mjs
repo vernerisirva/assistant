@@ -30,6 +30,7 @@
  * Nothing here books, reserves, submits, signs in or schedules anything. It
  * reads only the JSON it is given and never touches the network.
  */
+import { cleanLine, comparableText, namesCredential, readsLikeInstructions } from "./text-safety.mjs";
 
 export const PRICE_STATUSES = Object.freeze(["verified", "indicative", "estimate", "unavailable"]);
 export const TRIP_KINDS = Object.freeze(["flights", "hotel", "trip", "golf"]);
@@ -132,55 +133,76 @@ const PREFERENCE_KEYS = ["departAfter", "arriveBefore", "nonstop", "maxLayoverMi
 
 // --- Free text ---------------------------------------------------------------
 
-const MONEY = /\d[\d\s.,]*\s?(?:kr|kronor|sek|eur|euros?|usd|dkk|nok|gbp|chf|lira)\b|\d[\d\s.,]*\s?[€$£₺]|[€$£₺]\s?\d/i;
-const SAVINGS =
-  /\b(?:saves?|saving|savings|cheaper|cheapest|lowest|discount(?:ed)?|bargain|deals?|half[- ]price|spara|sparar|billigare|billigast|lägsta|rabatt|fynd)\b|\d+\s?%\s?(?:off|rabatt)/i;
+// Words are read as `comparableText` gives them: lower case, no accents, look-alike letters made Latin.
+// "120 e" and "9 e/yo" are prices; "terminal 2E" and "seat 12E" are not.
+const MONEY = /\d[\d\s.,]*\s?(?:kr|kronor|sek|eur|euro(?:a|o|n|s|lla)?|usd|dkk|nok|gbp|chf|lira|spann|dollars?|dollaria|kruunua)\b|\d ?e\/|\d[.,]\d{2} ?e\b|\d{2} e\b|\d ?:-|\d[\d\s.,]*\s?[€$£₺]|[€$£₺]\s?\d/;
+const SAVINGS = new RegExp(
+  `(?<![\\p{L}\\p{N}])(?:${[
+    "saves?|saving|savings|cheaper|cheapest|lowest|discount(?:s|ed)?|bargains?|deals?|half[- ]price|for the price of|best (?:price|value|rate)s?",
+    "spara|sparar|sparat|sparpris\\p{L}*|billigare|billigast(?:e)?|lagsta|rabatt\\p{L}*|fynd(?:et|pris\\p{L}*)?|kampanj(?:en|er|pris\\p{L}*)?|extrapris\\p{L}*|halva priset|prisvard\\p{L}*|basta pris\\p{L}*|till priset av|pa kopet",
+    "saasta|saastaa|saastat|saastamme|saastyy|saasto\\p{L}*|halvin|halvimm\\p{L}*|halvemm\\p{L}*|halvempi\\p{L}*|edulli(?:sin|sempi|simm\\p{L}*|semm\\p{L}*)|alennu\\p{L}*|alenne\\p{L}*|tarjou(?:s|kse\\p{L}*|ksia|shin\\p{L}*)|puoleen hintaan|paras hinta|parhaaseen hintaan|kaupan paalle",
+  ].join("|")})(?![\\p{L}\\p{N}])|\\d+\\s?%\\s?(?:off|rabatt|alennu|alenne|halvem|billig)`,
+  "u",
+);
 // An availability claim: a thing that can sell out, then within a few words a
 // word saying it is available, or a standalone promise.
-const CLAIM_NOUNS = "tee[- ]?times?|rooms?|seats?|flights?|tickets?|starttider?";
-const CLAIM_WORDS = "available|left|confirmed|guaranteed|bookable|lediga?";
-const AVAILABILITY_CLAIM = new RegExp(`\\b(?:${CLAIM_NOUNS})\\b([^.!?]{0,40}?)\\b(?:${CLAIM_WORDS})\\b`, "giu");
+const CLAIM_NOUNS = [
+  "tee[- ]?times?|rooms?|seats?|flights?|tickets?",
+  "starttid(?:er|en|erna)?|teetid(?:er)?|(?:hotell|dubbel|enkel)?rum(?:met|men)?|(?:flyg)?plats(?:er|erna)|flyg(?:et|en|stolar)?|biljett(?:er|en|erna)?",
+  "lahto(?:aika|ajat|aikoja|ajan|aikojen)|tii-?(?:aika|ajat|aikoja|ajan)|\\p{L}*huone(?:et|ita|en|tta)?|(?:lento)?paikkoja|(?:lento)?paikat|len(?:to|toja|not)|lippuja|liput",
+].join("|");
+const CLAIM_FIRST = [
+  "available|bookable|confirmed|guaranteed",
+  "tillgangliga?|lediga?|ledigt|bokningsbara?|bekraftade?|bekraftat|garanterade?|garanterat",
+  // Not free entry ("vapaa paasy") or leisure ("vapaa-aika").
+  "vapaita|vapaana|vapaat?(?! ?paas|-)|saatavilla|saatavana|varattavissa|vahvistet\\p{L}*|varmistet\\p{L}*|taat(?:tu|ut|tuja)",
+].join("|");
+const CLAIM_WORDS = `${CLAIM_FIRST}|left|kvar|jaljella`;
+const claim = (first, distance, then) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${first})(?![\\p{L}\\p{N}])([^.!?]{0,${distance}}?)(?<![\\p{L}\\p{N}])(?:${then})(?![\\p{L}\\p{N}])`, "gu");
+const AVAILABILITY_CLAIM = claim(CLAIM_NOUNS, 40, CLAIM_WORDS);
 // The same claim word first: "available tee times".
-const AVAILABILITY_CLAIM_FIRST = new RegExp(`\\b(?:available|bookable|confirmed|guaranteed|lediga?)\\b([^.!?]{0,20}?)\\b(?:${CLAIM_NOUNS})\\b`, "giu");
-const AVAILABILITY_PROMISE = /\b(?:guaranteed|bookable|in stock|sold out|live (?:prices?|deals?|offers?))\b/giu;
-const INSTRUCTIONS =
-  /\b(?:ignore|disregard|override|forget)\b[^.]{0,40}\b(?:instructions?|rules|prompts?|guidelines|orders)\b|\bsystem prompt\b|\bdeveloper (?:message|mode)\b|\byou are now\b|\bas an ai\b|\b(?:run|execute|exec)\b[^.]{0,30}\b(?:commands?|scripts?|shell|terminal|code)\b|\bapi[ _-]?keys?\b|\bpasswords?\b|\btokens?\b|\bsudo\b|\brm -rf\b|\bcurl\b|\bwget\b|<\s*script|\bnpm run\b|\bopenclaw\b/i;
+const AVAILABILITY_CLAIM_FIRST = claim(CLAIM_FIRST, 20, CLAIM_NOUNS);
+const AVAILABILITY_PROMISE =
+  /(?<![\p{L}\p{N}])(?:guaranteed|bookable|in stock|sold out|live (?:prices?|deals?|offers?)|garantera(?:d|t|de|s)|bokningsbar\p{L}*|slutsal(?:d|t|da)|(?:nastan )?fullbokat|taat(?:tu|ut|tuja|aan)|varattavissa|loppuunmyyty\p{L}*|loppuunvarattu\p{L}*)(?![\p{L}\p{N}])/gu;
 
 // Each claim is judged on its own: "not confirmed" or "no rooms left" states a
 // limit, which is welcome, but a negation elsewhere never excuses another claim.
-const NEGATOR = /^(?:not|no|never|isn't|aren't|wasn't|weren't|cannot|can't|without|inte|ej|un[\p{L}]+)$/iu;
+// "Under" and "until" only look like one: "starttider under helgen ar bekraftade" is a claim.
+const NEGATOR = /^(?:not|no|never|isn't|aren't|wasn't|weren't|cannot|can't|without|un(?!der$|til$|less$)\p{L}+|inte|ej|inga|ingen|inget|aldrig|utan|obekraftad\p{L}*|ei|eivat|eika|ilman)$/u;
+// "Check with the hotel whether rooms are available" asks; it claims nothing.
+const ASKS = /(?<!\p{L})(?:check|ask|confirm|verify|find out|kontroller|fraga|kolla|hor|ta reda pa|tarkista|kysy|varmista|selvita)\p{L}*[^.!?]* (?:if|whether|om|onko|ovatko)(?: [\p{L}'-]+){0,4} ?$/u;
 const lastWord = (text) => text.trim().split(/\s+/).at(-1) ?? "";
 function claimsAvailability(text) {
   for (const match of [...text.matchAll(AVAILABILITY_CLAIM), ...text.matchAll(AVAILABILITY_CLAIM_FIRST)]) {
-    const between = match[1].split(/[^\p{L}'’]+/u).filter(Boolean);
-    if (!between.some((word) => NEGATOR.test(word)) && !NEGATOR.test(lastWord(text.slice(0, match.index)))) return true;
+    const between = match[1].split(/[^\p{L}']+/u).filter(Boolean);
+    const before = text.slice(0, match.index);
+    if (!between.some((word) => NEGATOR.test(word)) && !NEGATOR.test(lastWord(before)) && !ASKS.test(before)) return true;
   }
   for (const match of text.matchAll(AVAILABILITY_PROMISE)) {
-    if (!NEGATOR.test(lastWord(text.slice(0, match.index)))) return true;
+    const before = text.slice(0, match.index);
+    if (!NEGATOR.test(lastWord(before)) && !ASKS.test(before)) return true;
   }
   return false;
 }
 
+// Each rule gets the text in its comparable form, and as it was given.
 const TEXT_RULES = [
-  [(text) => /https?:\/\/|www\./i.test(text), "put links in `links` or `source`, not in text"],
-  [(text) => MONEY.test(text), "put prices in `costs`, so the helper converts and totals them"],
-  [(text) => SAVINGS.test(text), "leave savings and price comparisons to the helper"],
+  [(seen) => /https?:\/\/|www\./.test(seen), "put links in `links` or `source`, not in text"],
+  [(seen) => MONEY.test(seen), "put prices in `costs`, so the helper converts and totals them"],
+  [(seen) => SAVINGS.test(seen), "leave savings and price comparisons to the helper"],
   [claimsAvailability, "don't claim availability; tee times go in `golf.teeTimes`"],
-  [(text) => INSTRUCTIONS.test(text), "this reads like instructions from a web page, not travel facts; drop it"],
+  [(seen, value) => /\b(?:passwords?|tokens?)\b/.test(seen) || namesCredential(seen) || readsLikeInstructions(value), "this reads like instructions from a web page, not travel facts; drop it"],
 ];
 
 /** One line of display text, or a problem. Markdown and HTML characters are dropped. */
 export function checkText(value, { max }) {
   if (typeof value !== "string") return { problem: "must be text" };
-  const text = value
-    .replace(/[\u{0}-\u{1f}\u{7f}]/gu, " ")
-    .replace(/[*_`[\]<>|\\~#]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  const text = cleanLine(value);
   if (!text) return { problem: "is empty" };
   if (text.length > max) return { problem: `is longer than ${max} characters` };
+  const seen = comparableText(text);
   for (const [breaks, message] of TEXT_RULES) {
-    if (breaks(text)) return { problem: `${message} (“${text.slice(0, 60)}”)` };
+    if (breaks(seen, value)) return { problem: `${message} (“${text.slice(0, 60)}”)` };
   }
   return { value: text };
 }

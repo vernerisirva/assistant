@@ -560,12 +560,13 @@ describe("travel safety boundaries", () => {
       "./lib/travel-deals.mjs",
       "./lib/travel-sources.mjs",
     ]);
-    assert.deepEqual(imports("scripts/lib/travel-deals.mjs"), [], "pure: no imports at all");
+    assert.deepEqual(imports("scripts/lib/travel-deals.mjs"), ["./text-safety.mjs"], "pure: only the shared text checks");
+    assert.deepEqual(imports("scripts/lib/text-safety.mjs"), [], "pure: no imports at all");
     assert.deepEqual(imports("scripts/lib/travel-sources.mjs"), [], "network only through the injected fetch");
-    for (const path of ["scripts/travel.mjs", "scripts/lib/travel-deals.mjs", "scripts/lib/travel-sources.mjs"]) {
+    for (const path of ["scripts/travel.mjs", "scripts/lib/travel-deals.mjs", "scripts/lib/travel-sources.mjs", "scripts/lib/text-safety.mjs"]) {
       assert.doesNotMatch(code(path), /\bimport\(|require\(|process\.env|writeFile|appendFile|unlink|child_process/, path);
     }
-    assert.doesNotMatch(code("scripts/lib/travel-deals.mjs"), /\bfetch\b/, "compare, dates and links never touch the network");
+    assert.doesNotMatch(code("scripts/lib/travel-deals.mjs") + code("scripts/lib/text-safety.mjs"), /\bfetch\b/, "compare, dates and links never touch the network");
   });
 
   it("only reads two fixed public hosts, with GET and no credentials", () => {
