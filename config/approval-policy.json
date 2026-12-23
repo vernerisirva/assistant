@@ -399,7 +399,7 @@
       "delete-reopen-or-move-task": "a delete or reopen waits for a yes to exactly what was shown; a move is refused",
       "ambiguous-task-target": "nothing changes unless exactly one open task has the id or title",
       "shared-or-project-wide-change": "every change in a project others share waits for a yes to exactly what was shown",
-      "affects-other-people": "as for a shared project, whoever the task is assigned to"
+      "affects-other-people": "as in a shared project, for a task that is assigned to someone else"
     },
     "leftToTheAssistant": [
       "bulk-edits",

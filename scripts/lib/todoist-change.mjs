@@ -69,7 +69,7 @@ export async function changeTodoistTask(client, change, { reply = {}, dryRun = f
 
   const projects = await projectsOf(client, change);
   const project = projects.find((entry) => !isOwn(entry)) ?? projects[0];
-  if (ALWAYS_ASK.has(command) || (project && !isOwn(project))) {
+  if (ALWAYS_ASK.has(command) || (project && !isOwn(project)) || isForSomeoneElse(task)) {
     const subtasks = command === "delete" ? await openSubtasks(client, task) : [];
     const consent = checkConsent({
       scope: `todoist.${command}`,
@@ -86,6 +86,9 @@ export async function changeTodoistTask(client, change, { reply = {}, dryRun = f
 
 /** Only a clear "not shared" makes it the user's own; in a team's project everyone in the team can be affected. */
 const isOwn = (project) => project.is_shared === false && !project.workspace_id;
+
+/** Someone else can still have it to do after a project stops being shared. */
+const isForSomeoneElse = (task) => Boolean(task?.responsible_uid) && task.responsible_uid !== task.user_id;
 
 /** Where the task is, or every place given for a new one. No place is the Inbox, which can't be shared. */
 async function projectsOf(client, { command, task, payload }) {
@@ -110,7 +113,7 @@ async function openSubtasks(client, task) {
 function stateOf(task) {
   if (!task) return null;
   const { id, content, description, project_id, section_id, parent_id, labels, priority, due, deadline, responsible_uid, checked, note_count } = task;
-  return { id, content, description, project_id, section_id, parent_id, labels, priority, due: [due?.date, due?.string], deadline: deadline?.date, responsible_uid, checked, note_count };
+  return { id, content, description, project_id, section_id, parent_id, labels, priority, due, deadline, responsible_uid, checked, note_count };
 }
 
 const MAX_NAMED = 5;

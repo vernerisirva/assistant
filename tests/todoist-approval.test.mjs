@@ -157,12 +157,14 @@ describe("deleting and reopening a Todoist task", () => {
     const edited = { ...DINNER, description: "Glöm inte grädden" };
     const moved = { ...DINNER, due: { date: "2026-12-27", string: "27 dec", is_recurring: false } };
     const commented = { ...DINNER, note_count: 1 };
+    const repeating = { ...DINNER, due: { ...DINNER.due, is_recurring: true } };
     for (const [why, tasks, args, reply, now, problem] of [
       ["no proposal", [DINNER], ["delete", "--task-id", "dinner"], { replyText: "yes" }, later(1), /came with no proposal id/],
       ["another task", [other], ["delete", "--task-id", "other"], yes, NOW, /said yes to something else/],
       ["another action", [{ ...DINNER, checked: true }], ["reopen", "--task-id", "dinner"], yes, NOW, /said yes to something else/],
       ["changed since", [edited], ["delete", "--task-id", "dinner"], yes, NOW, /said yes to something else/],
       ["given another day since", [moved], ["delete", "--task-id", "dinner"], yes, NOW, /said yes to something else/],
+      ["made to repeat since", [repeating], ["delete", "--task-id", "dinner"], yes, NOW, /said yes to something else/],
       ["given a comment since", [commented], ["delete", "--task-id", "dinner"], yes, NOW, /said yes to something else/],
       ["a day later", [DINNER], ["delete", "--task-id", "dinner"], yes, later(24 * 60 + 1), /shown this too long ago/],
     ]) {
@@ -244,6 +246,17 @@ describe("a Todoist task in a project others share", () => {
     const changed = todoist([SHARED]);
     const result = await changed.run(["exact-update", "--task-id", "milk", "--action", "comment"], { reply: { replyText: "ok", proposal: asked.proposal, detail: "tre liter" } });
     assertAsked(result, changed, /Comment: tre liter/);
+  });
+
+  it("asks about a task that is someone else's to do, also when nobody shares the project any more", async () => {
+    for (const [person, mode] of [["someone-else", "approval_required"], ["me", "execute_then_confirm"]]) {
+      for (const args of [["close", "--task-id", "dinner"], ["update", "--task-id", "dinner", "--due", "friday"]]) {
+        const list = todoist([{ ...DINNER, responsible_uid: person }]);
+        const result = await list.run(args);
+        assert.equal(result.mode, mode, `${args[0]}, for ${person}`);
+        assert.equal(list.writes.length, person === "me" ? 1 : 0);
+      }
+    }
   });
 
   it("takes no yes to one change for another change to the same task", async () => {

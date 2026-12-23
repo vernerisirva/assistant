@@ -321,8 +321,8 @@ For screenshot/reference-derived formatting cleanup, the safe pattern is:
 
 ### What the command itself holds back
 
-`delete`, `reopen`, and any change or new task in a project others share change
-nothing the first time. They return the question to put to the user, and the
+`delete`, `reopen`, any change or new task in a project others share, and any
+change to a task assigned to someone else do nothing the first time. They return the question to put to the user, and the
 command that carries the change out after their yes:
 
 ```bash
