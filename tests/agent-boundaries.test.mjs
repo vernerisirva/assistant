@@ -477,7 +477,10 @@ describe("agent configuration", () => {
     assert.match(guide, /What is done, what the user changed and the days they chose stay\./);
     assert.match(guide, /Never add `replan` on your own/);
     assert.match(guide, /Only an explicit approval of that proposal \(`Approve`, `OK`, `Joo, näyttää hyvältä`\) carries it out: `npm run --silent weekly-plan -- reconcile-apply --plan-id ID --proposal-id rN --reply-stdin` with the ids `reconcile` returned and their exact reply/);
+    assert.match(guide, /Pass a `No` on the same way: it closes the proposal, so it stops waiting\. Anything else changes nothing and leaves it open/);
     assert.match(guide, /If Todoist changed in between, it changes nothing and says so/);
+    // An answer finds its proposal in a chat that never showed it, such as after the nightly reset.
+    assert.match(guide, /Status says a change to an applied plan waits for approval, or was cut off \(`openChanges`\).*An answer to it goes through `reconcile-apply` with its `planId` and `proposalId`, also in a chat that never showed it/);
     assert.match(guide, /This is the normal Todoist approval, not this routine's standing authorization: never edit, move or delete the plan's tasks any other way\./);
     assert.match(guide, /Failed changes are reported, never retried on their own: when the user asks for them, run `reconcile` with that same change again, which proposes what is left of it\./);
     // What couldn't be created comes only on the user's word, as they were shown it, or after they have seen what would be.

@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  isPlainNo,
   YES_TO,
   approvalLanguagePolicy,
   isApprovalMessage,
@@ -196,5 +197,21 @@ describe("a plain yes", () => {
       isPlainYes(unit.repeat(240).slice(0, 240), YES_TO.create);
       assert.ok(performance.now() - started < 1000, `slow on repeated ${JSON.stringify(unit)}`);
     }
+  });
+});
+
+describe("a plain no", () => {
+  it("turns something down, in each language", () => {
+    allOf(["No", "no thanks", "Nope, leave it", "Don't do it", "Cancel", "Never mind", "👎", "No, thanks anyway", "Leave them as they are"], isPlainNo, true);
+    allOf(["Nej", "nej tack", "Nä, låt det vara", "Avbryt", "Gör inte det", "Nej tack ändå", "Strunta i det"], isPlainNo, true);
+    allOf(["Ei", "ei kiitos", "Ei, anna olla", "Älä tee", "Peruuta", "Ala muuta mitaan", "Ei tarvii, kiitti kuitenkin"], isPlainNo, true);
+  });
+
+  it("is no other answer: a yes, a doubt, a delay, a question or another wish", () => {
+    allOf(["Yes", "No problem, go ahead", "Not now", "Not yet", "Maybe not", "No?", "No, make it Sunday", "No gym on Friday", "", "No, maybe", "No, yes", "No, not sure"], isPlainNo, false);
+    allOf(["Ja", "Inga problem, kör", "Inte nu", "Nej?", "Nej, ta söndag istället", "Kanske inte"], isPlainNo, false);
+    allOf(["Joo", "Ei haittaa, tee se", "Ei vielä", "Ei tiistaina", "Ei kun sunnuntaina", "Ehkä ei", "En tiedä"], isPlainNo, false);
+    // Whatever closes a question never also says yes to it.
+    for (const phrase of ["No", "Nej tack", "Ei, anna olla", "Cancel", "👎"]) assert.equal(isPlainYes(phrase), false, phrase);
   });
 });

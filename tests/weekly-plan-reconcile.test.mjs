@@ -105,12 +105,12 @@ describe("weekly plan: a change after the plan was applied", () => {
     assert.match(proposal.telegramText, /\nUnchanged: \d+ tasks already fit\.\n/);
     assert.match(proposal.telegramText, /\nAgent: Personal\nAction: Add 1 task, change \d+ in Todoist for the weekly plan of 26 Oct–1 Nov\nExpected effect: those tasks match your change; nothing else in Todoist changes\.\nRisk: changed tasks get the new title, details or date\.\nReply Approve to make exactly these changes, or No to leave the tasks as they are\.$/);
 
-    // No is not approval, and a question isn't either.
-    for (const reply of ["No", "Is that everything?", "maybe"]) {
-      const declined = await approve("r1", reply);
-      assert.equal(declined.status, "not_approved", reply);
+    // A question or a doubt is not approval. A no closes the proposal: see waiting-approvals.test.mjs.
+    for (const reply of ["Is that everything?", "maybe", "No gym on Friday"]) {
+      const unanswered = await approve("r1", reply);
+      assert.equal(unanswered.status, "not_approved", reply);
     }
-    assert.equal(todoist.mutations(), before, "a declined proposal changes nothing");
+    assert.equal(todoist.mutations(), before, "a proposal without a yes changes nothing");
 
     const done = await approve("r1");
     assert.equal(done.status, "applied");
@@ -573,6 +573,8 @@ describe("weekly plan reconciliation, approval and policy", () => {
     assert.deepEqual(policy.weeklyPlanReconciliation, {
       appliesTo: "the-applied-weekly-plans-own-tasks-for-its-week",
       writesRequire: "explicit-approval-of-the-exact-stored-proposal",
+      unansweredProposal: "waits-and-is-listed-until-answered-or-a-day-it-touches-has-passed",
+      aNo: "closes-the-proposal",
       changesOnly: "what-the-user-asked-for-and-what-that-needs",
       plansTheRestOfTheWeekAgain: "only-when-the-users-own-words-ask-for-it",
       allowedChanges: ["create-task", "change-title-description-or-date", "delete-task"],

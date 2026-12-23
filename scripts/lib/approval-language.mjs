@@ -100,6 +100,13 @@ const FINNISH = new Set([...YES_FI, ...FILLER_FI, ...THANKS_FI]);
 // "The plan here looks really good for me."
 const LONGEST = 9;
 
+// Turning something down. Nothing is done after a reply that isn't a yes, so this only settles that the question is closed.
+const NO = setOf(
+  "no|nope|nah|no no|no way|no thanks|no thanks anyway|no thank you|not that|not this|dont|do not|dont do it|dont do that|do not do it|please dont|i dont want it|i dont want that|i dont want to|no need|not needed|cancel|cancel it|cancel that|stop|skip it|skip that|forget it|forget that|forget about it|never mind|nevermind|drop it|scrap it|scrap that|leave it|leave them|leave it be|leave it as is|leave it as it is|leave them as they are|leave everything as it is|leave the tasks|leave the tasks as they are|keep it as it is|keep them as they are|keep the tasks as they are|decline|declined|i decline|reject|reject it|rejected|not approved|do not approve|dont approve|dont change anything|dont change it|dont change them|i changed my mind|ive changed my mind|thanks anyway",
+  "nej|nä|nänä|nej nej|nej tack|nej tack ändå|nej då|nix|absolut inte|gör inte det|gör det inte|gör inget|gör ingenting|ändra inget|ändra ingenting|ändra inte|det behövs inte|behövs inte|avbryt|avbryt det|stopp|stoppa|strunta i det|strunta i den|skit i det|glöm det|hoppa över det|låt det vara|låt dem vara|låt dom vara|låt bli|låt det vara som det är|låt dem vara som de är|behåll det som det är|behåll dem som de är|lämna det|lämna dem|lämna det som det är|lämna dem som de är|jag vill inte|jag vill inte det|jag vill inte ha det|jag ändrade mig|jag har ändrat mig|avböj|godkänner inte|jag godkänner inte|inte godkänt|tack ändå",
+  "ei|ei ei|ei kiitos|ei kiitos kuitenkaan|ei käy|ei missään nimessä|ei todellakaan|ei tarvitse|ei tarvii|ei tartte|ei tartte tehdä|ei tehdä|ei tehdä sitä|älä|älä tee|älä tee sitä|älä tee mitään|älä muuta|älä muuta mitään|peru|peru se|perutaan|peruuta|peruuta se|keskeytä|seis|unohda|unohda se|unohda koko juttu|anna olla|antaa olla|anna niiden olla|jätä|jätä se|jätä ne|jätä se sikseen|jätä ennalleen|jätä se ennalleen|jätä ne ennalleen|jätä väliin|jätetään väliin|pidä ennallaan|en halua|en halua sitä|en hyväksy|muutin mieleni|mä muutin mieleni|hylkää|hylätty|kiitos kuitenkin|kiitti kuitenkin",
+);
+
 /** What is a yes only to a question about just that: "Yes, save it". It never counts for another kind of question. */
 export const YES_TO = Object.freeze({
   save: setOf(
@@ -178,38 +185,51 @@ export function isPlainYes(reply, own = []) {
   if (isIronic(reply) || BREAKS_OFF.test(plainText(reply))) return false;
   // "Yesss" and "jepppp" are said with feeling; "jaaa" is a hesitation, so vowels stay as they are.
   const text = String(reply ?? "").replace(JOY, " ").replace(/([b-df-hj-np-tv-z])\1{2,}/giu, "$1");
-  const words = approvalReplyText(text)?.split(" ") ?? [];
   const ownYes = new Set([...own].map((phrase) => withoutDots(normalizeApprovalText(phrase))));
-  const longest = Math.max(LONGEST, ...[...ownYes].map((phrase) => phrase.split(" ").length));
-  const isYes = (phrase) => YES.has(phrase) || ownYes.has(phrase) || VERDICT.test(phrase);
-  const said = new Set();
-  const brushedOff = new Set();
-  let muttered = false;
-  let last = "";
-  let isUnfinished = false;
+  const kindOf = (phrase, last) => {
+    if (NO_YES.has(phrase)) return "none";
+    if (AND.has(phrase) || (phrase === "ja" && FINNISH.has(last))) return "and";
+    if (YES.has(phrase) || ownYes.has(phrase) || VERDICT.test(phrase)) return "yes";
+    return MUTTER.has(phrase) ? "mutter" : FILLER.has(phrase) ? "filler" : null;
+  };
+  const phrases = phrasesIn(text, kindOf, Math.max(LONGEST, ...[...ownYes].map((phrase) => phrase.split(" ").length)));
+  const kinds = new Set(phrases.map(({ kind }) => kind));
+  if (kinds.has("none") || phrases.at(-1)?.kind === "and") return false;
+  const yes = phrases.filter(({ kind }) => kind === "yes").map(({ phrase }) => phrase);
+  // "Yep yep" says nothing yet; "yep yep, do it" does.
+  const isRepeated = (phrase) => yes.indexOf(phrase) !== yes.lastIndexOf(phrase);
+  if (kinds.has("mutter") || yes.some(isRepeated)) return yes.some((phrase) => !TEPID.has(phrase) && !isRepeated(phrase));
+  return yes.length > 0;
+}
+
+/** A no and nothing else: "no thanks", "nej, låt det vara", "ei, anna olla". "No, make it Sunday" is a change, and "not now" isn't an answer yet. */
+export function isPlainNo(reply) {
+  const phrases = phrasesIn(String(reply ?? "").replace(/👎|❌|🚫|🛑/gu, " no "), (phrase) => (NO.has(phrase) ? "no" : MUTTER.has(phrase) || FILLER.has(phrase) ? "filler" : null));
+  return phrases.some(({ kind }) => kind === "no");
+}
+
+/**
+ * The reply cut into the phrases `kindOf` knows, the longest first, each as
+ * `{ phrase, kind }`; empty when the reply isn't plain or a part of it is
+ * unknown.
+ * @param kindOf what a phrase is, by the phrase and the one before it
+ */
+function phrasesIn(reply, kindOf, longest = LONGEST) {
+  const words = approvalReplyText(reply)?.split(" ") ?? [];
+  const phrases = [];
   for (let at = 0; at < words.length; ) {
     let length = Math.min(longest, words.length - at);
-    for (; length > 0; length -= 1) {
+    let found = null;
+    for (; length > 0 && !found; length -= 1) {
       const phrase = withoutDots(words.slice(at, at + length).join(" "));
-      if (NO_YES.has(phrase)) return false;
-      isUnfinished = AND.has(phrase) || (phrase === "ja" && FINNISH.has(last));
-      if (isUnfinished) break;
-      if (isYes(phrase)) {
-        // "Yep yep" says nothing yet; "yep yep, do it" does.
-        if (said.has(phrase)) brushedOff.add(phrase);
-        said.add(phrase);
-        break;
-      }
-      if (MUTTER.has(phrase)) muttered = true;
-      if (MUTTER.has(phrase) || FILLER.has(phrase)) break;
+      const kind = kindOf(phrase, phrases.at(-1)?.phrase);
+      if (kind) found = { phrase, kind };
     }
-    if (length === 0) return false;
-    last = withoutDots(words.slice(at, at + length).join(" "));
-    at += length;
+    if (!found) return [];
+    phrases.push(found);
+    at += found.phrase.split(" ").length;
   }
-  if (isUnfinished) return false;
-  if (muttered || brushedOff.size > 0) return [...said].some((phrase) => !TEPID.has(phrase) && !brushedOff.has(phrase));
-  return said.size > 0;
+  return phrases;
 }
 
 /** Whether the reply approves what is waiting for an answer; without anything waiting, nothing does. */
