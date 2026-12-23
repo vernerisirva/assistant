@@ -20,6 +20,23 @@ describe("requests in the user's own words", () => {
     );
   });
 
+  it("reads everyday wordings, and a polite \"if you could\" sets no condition", () => {
+    allOf(
+      [
+        "Right then, can you jot this down for me?", "I'd be really grateful if you could make a note of that routine", "um can we save this", "jot down my warm-up",
+        "kan du peta in vattenflaskan i packlistan", "Jag vore tacksam om du antecknade min rutin", "asså skriv upp min uppvärmning", "rensa ut meditationen ur morgonrutinen", "för in det",
+        "Voisitko ystävällisesti kirjata tämän?", "mie haluun et tallennat tän", "jemmaa tää", "iske muistiin mun resetti", "vaihetaan nimi sulkemisajaksi", "olisin kiitollinen jos voisit tallentaa tämän",
+      ],
+      isRequest,
+      true,
+    );
+    allOf(
+      ["save it if you could be bothered to ask first", "spara den om du tycker det", "tallenna jos se on hyvä", "I'd be grateful if you could not save that", "Jag vore tacksam om du inte sparade den", "en halua et tallennat sitä", "et tallenna sitä"],
+      isRequest,
+      false,
+    );
+  });
+
   it("never reads a refusal as one", () => {
     allOf(
       [
@@ -52,7 +69,7 @@ describe("requests in the user's own words", () => {
         "Add it... or no, leave it", "delete it - wait no keep it", "ta bort den, eller nä behåll", "poista se, tai siis jätä", "delete it, not this one",
         "Oh great, save it so I can fail again", "sure, because that worked so well", "yeah right, save it", "radera hela mitt liv på samma gång", "juu, poista vaan kaikki samantien",
         "my coach said save it", "'Save it' he said", "my wife goes: nice one. just add it already", "min coach sa spara den", "valmentaja sanoi että tallenna se",
-        "I keep changing it every week", "I saved it already", "Jag sparar den själv", "Tallensin sen jo", "Remember that round in June?", "Can you save playbooks?",
+        "I keep changing it every week", "I saved it already", "Jag sparar den själv", "Tallensin sen jo", "Remember that round in June?", "Can you save playbooks?", "sure, save it under 'things that never happen' 😂 no thanks", "nästan rätt, byt plats på två och tre innan du sparar", "swap two and three before you save it",
       ],
       isRequest,
       false,
@@ -80,14 +97,18 @@ describe("requests in the user's own words", () => {
       isAbout,
       false,
     );
+    // The verb of a request is no content, even when a step starts with it.
+    assert.equal(asksForRoutine("Lägg till mjölk och ägg på inköpslistan", ["Kvällsrutin", "Lägg undan mobilen", "Läs tio sidor"]), false);
+    assert.equal(asksForRoutine("Lisää maito kauppalistaan", ["Iltarutiini", "Lisää puita takkaan"]), false);
+    assert.equal(asksForRoutine("Lägg till mobilen", ["Kvällsrutin", "Lägg undan mobilen", "Läs tio sidor"]), true);
   });
 
   it("needs an idiom or a loose verb to name the routine", () => {
     const texts = ["Bad-shot reset", "Walk away from the shot", "Slow exhale", "Say: next shot"];
     const isAbout = (reply) => asksForRoutine(reply, texts);
-    allOf(["Move the last step first", "take the exhale out", "Laita hengitys pois rutiinista", "Remember that my reset starts with a slow exhale"], isAbout, true);
+    allOf(["Move the last step first", "take the exhale out", "ditch the slow exhale", "tack on a walk away", "Laita hengitys pois rutiinista", "Remember that my reset starts with a slow exhale"], isAbout, true);
     allOf(
-      ["cut it out", "take it easy", "put it this way", "take that back", "drop the ball", "Remember that the range closes at eight", "kom ihåg att jag är borta på fredag", "muista että oon lomalla", "save some energy for the last holes", "lisää golfia!"],
+      ["cut it out", "take it easy", "put it this way", "take that back", "drop the ball", "bin it", "you can bank on it", "heitä se roskiin", "Remember that the range closes at eight", "kom ihåg att jag är borta på fredag", "muista että oon lomalla", "save some energy for the last holes", "lisää golfia!"],
       isAbout,
       false,
     );
@@ -119,11 +140,20 @@ describe("requests in the user's own words", () => {
 describe("a plain yes", () => {
   it("is one when every part of the reply is", () => {
     allOf(["Yes", "yes please", "Go ahead", "ok 👍", "please do", "Sure, thanks", "yes please, thank you", "Ja", "ja tack", "ja gärna", "ok gor sa", "Joo", "kyllä kiitos", "jep tee se", "ok kör, do it", "yes kiitos"], isPlainYes, true);
+    allOf(
+      [
+        "aye, crack on", "Go on then, that's great", "That would be lovely, thank you. Please proceed.", "yesss exactly that 🔥", "cool cool make it happen",
+        "självklart, fixa det", "jo men det är klart", "precis så vill jag ha det, tack", "aa jättebra, in med den",
+        "anna palaa vaan", "Se käy oikein hyvin, ole hyvä ja tee niin.", "hyvä on, lyö lukkoon", "tottakai, siitä vaan", "jep, confirmed, tack",
+      ],
+      isPlainYes,
+      true,
+    );
   });
 
   it("is not one with anything else in it, and never a request on its own", () => {
     allOf(
-      ["", undefined, "Thanks", "perfect", "all good thanks", "fine, thanks", "det går bra tack", "ok thanks", "yes?", "ok…", "yes if you must", "ja ja", "joo joo", "yes no", "ja men inte nu", "joo ehkä", "yes to the first one", "ok 🙄", "not yes", "jo visst för det funkade ju", "no", "nej", "ei"],
+      ["", undefined, "Thanks", "perfect", "all good thanks", "fine, thanks", "det går bra tack", "ok thanks", "yes?", "ok…", "yes if you must", "ja ja", "joo joo", "yes no", "ja men inte nu", "joo ehkä", "yes to the first one", "ok 🙄", "not yes", "jo visst för det funkade ju", "jo visst", "yeah right", "yes 😏", "jaaa", "exactly the opposite", "precis tvärtom", "just joo", "go on then, but shorter", "hyvä on, mutta myöhemmin", "bet you won't", "klockrent, tack", "no", "nej", "ei"],
       isPlainYes,
       false,
     );
