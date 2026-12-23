@@ -5,6 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { parseEnvText } from "../scripts/lib/env.mjs";
+import { namedCredentials } from "../scripts/lib/redact.mjs";
 import { buildOpenClawConfig, writeOpenClawConfig } from "../scripts/render-openclaw-config.mjs";
 
 const env = {
@@ -120,11 +122,60 @@ describe("buildOpenClawConfig", () => {
   it("enables the runtime plugins used by the assistant", () => {
     const config = buildOpenClawConfig(env, projectRoot);
 
-    assert.deepEqual(config.plugins.entries.codex, { enabled: true });
+    assert.equal(config.plugins.entries.codex.enabled, true);
     assert.deepEqual(config.plugins.entries.openai, { enabled: true });
     assert.deepEqual(config.plugins.entries.telegram, { enabled: true });
     assert.deepEqual(config.plugins.entries.duckduckgo, { enabled: true });
     assert.equal(config.plugins.load, undefined);
+  });
+
+  it("shows every agent only the skills it is meant to use, not the ones installed on this Mac for other tools", () => {
+    const shared = ["browser-automation", "gog", "weather"];
+    const { defaults, list } = buildOpenClawConfig(env, projectRoot).agents;
+
+    assert.deepEqual(defaults.skills, shared);
+    assert.deepEqual(
+      list.map(({ id, skills = defaults.skills }) => [id, [...skills].sort()]),
+      [
+        ["personal", ["browser-automation", "contract-renewals", "gog", "stock-watch", "travel-deals", "weather"]],
+        ["admin", shared],
+        ["health", shared],
+        ["research", shared],
+      ],
+    );
+  });
+
+  it("lists an agent's own skills by the name in the skill, which is what OpenClaw matches", () => {
+    const root = createTempProjectRoot();
+    const skill = (folder, text) => {
+      mkdirSync(join(root, "agents/personal/skills", folder), { recursive: true });
+      writeFileSync(join(root, "agents/personal/skills", folder, text === null ? "notes.md" : "SKILL.md"), text ?? "");
+    };
+    skill("new-skill", "---\nname: new-skill\ndescription: New.\n---\n");
+    skill("not-a-skill", null);
+    assert.deepEqual(buildOpenClawConfig(env, root).agents.list[0].skills, ["new-skill", "browser-automation", "gog", "weather"]);
+
+    skill("renamed", "---\nname: other-name\ndescription: New.\n---\n");
+    assert.throws(() => buildOpenClawConfig(env, root), /agents\/personal\/skills\/renamed\/SKILL\.md.*name: renamed/);
+  });
+
+  it("starts Codex without its own list of the skills on this Mac", () => {
+    const { appServer } = buildOpenClawConfig(env, projectRoot).plugins.entries.codex.config;
+
+    assert.deepEqual(appServer.args, ["app-server", "--listen", "stdio://", "-c", "skills.include_instructions=false"]);
+  });
+
+  it("keeps every credential in .env out of the environment of what the agents run", () => {
+    const names = Object.keys(parseEnvText(readFileSync(join(projectRoot, ".env.example"), "utf8")));
+    const credentials = namedCredentials({ env: Object.fromEntries(names.map((name) => [name, "synthetic-value"])) }).map(([name]) => name);
+    const { clearEnv } = buildOpenClawConfig(env, projectRoot).plugins.entries.codex.config.appServer;
+
+    assert.deepEqual([...clearEnv].sort(), credentials.sort());
+    assert.ok(credentials.includes("HILLA_TELEGRAM_BOT_TOKEN") && credentials.includes("TODOIST_API_TOKEN"));
+  });
+
+  it("leaves memory to the memory helper, which asks before it keeps something sensitive", () => {
+    assert.equal(buildOpenClawConfig(env, projectRoot).agents.defaults.compaction.memoryFlush.enabled, false);
   });
 
   it("loads a local Codex plugin path when configured", () => {

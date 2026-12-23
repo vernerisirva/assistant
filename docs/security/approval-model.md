@@ -127,7 +127,7 @@ The assistant has to say for every memory whether it is sensitive, since it unde
 
 ## Credentials
 
-Passwords, keys and tokens stay in `.env` and `.openclaw/openclaw.json`. Each helper reads its own, so none is ever put on a command line, where other programs can see it. What a command prints does not stay on the screen: it goes into the agent's transcript, and from there to the model's provider, so nothing may print one either.
+Passwords, keys and tokens stay in `.env` and `.openclaw/openclaw.json`. Each helper reads its own, so none is ever put on a command line, where other programs can see it, or in the environment of what an agent runs. What a command prints does not stay on the screen: it goes into the agent's transcript, and from there to the model's provider, so nothing may print one either.
 
 - Every command reports its last error through `reportCliError` in `scripts/lib/redact.mjs`, which masks the values this checkout knows, the Telegram id, and anything shaped like a credential, such as an old token in a log. Gateway failures, Todoist errors, log lines and stored delivery errors pass through the same code.
 - Agents never look a credential up, not even to see whether it is set. `npm run doctor` says which settings are missing, without their values.

@@ -16,12 +16,45 @@ const projectRoot = resolve(dirname(currentFile), "..");
 // gateway refuses to load.
 const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "adaptive", "max", "ultra"]);
 
+// What every agent sees of OpenClaw's skills: calendar and mail, the browser for
+// Min Golf, and the weather. An agent's own skills come on top. Without a list,
+// OpenClaw shows every skill installed on this Mac, also coding skills that tell
+// the agent to use them first.
+const SHARED_SKILLS = ["browser-automation", "gog", "weather"];
+
+// How the Codex program behind the agents is started. It looks for skills on
+// this Mac by itself and would show the coding skills again, so its own list is
+// off. The helpers read credentials from .env; in the environment of a turn they
+// would only end up in what `env` prints and in saved shells.
+const CODEX_APP_SERVER = {
+  args: ["app-server", "--listen", "stdio://", "-c", "skills.include_instructions=false"],
+  clearEnv: ["HILLA_TELEGRAM_BOT_TOKEN", "OPENROUTER_API_KEY", "TODOIST_API_TOKEN"],
+};
+
 function agentThinkingDefault(agent) {
   if (agent.thinkingDefault === undefined) return {};
   if (!THINKING_LEVELS.has(agent.thinkingDefault)) {
     throw new Error(`Unknown thinkingDefault for agent ${agent.id}: ${agent.thinkingDefault}`);
   }
   return { thinkingDefault: agent.thinkingDefault };
+}
+
+/** An agent's list replaces the shared one, so it holds both. OpenClaw matches the name in the skill, not its folder. */
+function agentSkills(promptDir) {
+  const own = skillFolders(projectPath(promptDir, "skills"));
+  for (const name of own) {
+    const path = projectPath(promptDir, `skills/${name}/SKILL.md`);
+    if (!new RegExp(`^name: ${name}$`, "m").test(readFileSync(path, "utf8"))) throw new Error(`${path} must say "name: ${name}", like its folder.`);
+  }
+  return own.length > 0 ? { skills: [...own, ...SHARED_SKILLS] } : {};
+}
+
+function skillFolders(root) {
+  if (!existsSync(root)) return [];
+  return readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith(".") && existsSync(join(root, entry.name, "SKILL.md")))
+    .map((entry) => entry.name)
+    .sort();
 }
 
 export function buildOpenClawConfig(env, root = projectRoot) {
@@ -48,6 +81,9 @@ export function buildOpenClawConfig(env, root = projectRoot) {
       entries: {
         codex: {
           enabled: true,
+          config: {
+            appServer: CODEX_APP_SERVER,
+          },
         },
         openai: {
           enabled: true,
@@ -70,6 +106,13 @@ export function buildOpenClawConfig(env, root = projectRoot) {
         sandbox: {
           mode: "off",
         },
+        skills: SHARED_SKILLS,
+        // OpenClaw's own notes would go around the memory helper and its questions.
+        compaction: {
+          memoryFlush: {
+            enabled: false,
+          },
+        },
       },
       list: agents.map((agent) => ({
         id: agent.id,
@@ -79,6 +122,7 @@ export function buildOpenClawConfig(env, root = projectRoot) {
         agentDir: projectPath(root, agent.agentDir),
         model: env[agent.modelEnv],
         ...agentThinkingDefault(agent),
+        ...agentSkills(projectPath(root, agent.promptDir)),
       })),
     },
     bindings: [
@@ -148,15 +192,9 @@ export function prepareAgentWorkspaces(root = projectRoot) {
  * skill removed from the repo must also be deleted from the workspace by hand.
  */
 export function copyAgentSkills(sourceRoot, destinationRoot) {
-  if (!existsSync(sourceRoot)) return [];
-  const copied = [];
-  for (const entry of readdirSync(sourceRoot, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-    if (!existsSync(join(sourceRoot, entry.name, "SKILL.md"))) continue;
-    copyTree(join(sourceRoot, entry.name), join(destinationRoot, entry.name));
-    copied.push(entry.name);
-  }
-  return copied;
+  const names = skillFolders(sourceRoot);
+  for (const name of names) copyTree(join(sourceRoot, name), join(destinationRoot, name));
+  return names;
 }
 
 function copyTree(sourceDir, destinationDir) {
