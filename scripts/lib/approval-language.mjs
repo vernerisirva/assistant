@@ -47,6 +47,12 @@ export const withoutDots = (text) => text.replace(/[äå]/g, "a").replace(/ö/g,
 const setOf = (...phrases) => new Set(phrases.join("|").split("|").map(withoutDots));
 const whole = (...bodies) => new RegExp(`^(?:${bodies.map(withoutDots).join("|")})$`, "u");
 
+const YES_FI = setOf(
+  "joo|juu|jep|jeps|jees|jess|kyllä|kyl|kyl maar|no kyllä|no kyl maar|no totta kai|no tottakai|totta kai|tottakai|tietysti|tietenkin|todellakin|ehdottomasti|selvä|okei|hyvä on|hyväksyn|hyväksyn sen|hyväksyn tämän|hyväksytty|hyväksytään|vahvistan|vahvistettu|haluan|haluun|voit|saat|se on ok|tämä on ok|tää on ok",
+  "tee se|tee vaan|tee niin|tee noin|tee näin|tee toi|tee tuo|tee tämä|tee tää|tehdään niin|tehdään noin|tehdään näin|niin tehdään|noin tehdään|näin tehdään|tehdään se|otetaan se|otetaan tämä|otetaan tää|toteuta|toteuta se|toteuta vaan|jatka|anna mennä|anna palaa|hoida|hoida homma|lyö lukkoon|siitä vaan|mee vaan|mene vaan|mennään vaan|menoksi|sinne vaan|laita vaan|pistä vaan|laita menemään|pistä menemään|näillä mennään|mennään näillä|näin mennään|mennään näin|sillä mennään|mennään sillä|tällä mennään|mennään tällä",
+  "käy|käy hyvin|käy oikein hyvin|käy mulle|käy minulle|mulle käy|se käy|tämä käy|tää käy|se käy hyvin|se käy oikein hyvin|kelpaa|kelpaa hyvin|kelpaa mulle|sopii|sopii hyvin|sopii mainiosti|sopii mulle|sopii minulle|mulle sopii|se sopii|se sopii hyvin|passaa|passaa mulle|mulle passaa|toimii|toimii hyvin|toimii mulle|toimii minulle",
+  "just noin|juuri noin|juurikin noin|just näin|juuri näin|juurikin näin|just niin|juuri niin|juurikin niin|just sitä|sitä just|juuri sitä|just sitä halusin|sitä just halusin|juuri sitä halusin",
+);
 const YES = setOf(
   "approve|approve it|approve this|approve that|approved|i approve|i approve it|i approve this|confirm|confirmed|i confirm|agreed|i agree|ok|okay|okey dokey|okie dokie|thats ok|thats okay|that is ok|that is okay|thats is ok|alright|all right|aight|yes|yess|yes i do|yes i would|yep|yeah|yup|aye|ya|sure|sure thing|for sure|of course|absolutely|totally|definitely|affirmative|by all means|bet|you bet|lgtm",
   "go|go ahead|go ahead with it|go ahead with that|go for it|go on|go on then|crack on|proceed|do it|do so|do that|please do|lets|lets do it|lets do that|lets go|lets go with that|lets go with it|make it happen|you can|you may|you can do that|save away|good to go|ship it",
@@ -55,10 +61,7 @@ const YES = setOf(
   "ja|japp|jepp|jajamän|jajamensan|jo|jodå|jadå|jo men visst|jo men absolut|jo men det är klart|jo men det låter bra|javisst|visst|absolut|självklart|såklart|det är klart|klart det|gärna|gärna det|okej|okei|oki|oki doki|okidoki|det är ok|det är okej|det är ok för mig|det är okej för mig|ok för mig|okej för mig|godkänt|godkänd|godkänns|godkänner|jag godkänner|jag godkänner det|jag godkänner det här",
   "kör|kör på|kör på det|kör bara|kör du|kör hårt|kör vi|då kör vi|så kör vi|nu kör vi|vi kör|vi kör på det|det kör vi på|gör det|gör det du|gör så|vi gör så|så gör vi|då gör vi så|då gör vi det|vi gör det|det gör vi|det kan du göra|det får du|det får du gärna|det vill jag|det vill jag gärna|fixa det|in med den|in med det|sätt in den|sätt in det",
   "det går bra|det går jättebra|det går fint|det funkar|det funkar bra|det funkar fint|det funkar utmärkt|det funkar för mig|funkar för mig|det blir bra|blir bra|det blir jättebra|det blir toppen|det blir perfekt|det blir bra så|det stämmer|det stämmer bra|helt rätt|det är rätt|det är helt rätt|precis|precis så|exakt|exakt så|så vill jag ha det|precis så vill jag ha det",
-  "joo|juu|jep|jeps|jees|jess|kyllä|kyl|kyl maar|no kyllä|no kyl maar|no totta kai|no tottakai|totta kai|tottakai|tietysti|tietenkin|todellakin|ehdottomasti|selvä|okei|hyvä on|hyväksyn|hyväksyn sen|hyväksyn tämän|hyväksytty|hyväksytään|vahvistan|vahvistettu|haluan|haluun|voit|saat|se on ok|tämä on ok|tää on ok",
-  "tee se|tee vaan|tee niin|tee noin|tee näin|tee toi|tee tuo|tee tämä|tee tää|tehdään niin|tehdään noin|tehdään näin|niin tehdään|noin tehdään|näin tehdään|tehdään se|otetaan se|otetaan tämä|otetaan tää|toteuta|toteuta se|toteuta vaan|jatka|anna mennä|anna palaa|hoida|hoida homma|lyö lukkoon|siitä vaan|mee vaan|mene vaan|mennään vaan|menoksi|sinne vaan|laita vaan|pistä vaan|laita menemään|pistä menemään|näillä mennään|mennään näillä|näin mennään|mennään näin|sillä mennään|mennään sillä|tällä mennään|mennään tällä",
-  "käy|käy hyvin|käy oikein hyvin|käy mulle|käy minulle|mulle käy|se käy|tämä käy|tää käy|se käy hyvin|se käy oikein hyvin|kelpaa|kelpaa hyvin|kelpaa mulle|sopii|sopii hyvin|sopii mainiosti|sopii mulle|sopii minulle|mulle sopii|se sopii|se sopii hyvin|passaa|passaa mulle|mulle passaa|toimii|toimii hyvin|toimii mulle|toimii minulle",
-  "just noin|juuri noin|juurikin noin|just näin|juuri näin|juurikin näin|just niin|juuri niin|juurikin niin|just sitä|sitä just|juuri sitä|just sitä halusin|sitä just halusin|juuri sitä halusin",
+  ...YES_FI,
 );
 // "Looks good to me", "det ser jättebra ut", "se näyttää tosi hyvältä", "hyvältä kuulostaa". "Seems" and "vaikuttaa" are doubts.
 const VERDICT = whole(
@@ -68,19 +71,22 @@ const VERDICT = whole(
   "(?:(?:tosi|oikein|todella|erittäin|aivan) )?(?:hyvältä|hyvält|täydelliseltä|loistavalta|mahtavalta|mainiolta|oikealta) (?:näyttää|kuulostaa)",
 );
 
+const FILLER_FI = setOf(
+  "kiva|kivaa|hienoa|hieno|hyvä|oikein hyvä|ole hyvä|täydellistä|täydellinen|loistavaa|loistava|aivan loistava|mahtavaa|mahtava|upeaa|upea|mainiota|huippua|oujee|hyvä suunnitelma|hyvä idea|hyvä homma|kunnossa|kaikki kunnossa|kaikki ok|vaan|vaa|vain|nyt|sitten|hyvä näin|on hyvä|se on hyvä|tämä on hyvä|tää on hyvä|näin on hyvä",
+);
 /** Adds nothing to a yes, and is none by itself. */
 const FILLER = setOf(
-  "please|pls|perfect|perf|great|nice|good|cool|lovely|brilliant|awesome|amazing|excellent|wonderful|sweet|super|love it|good plan|great plan|good idea|great idea|good job|nice one|well done|thats great|thats perfect|thats lovely|thats grand|thats good|thats it|this is good|this is great|this is perfect|this is fine|its good|its great|its perfect|its fine|its ok|its okay|then|now|just|and|k|hilla",
-  "snälla|toppen|perfekt|bra|jättebra|superbra|skitbra|asbra|fett bra|fint|snyggt|najs|kanon|klockrent|grymt|härligt|kalas|prima|underbart|utmärkt|strålande|bra plan|bra idé|bra jobbat|jag är nöjd|varsågod|bara|nu|då|och|det är bra|det är jättebra|det är toppen|det är perfekt",
-  "kiva|kivaa|hienoa|hieno|hyvä|oikein hyvä|ole hyvä|täydellistä|täydellinen|loistavaa|loistava|aivan loistava|mahtavaa|mahtava|upeaa|upea|mainiota|huippua|oujee|hyvä suunnitelma|hyvä idea|hyvä homma|kunnossa|kaikki kunnossa|kaikki ok|vaan|vaa|vain|nyt|sitten|ja|hyvä näin|on hyvä|se on hyvä|tämä on hyvä|tää on hyvä|näin on hyvä",
-  // The Finnish "and", which is a Swedish yes.
-  "hyvä ja|kiva ja|hienoa ja|loistavaa ja|mahtavaa ja|mainiota ja",
+  "please|pls|perfect|perf|great|nice|good|cool|lovely|brilliant|awesome|amazing|excellent|wonderful|sweet|super|love it|good plan|great plan|good idea|great idea|good job|nice one|well done|thats great|thats perfect|thats lovely|thats grand|thats good|thats it|this is good|this is great|this is perfect|this is fine|its good|its great|its perfect|its fine|its ok|its okay|then|now|k|hilla",
+  "snälla|toppen|perfekt|bra|jättebra|superbra|skitbra|asbra|fett bra|fint|snyggt|najs|kanon|klockrent|grymt|härligt|kalas|prima|underbart|utmärkt|strålande|bra plan|bra idé|bra jobbat|jag är nöjd|varsågod|bara|nu|då|det är bra|det är jättebra|det är toppen|det är perfekt",
+  ...FILLER_FI,
 );
+const THANKS_FI = setOf("kiitos|kiitti|kiitos paljon|suuri kiitos|kiitos avusta");
 // "Oh ok", "well, fine", "ok thanks" and "det går bra tack" take note, give in or turn something down; "oh yes, please" agrees.
 const MUTTER = setOf(
   "oh|ah|aha|mm|mhm|mm hm|well|right|omg|aa|jaa|nåjo",
   "thanks|thank you|thx|ty|thanks a lot|thanks so much|thank you so much|many thanks|thanks for that|thanks for the help|thank you for the help",
-  "tack|tack så mycket|tusen tack|stort tack|tack för det|tack för hjälpen|kiitos|kiitti|kiitos paljon|suuri kiitos|kiitos avusta|kiitos ja|kiitti ja",
+  "tack|tack så mycket|tusen tack|stort tack|tack för det|tack för hjälpen",
+  ...THANKS_FI,
 );
 const TEPID = setOf(
   "ok|okay|okey dokey|okie dokie|thats ok|thats okay|that is ok|that is okay|thats is ok|alright|all right|aight|fine|thats fine|that is fine|all good|totally",
@@ -88,6 +94,9 @@ const TEPID = setOf(
 );
 // Made of the words of a yes, and none: "it works now" only tells.
 const NO_YES = setOf("just ok|just okay|just fine|just great|just perfect|all good now|that works now|bara okej|bara ok|det funkar nu|nu funkar det|det går bra nu|toimii nyt|nyt toimii|se toimii nyt|nyt se toimii");
+// "Yes and" isn't finished. "Ja" is a yes in Swedish, and "and" after a word in Finnish.
+const AND = setOf("and|just|och");
+const FINNISH = new Set([...YES_FI, ...FILLER_FI, ...THANKS_FI]);
 // "The plan here looks really good for me."
 const LONGEST = 9;
 
@@ -134,6 +143,8 @@ const QUESTION_OR_HESITATION = /[?¿؟⸮‽⁇⁈⁉❓❔？]|…|\.{2,}/u;
 const POSITIVE_EMOJI = /\u{1F44D}[\u{1F3FB}-\u{1F3FF}]?|\u{1F44C}[\u{1F3FB}-\u{1F3FF}]?|\u2705|\u2714|\u2611/gu;
 // Joy adds nothing to a yes and takes nothing from it; any other picture is something to ask about.
 const JOY = /[\u{1F525}\u{1F4AA}\u{1F64C}\u{1F64F}\u{1F44F}\u{1F389}\u{1F4AF}\u{1F680}\u{1F60A}\u{1F60D}\u{1F60E}\u{1F600}\u{1F601}\u{1F603}\u{1F604}\u{1F973}\u{1F929}\u{1FAE1}\u2728]\uFE0F?/gu;
+// "Yes," and "ok -" break off.
+const BREAKS_OFF = /[,–-]\s*$/u;
 // What is left of a plain reply: letters, digits, spaces and . , ! ' ’ ‘ -
 const PLAIN_REPLY = /^[\p{L}\p{M}\p{N}\s.,!'’‘-]*$/u;
 
@@ -164,7 +175,7 @@ export const isIronic = (reply) => IRONIC.test(plainText(reply));
  * @param own what is a yes to this one question only, such as "delete it" (`YES_TO`)
  */
 export function isPlainYes(reply, own = []) {
-  if (isIronic(reply)) return false;
+  if (isIronic(reply) || BREAKS_OFF.test(plainText(reply))) return false;
   // "Yesss" and "jepppp" are said with feeling; "jaaa" is a hesitation, so vowels stay as they are.
   const text = String(reply ?? "").replace(JOY, " ").replace(/([b-df-hj-np-tv-z])\1{2,}/giu, "$1");
   const words = approvalReplyText(text)?.split(" ") ?? [];
@@ -174,11 +185,15 @@ export function isPlainYes(reply, own = []) {
   const said = new Set();
   const brushedOff = new Set();
   let muttered = false;
+  let last = "";
+  let isUnfinished = false;
   for (let at = 0; at < words.length; ) {
     let length = Math.min(longest, words.length - at);
     for (; length > 0; length -= 1) {
       const phrase = withoutDots(words.slice(at, at + length).join(" "));
       if (NO_YES.has(phrase)) return false;
+      isUnfinished = AND.has(phrase) || (phrase === "ja" && FINNISH.has(last));
+      if (isUnfinished) break;
       if (isYes(phrase)) {
         // "Yep yep" says nothing yet; "yep yep, do it" does.
         if (said.has(phrase)) brushedOff.add(phrase);
@@ -189,8 +204,10 @@ export function isPlainYes(reply, own = []) {
       if (MUTTER.has(phrase) || FILLER.has(phrase)) break;
     }
     if (length === 0) return false;
+    last = withoutDots(words.slice(at, at + length).join(" "));
     at += length;
   }
+  if (isUnfinished) return false;
   if (muttered || brushedOff.size > 0) return [...said].some((phrase) => !TEPID.has(phrase) && !brushedOff.has(phrase));
   return said.size > 0;
 }

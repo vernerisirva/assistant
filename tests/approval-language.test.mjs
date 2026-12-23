@@ -168,6 +168,11 @@ describe("a plain yes", () => {
     allOf(["Oh yes, please", "Well yes, go ahead", "Thanks, looks good", "Tack, det ser bra ut", "Kiitos, näyttää hyvältä", "Aa just niin, kiitos", "Käy, kiitos"], isPlainYes, true);
   });
 
+  it("waits for the rest of a reply that breaks off", () => {
+    allOf(["Yes and", "Approve and", "Yes just", "Ok, och", "Joo ja", "Kyllä, hyvä ja", "Yes,", "Ja -"], isPlainYes, false);
+    allOf(["Yes and go ahead", "Yes, just do it", "Kör och gör det", "Joo ja tee se", "Ok, ja", "Tack, ja"], isPlainYes, true);
+  });
+
   it("takes the words of one question as a yes to that question only", () => {
     const said = {
       save: ["Yes, save it", "Ja tack, spara det", "Joo, tallenna se", "Looks good, remember it"],
