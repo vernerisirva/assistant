@@ -6,7 +6,6 @@ import {
   createGatewayCron,
   createLiveCron,
   createOpenClawCliRunner,
-  createSecretRedactor,
   executeJobChange,
   isDailyCronSchedule,
   loadLiveCronSnapshot,
@@ -18,6 +17,7 @@ import {
   publicCronJob,
   summarizeCronJobs,
 } from "../scripts/lib/live-cron.mjs";
+import { createSecretRedactor } from "../scripts/lib/redact.mjs";
 import { FAKE_TELEGRAM_ID, createFakeOpenClawCron, sampleRawJobs } from "./fixtures/fake-openclaw-cron.mjs";
 
 function liveCronFor(fake) {

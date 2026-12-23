@@ -544,6 +544,17 @@ describe("agent configuration", () => {
     assert.match(line, /use its output as a Telegram briefing template, gathering live calendar, Gmail, Todoist, health, and memory context as needed/);
   });
 
+  it("tells every agent never to look up a credential, and what to run instead", () => {
+    // Searching the environment or the config for the name of a missing token prints its value.
+    for (const agent of agents) {
+      const files = ["AGENTS.md", "SOUL.md"].map((name) => `${agent.promptDir}/${name}`).filter((path) => existsSync(path));
+      const prompt = files.map((path) => readFileSync(path, "utf8")).join("\n");
+      assert.match(prompt, /never print, quote or look up a password, key or token\./i, agent.id);
+      assert.match(prompt, /Do not read `\.env` or `\.openclaw\/openclaw\.json`, and do not run `env` or `printenv`, not even to see whether a name is set/, agent.id);
+      assert.match(prompt, /When a helper says one is missing or refused, run `npm run doctor`/, agent.id);
+    }
+  });
+
   it("keeps unasked messages to what needs the user, with no feedback questions", () => {
     const personalAgent = agents.find((agent) => agent.id === "personal");
     const prompt = readFileSync(`${personalAgent.promptDir}/AGENTS.md`, "utf8");

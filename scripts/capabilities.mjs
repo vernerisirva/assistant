@@ -37,6 +37,7 @@ import {
 import { projectPath } from "./lib/config.mjs";
 import { mergedEnv } from "./lib/env.mjs";
 import { createGatewayCron, loadLiveCronSnapshot } from "./lib/live-cron.mjs";
+import { reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -124,7 +125,7 @@ if (process.argv[1] && currentFile === resolve(process.argv[1])) {
     const result = await runCapabilitiesCli(argv);
     console.log(options.json ? JSON.stringify(result, null, 2) : result.text);
   } catch (error) {
-    console.error(error.message);
+    reportCliError(error);
     process.exit(1);
   }
 }

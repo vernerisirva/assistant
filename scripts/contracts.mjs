@@ -34,7 +34,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveOpenClawCommand, resolveOpenClawConfigPath, resolveOpenClawStateDir } from "./lib/commands.mjs";
+import { resolveOpenClawStateDir } from "./lib/commands.mjs";
 import { projectPath, readJson } from "./lib/config.mjs";
 import { CONTRACT_TIMEZONE, addDays, localDate } from "./lib/contract-dates.mjs";
 import {
@@ -72,7 +72,8 @@ import {
   upcomingContractDates,
 } from "./lib/contracts.mjs";
 import { mergedEnv } from "./lib/env.mjs";
-import { changedJobs, createGatewayCron, createOpenClawCliRunner, createSecretRedactor, publicCronJob } from "./lib/live-cron.mjs";
+import { changedJobs, createGatewayCron, createProjectOpenClawRunner, publicCronJob } from "./lib/live-cron.mjs";
+import { reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -244,7 +245,7 @@ function createContext(
     schedules: loadedSchedules,
     settings: () => contractWatchSettings(loadedSchedules()),
     cron: () => (cronCache ??= cron ?? createGatewayCron({ root, env: resolvedEnv })),
-    runAgent: runAgent ?? createResearchAgentRunner({ runOpenClaw: openClawRunner(root, resolvedEnv) }),
+    runAgent: runAgent ?? createResearchAgentRunner({ runOpenClaw: createProjectOpenClawRunner({ root, env: resolvedEnv }) }),
     /** Whether the daily check really ran lately: a heartbeat, not a promise. */
     watchRunning: () => {
       try {
@@ -255,23 +256,6 @@ function createContext(
       }
     },
   };
-}
-
-/** The Gateway's own CLI with the repo .env, config and state, as the scheduler runs it; output and failures are redacted. */
-function openClawRunner(root, env) {
-  const configPath = resolveOpenClawConfigPath(env, root);
-  let config = {};
-  try {
-    config = readJson(configPath);
-  } catch {
-    // A missing config fails at the first call with the CLI's own message.
-  }
-  return createOpenClawCliRunner({
-    command: () => resolveOpenClawCommand(env),
-    cwd: root,
-    env: { ...process.env, ...env, OPENCLAW_CONFIG_PATH: configPath, OPENCLAW_STATE_DIR: resolveOpenClawStateDir(env, root) },
-    redact: createSecretRedactor({ env, config }),
-  });
 }
 
 function find(input, { store, today }) {
@@ -487,7 +471,7 @@ if (process.argv[1] && currentFile === resolve(process.argv[1])) {
     const result = await runContractsCli(argv);
     console.log(formatContractsCliResult(parseContractsArgs(argv).command, result));
   } catch (error) {
-    console.error(error.message);
+    reportCliError(error);
     process.exit(1);
   }
 }

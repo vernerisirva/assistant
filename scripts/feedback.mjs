@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { addFeedbackEntry, feedbackTypes, listFeedbackEntries } from "./lib/feedback.mjs";
 import { projectPath } from "./lib/config.mjs";
+import { reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -84,7 +85,7 @@ if (process.argv[1] && currentFile === resolve(process.argv[1])) {
   try {
     console.log(JSON.stringify(await runFeedbackCli(process.argv.slice(2)), null, 2));
   } catch (error) {
-    console.error(error.message);
+    reportCliError(error);
     process.exit(1);
   }
 }

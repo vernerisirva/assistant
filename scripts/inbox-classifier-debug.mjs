@@ -4,6 +4,7 @@ import {
   formatInboxClassifierDebug,
   parseInboxClassifierDebugArgs,
 } from "./lib/inbox-classifier-debug.mjs";
+import { reportCliError } from "./lib/redact.mjs";
 
 async function readStdin() {
   const chunks = [];
@@ -31,7 +32,7 @@ if (import.meta.url === new URL(process.argv[1], "file:").href) {
     });
     console.log(parsed.json ? JSON.stringify(result, null, 2) : formatInboxClassifierDebug(result));
   } catch (error) {
-    console.error(error.message);
+    reportCliError(error);
     process.exit(1);
   }
 }

@@ -25,7 +25,6 @@ import {
   LIVE_CRON_SOURCE,
   changedJobs,
   createGatewayCron,
-  createSecretRedactor,
   executeJobChange,
   maskCronCommandForDisplay,
   planCronExpressionChange,
@@ -44,6 +43,7 @@ import { resolveOpenClawStateDir } from "./lib/commands.mjs";
 import { projectPath, readJson } from "./lib/config.mjs";
 import { mergedEnv } from "./lib/env.mjs";
 import { routineIds } from "./lib/routine.mjs";
+import { reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -349,7 +349,7 @@ if (process.argv[1] && currentFile === resolve(process.argv[1])) {
       parsed.options.json ? JSON.stringify(result, null, 2) : formatRoutineCronCliResult(parsed.command, result),
     );
   } catch (error) {
-    console.error(createSecretRedactor({ env: mergedEnv(projectPath(projectRoot, ".env")) })(error.message));
+    reportCliError(error);
     process.exit(1);
   }
 }

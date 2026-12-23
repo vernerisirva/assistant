@@ -15,6 +15,7 @@ import { resolveOpenClawStateDir } from "./lib/commands.mjs";
 import { projectPath, readJson } from "./lib/config.mjs";
 import { mergedEnv } from "./lib/env.mjs";
 import { PENDING_GUIDANCE, collectPendingActions, formatPendingActions } from "./lib/pending.mjs";
+import { privateValues, reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -44,22 +45,10 @@ export async function runPendingCli(argv, { root = projectRoot, env, stateDir, n
     stateDir: stateDir ?? resolveOpenClawStateDir(resolvedEnv, root),
     now,
     timezone,
-    secrets: knownSecrets(resolvedEnv),
+    secrets: privateValues({ env: resolvedEnv }),
     ...(providers ? { providers } : {}),
   });
   return { ...result, telegramText: formatPendingActions(result), guidance: PENDING_GUIDANCE, coverage: PENDING_COVERAGE };
-}
-
-function knownSecrets(env) {
-  const userId = String(env.TELEGRAM_USER_ID ?? "").trim();
-  return [
-    env.HILLA_TELEGRAM_BOT_TOKEN,
-    env.TELEGRAM_BOT_TOKEN,
-    env.TODOIST_API_TOKEN,
-    env.OPENROUTER_API_KEY,
-    env.OPENCLAW_GATEWAY_TOKEN,
-    /^\d{5,}$/.test(userId) ? userId : null,
-  ].filter((secret) => typeof secret === "string" && secret.trim().length > 0);
 }
 
 if (process.argv[1] && currentFile === resolve(process.argv[1])) {
@@ -69,7 +58,7 @@ if (process.argv[1] && currentFile === resolve(process.argv[1])) {
     const result = await runPendingCli(argv);
     console.log(options.text ? result.telegramText : JSON.stringify(result, null, 2));
   } catch (error) {
-    console.error(error.message);
+    reportCliError(error);
     process.exit(1);
   }
 }

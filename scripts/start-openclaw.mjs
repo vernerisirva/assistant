@@ -11,6 +11,7 @@ import {
   resolveOpenClawStateDir,
 } from "./lib/commands.mjs";
 import { projectPath, safeGeneratedPath } from "./lib/config.mjs";
+import { reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -25,7 +26,7 @@ try {
   stateDir = resolveOpenClawStateDir(env, projectRoot);
   openclawCommand = resolveOpenClawCommand(env);
 } catch (error) {
-  console.error(error.message);
+  reportCliError(error);
   process.exit(1);
 }
 
@@ -46,7 +47,7 @@ const child = spawn(openclawCommand, buildOpenClawGatewayArgs(), {
 });
 
 child.on("error", (error) => {
-  console.error(`Failed to start OpenClaw (${openclawCommand}): ${error.message}`);
+  reportCliError(error, { prefix: `Failed to start OpenClaw (${openclawCommand}): ` });
   process.exit(1);
 });
 

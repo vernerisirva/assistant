@@ -32,6 +32,7 @@ import {
   summarizeFlightLookups,
 } from "./lib/travel-deals.mjs";
 import { MAX_FLIGHT_LOOKUPS, fetchEcbRates, lookUpFlights } from "./lib/travel-sources.mjs";
+import { reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -295,7 +296,7 @@ if (process.argv[1] && currentFile === resolve(process.argv[1])) {
     else if (result.usage) console.log(result.usage);
     else console.log(JSON.stringify(result, null, 2));
   } catch (error) {
-    console.error(error.message);
+    reportCliError(error);
     process.exit(1);
   }
 }

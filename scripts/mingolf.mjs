@@ -2,6 +2,7 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { approvalLanguagePolicy } from "./lib/approval-language.mjs";
+import { reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const sourceUrl = "https://mingolf.golf.se/";
@@ -286,7 +287,7 @@ if (process.argv[1] && currentFile === resolve(process.argv[1])) {
     const result = await runMinGolfCli(process.argv.slice(2));
     console.log(JSON.stringify(result, null, 2));
   } catch (error) {
-    console.error(error.message);
+    reportCliError(error);
     process.exit(1);
   }
 }

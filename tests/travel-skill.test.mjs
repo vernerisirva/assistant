@@ -559,10 +559,13 @@ describe("travel safety boundaries", () => {
       "./lib/env.mjs",
       "./lib/travel-deals.mjs",
       "./lib/travel-sources.mjs",
+      "./lib/redact.mjs",
     ]);
+    assert.deepEqual(imports("scripts/lib/redact.mjs"), ["node:path", "node:url", "./config.mjs", "./env.mjs"], "masking an error only reads the settings");
     assert.deepEqual(imports("scripts/lib/travel-deals.mjs"), ["./text-safety.mjs"], "pure: only the shared text checks");
     assert.deepEqual(imports("scripts/lib/text-safety.mjs"), [], "pure: no imports at all");
     assert.deepEqual(imports("scripts/lib/travel-sources.mjs"), [], "network only through the injected fetch");
+    assert.doesNotMatch(code("scripts/lib/redact.mjs") + code("scripts/lib/config.mjs") + code("scripts/lib/env.mjs"), /\bimport\(|require\(|writeFile|appendFile|unlink|child_process|\bfetch\b/);
     for (const path of ["scripts/travel.mjs", "scripts/lib/travel-deals.mjs", "scripts/lib/travel-sources.mjs", "scripts/lib/text-safety.mjs"]) {
       assert.doesNotMatch(code(path), /\bimport\(|require\(|process\.env|writeFile|appendFile|unlink|child_process/, path);
     }

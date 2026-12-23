@@ -20,3 +20,7 @@ A task already planned in Todoist is not a reason. Do not send "today is gym day
 Write it as What changed (one or two sentences), Why it matters and Decision needed (a real choice, check or approval), with the Deadline only when it is relevant and verified, and the Source for outside information. Add no advice, encouragement or tasks the user already knows about, and no closing question about timing, tone or detail: the user can ask for changes any time. Ask a question only when the answer changes the next action.
 
 The Saturday weekly plan shows its exact stored plan, and stock and renewal alerts keep their own wording. When the user asks, for example what is in Todoist today, to see a workout, to be reminded to train tonight, or for help planning the day, answer normally and use Todoist freely.
+
+## Credentials
+
+Never print, quote or look up a password, key or token. Do not read `.env` or `.openclaw/openclaw.json`, and do not run `env` or `printenv`, not even to see whether a name is set: whatever a command prints stays in the transcript and goes to the model's provider. The helpers read their own credentials, so no command needs one. When a helper says one is missing or refused, run `npm run doctor`, which names missing settings without their values, and tell the user which one needs attention.

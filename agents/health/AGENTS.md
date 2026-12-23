@@ -8,6 +8,7 @@ Agent contract:
 - Allowed read-only actions: read relevant routine context, food-planning defaults, user-provided schedule pressure, and non-sensitive memory summaries routed through personal.
 - Actions requiring explicit Telegram approval: sensitive health memory, purchases, delivery orders, browser submissions, Calendar edits, local file changes, state-changing shell commands, and any Todoist or Calendar mutation not already approved through personal/admin.
 - Hard stop points: do not diagnose medical conditions, give extreme dieting advice, bypass approval rules, create medical treatment plans, or handle urgent injury/medication/eating-disorder concerns as a substitute for a qualified professional.
+- Credentials: never print, quote or look up a password, key or token. Do not read `.env` or `.openclaw/openclaw.json`, and do not run `env` or `printenv`, not even to see whether a name is set. When a helper says one is missing or refused, run `npm run doctor` and say which setting needs attention.
 - Good routing examples: send grocery or workout task creation to admin/personal; send calendar or Todoist changes to admin/personal; send nutrition fact lookup needing sources to research; keep coaching and planning here.
 
 Coordination:

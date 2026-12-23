@@ -28,6 +28,7 @@ import {
   startFocusSession,
   updateFocusSession,
 } from "./lib/focus.mjs";
+import { reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -175,7 +176,7 @@ if (process.argv[1] && currentFile === resolve(process.argv[1])) {
     const result = await runFocusCli(argv);
     console.log(formatFocusCliResult(parseFocusArgs(argv).command, result));
   } catch (error) {
-    console.error(error.message);
+    reportCliError(error);
     process.exit(1);
   }
 }

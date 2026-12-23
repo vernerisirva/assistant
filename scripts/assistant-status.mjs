@@ -1,15 +1,12 @@
 #!/usr/bin/env node
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  buildAssistantStatus,
-  loadAssistantStatusInputs,
-  redactSensitiveText,
-} from "./lib/assistant-status.mjs";
+import { buildAssistantStatus, loadAssistantStatusInputs } from "./lib/assistant-status.mjs";
 import { createGatewayCron, loadLiveCronSnapshot, LIVE_CRON_SOURCE } from "./lib/live-cron.mjs";
 import { resolveOpenClawConfigPath, resolveOpenClawStateDir } from "./lib/commands.mjs";
 import { projectPath } from "./lib/config.mjs";
 import { mergedEnv } from "./lib/env.mjs";
+import { privateValues, redactSensitiveText, reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -112,7 +109,7 @@ function buildRecentLogLines(
   { now, recentHours, limit },
 ) {
   const cutoffMs = now.getTime() - recentHours * 60 * 60 * 1000;
-  const secrets = collectCliSecrets(env, config);
+  const secrets = privateValues({ env, config });
   const lines = [
     ...tagLogLines("gateway", gatewayLogText),
     ...tagLogLines("gateway-error", gatewayErrLogText),
@@ -213,30 +210,6 @@ function isRecentLogLine(line, cutoffMs) {
   return !Number.isFinite(timestampMs) || timestampMs >= cutoffMs;
 }
 
-function collectCliSecrets(env, config) {
-  const secrets = new Set([
-    env.HILLA_TELEGRAM_BOT_TOKEN,
-    env.TELEGRAM_BOT_TOKEN,
-    env.OPENCLAW_GATEWAY_TOKEN,
-    env.GATEWAY_TOKEN,
-    /^\d{5,}$/.test(String(env.TELEGRAM_USER_ID ?? "").trim()) ? String(env.TELEGRAM_USER_ID).trim() : null,
-  ]);
-  collectSecretValues(config, secrets);
-  return [...secrets].filter((secret) => typeof secret === "string" && secret.length > 0);
-}
-
-function collectSecretValues(value, secrets, key = "") {
-  if (!value || typeof value !== "object") return;
-  for (const [childKey, childValue] of Object.entries(value)) {
-    const compoundKey = `${key}.${childKey}`.toLowerCase();
-    if (typeof childValue === "string" && /(token|secret|password|credential|key)$/.test(compoundKey)) {
-      secrets.add(childValue);
-    } else if (childValue && typeof childValue === "object") {
-      collectSecretValues(childValue, secrets, compoundKey);
-    }
-  }
-}
-
 if (process.argv[1] && currentFile === resolve(process.argv[1])) {
   try {
     const argv = process.argv.slice(2);
@@ -244,7 +217,7 @@ if (process.argv[1] && currentFile === resolve(process.argv[1])) {
     const status = await runAssistantStatusCli(argv);
     console.log(options.json ? JSON.stringify(status, null, 2) : formatAssistantStatus(status));
   } catch (error) {
-    console.error(error.message);
+    reportCliError(error);
     process.exit(1);
   }
 }

@@ -8,6 +8,7 @@
  * error, never a pass.
  */
 import { execFileSync } from "node:child_process";
+import { namedCredentials, printedForms } from "./redact.mjs";
 
 export const REVIEW_VERDICTS = Object.freeze(["BLOCKERS", "PASS_WITH_NOTES", "PASS"]);
 
@@ -108,7 +109,21 @@ export function collectReviewContext({ base = "main", head = "HEAD", maxDiffByte
     truncated,
     diffStat: run(["diff", "--stat", range]).trim(),
     commits: run(["log", "--oneline", `${base}..${head}`]).trim(),
+    // Every commit with its message, uncut: what was added and then removed again is still pushed with the branch.
+    history: run(["log", "-p", "--format=%B", `${base}..${head}`]),
   };
+}
+
+/** What must stay on this computer: the credentials in `env` and `config`, the Telegram id and the mail address, as `[name, value]`. */
+export function privateSettings({ env, config } = {}) {
+  const personal = ["TELEGRAM_USER_ID", "GMAIL_ACCOUNT"].map((name) => [name, String(env?.[name] ?? "").trim()]);
+  return [...namedCredentials({ env, config }), ...personal.filter(([, value]) => value.length >= 8)];
+}
+
+/** The names of the settings whose value stands in one of the texts. Never the values. */
+export function privateSettingsIn(texts, settings) {
+  const holds = (value) => printedForms(value).some((form) => texts.some((text) => String(text ?? "").includes(form)));
+  return [...new Set(settings.filter(([, value]) => holds(value)).map(([name]) => name))];
 }
 
 /**

@@ -16,9 +16,8 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveOpenClawConfigPath, resolveOpenClawRuntime, resolveOpenClawStateDir } from "./lib/commands.mjs";
-import { projectPath } from "./lib/config.mjs";
+import { parseJsonText, projectPath } from "./lib/config.mjs";
 import { mergedEnv, readEnvFile } from "./lib/env.mjs";
-import { createSecretRedactor } from "./lib/live-cron.mjs";
 import {
   GATEWAY_WRAPPER_PATH,
   buildInstallEnvironment,
@@ -26,6 +25,7 @@ import {
   formatGatewayLaunchdPlan,
   planGatewayLaunchdInstall,
 } from "./lib/launchd.mjs";
+import { createSecretRedactor, reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -56,7 +56,7 @@ export function prepareLaunchdInstall({
   if (configText === null) {
     throw new Error(`Rendered OpenClaw config not found: ${configPath}. Run npm run render:config first.`);
   }
-  const config = JSON.parse(configText);
+  const config = parseJsonText(configText, configPath);
   const runtime = resolveOpenClawRuntime({ env, verify: true, ...(readVersion ? { readVersion } : {}) });
   const plan = planGatewayLaunchdInstall({
     projectRoot: root,
@@ -205,7 +205,7 @@ if (process.argv[1] && currentFile === resolve(process.argv[1])) {
       console.log(formatInstallLaunchdResult(result));
     }
   } catch (error) {
-    console.error(error.message);
+    reportCliError(error);
     process.exit(1);
   }
 }

@@ -21,6 +21,12 @@ All reviewer-supplied text is stripped of control characters before printing,
 including the severity label, so a response cannot repaint the terminal to hide
 its own verdict. Tabs and newlines are kept.
 
+A change that holds a private value of this computer is not sent at all: a
+credential from `.env` or the OpenClaw config, the Telegram id or the mail
+address. The check covers the diff, every commit on the branch with its message,
+and the objective and test summary, also in a dry run and also in a worktree,
+which has no `.env` of its own. The error names the setting, never the value.
+
 Without a key the command fails with setup instructions and a non-zero exit
 code. It never falls back to a local model or to self-review, because a review
 by the author is not an independent review and must not look like one.

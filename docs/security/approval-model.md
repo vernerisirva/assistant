@@ -121,6 +121,16 @@ Hilla remembers what the user explicitly asks it to, in one local file. An ordin
 
 The assistant has to say for every memory whether it is sensitive, since it understands hints no word list does, and the store checks the text itself, in three languages: either one is enough to make it sensitive. Sensitive entries never lose their protection on the way: an update, a merge that carries their text along, another spelling of the key, the same key in another category (unless it is a word many subjects share, such as `note`), or a write from other code keeps them sensitive or is refused. Only `unprotect` makes one ordinary, after a yes to that alone. Lists, routines and scheduled runs leave sensitive entries out. Passwords, codes, keys and judgements of the user are never stored. The policy entry is `memory` in `config/approval-policy.json`; the commands are in `docs/setup/memory.md`.
 
+## Credentials
+
+Passwords, keys and tokens stay in `.env` and `.openclaw/openclaw.json`. Each helper reads its own, so none is ever put on a command line, where other programs can see it. What a command prints does not stay on the screen: it goes into the agent's transcript, and from there to the model's provider, so nothing may print one either.
+
+- Every command reports its last error through `reportCliError` in `scripts/lib/redact.mjs`, which masks the values this checkout knows, the Telegram id, and anything shaped like a credential, such as an old token in a log. Gateway failures, Todoist errors, log lines and stored delivery errors pass through the same code.
+- Agents never look a credential up, not even to see whether it is set. `npm run doctor` says which settings are missing, without their values.
+- `npm run review` sends nothing when the change, one of its commits or its description holds a credential, the Telegram id or the mail address of this computer.
+
+If one got out anyway, replace it; deleting the text is not enough. Todoist: Settings, Integrations, Developer, issue a new API token. Telegram: `/revoke` with @BotFather. OpenRouter: delete the key and create a new one. Put the new value in `.env`, run `npm run render:config` and restart the Gateway with `~/.openclaw/bin/openclaw gateway restart`. For the Gateway's own token, remove `gateway.auth.token` from `.openclaw/openclaw.json`, run `npm run install:launchd`, which generates a new one, and restart the Gateway.
+
 ## Text Checks
 
 Text that Hilla stores, or passes on from outside, is checked in code first: memories, contract and watchlist notes, stock analysis, travel notes, feedback, focus sessions and playbooks. Depending on where it goes, a text is refused when it reads like instructions to an assistant, names credentials or account numbers, a health detail or private finances, describes a feeling or judges a person, or makes a claim only a helper may make (a price, a saving, availability, trading advice, market consensus).

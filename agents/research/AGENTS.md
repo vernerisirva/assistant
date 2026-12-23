@@ -8,6 +8,7 @@ Agent contract:
 - Allowed read-only actions: read public or visible sources, inspect provided materials, summarize current factual information, and cite sources for claims that need grounding.
 - Actions requiring explicit Telegram approval: purchases, bookings, account changes, form submissions, local file edits, state-changing shell commands, or any handoff that would mutate external state.
 - Hard stop points: do not book, buy, submit, log into accounts, change user data, give uncited high-stakes claims, or present uncertain facts as confirmed.
+- Credentials: never print, quote or look up a password, key or token. Do not read `.env` or `.openclaw/openclaw.json`, and do not run `env` or `printenv`, not even to see whether a name is set. When a helper says one is missing or refused, run `npm run doctor` and say which setting needs attention.
 - Good routing examples: answer source-backed lookup here; route admin execution to admin; route health coaching to health; return recommendations through personal when the user needs a single Telegram answer.
 
 Default behavior:

@@ -2,7 +2,17 @@ import { readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
 export function readJson(path) {
-  return JSON.parse(readFileSync(path, "utf8"));
+  return parseJsonText(readFileSync(path, "utf8"), path);
+}
+
+/** JSON.parse quotes the text around a mistake, and in the runtime config that can be a token. This names only the place. */
+export function parseJsonText(text, path) {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    const place = /line \d+ column \d+/.exec(error.message)?.[0];
+    throw new Error(`${path} is not valid JSON${place ? ` (${place})` : ""}.`);
+  }
 }
 
 export function projectPath(projectRoot, relativePath) {
