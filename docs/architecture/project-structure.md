@@ -39,7 +39,7 @@ Generated runtime files are local and private. They are ignored by git and shoul
 `scripts/render-openclaw-config.mjs` decides what the runtime adds to an agent's turn:
 
 - **Skills.** An agent sees its own skills from `agents/<agent>/skills/` plus three of OpenClaw's: `gog` (Calendar and Gmail), `browser-automation` (Min Golf) and `weather`. Skills installed on this Mac for other tools stay out, both from OpenClaw's list and from the one the Codex program makes itself. To give the agents another one, add its name to `SHARED_SKILLS`. This decides what an agent is told about, not what its shell can run.
-- **Credentials.** The Telegram bot token, the Todoist token and the OpenRouter key are removed from the environment of what an agent runs. The helpers read them from `.env`. A test fails when `.env.example` gets a new credential that isn't on that list.
+- **Credentials.** The Telegram bot token, the Todoist token and the OpenRouter key are removed from the environment of what an agent runs. The helpers read them from `.env`. A test fails when `.env.example` gets a new credential that isn't on that list. Commands also run without `~/.zprofile` and `~/.zshrc`, which could load a key of their own, and find their programs through the Gateway's own `PATH`. zsh always reads `~/.zshenv`, so no key belongs in that file. `npm run doctor` says when a shell that Codex saved holds a credential.
 - **Memory.** OpenClaw's own notes before it shortens a long conversation are off. Only the memory helper writes memory.
 
 ### Prompt Size Budget
