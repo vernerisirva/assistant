@@ -78,6 +78,15 @@ describe("approval policy", () => {
     assert.deepEqual(policy.trustedRoutines.map((routine) => routine.id), ["weekly-plan"]);
   });
 
+  it("keeps sensitive memories sensitive, and stores them only after a yes to what was shown", () => {
+    const { memory } = policy;
+    assert.equal(memory.sensitiveStaysSensitive, true);
+    assert.equal(memory.sensitiveWriteRequires, "a-plain-yes-to-exactly-the-entry-shown");
+    assert.equal(memory.makingOneOrdinaryRequires, "a-plain-yes-to-that-alone");
+    assert.deepEqual(memory.neverStored, ["passwords-and-codes", "judgements-of-the-user"]);
+    for (const action of ["remember-sensitive-preference", "unprotect-sensitive-memory"]) assert.ok(actionsForDomain("memory").includes(action), action);
+  });
+
   it("keeps personal playbooks inside the existing memory store and its explicit rules", () => {
     const playbooks = policy.personalPlaybooks;
     assert.equal(playbooks.storage, "existing-memory-store");

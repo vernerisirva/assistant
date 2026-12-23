@@ -329,6 +329,11 @@ describe("agent configuration", () => {
     assert.match(prompt, /What do you remember about me\?/);
     assert.match(prompt, /Forget/);
     assert.match(prompt, /sensitive memory requires Telegram approval/i);
+    // The user's words reach the helper through a quoted heredoc, and the helper decides what is sensitive.
+    assert.match(prompt, /to `npm run memory -- remember --json-stdin` in a quoted heredoc/);
+    assert.match(prompt, /The helper decides what is sensitive and returns the text to show and how to pass on the yes; store it nowhere else/);
+    assert.match(prompt, /`npm run memory -- list --include-sensitive` when the user asks "What do you remember about me\?" or wants to review memory, and plain `list` otherwise/);
+    assert.doesNotMatch(prompt, /--approved/);
   });
 
   it("teaches the personal agent to capture explicit local feedback without memory creep", () => {
@@ -778,7 +783,7 @@ describe("on-demand coaching prompts", () => {
       assert.ok(coaching.includes(`\`${key}\``), key);
       assert.ok(memoryCategories.includes(key.split("/")[0]), key);
     }
-    assert.match(coaching, /`npm run memory -- remember --category golf --key cue-word --value "commit" --source telegram`/);
+    assert.match(coaching, /via `npm run memory -- remember`/);
     assert.match(coaching, /states it as their standing routine in its own message \(`My golf cue word is "commit"`\); confirm in one line/);
     assert.match(coaching, /Ask before saving a routine mentioned in passing/);
     assert.match(coaching, /Never infer or silently store personality traits, psychological weaknesses, mental-health labels, emotional vulnerabilities, conclusions drawn from frustrated messages, or diagnoses/);
@@ -818,7 +823,7 @@ describe("on-demand coaching prompts", () => {
     const commands = coaching.match(/npm run [^`]+/g) ?? [];
     assert.ok(commands.length > 0);
     for (const command of commands) {
-      assert.match(command, /^npm run memory -- (list|remember) /);
+      assert.match(command, /^npm run memory -- (list|remember)( |$)/);
     }
     assert.doesNotMatch(healthSleep, /npm run/);
 

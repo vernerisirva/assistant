@@ -335,6 +335,16 @@
       "give-buy-or-sell-advice-or-price-forecasts"
     ]
   },
+  "memory": {
+    "storage": "local-preferences-file",
+    "sensitiveKinds": ["health-details", "private-finances", "account-and-identity-numbers", "feelings"],
+    "sensitivityIsDecidedBy": "the-store-from-the-text-and-what-is-already-saved",
+    "sensitiveWriteRequires": "a-plain-yes-to-exactly-the-entry-shown",
+    "sensitiveStaysSensitive": true,
+    "makingOneOrdinaryRequires": "a-plain-yes-to-that-alone",
+    "leftOutOf": ["lists-unless-the-user-asks", "routines", "scheduled-runs"],
+    "neverStored": ["passwords-and-codes", "judgements-of-the-user"]
+  },
   "personalPlaybooks": {
     "storage": "existing-memory-store",
     "fields": ["name", "domain", "trigger", "steps", "cue"],
@@ -413,7 +423,7 @@
     },
     {
       "domain": "memory",
-      "actions": ["remember-sensitive-preference", "export-memory", "bulk-delete-memory"]
+      "actions": ["remember-sensitive-preference", "unprotect-sensitive-memory", "export-memory", "bulk-delete-memory"]
     },
     {
       "domain": "files",

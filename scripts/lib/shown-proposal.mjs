@@ -36,6 +36,13 @@ export function checkConsent({ scope, payload, replyText, proposal, asked = fals
   return problem ? ask(problem) : { status: "approved" };
 }
 
+/** Why a plain yes did nothing, for the assistant that passed it on; by `problem`. */
+export const YES_PROBLEMS = Object.freeze({
+  missing: "A plain yes counts only for a proposal the user was shown, and this came with no proposal id. ",
+  changed: "The user said yes to something else: these details, or what they would change, differ from what they were shown. ",
+  expired: "The user was shown this too long ago. ",
+});
+
 /** How long a shown proposal can be answered. */
 export const PROPOSAL_VALID_HOURS = 24;
 const ID = /^ok-([0-9a-z]{4,8})-([0-9a-f]{16})$/;

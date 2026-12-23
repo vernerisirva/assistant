@@ -9,8 +9,8 @@ import {
   forgetMemoryEntry,
   listMemoryEntries,
   memoryCategories,
-  memoryRequiresApproval,
   rememberMemoryEntry,
+  saveMemory,
 } from "../scripts/lib/memory.mjs";
 import { parseMemoryArgs, runMemoryCli } from "../scripts/memory.mjs";
 
@@ -113,11 +113,12 @@ describe("memory store", () => {
       sensitivity: "sensitive",
     };
 
-    assert.equal(memoryRequiresApproval(input), true);
+    assert.equal(saveMemory("/nonexistent/preferences.json", input, { dryRun: true }).status, "approval_required");
     assert.deepEqual(buildMemoryApprovalPrompt(input), {
       agent: "personal",
       action: "remember-sensitive-preference",
       target: "health/injury",
+      stores: "knee pain after running",
       expectedEffect: "Store this sensitive memory locally for future personalization.",
       risk: "Sensitive personal information may be reused in future assistant responses until forgotten.",
       approvalOptions: [
@@ -277,20 +278,20 @@ describe("memory CLI", () => {
   it("blocks sensitive writes until approved", async () => {
     const memory = withMemoryPath();
     try {
-      await assert.rejects(
-        () => runMemoryCli([
-          "remember",
-          "--category",
-          "health",
-          "--key",
-          "injury",
-          "--value",
-          "knee pain",
-          "--sensitivity",
-          "sensitive",
-        ], { memoryPath: memory.path }),
-        /Sensitive memory requires approval/,
-      );
+      const result = await runMemoryCli([
+        "remember",
+        "--category",
+        "health",
+        "--key",
+        "injury",
+        "--value",
+        "knee pain",
+        "--sensitivity",
+        "sensitive",
+      ], { memoryPath: memory.path });
+      assert.equal(result.remembered, false);
+      assert.equal(result.status, "approval_required");
+      assert.equal(existsSync(memory.path), false);
     } finally {
       memory.cleanup();
     }
@@ -321,13 +322,11 @@ describe("memory CLI", () => {
   it("keeps a sensitive coaching detail behind approval in the new categories too", async () => {
     const memory = withMemoryPath();
     try {
-      await assert.rejects(
-        () => runMemoryCli(
-          ["remember", "--category", "sleep", "--key", "medication", "--value", "sleeping pill at 22:00", "--sensitivity", "sensitive"],
-          { memoryPath: memory.path },
-        ),
-        /Sensitive memory requires approval/,
+      const result = await runMemoryCli(
+        ["remember", "--category", "sleep", "--key", "medication", "--value", "sleeping pill at 22:00", "--sensitivity", "sensitive"],
+        { memoryPath: memory.path },
       );
+      assert.equal(result.status, "approval_required");
       assert.deepEqual(await runMemoryCli(["list"], { memoryPath: memory.path }), { entries: [] });
     } finally {
       memory.cleanup();

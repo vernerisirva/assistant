@@ -1,5 +1,15 @@
+/**
+ * The memory store: what the user asked Hilla to remember, in one local file.
+ *
+ * An entry is ordinary ("low") or sensitive. The store decides which, not its
+ * caller alone: a sensitive entry stays sensitive through every update, and
+ * anything sensitive is written only after the user's plain yes to exactly
+ * that entry. Only `unprotectMemory` lowers one, after a yes to that alone.
+ */
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { isAbout, isSameKey, neverStoredReason, sensitiveReason } from "./memory-guard.mjs";
+import { checkConsent } from "./shown-proposal.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
 
 export const memoryCategories = [
@@ -16,48 +26,120 @@ export const memoryCategories = [
 
 export const memorySensitivities = ["low", "sensitive"];
 
-export function rememberMemoryEntry(
-  memoryPath,
-  input,
-  { now = new Date().toISOString(), idGenerator = randomUUID } = {},
-) {
+/** Anything but "low" is sensitive, also a class this code doesn't know. */
+export const isOrdinary = (entry) => entry?.sensitivity === "low";
+
+/**
+ * Saves one memory, or says what it needs first. The decision is made and
+ * carried out under one lock, against what the store holds at that moment.
+ * @param replyText the user's exact reply to the proposal they were shown, with its id in `proposal`
+ * @param dryRun only decides, and writes nothing
+ * @returns `{ status: "saved", entry }`, with `unchanged` when the user already agreed to exactly this;
+ *   `{ status: "approval_required", proposal, reason, replaces, problem }`: `reason` is what makes it sensitive (`health`,
+ *   `money`, `account`, `feelings`, `protected` by an entry already saved, or `asked` for), `problem` why a yes that came
+ *   doesn't count; or
+ *   `{ status: "not_approved" }`
+ * @throws for what is never stored
+ */
+export function saveMemory(memoryPath, input, { replyText, proposal, dryRun = false, now = new Date().toISOString(), idGenerator = randomUUID } = {}) {
   const entryInput = normalizeMemoryInput(input);
-  // Read, change and write under one lock, so a parallel write is never lost.
-  return withFileLockSync(memoryPath, () => {
+  const never = neverStoredReason(entryInput);
+  if (never) throw new Error(never);
+  const run = dryRun ? (work) => work() : (work) => withFileLockSync(memoryPath, work);
+  return run(() => {
     const document = readMemoryDocument(memoryPath);
-    const existingIndex = document.entries.findIndex(
-      (entry) => entry.category === entryInput.category && entry.key === entryInput.key,
-    );
+    const { index, existing, reason } = decide(document.entries, entryInput);
+    if (reason && entryInput.playbook) throw sensitiveMemoryError(entryInput);
+    if (existing && !isOrdinary(existing) && existing.value === entryInput.value) return { status: "saved", unchanged: true, entry: existing };
+    if (reason) {
+      const { category, key, value } = entryInput;
+      const replaces = existing ? { id: existing.id, value: existing.value, sensitivity: existing.sensitivity ?? null } : null;
+      const consent = checkConsent({ scope: "memory.remember", payload: { category, key, value, replaces }, replyText, proposal, now });
+      if (consent.status === "refused") return { status: "not_approved" };
+      if (consent.status === "ask") return { ...consent, status: "approval_required", reason, replaces: existing?.value ?? null };
+    }
 
     const entry = {
-      id: existingIndex >= 0 ? document.entries[existingIndex].id : idGenerator(),
+      id: existing ? existing.id : idGenerator(),
       category: entryInput.category,
-      key: entryInput.key,
+      key: existing ? existing.key : entryInput.key,
       value: entryInput.value,
-      sensitivity: entryInput.sensitivity,
+      sensitivity: reason ? "sensitive" : "low",
       source: entryInput.source,
-      createdAt: existingIndex >= 0 ? document.entries[existingIndex].createdAt : now,
+      createdAt: existing ? existing.createdAt : now,
       updatedAt: now,
       // A personal playbook keeps its structured form next to the readable value;
       // scripts/lib/playbooks.mjs validates it. Plain entries have no such field.
       ...(entryInput.playbook ? { playbook: entryInput.playbook } : {}),
     };
-
-    if (existingIndex >= 0) {
-      document.entries[existingIndex] = entry;
-    } else {
-      document.entries.push(entry);
-    }
-
+    if (dryRun) return { status: "saved", entry };
+    if (existing) document.entries[index] = entry;
+    else document.entries.push(entry);
     writeMemoryDocument(memoryPath, document);
-    return entry;
+    return { status: "saved", entry };
   });
 }
 
+/** `saveMemory` for a caller with nothing to ask: returns the entry, or throws when the write needs the user's yes. */
+export function rememberMemoryEntry(memoryPath, input, options = {}) {
+  const result = saveMemory(memoryPath, input, options);
+  if (result.status === "saved") return result.entry;
+  const error = new Error("Sensitive memory requires approval: the user's plain yes to exactly this entry.");
+  error.code = "MEMORY_APPROVAL";
+  throw error;
+}
+
+/** Throws when a routine by this name would replace, or sit next to, a sensitive memory it is about. */
+export function refuseOverSensitiveMemory(memoryPath, input) {
+  if (decide(readMemoryDocument(memoryPath).entries, { ...input, sensitivity: "low", playbook: {} }).reason) throw sensitiveMemoryError(input);
+}
+
+/**
+ * Makes one sensitive memory an ordinary one, after a plain yes to that alone.
+ * @returns as `saveMemory`, with `unprotected` once it is done
+ */
+export function unprotectMemory(memoryPath, id, { replyText, proposal, now = new Date().toISOString() } = {}) {
+  if (!String(id ?? "").trim()) throw new Error("Memory id is required.");
+  return withFileLockSync(memoryPath, () => {
+    const document = readMemoryDocument(memoryPath);
+    const index = document.entries.findIndex((entry) => entry.id === id);
+    if (index < 0) throw new Error(`Memory not found: ${id}`);
+    const existing = document.entries[index];
+    if (isOrdinary(existing)) return { status: "saved", unchanged: true, entry: existing };
+    const { category, key, value } = existing;
+    const consent = checkConsent({ scope: "memory.unprotect", payload: { id, category, key, value }, replyText, proposal, now });
+    if (consent.status === "refused") return { status: "not_approved" };
+    if (consent.status === "ask") return { ...consent, status: "approval_required", entry: existing };
+    const entry = { ...existing, sensitivity: "low", updatedAt: now };
+    document.entries[index] = entry;
+    writeMemoryDocument(memoryPath, document);
+    return { status: "saved", unprotected: true, entry };
+  });
+}
+
+/** Which entry a write changes, and why it needs the user's yes, if it does. */
+function decide(entries, input) {
+  const exact = entries.findIndex((entry) => entry.category === input.category && entry.key === input.key);
+  const index = exact >= 0 ? exact : entries.findIndex((entry) => entry.category === input.category && !isOrdinary(entry) && isSameKey(entry.key, input.key));
+  const existing = index >= 0 ? entries[index] : null;
+  const isProtected = (existing && !isOrdinary(existing)) || entries.some((entry) => !isOrdinary(entry) && isAbout(entry, input));
+  const found = input.playbook ? null : sensitiveReason(input);
+  const reason = found ?? (isProtected ? "protected" : input.sensitivity !== "low" ? "asked" : null);
+  return { index, existing, reason };
+}
+
+function sensitiveMemoryError({ category, key }) {
+  const error = new Error(`${category}/${key} is about something already saved as a sensitive memory, which playbooks never show or replace. Use another name.`);
+  error.code = "SENSITIVE_MEMORY";
+  return error;
+}
+
+/** All entries, sorted; one whose class is missing or unknown is returned as sensitive, so every reader leaves it out. */
 export function listMemoryEntries(memoryPath, { category } = {}) {
   const requestedCategory = category ? normalizeCategory(category) : null;
   return readMemoryDocument(memoryPath).entries
     .filter((entry) => !requestedCategory || entry.category === requestedCategory)
+    .map((entry) => (isOrdinary(entry) ? entry : { ...entry, sensitivity: "sensitive" }))
     .toSorted((left, right) =>
       `${left.category}/${left.key}`.localeCompare(`${right.category}/${right.key}`),
     );
@@ -81,16 +163,27 @@ export function forgetMemoryEntry(memoryPath, id) {
   });
 }
 
-export function memoryRequiresApproval(input = {}) {
-  return normalizeSensitivity(input.sensitivity ?? "low") === "sensitive";
-}
-
-export function buildMemoryApprovalPrompt(input = {}) {
-  const normalized = normalizeMemoryInput(input);
+/** What the user is shown before a sensitive memory is stored, changed, or made an ordinary one. */
+export function buildMemoryApprovalPrompt(input = {}, { replaces = null, unprotect = false } = {}) {
+  const { category, key, value } = normalizeMemoryInput(input);
+  const target = `${category}/${key}`;
+  if (unprotect) {
+    return {
+      agent: "personal",
+      action: "unprotect-sensitive-memory",
+      target,
+      stores: value,
+      expectedEffect: "Treat this sensitive memory as an ordinary preference from now on.",
+      risk: "Lists, routines and scheduled messages will show and use it like any other preference.",
+      approvalOptions: ["Reply approve, ok, that's ok, yes do it, or go ahead to make it an ordinary memory.", "Reply no, stop, or cancel to keep it protected."],
+    };
+  }
   return {
     agent: "personal",
     action: "remember-sensitive-preference",
-    target: `${normalized.category}/${normalized.key}`,
+    target,
+    stores: value,
+    ...(replaces === null ? {} : { replaces }),
     expectedEffect: "Store this sensitive memory locally for future personalization.",
     risk: "Sensitive personal information may be reused in future assistant responses until forgotten.",
     approvalOptions: [
