@@ -41,8 +41,8 @@ npm run review -- --dry-run                  # build the prompt, send nothing, s
 npm run review -- --base main --head HEAD    # review this branch against main
 npm run review -- --second                   # also ask the configured second model
 npm run review -- --json                     # machine-readable result
-npm run review -- --test-summary "386 passing, 0 failing"
-npm run review -- --objective "What this change is supposed to achieve"
+npm run review -- --test-summary '386 passing, 0 failing'
+npm run review -- --objective 'What this change is supposed to achieve'
 ```
 
 Exit codes: `0` for PASS or PASS_WITH_NOTES, `1` for BLOCKERS, `2` for a failure

@@ -17,7 +17,7 @@ Official entry points:
 Create a read-only browser search plan:
 
 ```bash
-npm run mingolf -- search --club "Stockholms Golfklubb" --date 2026-05-23 --from 08:00 --to 12:00 --players 2
+npm run mingolf -- search --club 'Stockholms Golfklubb' --date 2026-05-23 --from 08:00 --to 12:00 --players 2
 ```
 
 Area-based example:
@@ -31,10 +31,12 @@ The command returns JSON with criteria, browser steps, and forbidden actions. It
 Draft a booking approval request from an exact visible tee time:
 
 ```bash
-npm run mingolf -- booking-request --club "Stockholms Golfklubb" --course "Gamla banan" --date 2026-05-23 --time 09:40 --players 2 --price "650 SEK/player" --payment pay-later --cancellation "Cancel by 18:00 the day before"
+npm run mingolf -- booking-request --json-stdin <<'JSON'
+{"club": "Stockholms Golfklubb", "course": "Gamla banan", "date": "2026-05-23", "time": "09:40", "players": 2, "price": "650 SEK/player", "payment": "pay-later", "cancellation": "Cancel by 18:00 the day before"}
+JSON
 ```
 
-Hilla passes the same details as JSON on stdin (`booking-request --json-stdin`): what the booking page says about price, payment and cancellation is copied from the page, and must not go through the shell.
+The details come from the booking page, so they go in on stdin: in a double-quoted argument the shell would run or change `$…` and backticks in them. Each detail also has an option of its own, such as `--price`.
 
 The booking request returns an approval prompt with the required fields: agent, action, target, expected effect, risk, and approval options. Before the assistant attempts the exact booking, the user must reply with a clear natural approval such as `approve`, `ok`, `that's ok`, `yes do it`, `go ahead`, `proceed`, `sounds good`, or `looks good`.
 

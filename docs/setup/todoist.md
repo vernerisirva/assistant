@@ -27,27 +27,27 @@ Read-only examples:
 ```bash
 npm run todoist -- projects
 npm run todoist -- tasks --filter today
-npm run todoist -- tasks --filter "overdue | today"
+npm run todoist -- tasks --filter 'overdue | today'
 ```
 
 Draft write examples:
 
 ```bash
-npm run todoist -- add --content "Buy Greek yogurt" --due tomorrow --label food --dry-run
+npm run todoist -- add --content 'Buy Greek yogurt' --due tomorrow --label food --dry-run
 npm run todoist -- close --task-id TASK_ID --dry-run
 npm run todoist -- exact-update --task-id TASK_ID --action format-description --dry-run
-npm run todoist -- exact-update --task-id TASK_ID --action append-detail --detail "Keep this easy after golf" --dry-run
+npm run todoist -- exact-update --task-id TASK_ID --action append-detail --detail 'Keep this easy after golf' --dry-run
 ```
 
 Live writes omit `--dry-run`. A clear user instruction can be enough for low-risk task creation or low-risk exact task updates:
 
 ```bash
-npm run todoist -- add --content "Buy oats" --due tomorrow
+npm run todoist -- add --content 'Buy oats' --due tomorrow
 npm run todoist -- exact-update --task-id TASK_ID --action format-description
-npm run todoist -- exact-update --task-id TASK_ID --action wording-description --replacement-description "Same meaning, cleaner wording"
-npm run todoist -- exact-update --task-id TASK_ID --action append-detail --detail "User-provided detail"
-npm run todoist -- exact-update --match-content "Gym workout" --action complete
-npm run todoist -- update --match-content "Gym workout" --due friday
+npm run todoist -- exact-update --task-id TASK_ID --action wording-description --replacement-description 'Same meaning, cleaner wording'
+npm run todoist -- exact-update --task-id TASK_ID --action append-detail --detail 'User-provided detail'
+npm run todoist -- exact-update --match-content 'Gym workout' --action complete
+npm run todoist -- update --match-content 'Gym workout' --due friday
 npm run todoist -- close --task-id TASK_ID
 ```
 
@@ -89,12 +89,12 @@ Supported `--task-json` fields: `content`, `description`, `dueString`, `dueLang`
 
 ## Projects And Sections By Name
 
-`--project "Work"` and `--section "Interviews"` resolve a name to an id before
+`--project 'Work'` and `--section 'Interviews'` resolve a name to an id before
 anything is created, so the creation plan and the API layer still deal only in
 ids. `--project-id` and `--section-id` keep working unchanged.
 
 ```bash
-npm run todoist -- add --content "Ask about pricing" --project "Work" --section "Interviews" --dry-run
+npm run todoist -- add --content 'Ask about pricing' --project 'Work' --section 'Interviews' --dry-run
 ```
 
 Matching is exact apart from letter case and repeated whitespace. There is no
@@ -120,7 +120,7 @@ moves, archives or deletes a project or section.
 Passing a name and a raw id for the same destination is refused rather than
 letting one quietly win: `--project` with `--project-id`, or `--section` with
 `--section-id`. Scoping a named section with a raw project id is not a conflict,
-so `--section "Interviews" --project-id "..."` still works and scopes the
+so `--section 'Interviews' --project-id '...'` still works and scopes the
 section read to that project.
 
 Resolving a name needs Todoist access. A dry run without a configured token asks
@@ -244,7 +244,7 @@ Validation rejects empty content, a non-string title or description, an out-of-r
 One comment, on one exact task, from text the user supplied:
 
 ```bash
-npm run todoist -- exact-update --task-id TASK_ID --action comment --detail "waiting for Tobias"
+npm run todoist -- exact-update --task-id TASK_ID --action comment --detail 'waiting for Tobias'
 
 npm run todoist -- exact-update --task-id TASK_ID --action comment --detail-stdin <<'TEXT'
 Topics:
@@ -344,7 +344,7 @@ One change to one task of the user's own is not asked about. It costs one extra
 read, of the project, to see that nobody shares it.
 
 Todoist's update has no field for a project, section or parent, so
-`update --project "Work"` would confirm a move that never happened. It returns
+`update --project 'Work'` would confirm a move that never happened. It returns
 `clarify` and changes nothing.
 
 Todoist API docs: https://developer.todoist.com/api/v1/

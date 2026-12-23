@@ -23,8 +23,8 @@ const piped = (text) => Readable.from([`${text}\n`]);
 const TEXT = "It's \"5\" for $1 & `whoami`, $(whoami) \\ not \\n less";
 
 describe("text in commands", () => {
-  it("has no prompt, guide, skill or command example that puts text in double quotes", () => {
-    const found = [...files("agents", ".md"), ...files("scripts", ".mjs")].flatMap((path) =>
+  it("has no prompt, guide, skill, document or command example that puts text in double quotes", () => {
+    const found = [...files("agents", ".md"), ...files("docs/setup", ".md"), ...files("docs/operations", ".md"), ...files("scripts", ".mjs")].flatMap((path) =>
       read(path).split("\n").flatMap((line, index) => (/--[a-z-]+ \\?"/.test(line) ? [`${path}:${index + 1}`] : [])),
     );
     assert.deepEqual(found, []);
