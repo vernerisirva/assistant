@@ -40,7 +40,7 @@
  * own tasks for its week is touched.
  */
 import { createHash } from "node:crypto";
-import { isApprovalMessage } from "./approval-language.mjs";
+import { YES_TO, isPlainYes } from "./approval-language.mjs";
 import { findTodoistDuplicates } from "./todoist-duplicates.mjs";
 import { localDateInTimeZone } from "./routine-skips.mjs";
 import { GOLF_ROLES_WITH_TASKS } from "./golf-week.mjs";
@@ -562,7 +562,7 @@ export async function applyReconciliation({
   timezone = WEEKLY_PLAN_TIMEZONE,
   lockWaitMs = 0,
 }) {
-  if (!isApprovalMessage(replyText, { hasPendingApproval: true })) {
+  if (!isPlainYes(replyText, YES_TO.change)) {
     return { status: "not_approved", record: null, telegramText: null };
   }
   return store.withPlanLock(

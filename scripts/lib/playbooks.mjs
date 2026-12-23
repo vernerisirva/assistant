@@ -20,7 +20,8 @@
  * agents/personal/guides/playbooks.md for `npm run inbox:debug` and the tests.
  * Nothing executes on its result.
  */
-import { asksForRoutine, asksToReplace, isPlainYes } from "./consent-words.mjs";
+import { isPlainYes } from "./approval-language.mjs";
+import { asksForRoutine, asksToReplace } from "./consent-words.mjs";
 import { isPersonalStateText } from "./focus.mjs";
 import { isOrdinary, listMemoryEntries, readMemoryDocument, refuseOverSensitiveMemory, rememberMemoryEntry } from "./memory.mjs";
 import { checkConsent } from "./shown-proposal.mjs";

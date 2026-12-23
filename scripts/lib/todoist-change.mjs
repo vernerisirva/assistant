@@ -9,7 +9,7 @@
  * yes to exactly that, while the task is still as it was shown, carries it out.
  */
 import { randomUUID } from "node:crypto";
-import { isPlainYes } from "./consent-words.mjs";
+import { isPlainYes } from "./approval-language.mjs";
 import { checkConsent } from "./shown-proposal.mjs";
 
 export const ALWAYS_ASK = new Set(["delete", "reopen"]);

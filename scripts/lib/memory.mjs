@@ -8,6 +8,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { YES_TO, isPlainYes } from "./approval-language.mjs";
 import { isAbout, isSameKey, neverStoredReason, sensitiveReason } from "./memory-guard.mjs";
 import { checkConsent } from "./shown-proposal.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
@@ -54,7 +55,7 @@ export function saveMemory(memoryPath, input, { replyText, proposal, mustClassif
     if (reason) {
       const { category, key, value } = entryInput;
       const replaces = existing ? { id: existing.id, value: existing.value, sensitivity: existing.sensitivity ?? null } : null;
-      const consent = checkConsent({ scope: "memory.remember", payload: { category, key, value, replaces }, replyText, proposal, now });
+      const consent = checkConsent({ scope: "memory.remember", payload: { category, key, value, replaces }, replyText, proposal, isYes: (reply) => isPlainYes(reply, YES_TO.save), now });
       if (consent.status === "refused") return { status: "not_approved" };
       if (consent.status === "ask") return { ...consent, status: "approval_required", reason, replaces: existing?.value ?? null };
     } else if (existing?.playbook && !entryInput.playbook) {

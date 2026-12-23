@@ -476,7 +476,7 @@ describe("agent configuration", () => {
     assert.match(guide, /Only when the user asks for the rest of the week to be planned again \(`Re-plan the rest of the week`, `Planera om resten av veckan`, `Suunnittele loppuviikko uusiksi`\), add `"replan": "EXACT USER WORDS"` to that JSON/);
     assert.match(guide, /What is done, what the user changed and the days they chose stay\./);
     assert.match(guide, /Never add `replan` on your own/);
-    assert.match(guide, /Only an explicit approval of that proposal \(`Approve`, `Yes`, `OK`\) carries it out: `npm run --silent weekly-plan -- reconcile-apply --plan-id ID --proposal-id rN --reply-stdin` with the ids `reconcile` returned and their exact reply/);
+    assert.match(guide, /Only an explicit approval of that proposal \(`Approve`, `OK`, `Joo, näyttää hyvältä`\) carries it out: `npm run --silent weekly-plan -- reconcile-apply --plan-id ID --proposal-id rN --reply-stdin` with the ids `reconcile` returned and their exact reply/);
     assert.match(guide, /If Todoist changed in between, it changes nothing and says so/);
     assert.match(guide, /This is the normal Todoist approval, not this routine's standing authorization: never edit, move or delete the plan's tasks any other way\./);
     assert.match(guide, /Failed changes are reported, never retried on their own: when the user asks for them, run `reconcile` with that same change again, which proposes what is left of it\./);

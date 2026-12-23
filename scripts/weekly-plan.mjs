@@ -28,6 +28,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTodoistClient } from "./lib/todoist.mjs";
 import { resolveTodoistProject, resolveTodoistSection, targetStatuses } from "./lib/todoist-targets.mjs";
+import { isPlainYes } from "./lib/approval-language.mjs";
 import { resolveOpenClawCommand, resolveOpenClawStateDir } from "./lib/commands.mjs";
 import { projectPath, readJson } from "./lib/config.mjs";
 import { mergedEnv } from "./lib/env.mjs";
@@ -1035,14 +1036,20 @@ async function accept(options, context) {
   const planId = resolveAcceptedPlanId(options, context);
   const shown = context.store.readPlan(planId);
   if (["failed", "applied", "applied_with_errors"].includes(shown.status)) return createMissing(shown, options, context);
+  // "Create the tasks" could be about this week's missing ones as well as the plan that waits. "OK" is about what they saw last.
+  const today = localDateInTimeZone(context.now(), context.settings().timezone);
+  const isAboutEither = !options.planId && isWeeklyPlanAcceptance(options.replyText) && !isPlainYes(options.replyText) && recoverablePlans(context.store.listPlans(), today).length > 0;
   // Once an OK couldn't be carried out, "try again" is one too.
-  if (!isWeeklyPlanAcceptance(options.replyText) && !(hasFailedAcceptance(shown) && asksToCreate(options.replyText))) {
+  const isAccepted = hasFailedAcceptance(shown) ? asksToCreate(options.replyText) : isWeeklyPlanAcceptance(options.replyText) && !isAboutEither;
+  if (!isAccepted) {
     return {
       status: "not_accepted",
       planId,
       applied: false,
       telegramText: null,
-      message: "The reply is not an explicit acceptance. Treat it as a change or ask one short question; nothing was created.",
+      message: isAboutEither
+        ? "Nothing was created: the reply could be about the plan that waits, or about tasks of this week that couldn't be created. Ask which they mean, then run accept again with that plan's --plan-id."
+        : "The reply is not an explicit acceptance. Treat it as a change or ask one short question; nothing was created.",
     };
   }
   return applyNow(planId, { trigger: "accepted", expectedVersion: options.version }, context);

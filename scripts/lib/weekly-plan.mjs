@@ -14,7 +14,7 @@
  * explicitly added. Nothing is bought "just in case".
  */
 import { createHash } from "node:crypto";
-import { approvalReplyText, isApprovalMessage } from "./approval-language.mjs";
+import { YES_TO, isPlainYes } from "./approval-language.mjs";
 import { buildTodoistCreatePlan } from "./todoist-create.mjs";
 import { localDateInTimeZone } from "./routine-skips.mjs";
 import { isFood, namesOfIngredient, namesOfMeal } from "./food-words.mjs";
@@ -1572,41 +1572,12 @@ function deny(reason) {
   return { allowed: false, reason };
 }
 
-const EXTRA_ACCEPTANCE = new Set([
-  "create it",
-  "create them",
-  "create these",
-  "create the tasks",
-  "yes create it",
-  "yes create them",
-  "ok create them",
-  "ok create it",
-  "go ahead and create them",
-  "skapa dem",
-  "skapa dom",
-  "skapa uppgifterna",
-  "ja skapa dem",
-  "ok skapa dem",
-  "okej skapa dem",
-  "lägg in dem",
-  "lägg in uppgifterna",
-  "luo ne",
-  "luo tehtävät",
-  "kyllä luo ne",
-  "joo luo ne",
-]);
-
 /**
- * Explicit acceptance of the displayed plan. Reuses the repo's approval
- * language, plus a few "create it" phrasings. Questions, hedges, denials,
- * acceptance mixed with a change ("ok but no salmon"), and replies with any
- * question mark, ellipsis or emoji other than 👍, 👌, ✅, ✔ or ☑ are not acceptance.
+ * Explicit acceptance of the displayed plan: a plain yes, or "create it".
+ * Questions, hedges, denials and acceptance mixed with a change ("ok but no
+ * salmon") are not.
  */
-export function isWeeklyPlanAcceptance(message) {
-  if (isApprovalMessage(message, { hasPendingApproval: true })) return true;
-  const reply = approvalReplyText(message);
-  return Boolean(reply) && EXTRA_ACCEPTANCE.has(reply);
-}
+export const isWeeklyPlanAcceptance = (message) => isPlainYes(message, YES_TO.create);
 
 // ---------------------------------------------------------------------------
 // Messages.
