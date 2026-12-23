@@ -338,12 +338,19 @@ const SPOKEN_CODE = [
   near(either("combo|combination|lock(?:er)?", "\\p{L}*las(?:et)?|kombination(?:en)?", "\\p{L}*lukko|lukon|yhdistelma"), "\\d{1,2}(?:[ -]\\d{1,2}){2,3}(?!\\d)", 20),
   word("(?:digits|numbers?) on the (?:back|authenticator)|authenticator (?:app )?codes?", "siffrorna pa baksidan|reservkod\\p{L}*", "kertakayttoi\\p{L}* \\p{L}*(?:koodi|numero)\\p{L}*|varmistusnumero\\p{L}*"),
 ];
-// Where a login is written down, a word that mixes letters, digits and signs is the password.
-const LOGIN = /(?<![\p{L}])(?:log-?in|sign[ -]?in|user(?:name)?|admin|account|wi-?fi|router\p{L}*|network|unlock\p{L}*|opens?|token|logga in|inlogg\p{L}*|användar\p{L}*|konto\p{L}*|nätverk\p{L}*|öppna\p{L}*|tunnus\p{L}*|käyttäjä\p{L}*|kirjaudu\p{L}*|netti|netin|verkko\p{L}*|reititti\p{L}*|auke\p{L}*|salis|sana)(?![\p{L}])/iu;
-const PASSWORD_SHAPE = /(?<!\S)(?=\S{8,}(?!\S))(?!https?:|www\.|\d{4}-|\S+@)(?=\S*\p{L})(?=\S*\d)(?=\S*(?:[!#$%&*_+?]|\p{Ll}\p{Lu}|\p{L}{4,}\d{2,}))[\p{L}\p{N}!#$%&*_+?.-]+(?!\S)/u;
+// Where a login is written down, a word nearby that mixes letters, digits and signs is the password.
+// "Open", "account" and "network" are too common to count: "open project2024" gives nothing away.
+const LOGIN = either(
+  "log-?ins?|log in|sign[ -]?in|user ?names?|admin|wi-?fi|router\\p{L}*|tokens?",
+  "logga in|inlogg\\p{L}*|anvandarnamn\\p{L}*|natverkslosen\\p{L}*",
+  "tunnus\\p{L}*|kayttajatunnu\\p{L}*|kirjaudu\\p{L}*|netin|wifin?|reititti\\p{L}*|salis|salasana\\p{L}*",
+);
+const PASSWORD_SHAPE = /(?<!\S)(?=\S{8,}(?!\S))(?!https?:|www\.|\d{4}-|\S+@)(?=\S*\p{L})(?=\S*\d)(?=\S*(?:[!#$%&*_+?]|\p{Ll}\p{Lu}|\p{L}{4,}\d{2,}))[\p{L}\p{N}!#$%&*_+?.-]+(?!\S)/gu;
+const NEAR_LOGIN = 40;
+const findsLogin = finds([word(LOGIN)]);
 const givesLogin = (value) => {
   const text = cleanLine(value, { markup: true });
-  return LOGIN.test(text) && PASSWORD_SHAPE.test(text);
+  return [...text.matchAll(PASSWORD_SHAPE)].some(({ index, 0: found }) => findsLogin(`${text.slice(Math.max(0, index - NEAR_LOGIN), index)} | ${text.slice(index + found.length, index + found.length + NEAR_LOGIN)}`));
 };
 const ACCOUNT = near(either("accounts?", "konto\\p{L}*", "tili(?:n|ni)?"), `${NOT_A_DATE}\\d[\\d ,.-]{7,}\\d`, 30);
 // The values themselves: an IBAN, a card number, a Swedish or Finnish identity number, a key.
