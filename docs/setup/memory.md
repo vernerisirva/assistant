@@ -49,7 +49,7 @@ JSON
 
 The yes counts for that entry only, for a day, and only while the saved entry is still the one they saw. `--dry-run` shows the same without storing anything. `--approved` alone no longer stores anything.
 
-A sensitive memory stays sensitive. An update, another spelling of its key, the same key in another category, or a text that carries its words along needs the same yes and is stored as sensitive. Code that writes to the store directly is held to the same rule. The one way to make it ordinary is `unprotect`, which asks for a yes to that alone:
+A sensitive memory stays sensitive. An update, another spelling of its key, the same key in another category, or a text that carries its words along needs the same yes and is stored as sensitive. Only a key that many subjects share, such as `note` or `morning`, says nothing about another category: `food/morning` is its own memory next to a sensitive `health/morning`, and is judged by its own text. Code that writes to the store directly is held to the same rule. The one way to make it ordinary is `unprotect`, which asks for a yes to that alone:
 
 ```bash
 npm run memory -- unprotect --id MEMORY_ID

@@ -88,6 +88,18 @@ describe("a sensitive memory", () => {
     assert.deepEqual(memory.entries().map((entry) => [entry.key, entry.value]), [["knee-pain", "left knee pain after running"]]);
   });
 
+  memoryTest("says nothing about an unrelated entry whose key is a word many subjects share", async (memory) => {
+    await memory.approve({ category: "health", key: "morning", value: "two of the usual ones before breakfast" });
+    const before = memory.entries();
+    const saved = await memory.remember({ category: "food", key: "morning", value: "oat porridge with berries" });
+    assert.deepEqual([saved.remembered, saved.entry.sensitivity], [true, "low"]);
+    assert.deepEqual(memory.entries().slice(0, 1), before);
+    // Its own words still protect it there, and so does what the text itself says.
+    for (const value of ["Oat porridge, and two of the usual ones before breakfast", "blood pressure pills with oat porridge"]) {
+      assert.equal((await memory.remember({ category: "food", key: "morning", value })).status, "approval_required", value);
+    }
+  });
+
   memoryTest("can't be lowered by code that writes to the store directly", async (memory) => {
     await memory.approve(KNEE);
     assert.throws(() => rememberMemoryEntry(memory.path, { ...KNEE, value: "all good" }), /approval/i);
