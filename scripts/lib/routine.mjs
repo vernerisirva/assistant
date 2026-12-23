@@ -9,6 +9,7 @@
  * fixed shape, or NO_REPLY, which the Gateway's cron delivery never posts.
  */
 import { isOrdinary } from "./memory.mjs";
+import { cleanLine } from "./text-safety.mjs";
 
 const titleByRoutine = {
   "morning-brief": "Morning Brief",
@@ -327,6 +328,9 @@ function section(id, instruction) {
   return { id, instruction };
 }
 
+const MAX_MEMORY_LINE = 1_000;
+
+/** One line for each memory: a line break in one, from a copied text, would let the rest of it read like an instruction of its own. */
 function formatMemoryContext(memoryEntries) {
   const usableEntries = memoryEntries.filter(isOrdinary);
 
@@ -335,7 +339,8 @@ function formatMemoryContext(memoryEntries) {
   }
 
   return usableEntries
-    .map((entry) => `${entry.category}/${entry.key}: ${entry.value}`)
+    .map((entry) => cleanLine(`${entry.category}/${entry.key}: ${entry.value}`, { markup: true }))
+    .map((line) => (line.length > MAX_MEMORY_LINE ? `${line.slice(0, MAX_MEMORY_LINE - 1).replace(/\p{Cs}$/u, "")}…` : line))
     .toSorted();
 }
 

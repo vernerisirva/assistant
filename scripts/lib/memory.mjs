@@ -57,6 +57,9 @@ export function saveMemory(memoryPath, input, { replyText, proposal, mustClassif
       const consent = checkConsent({ scope: "memory.remember", payload: { category, key, value, replaces }, replyText, proposal, now });
       if (consent.status === "refused") return { status: "not_approved" };
       if (consent.status === "ask") return { ...consent, status: "approval_required", reason, replaces: existing?.value ?? null };
+    } else if (existing?.playbook && !entryInput.playbook) {
+      if (existing.value === entryInput.value) return { status: "saved", unchanged: true, entry: existing };
+      throw new Error(`${existing.category}/${existing.key} is a saved routine, and a plain memory would replace its steps. Change it with npm run --silent playbook -- update, or replace it with save --replace: they check what the user asked for.`);
     } else if (mustClassify && (input.sensitivity ?? null) === null) {
       return { status: "unclassified" };
     }
