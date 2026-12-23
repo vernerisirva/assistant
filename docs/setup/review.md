@@ -26,6 +26,9 @@ credential from `.env` or the OpenClaw config, the Telegram id or the mail
 address. The check covers the diff, every commit on the branch with its message,
 and the objective and test summary, also in a dry run and also in a worktree,
 which has no `.env` of its own. The error names the setting, never the value.
+Anything else shaped like a credential, such as an old token or one invented for
+a test, is masked before it is sent, and the result names the files so you can
+make sure it is invented.
 
 Without a key the command fails with setup instructions and a non-zero exit
 code. It never falls back to a local model or to self-review, because a review

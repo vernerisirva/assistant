@@ -18,27 +18,30 @@ import { readEnvFile } from "./env.mjs";
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const MASK = "<redacted>";
-/** Shorter values are too likely to be ordinary words to be masked everywhere. */
-const MIN_SECRET_LENGTH = 8;
+/** A shorter value can't be told from any other word or number, so it isn't masked. */
+const MIN_SECRET_LENGTH = 4;
+/** From this length a value is masked wherever it stands, below it only as a word of its own. */
+const MIN_ANYWHERE_LENGTH = 8;
 const SECRET_ENV_NAME = /(TOKEN|KEY|SECRET|PASSWORD|PASSPHRASE|CREDENTIALS?)$/i;
 const SECRET_CONFIG_NAME = /(token|secret|password|credential|key)$/i;
 const PLACEHOLDER = /^\$\{[^}]+\}$/;
 
 /**
- * What a credential looks like, whoever issued it. Each keeps the words around
- * it, so the line still says what went wrong, and leaves a placeholder such as
- * `${NAME}`, `<your key>` or `sk-or-...` alone.
+ * What a credential looks like, whoever issued it. The group, where there is
+ * one, holds the words before it: they stay, so the line still says what went
+ * wrong. A placeholder such as `${NAME}`, `<your key>` or `sk-or-...` is left
+ * alone.
  */
 const SHAPES = [
-  [/(https:\/\/api\.telegram\.org\/(?:file\/)?bot)[^/\s"']+/gi, `$1${MASK}`],
-  [/\b\d{5,}:[A-Za-z0-9_-]{30,}/g, MASK],
-  [/\bsk-[A-Za-z0-9][A-Za-z0-9._-]{7,}/g, MASK],
-  [/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g, MASK],
-  [/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, MASK],
-  [/\b[A-Fa-f0-9]{40,}\b/g, MASK],
-  [/(\b(?:Bearer|Basic)\s+)(?=\S*\d|\S{20})[A-Za-z0-9._~+/=-]{8,}/gi, `$1${MASK}`],
-  [/(\b[A-Z][A-Z0-9_]*(?:TOKEN|KEY|SECRET|PASSWORD)=["']?)(?![$<]|[^\s"']*\.\.\.)[^\s"']{8,}/g, `$1${MASK}`],
-  [/("[\w.-]*(?:token|secret|password|api_?key)\\*"\s*:\s*\\*")(?![$<])(?:[^"\\]|\\(?!")){8,}/gi, `$1${MASK}`],
+  /(https:\/\/api\.telegram\.org\/(?:file\/)?bot)[^/\s"']+/gi,
+  /\b\d{5,}:[A-Za-z0-9_-]{30,}/g,
+  /\bsk-[A-Za-z0-9][A-Za-z0-9._-]{7,}/g,
+  /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g,
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
+  /\b[A-Fa-f0-9]{40,}\b/g,
+  /(\b(?:Bearer|Basic)\s+)(?=\S*\d|\S{20})[A-Za-z0-9._~+/=-]{8,}/gi,
+  /(\b[A-Z][A-Z0-9_]*(?:TOKEN|KEY|SECRET|PASSWORD)=["']?)(?![$<]|[^\s"']*\.\.\.)[^\s"']{8,}/g,
+  /("[\w.-]*(?:token|secret|password|api_?key)\\*"\s*:\s*\\*")(?![$<])(?:[^"\\]|\\(?!")){8,}/gi,
 ];
 
 /** The credentials in `env` and `config` as `[name, value]`, for example `["gateway.auth.token", "…"]`. */
@@ -49,8 +52,8 @@ export function namedCredentials({ env, config } = {}) {
 }
 
 /** The forms a program prints a value in: whole or line by line, as it is, escaped in JSON, or encoded in a URL. */
-export function printedForms(value) {
-  const parts = [value, ...value.split(/[\r\n]+/)].map((part) => part.trim()).filter((part) => part.length >= MIN_SECRET_LENGTH);
+export function printedForms(value, minLength = MIN_SECRET_LENGTH) {
+  const parts = [value, ...value.split(/[\r\n]+/)].map((part) => part.trim()).filter((part) => part.length >= minLength);
   return [...new Set(parts.flatMap((part) => [part, JSON.stringify(part).slice(1, -1), encodeForUrl(part)]))];
 }
 
@@ -65,9 +68,13 @@ export function privateValues({ env, config } = {}) {
 /** Masks the given values and whatever looks like a credential. */
 export function redactSensitiveText(text, secrets = []) {
   let redacted = String(text ?? "");
-  for (const secret of secrets) if (secret) redacted = redacted.split(String(secret)).join(MASK);
-  for (const [shape, replacement] of SHAPES) redacted = redacted.replace(shape, replacement);
-  return redacted;
+  for (const secret of secrets) if (secret) redacted = maskValue(redacted, String(secret));
+  return maskCredentialShapes(redacted);
+}
+
+/** Masks whatever is shaped like a credential, whether or not this computer knows it. */
+export function maskCredentialShapes(text, mask = MASK) {
+  return SHAPES.reduce((masked, shape) => masked.replace(shape, (_, before) => `${typeof before === "string" ? before : ""}${mask}`), String(text ?? ""));
 }
 
 /** A function that masks this environment's and config's credentials, and the user's Telegram id, in any text. */
@@ -103,6 +110,12 @@ export function reportCliError(error, { root = projectRoot, prefix = "", shell =
   const config = attempt(() => readJson(projectPath(root, configPath)), {});
   const redacted = createSecretRedactor({ env: file })(createSecretRedactor({ env: { ...file, ...shell }, config })(`${prefix}${message}`));
   write(CREDENTIAL_PROBLEM.test(message) ? `${redacted}\n${CREDENTIAL_ADVICE}` : redacted);
+}
+
+function maskValue(text, value) {
+  if (value.length >= MIN_ANYWHERE_LENGTH) return text.split(value).join(MASK);
+  const literal = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${literal}(?![\\p{L}\\p{N}])`, "gu"), MASK);
 }
 
 function telegramUserId(env) {

@@ -230,6 +230,16 @@ describe("the shared redactor", () => {
     assert.equal(redact("abc is short, ${HILLA_TELEGRAM_BOT_TOKEN} is a placeholder"), "abc is short, ${HILLA_TELEGRAM_BOT_TOKEN} is a placeholder");
   });
 
+  it("masks a short password too, but only as a word of its own", async () => {
+    const { createSecretRedactor } = await redaction();
+    const redact = createSecretRedactor({ env: { OPENCLAW_GATEWAY_PASSWORD: "short7", DEMO_TOKEN: "a1" }, config: { gateway: { auth: { password: "main" } } } });
+    for (const [text, kept] of [
+      ["login with short7 refused", "login with <redacted> refused"],
+      ["ws://127.0.0.1:18789/?password=short7&v=a1", "ws://127.0.0.1:18789/?password=<redacted>&v=a1"],
+      ["remain on domain short70, not main", "remain on domain short70, not <redacted>"],
+    ]) assert.equal(redact(text), kept);
+  });
+
   it("masks what looks like a credential, also one it doesn't know, such as a replaced token", async () => {
     const { createSecretRedactor } = await redaction();
     const redact = createSecretRedactor();

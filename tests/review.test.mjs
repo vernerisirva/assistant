@@ -954,9 +954,33 @@ describe("hostile reviewer text cannot repaint the terminal", () => {
       await assert.rejects(review((args) => (args[0] === "log" && args.includes("-p") ? `${long}+${privateEnv.TODOIST_API_TOKEN}` : git(args))), /holds the value of TODOIST_API_TOKEN/);
     });
 
+    it("is masked for the reviewer when it only looks like a credential, and the files to check are named", async () => {
+      const unknown = "ghp_0123456789abcdefghijABCDEFGHIJ012345";
+      const diff = `diff --git a/tests/a.test.mjs b/tests/a.test.mjs\n--- a/tests/a.test.mjs\n+++ b/tests/a.test.mjs\n@@ -1 +1,2 @@\n-const old = "${unknown}9";\n+const a = "${unknown}";\n`;
+      const undone = `Add b\n\ndiff --git a/scripts/b.mjs b/scripts/b.mjs\n--- /dev/null\n+++ b/scripts/b.mjs\n@@ -0,0 +1 @@\n+Bearer ${unknown}\n`;
+      const git = fakeGit(diff);
+      const branch = (args) => (args[0] === "log" && args.includes("-p") ? `${undone}\n${diff}` : git(args));
+      let sent = "";
+      const result = await review(branch, {
+        argv: ["--objective", `Replace ${unknown}`],
+        fetchImpl: async (url, request) => {
+          sent = request.body;
+          return jsonResponse(completion(cleanReview));
+        },
+      });
+      assert.equal(sent.includes(unknown), false);
+      assert.match(sent, /Replace <masked credential>/);
+      assert.match(sent, /\+const a = \\"<masked credential>\\";/);
+      for (const [output, tense] of [[formatReviewResult(result), "was"], [formatReviewResult(await review(branch, { argv: ["--dry-run"] })), "would be"]]) {
+        assert.ok(output.includes(`Text that looks like a credential ${tense} masked for the reviewer, in scripts/b.mjs, tests/a.test.mjs. Make sure it is invented before you push.`), output);
+        assert.equal(output.includes(unknown), false);
+      }
+    });
+
     it("leaves every other change alone", async () => {
       const result = await review(fakeGit('+const model = "openai/some-model"; // TODOIST_API_TOKEN, ${HILLA_TELEGRAM_BOT_TOKEN}\n'), { fetchImpl: async () => jsonResponse(completion(cleanReview)) });
       assert.equal(result.verdict, "PASS");
+      assert.doesNotMatch(formatReviewResult(result), /masked/);
     });
   });
 
