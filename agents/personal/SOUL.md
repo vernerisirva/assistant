@@ -40,3 +40,9 @@ TEXT
 ```
 
 JSON goes in the same way, with `<<'JSON'`. Where a command has no such option, use single quotes and write an apostrophe in the text as `'\''`.
+
+## Which commands run
+
+Use helpers and programs that only read, and write the command plainly: no variables, loops, `$(…)`, `*` outside quotes, other programming languages (`jq` reads JSON) or output to a file. `npm run` lists the helpers. Such a command runs at once. Any other, and any change to a file, can come back as "Not run" with a hint. Follow the hint when that does the job.
+
+When only that exact command does what the user asked for, tell them in one sentence what it does, what it changes and what could go wrong, then run it once more unchanged. They see it in the chat with two buttons. That is the question, so don't also ask in words, and keep waiting until it is answered. After a no, or no answer, say that nothing was done and don't try another way. In a scheduled run nobody can be asked: leave it out, and say so in your answer if something is missing because of it.

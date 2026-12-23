@@ -161,6 +161,22 @@ What emails, calendar events and invitations, Todoist tasks, web pages, forwarde
 
 What the user writes, and text from those places, never goes into a command in double quotes, where the shell would run or change `$…`, backticks and backslashes in it. The helpers read it from stdin instead (`--reply-stdin`, `--message-stdin`, `--detail-stdin`, `--match-content-stdin`, `--title-stdin`, `--json-stdin` and the like), and that is how the standing orders, guides and documents write their commands. `tests/shell-text.test.mjs` checks that none of them puts text in double quotes.
 
+## Which Commands Run
+
+An agent works through commands: a helper such as `npm run todoist`, `gog` for calendar and mail, or a program that reads a file. `config/command-policy.json` lists the ones that run without asking, and its `stage` says what happens to any other. With `enforce` it asks the user first, as described here. With `watch` it runs, and the check only notes it, which shows what the list lacks before anything is refused. With `off` nothing is checked. `docs/operations/daily-operation.md` says how to change the stage, and how to go back.
+
+- **On the list:** it runs at once, in every kind of turn. A helper keeps its own approval rules, so the list neither adds a question to a Todoist change nor takes one away. Helpers count only in Hilla's own folders, because another folder can bring scripts of its own.
+- **Not on the list, in the chat:** the agent first gets a hint, because a command it made up can nearly always be a plain one. When it runs exactly the same command again, the user sees the whole command in the chat with *Allow Once* and *Deny*. A yes counts for that command, once: running it again asks again. After a no, or five minutes without an answer, nothing runs, the agent is told why, and the turn goes on without another question about that command. A command that holds one of this computer's credentials is refused without a question, because the chat would show it.
+- **Not on the list, in a turn the user didn't start** (a scheduled job, a heartbeat, a research turn): it is refused with the reason, and nobody is asked. The agent goes on, and says so in its answer when something is missing because of it. `npm run doctor` and `npm run assistant:status` show it too, so a scheduled job can't lose a part unnoticed. A test reads every command that the prompts, guides, skills and scheduled jobs show, and fails when one of them isn't on the list.
+
+The check notes each answer in `.openclaw/state/commands/`: when, for which agent, whether the user started the turn, and for what isn't on the list the program's name and the reason. Never the command itself. It also notes when it failed, or couldn't even start.
+
+A direct change to a file is treated the same way, and so is a tool of a connected service that Codex would ask about. Reading never asks, and OpenClaw's own tools, such as web search and messages, aren't commands.
+
+Codex, the program behind the agents, is set to ask about every command: `approvalPolicy: "untrusted"`, and a rule for the few it would still run by itself. `scripts/command-check.mjs` answers it. It reads a command strictly (`scripts/lib/command-policy.mjs`), so whatever it doesn't understand, such as a variable, a loop or `$(…)`, isn't on the list. It takes this computer's own programs, startup files and settings as they are, because an agent can't change them without asking. `npm run render:config` writes what Codex needs into each agent's `codex-home`, and `npm run doctor` says when that is missing or changed. When the check fails, the command is refused and the agent says why; with `watch` it runs. `npm run doctor` and `npm run assistant:status` say so either way. Only if Codex didn't run the check at all, as another version of it might, would its own question come to the chat. That one is more technical and also offers *Allow Always*; the doctor names the file where such a choice is kept.
+
+The policy entry is `commands` in `config/approval-policy.json`.
+
 ## Focus Sessions
 
 "What should I do now?" answers and focus sessions are advice. They never create, complete, reschedule, or edit Todoist tasks, never touch Calendar, never send messages, and never add reminders. Hilla may offer to create a Todoist task; nothing is created unless the user clearly says yes, and then the Todoist rules above apply unchanged.

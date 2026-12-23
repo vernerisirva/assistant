@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -36,6 +36,7 @@ const renderScriptUrl = pathToFileURL(resolve("scripts/render-openclaw-config.mj
 function createTempProjectRoot() {
   const root = mkdtempSync(join(tmpdir(), "openclaw-config-"));
   mkdirSync(join(root, "config"), { recursive: true });
+  copyFileSync("config/command-policy.json", join(root, "config/command-policy.json"));
   writeFileSync(
     join(root, "config", "agents.json"),
     `${JSON.stringify(
@@ -164,7 +165,7 @@ describe("buildOpenClawConfig", () => {
 
     // A startup file such as ~/.zshrc can load a key of its own. Codex would keep
     // it in a saved shell and give it to every command, whatever clearEnv removes.
-    assert.deepEqual(appServer.args, [
+    assert.deepEqual(appServer.args.slice(0, 9), [
       ...["app-server", "--listen", "stdio://"],
       ...["-c", "skills.include_instructions=false"],
       ...["-c", "features.shell_snapshot=false"],

@@ -1,5 +1,9 @@
 {
-  "purpose": "The commands Hilla's agents may run without asking. scripts/lib/command-policy.mjs says whether a command is one of them.",
+  "purpose": "The commands Hilla's agents run without asking, and what happens to any other. How it works: docs/security/approval-model.md.",
+  "stage": {
+    "about": "off: nothing is checked. watch: every command runs, and what isn't on the list is noted for npm run doctor. enforce: what isn't on the list asks the user in the chat, and is refused in a turn nobody watches. docs/operations/daily-operation.md says how to change it.",
+    "now": "watch"
+  },
   "helpers": {
     "about": "npm run NAME, with the helper's own options after --. A helper keeps its own approval rules: this only says that starting it needs no question.",
     "names": [

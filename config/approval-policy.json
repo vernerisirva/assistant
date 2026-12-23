@@ -116,6 +116,13 @@
       "memory"
     ]
   },
+  "commands": {
+    "runWithoutAsking": "config/command-policy.json",
+    "stage": "config/command-policy.json: this is how it is with \"enforce\"; with \"watch\" anything else runs too, and is only noted",
+    "anythingElse": "asks in the chat, with the whole command shown; a yes counts for that command, once",
+    "inATurnTheUserDidNotStart": "refused, nobody is asked, and npm run doctor says so",
+    "minutesToAnswer": 5
+  },
   "pendingActions": {
     "readOnly": true,
     "sources": ["weekly-plan", "focus"],

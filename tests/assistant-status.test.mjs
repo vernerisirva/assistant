@@ -311,6 +311,18 @@ describe("assistant status aggregation", () => {
     assert.equal(status.recentIssues.some((issue) => issue.type === "invalid-state-timestamp"), true);
   });
 
+  it("says when a scheduled run was refused a command, or the check failed, since the run itself ends as if all was well", () => {
+    const withCommands = (...commands) => buildAssistantStatus({ lastCommands: (days) => (days === 1 ? commands : []), exists: () => true }).recentIssues.filter((issue) => issue.type.startsWith("command-"));
+    const refused = { at: "2026-12-26T08:01:00.000Z", agent: "personal", chat: false, answer: "refused", reason: "program", program: "node" };
+
+    assert.deepEqual(withCommands({ ...refused, answer: "ran" }, { ...refused, chat: true }), []);
+    const [issue] = withCommands(refused, { ...refused, at: "2026-12-26T08:02:00.000Z" });
+    assert.equal(issue.severity, "warn");
+    assert.match(issue.message, /refused where nobody could be asked: node 2, last at 2026-12-26T08:02:00\.000Z\. A scheduled run may have missed something\.$/);
+    const failed = ["08:01", "08:02"].map((time) => ({ at: `2026-12-26T${time}:00.000Z`, agent: "personal", answer: "failed" }));
+    assert.deepEqual(withCommands(refused, ...failed), [{ severity: "warn", type: "command-check-failed", message: "The check of commands failed: 2, last at 2026-12-26T08:02:00.000Z." }]);
+  });
+
   it("reports malformed skip state and never reads the retired cron/jobs.json", () => {
     const directory = mkdtempSync(join(tmpdir(), "assistant-status-"));
     const stateDir = join(directory, ".openclaw/state");

@@ -8,7 +8,9 @@ import { readJson } from "./config.mjs";
  * not on the list, however harmless it looks.
  */
 export function loadCommandPolicy(root) {
-  return readJson(resolve(root, "config/command-policy.json"));
+  const policy = readJson(resolve(root, "config/command-policy.json"));
+  if (!["off", "watch", "enforce"].includes(policy.stage?.now)) throw new Error('config/command-policy.json: "stage" has to be "off", "watch" or "enforce".');
+  return policy;
 }
 
 /**

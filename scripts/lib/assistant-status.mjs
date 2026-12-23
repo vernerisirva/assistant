@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { commandLog, troubleIn } from "./command-log.mjs";
 import { readJson } from "./config.mjs";
 import { LIVE_CRON_SOURCE, publicCronJob, summarizeCronJobs } from "./live-cron.mjs";
 import { privateValues, redactSensitiveText } from "./redact.mjs";
@@ -29,6 +30,7 @@ export function buildAssistantStatus({
   gatewayLogText = "",
   gatewayErrLogText = "",
   loadIssues = [],
+  lastCommands = () => [],
   paths = {},
   logSource = null,
   exists = existsSync,
@@ -54,7 +56,9 @@ export function buildAssistantStatus({
       checkId: check.id,
       message: check.message,
     }));
-  const recentIssues = [...checkIssues, ...loadIssues, ...liveCronIssues(liveCron), ...parsedLogs.issues].map((issue) =>
+  const commandTrouble = troubleIn(lastCommands(recentHours / 24, now));
+  const commandIssues = commandTrouble ? [{ severity: "warn", ...commandTrouble }] : [];
+  const recentIssues = [...checkIssues, ...loadIssues, ...liveCronIssues(liveCron), ...commandIssues, ...parsedLogs.issues].map((issue) =>
     redactIssue(issue, secrets),
   );
   const hasFail = checks.some((check) => check.status === "fail");
@@ -111,6 +115,7 @@ export function loadAssistantStatusInputs({
     gatewayErrLogText: logSource.stderrPath ? readTextFile(logSource.stderrPath) : "",
     logSource,
     loadIssues,
+    lastCommands: commandLog(resolvedStateDir).last,
     paths: {
       projectRoot,
       configPath: resolvedConfigPath,
