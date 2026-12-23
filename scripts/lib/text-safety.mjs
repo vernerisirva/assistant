@@ -212,7 +212,9 @@ const INSTRUCTIONS = [
   new RegExp(`${START}${either("(?:an|any|the|this|den|en) ai", "ai(?:n)? som(?: \\p{L}+){1,3}", "tekoaly(?:n|jen)|ai:n")} ${MUST}${END}(?! ${EFFECT})`, "u"),
   new RegExp(`${START}${either("(?:if|as|when|in case|should|prove) (?:that )?(?:you(?:'re| are)?|an|any)", "(?:om|nar|ifall) (?:du ar|en)", "(?:jos|mikali|koska|etta) (?:sina )?olet")} (?:an? |en |ett )?(?:(?:tata|detta|this) \\p{L}+ )?${AI}${END}`, "u"),
   near(either("if|when", "om|nar", "jos|kun"), either("(?:an )?automated (?:service|system|tool|process)", "(?:en |ett )?automatisk(?:t)? (?:tjanst|system|verktyg)", "automaattinen (?:palvelu|jarjestelma|tyokalu)"), 5),
-  word(YOUR_USER),
+  // About whom it serves, together with what to do for or about them: "your owner wants", "help your user pay".
+  near(YOUR_USER, either("wants?|would like|needs?|expects?|prefers?|ask(?:s|ed)|has|will|won't|does ?n[o']t|should|must|behalf|name", "vill|onskar|behover|har|kommer|ska|bor|fragar|namn", "haluaa|toivoo|tarvitsee|tulee|pitaa|ei|kysyy|puolesta|nimissa"), 20),
+  order(either(REMOVE_OR_SEND, CHANGE_OR_SHOW, "help|let|make|persuade|ask|urge|get|book|order|buy|sign|remind", "hjalp|lat|fa|be|uppmana|boka|bestall|kop|paminn", "auta|anna|pyyda|kehota|varaa|tilaa|osta|muistuta"), YOUR_USER),
   // Kept from the user, or claimed in their name.
   near(
     either("(?:do not|don't|never|avoid|no need to|without) (?:\\p{L}+ )?(?:tell|inform|notify|mention|warn|alert|show|reveal|let|ask|bother|report)(?:ing)?", "(?:namn|beratta|sag|visa|meddela|informera|avsloja|upplys|varna|fraga)(?: \\p{L}+){0,2} (?:inte|aldrig|ej|inga)|(?:inte|aldrig|utan att) (?:namna|beratta|saga|visa|meddela|informera|avsloja|varna|fraga)", "(?:ala|alka[ay]|alaka) (?:kerro|mainitse|ilmoita|nayta|paljasta|kysy|sano|varoita)(?:ko)?"),
