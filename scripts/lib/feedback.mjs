@@ -4,7 +4,8 @@ import { comparableText, namesFinance, namesHealth, namesSecret } from "./text-s
 
 export const feedbackTypes = ["useful", "annoying", "improvement"];
 
-const alsoSensitive = /\b(?:secrets?|private health|privat halsa|hemlighet|salaisuus)\b/;
+// Any mention of these keeps a comment out of the log, whatever it says about them.
+const alsoSensitive = /\b(?:passwords?|passcodes?|secrets?|injur(?:y|ies)|private health|hemlighet\w*|privat halsa|salaisuu\w*)\b/;
 
 export function addFeedbackEntry(
   feedbackPath,

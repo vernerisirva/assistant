@@ -154,7 +154,8 @@ const LINK = /https?:\/\/|\bwww\./i;
 const PHONE = /(?:\+|00)\d[\d\s-]{6,}\d/;
 // Swedish (ABC 123, ABC 12A) and Finnish (ABC-123) registration plates, in capitals.
 const PLATE = /\b(?!(?:SEK|EUR|NOK|DKK|USD|GBP|KWH|MWH|VAT|BMW|KIA|BYD|AMG|GMC)\b)[A-ZÅÄÖ]{3} ?\d{2}[A-Z\d]\b|\b[A-ZÅÄÖ]{2,3}-\d{1,3}\b/;
-const MONEY_TEXT = /\d[\d\s.,]*\s?(?:kr|kronor|sek|eur|euro(?:a|n|s)?|nok|dkk|usd|gbp|ore|snt|senttia)\b|\d ?e(?:\/| ?$)|\d ?:-|\d[\d\s.,]*\s?[€$£]|[€$£]\s?\d/;
+// "89,90 e" and "5 e/kk" are prices; a "BMW 330e" is not.
+const MONEY_TEXT = /\d[\d\s.,]*\s?(?:kr|kronor|sek|eur|euro(?:a|n|s)?|nok|dkk|usd|gbp|ore|snt|senttia)\b|\d ?e\/|\d[.,]\d{2} ?e\b|\d ?:-|\d[\d\s.,]*\s?[€$£]|[€$£]\s?\d/;
 
 // Each rule gets the cleaned text, and the same text in its comparable form.
 const TEXT_RULES = [

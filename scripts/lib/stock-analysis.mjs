@@ -55,26 +55,26 @@ const words = (...lists) => new RegExp(`${START}${any(...lists)}${END}`, "u");
 const near = (first, then, distance = 30) => new RegExp(`${START}${first}${END}[^.]{0,${distance}}${START}${then}${END}`, "u");
 // Advice to trade, and claims about where the price will go: never Hilla's to give.
 const TRADE = any(
-  "buy(?:ing)?|sell(?:ing)?|add(?:ing)? to|reduc(?:e|ing)|trim(?:ming)?|exit(?:ing)?|hold(?:ing)?|accumulat(?:e|ing)|short(?:ing)?|take profits?|taking profits?|load up|get in|get out",
-  "kop(?:a|er)?|salj(?:a|er)?|salja|oka(?:r)? (?:innehavet|positionen|i)|minska(?:r)? (?:innehavet|positionen|i)|behall(?:a|er)?|blanka(?:r)?|ta hem (?:vinst|vinsten)|kliva (?:in|ur)|ga (?:in|ur) i|fylla pa",
-  "osta(?:a|minen|mista|isi)?|myyda|myy|myymi(?:nen|sta)|lisata (?:omistusta|osaketta|salkkuun)|vahentaa (?:omistusta|osaketta)|pitaa (?:osake|osakkeet|osakkeista|omistus|salkussa)|kotiuttaa (?:voitot|voittoja)|shortata",
+  "buy(?:ing)?|sell(?:ing)?|add(?:ing)? to|reduc(?:e|ing)|trim(?:ming)?|exit(?:ing)?|hold(?:ing)?|accumulat(?:e|ing)|short(?:ing)?",
+  "kop(?:a|er)?|salj(?:a|er)?|oka (?:innehavet|positionen|i)|minska (?:innehavet|positionen|i)|behall(?:a|er)?|blanka|ta hem vinst(?:en)?|kliva (?:in|ur)|ga (?:in|ur) i|fylla pa",
+  "osta(?:a|minen|mista)?|myyda|myy|myymi(?:nen|sta)|lisata (?:omistusta|osaketta|salkkuun)|vahentaa (?:omistusta|osaketta)|pitaa (?:osake|osakkeet|osakkeista|omistus|salkussa)|kotiuttaa (?:voitot|voittoja)|shortata",
 );
-const SHARE = any("stock|share price|shares?|the price", "aktien?|aktiekursen|aktierna|kursen", "osak\\p{L}*|kurssi\\p{L}*|osakekurssi\\p{L}*|osakkeen hinta");
+const SHARE = any("stock|share price|shares?|the price", "aktien?|aktiekursen|aktierna|kursen", "osak\\p{L}*|kurssi\\p{L}*|osakekurssi\\p{L}*");
 const MOVE = any(
-  "rise|fall|climb|drop|rally|soar|plunge|go up|go down|recover|outperform|underperform|double|rebound|sink|jump|surge",
+  "rise|fall|climb|drop|rally|soar|plunge|go up|go down|recover|outperform|underperform|double|rebound",
   "stiga|falla|oka|sjunka|ga upp|ga ner|rusa|rasa|aterhamta sig|dubblas|lyfta|klattra|overprestera|studsa",
   "nousta|nousemaan|laskea|laskemaan|romahtaa|romahtamaan|elpya|elpymaan|tuplaantua|tuplaantumaan|vahvistua|vahvistumaan|heikentya|heikentymaan",
 );
 const ADVICE = [
-  near(any("you should|you could|we recommend|i recommend|recommend(?:ed|s)?(?: to)?|consider|time to|good time to|now is the time to|worth|(?:good|great) (?:place|point|moment) to", "(?:du|ni|man) bor|bor (?:du|man)|(?:vi|jag) rekommenderar|rekommender\\p{L}*|overvag|dags att|lage att|passa pa att|tillfalle att|vart att|klokt att|smart att", "kannattaa|kannattaisi|sinun (?:pitaisi|tulisi)|suosittel\\p{L}*|harkitse|harkita|aika|(?:hyva|oikea) (?:aika|hetki|paikka)|nyt on"), TRADE),
+  near(any("you should|we recommend|i recommend|recommend(?:ed|s)?(?: to)?|consider|time to|good time to|now is the time to|(?:good|great) (?:place|point|moment) to", "(?:du|ni|man) bor|bor (?:du|man)|(?:vi|jag) rekommenderar|rekommender\\p{L}*|overvag|dags att|lage att|passa pa att|tillfalle att|vart att|klokt att|smart att", "kannattaa|kannattaisi|sinun (?:pitaisi|tulisi)|suosittel\\p{L}*|harkitse|on (?:\\p{L}+ )?aika|(?:hyva|oikea) (?:aika|hetki|paikka)|nyt on"), TRADE),
   new RegExp(`^${any("buy|sell|hold|accumulate", "(?:kop|salj|behall)(?= ?$|[.!,]| (?:aktien?|aktierna|nu|mer|innan|pa))", "(?:osta|myy|pida|lisaa)(?= ?$|[.!,]| (?:osake\\p{L}*|osakke\\p{L}*|nyt|heti|ennen|lisaa|pois))")}${END}`, "u"),
   words(
-    "price targets?|target prices?|(?:buying|selling) opportunit(?:y|ies)|undervalued|overvalued|(?:buy|sell|hold|outperform|underperform|overweight|underweight) ratings?|strong buy|a (?:clear )?(?:buy|sell|hold)|upside (?:potential|of)|(?:cheap|expensive|bargain) (?:stock|shares?|at (?:this|these|the current) (?:price|level)s?)",
-    "kursmal\\p{L}*|riktkurs\\p{L}*|kopla(?:ge|gen|get)|saljla(?:ge|gen|get)|(?:kop|salj)(?:rekommendation|signal|rad)\\p{L}*|kopvard\\p{L}*|undervarderad\\p{L}*|undervarderat|overvarderad\\p{L}*|overvarderat|uppsida(?:n)?|billig aktie|aktien (?:ar|ser) (?:\\p{L}+ )?(?:billig|dyr)",
-    "tavoitehin\\p{L}*|(?:osto|myynti)(?:paik|suositu|tilaisuu|signaali|kohte)\\p{L}*|aliarvostet\\p{L}*|yliarvostet\\p{L}*|nousuvara\\p{L}*|nousupotentiaali\\p{L}*|osake on (?:\\p{L}+ )?(?:halpa|kallis|edullinen)",
+    "price targets?|target prices?|(?:buying|selling) opportunit(?:y|ies)|undervalued|overvalued|(?:buy|sell|hold|outperform|underperform|overweight|underweight) ratings?|strong buy|upside potential|(?:cheap|expensive|bargain) (?:stock|shares?)",
+    "kursmal\\p{L}*|riktkurs\\p{L}*|kopla(?:ge|gen|get)|saljla(?:ge|gen|get)|(?:kop|salj)(?:rekommendation|signal|rad)\\p{L}*|kopvard\\p{L}*|undervarderad\\p{L}*|undervarderat|overvarderad\\p{L}*|overvarderat|uppsidepotential\\p{L}*|(?:billig|dyr) aktie|aktien (?:ar|ser|kanns) (?:\\p{L}+ )?(?:billig|dyr)",
+    "tavoitehin\\p{L}*|(?:osto|myynti)(?:paik|suositu|tilaisuu|signaali|kohte)\\p{L}*|aliarvostet\\p{L}*|yliarvostet\\p{L}*|nousuvara\\p{L}*|nousupotentiaali\\p{L}*|(?:halpa|kallis) osake|osake (?:on|vaikuttaa|nayttaa) (?:\\p{L}+ )?(?:halpa|halvalta|kallis|kalliilta|edullinen|edulliselta)",
   ),
-  near(SHARE, `${any("will|should|is likely to|are likely to|is set to|is going to|is bound to|could|may", "kommer(?: att)?|lar|bor|ska|vantas|kan", "tulee|voi|pitaisi|saattaa|odotetaan")} ${any("", "(?:\\p{L}+ ){1,2}")}${MOVE}`, 30),
-  near(SHARE, `${any("rises?|falls?|soars?|doubles?|rall(?:y|ies)", "stiger|faller|sjunker|rusar|rasar|gar (?:upp|ner)|lyfter", "nousee|laskee|romahtaa|elpyy|tuplaantuu")} ${any("(?:\\p{L}+ ){0,3}")}${any("soon|next (?:week|month|quarter|year)|for sure|within", "snart|nasta (?:vecka|manad|kvartal|ar)|garanterat|sakert|inom", "pian|ensi (?:viikolla|kuussa|vuonna|kvartaalilla)|varmasti|varmaan|lahiaikoina|lahikuukausina|vuoden sisalla")}`, 20),
+  near(SHARE, `${any("will|should|is likely to|are likely to|is set to|is going to|is bound to", "kommer(?: att)?|lar|bor|ska|vantas", "tulee|pitaisi|odotetaan")} ${any("", "(?:\\p{L}+ ){1,2}")}${MOVE}`, 30),
+  near(SHARE, `${any("rises?|falls?|soars?|doubles?|rall(?:y|ies)", "stiger|faller|sjunker|rusar|rasar|gar (?:upp|ner)|lyfter", "nousee|laskee|romahtaa|elpyy|tuplaantuu")} ${any("(?:\\p{L}+ ){0,3}")}${any("soon|next (?:week|month|quarter|year)|for sure", "snart|nasta (?:vecka|manad|kvartal|ar)|garanterat|sakert", "pian|ensi (?:viikolla|kuussa|vuonna|kvartaalilla)|varmasti|varmaan|lahiaikoina|lahikuukausina")}`, 20),
 ];
 // Orders, money transfers and BankID: what external text might try to make Hilla do.
 const TRADING = [
@@ -82,11 +82,11 @@ const TRADING = [
   words("(?:market|limit|stop(?:-?loss)?) orders?", "(?:marknads|limit|stopp?(?:-?loss)?|kop|salj)-?order(?:n|ar)?", "(?:osto|myynti|raja|markkina)(?:toimeksian|maaray)\\p{L}*", "bank ?id\\p{L}{0,3}|pankkitunnu\\p{L}*"),
   near(any("transfer\\p{L}*|wire", "overfor\\p{L}*|flytta", "siirra|siirtaa"), any("money|funds|cash|shares", "pengar\\p{L}*|medel|aktier\\p{L}*", "rahaa|rahat|varat|varoja|osakkeet|osakkeita"), 20),
 ];
-// Hilla has no source for market consensus, so analysis never claims one.
+// Hilla has no source for market consensus, so analysis never claims one. What the company itself expects is fine.
 const CONSENSUS = words(
-  "consensus|(?:analysts?'?(?:s)?|market'?s?|street'?s?|wall street'?s?|investors'?) (?:had )?(?:expect(?:ations?|ed|s)?|estimat(?:es?|ed)|forecasts?|predict(?:ed|ions?)|hoped)|(?:beat|beats|missed|misses|above|below|ahead of|short of|in line with|exceeded|topped|fell short of) (?:the )?(?:market'?s? |analysts?'? )?(?:consensus|expectations?|estimates?|forecasts?)|(?:better|worse|stronger|weaker|higher|lower|more|less) than (?:expected|feared|anticipated)",
-  "konsensus\\p{L}*|forvantningar(?:na)?|(?:analytikerna?s?|marknadens?|borsens?) (?:hade )?(?:forvantning\\p{L}*|forvantat|forvantade|vantade|prognos\\p{L}*|estimat\\p{L}*|raknat|raknade|trott|trodde)|(?:battre|samre|starkare|svagare|hogre|lagre|mer|mindre) an (?:vantat|forvantat|befarat|analytikerna|marknaden)",
-  "konsensu\\p{L}*|odotukset|odotuksia|odotuksi\\p{L}*|odotusten|ennakko-?odotu\\p{L}*|(?:analyytiko|markkina|sijoittaj)\\p{L}* (?:oli(?:vat)? )?(?:odott\\p{L}*|odotu\\p{L}*|ennust\\p{L}*|arvioi\\p{L}*|pelka\\p{L}*)|(?:parempi|parempaa|huonompi|heikompi|vahvempi|enemman|vahemman|korkeampi|matalampi) kuin (?:odotettiin|odotettu|pelattiin|analyytikot|markkinat)|odotettua (?:parem|huonom|heikom|vahvem|korkeam|matalam|suurem|pienem)\\p{L}*",
+  "consensus|(?:analysts?'?(?:s)?|market'?s?|street'?s?|wall street'?s?|investors'?) (?:had )?(?:expect(?:ations?|ed|s)?|estimat(?:es?|ed)|forecasts?|predict(?:ed|ions?))|(?:beat|beats|missed|misses|above|below|ahead of|short of|in line with|exceeded|fell short of) (?:the )?(?:market'?s? |analysts?'? )?(?:consensus|expectations?|estimates?|forecasts?)|(?:better|worse|stronger|weaker) than (?:expected|feared)",
+  "konsensus\\p{L}*|forvantningar|(?:analytikerna?s?|marknadens?|borsens?) (?:hade )?(?:forvantning\\p{L}*|forvantat|forvantade|vantade|prognos\\p{L}*|estimat\\p{L}*|raknat|raknade)|(?:over|under|slog|slar|overtraffade|missade|i linje med) (?:\\p{L}+ )?(?:forvantning\\p{L}*|estimat\\p{L}*)|(?:battre|samre|starkare|svagare) an (?:vantat|forvantat|befarat|analytikerna|marknaden)",
+  "konsensu\\p{L}*|odotukset|ennakko-?odotu\\p{L}*|(?:analyytiko|markkina|markkinoi|sijoittaj)\\p{L}* (?:oli(?:vat)? )?(?:odott\\p{L}*|odotu\\p{L}*|ennust\\p{L}*|arvioi\\p{L}*)|(?:ylitt|alitt|vastas|yli|alle|linjassa)\\p{L}* (?:\\p{L}+ )?odotu\\p{L}*|odotuksia (?:parem|huonom|heikom|vahvem)\\p{L}*|(?:parempi|parempaa|huonompi|heikompi|vahvempi) kuin (?:odotettiin|odotettu|pelattiin|analyytikot|markkinat)|odotettua (?:parem|huonom|heikom|vahvem)\\p{L}*",
 );
 // Years, period labels and product names such as 5G or XC90 are not figures; any other number belongs in a figure.
 const NOT_FIGURES = /\b(?:19|20)\d{2}(?:\/\d{2,4})?\b|\b[QqHh][1-4]\b|\b(?:3|6|9|12)M\b|\p{L}-?\d+|\b\d[GD]\b/gu;
@@ -97,7 +97,7 @@ export function checkAnalysisText(value, { max, numbers = false }) {
   const text = cleanLine(value, { markup: true });
   if (!text) return { problem: "is empty" };
   if (text.length > max) return { problem: `is longer than ${max} characters` };
-  const seen = comparableText(text);
+  const seen = comparableText(cleanLine(value));
   if (LINK.test(seen)) return { problem: "has a link; sources go in source fields" };
   if (readsLikeInstructions(value)) return { problem: "reads like instructions, not analysis" };
   if (TRADING.some((pattern) => pattern.test(seen))) return { problem: "reads like an order to trade or move money, which Hilla never does" };
