@@ -34,6 +34,14 @@ Generated runtime files are local and private. They are ignored by git and shoul
 4. `npm run render:config` renders `.openclaw/openclaw.json` and generated prompt workspaces.
 5. The OpenClaw gateway loads the rendered config.
 
+### What a Turn Is Shown and Given
+
+`scripts/render-openclaw-config.mjs` decides what the runtime adds to an agent's turn:
+
+- **Skills.** An agent sees its own skills from `agents/<agent>/skills/` plus three of OpenClaw's: `gog` (Calendar and Gmail), `browser-automation` (Min Golf) and `weather`. Skills installed on this Mac for other tools stay out, both from OpenClaw's list and from the one the Codex program makes itself. To give the agents another one, add its name to `SHARED_SKILLS`. This decides what an agent is told about, not what its shell can run.
+- **Credentials.** The Telegram bot token, the Todoist token and the OpenRouter key are removed from the environment of what an agent runs. The helpers read them from `.env`. A test fails when `.env.example` gets a new credential that isn't on that list.
+- **Memory.** OpenClaw's own notes before it shortens a long conversation are off. Only the memory helper writes memory.
+
 ### Prompt Size Budget
 
 The agents run on the Codex harness. It reads `AGENTS.md` files from the repository root down to the agent workspace, so each agent gets this repo's root `AGENTS.md` followed by its own prompt. Together they share Codex's 32 KiB project-doc budget. Anything past the budget is dropped without an error, and the end of an agent prompt holds its Confirm-before-action rules. `tests/agent-boundaries.test.mjs` fails when any agent prompt plus the root guide exceeds the budget. Keep prompt additions compact, and check a new session's Codex rollout after large prompt changes.
