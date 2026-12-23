@@ -64,7 +64,7 @@ describe("weekly plan golf week", () => {
   const context = (extra = {}) => ({
     stateDir,
     memoryPath,
-    env: { TELEGRAM_USER_ID: "1029709001" },
+    env: { TELEGRAM_USER_ID: "1000000001" },
     schedules,
     todoistClient: todoist,
     sendMessage: async (text) => {
@@ -368,7 +368,7 @@ describe("weekly plan golf week", () => {
   });
 
   it("keeps exactly the two installed jobs, with the Saturday message unchanged", () => {
-    const jobs = buildWeeklyPlanCronJobs(schedules, { telegramUserId: "1029709001", projectRoot: "/repo", nodePath: "/usr/bin/node" });
+    const jobs = buildWeeklyPlanCronJobs(schedules, { telegramUserId: "1000000001", projectRoot: "/repo", nodePath: "/usr/bin/node" });
     assert.deepEqual(jobs.map((job) => job.name), [WEEKLY_PLAN_PROPOSE_JOB, WEEKLY_PLAN_APPLY_JOB]);
     assert.equal(jobs.filter((job) => job.schedule.expr.endsWith(" 6")).length, 1, "one Saturday job");
     assert.equal(createHash("sha256").update(buildProposeMessage(schedules.weeklyPlan)).digest("hex"), INSTALLED_PROPOSE_MESSAGE_SHA256);

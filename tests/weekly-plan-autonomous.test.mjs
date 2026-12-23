@@ -63,7 +63,7 @@ describe("weekly plan without answers", () => {
   const context = (extra = {}) => ({
     stateDir,
     memoryPath: join(stateDir, "memory.json"),
-    env: { TELEGRAM_USER_ID: "1029709001" },
+    env: { TELEGRAM_USER_ID: "1000000001" },
     schedules,
     todoistClient: todoist,
     sendMessage: async (text) => {
@@ -267,7 +267,7 @@ describe("weekly plans stored while waiting for golf answers", () => {
   const context = (extra = {}) => ({
     stateDir,
     memoryPath: join(stateDir, "memory.json"),
-    env: { TELEGRAM_USER_ID: "1029709001" },
+    env: { TELEGRAM_USER_ID: "1000000001" },
     schedules,
     todoistClient: todoist,
     sendMessage: async (text) => {

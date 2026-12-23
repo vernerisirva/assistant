@@ -733,7 +733,7 @@ Add a new test:
 
 ```js
 it("marks enabled routines skipped today without disabling them", () => {
-  const jobs = buildRoutineCronJobs(schedules, { telegramUserId: "1029709001" });
+  const jobs = buildRoutineCronJobs(schedules, { telegramUserId: "1000000001" });
   const upserted = upsertRoutineCronJobs({ version: 1, jobs: [] }, jobs, {
     nowMs: 1779900000000,
     idGenerator: () => "routine-id",

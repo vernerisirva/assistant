@@ -44,12 +44,12 @@ function sampleConfig() {
       telegram: {
         enabled: true,
         defaultAccount: "main",
-        allowFrom: ["1029709001"],
+        allowFrom: ["1000000001"],
         accounts: {
           main: {
             botToken: "${HILLA_TELEGRAM_BOT_TOKEN}",
-            allowFrom: ["1029709001"],
-            execApprovals: { enabled: true, approvers: ["1029709001"] },
+            allowFrom: ["1000000001"],
+            execApprovals: { enabled: true, approvers: ["1000000001"] },
           },
         },
       },
@@ -126,7 +126,7 @@ describe("assistant status aggregation", () => {
     const status = buildAssistantStatus({
       env: {
         HILLA_TELEGRAM_BOT_TOKEN: "891055:SECRET",
-        TELEGRAM_USER_ID: "1029709001",
+        TELEGRAM_USER_ID: "1000000001",
       },
       config: sampleConfig(),
       liveCron: liveSnapshot(),
@@ -212,7 +212,7 @@ describe("assistant status aggregation", () => {
     const status = buildAssistantStatus({
       env: {
         HILLA_TELEGRAM_BOT_TOKEN: "891055:SECRET",
-        TELEGRAM_USER_ID: "1029709001",
+        TELEGRAM_USER_ID: "1000000001",
       },
       config: sampleConfig(),
       gatewayLogText: "",
@@ -244,7 +244,7 @@ describe("assistant status aggregation", () => {
   it("does not treat rendered env placeholders, hourly cron, or disabled daily cron as configured daily status", () => {
     const config = sampleConfig();
     const status = buildAssistantStatus({
-      env: { TELEGRAM_USER_ID: "1029709001" },
+      env: { TELEGRAM_USER_ID: "1000000001" },
       config,
       liveCron: liveSnapshot([
         {
@@ -291,7 +291,7 @@ describe("assistant status aggregation", () => {
     const status = buildAssistantStatus({
       env: {
         HILLA_TELEGRAM_BOT_TOKEN: "891055:SECRET",
-        TELEGRAM_USER_ID: "1029709001",
+        TELEGRAM_USER_ID: "1000000001",
       },
       config: sampleConfig(),
       liveCron: liveSnapshot([{ ...midday, state: { nextRunAtMs: "not-a-date", lastRunAtMs: 1e100, lastStatus: "ok" } }, ...rest]),
@@ -324,7 +324,7 @@ describe("assistant status aggregation", () => {
 
     try {
       const inputs = loadAssistantStatusInputs({
-        env: { HILLA_TELEGRAM_BOT_TOKEN: "891055:SECRET", TELEGRAM_USER_ID: "1029709001" },
+        env: { HILLA_TELEGRAM_BOT_TOKEN: "891055:SECRET", TELEGRAM_USER_ID: "1000000001" },
         projectRoot: directory,
         configPath,
         stateDir,
@@ -408,7 +408,7 @@ describe("assistant status log parsing", () => {
     assert.equal(parsed.telegramProvider, "@hilla_assistant_bot");
 
     const status = buildAssistantStatus({
-      env: { HILLA_TELEGRAM_BOT_TOKEN: "891055:SECRET", TELEGRAM_USER_ID: "1029709001" },
+      env: { HILLA_TELEGRAM_BOT_TOKEN: "891055:SECRET", TELEGRAM_USER_ID: "1000000001" },
       config: sampleConfig(),
       gatewayLogText: logText,
       paths: { configPath: ".openclaw/openclaw.json", stateDir: ".openclaw/state", telegramDir: ".openclaw/state/telegram" },
@@ -467,7 +467,7 @@ describe("assistant status CLI", () => {
   it("runs with injected status inputs", async () => {
     const result = await runAssistantStatusCli(["--json"], {
       loadInputs: () => ({
-        env: { HILLA_TELEGRAM_BOT_TOKEN: "891055:SECRET", TELEGRAM_USER_ID: "1029709001" },
+        env: { HILLA_TELEGRAM_BOT_TOKEN: "891055:SECRET", TELEGRAM_USER_ID: "1000000001" },
         config: sampleConfig(),
         liveCron: liveSnapshot(),
         gatewayLogText: sampleLogs(),
@@ -506,7 +506,7 @@ describe("assistant status CLI", () => {
           OPENCLAW_CONFIG_PATH: configPath,
           OPENCLAW_STATE_DIR: stateDir,
           HILLA_TELEGRAM_BOT_TOKEN: "891055:SECRET",
-          TELEGRAM_USER_ID: "1029709001",
+          TELEGRAM_USER_ID: "1000000001",
         },
         runOpenClaw: fake.run,
         now: new Date("2026-06-11T07:00:00.000Z"),
@@ -592,7 +592,7 @@ describe("assistant status CLI", () => {
     try {
       const result = await runAssistantStatusCli(["--json"], {
         root: directory,
-        env: { HILLA_TELEGRAM_BOT_TOKEN: "891055:SECRET", TELEGRAM_USER_ID: "1029709001" },
+        env: { HILLA_TELEGRAM_BOT_TOKEN: "891055:SECRET", TELEGRAM_USER_ID: "1000000001" },
         runOpenClaw: fake.run,
         now: new Date("2026-06-11T07:00:00.000Z"),
       });
@@ -673,7 +673,7 @@ describe("assistant status CLI", () => {
   it("includes bounded redacted log lines only when requested", async () => {
     const result = await runAssistantStatusCli(["--include-logs"], {
       loadInputs: () => ({
-        env: { HILLA_TELEGRAM_BOT_TOKEN: "891055:SECRET", TELEGRAM_USER_ID: "1029709001" },
+        env: { HILLA_TELEGRAM_BOT_TOKEN: "891055:SECRET", TELEGRAM_USER_ID: "1000000001" },
         config: sampleConfig(),
         liveCron: liveSnapshot(),
         gatewayLogText: sampleLogs(),
@@ -758,14 +758,14 @@ describe("canonical Telegram bot token variable", () => {
 
   it("accepts the canonical name for status reporting", () => {
     assert.equal(
-      telegramCheck({ HILLA_TELEGRAM_BOT_TOKEN: "891055:SECRET", TELEGRAM_USER_ID: "1029709001" }).status,
+      telegramCheck({ HILLA_TELEGRAM_BOT_TOKEN: "891055:SECRET", TELEGRAM_USER_ID: "1000000001" }).status,
       "ok",
     );
   });
 
   it("falls back to the legacy name so an unmigrated runtime is not reported as broken", () => {
     assert.equal(
-      telegramCheck({ TELEGRAM_BOT_TOKEN: "891055:SECRET", TELEGRAM_USER_ID: "1029709001" }).status,
+      telegramCheck({ TELEGRAM_BOT_TOKEN: "891055:SECRET", TELEGRAM_USER_ID: "1000000001" }).status,
       "ok",
     );
   });
@@ -776,7 +776,7 @@ describe("canonical Telegram bot token variable", () => {
       env: {
         HILLA_TELEGRAM_BOT_TOKEN: "canonical-token-value",
         TELEGRAM_BOT_TOKEN: "legacy-token-value",
-        TELEGRAM_USER_ID: "1029709001",
+        TELEGRAM_USER_ID: "1000000001",
       },
       logText: "2026-06-11T08:00:00.000+02:00 [telegram] canonical-token-value and legacy-token-value seen",
     });
@@ -788,7 +788,7 @@ describe("canonical Telegram bot token variable", () => {
   });
 
   it("reports a failure when neither name is set", () => {
-    assert.equal(telegramCheck({ TELEGRAM_USER_ID: "1029709001" }).status, "fail");
+    assert.equal(telegramCheck({ TELEGRAM_USER_ID: "1000000001" }).status, "fail");
   });
 
   it("redacts a token held under either name", () => {
@@ -800,7 +800,7 @@ describe("canonical Telegram bot token variable", () => {
     for (const key of ["HILLA_TELEGRAM_BOT_TOKEN", "TELEGRAM_BOT_TOKEN"]) {
       const status = buildAssistantStatus({
         ...base,
-        env: { [key]: "891055:SECRET", TELEGRAM_USER_ID: "1029709001" },
+        env: { [key]: "891055:SECRET", TELEGRAM_USER_ID: "1000000001" },
         logText: "2026-06-11T08:00:00.000+02:00 [telegram] using 891055:SECRET now",
       });
 
@@ -818,7 +818,7 @@ describe("assistant status weekly plan", () => {
       let sendFails = true;
       const context = {
         stateDir,
-        env: { TELEGRAM_USER_ID: "1029709001" },
+        env: { TELEGRAM_USER_ID: "1000000001" },
         todoistClient: { getTasks: async () => [] },
         sendMessage: async () => {
           if (sendFails) throw new Error("offline");
@@ -933,7 +933,7 @@ describe("assistant status gateway log discovery", () => {
   const liveEnv = (home, extra = {}) => ({
     HOME: home,
     HILLA_TELEGRAM_BOT_TOKEN: "891055:SECRET",
-    TELEGRAM_USER_ID: "1029709001",
+    TELEGRAM_USER_ID: "1000000001",
     ...extra,
   });
 

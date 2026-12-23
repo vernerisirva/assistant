@@ -75,7 +75,7 @@ describe("weekly plan workflow", () => {
 
   const context = (extra = {}) => ({
     stateDir,
-    env: { TELEGRAM_USER_ID: "1029709001" },
+    env: { TELEGRAM_USER_ID: "1000000001" },
     schedules,
     todoistClient: todoist,
     sendMessage: async (text) => {
@@ -938,7 +938,7 @@ describe("weekly plan workflow", () => {
 
     it("defines a Saturday 09:00 proposal and a model-free apply check every 15 minutes", () => {
       const [propose, apply] = buildWeeklyPlanCronJobs(schedules, {
-        telegramUserId: "1029709001",
+        telegramUserId: "1000000001",
         projectRoot: "/repo",
         nodePath: "/usr/bin/node",
       });
@@ -955,7 +955,7 @@ describe("weekly plan workflow", () => {
       assert.deepEqual(apply.argv, ["/usr/bin/node", "scripts/weekly-plan.mjs", "apply-due"]);
       assert.equal(apply.cwd, "/repo");
       assert.deepEqual(apply.schedule, { kind: "cron", expr: "*/15 * * * *", tz: "Europe/Stockholm" });
-      for (const job of [propose, apply]) assert.equal(job.delivery.to, "telegram:1029709001");
+      for (const job of [propose, apply]) assert.equal(job.delivery.to, "telegram:1000000001");
     });
 
     it("previews installation without changing the Gateway, with the token masked", async () => {
@@ -963,7 +963,7 @@ describe("weekly plan workflow", () => {
       const result = await run(["install", "--dry-run"], {
         runOpenClaw: runner.runOpenClaw,
         root: stateDir,
-        env: { TELEGRAM_USER_ID: "1029709001", OPENCLAW_CLI: "openclaw" },
+        env: { TELEGRAM_USER_ID: "1000000001", OPENCLAW_CLI: "openclaw" },
       });
 
       assert.equal(result.dryRun, true);
@@ -977,7 +977,7 @@ describe("weekly plan workflow", () => {
       const result = await run(["install"], {
         runOpenClaw: runner.runOpenClaw,
         root: stateDir,
-        env: { TELEGRAM_USER_ID: "1029709001", OPENCLAW_CLI: "openclaw" },
+        env: { TELEGRAM_USER_ID: "1000000001", OPENCLAW_CLI: "openclaw" },
       });
 
       assert.deepEqual(result.results.map((entry) => entry.action), ["edit", "add"]);

@@ -66,12 +66,12 @@ function sampleConfig() {
       telegram: {
         enabled: true,
         defaultAccount: "main",
-        allowFrom: ["1029709001"],
+        allowFrom: ["1000000001"],
         accounts: {
           main: {
             botToken: "${TELEGRAM_BOT_TOKEN}",
-            allowFrom: ["1029709001"],
-            execApprovals: { enabled: true, approvers: ["1029709001"] },
+            allowFrom: ["1000000001"],
+            execApprovals: { enabled: true, approvers: ["1000000001"] },
           },
         },
       },
@@ -137,7 +137,7 @@ describe("assistant status aggregation", () => {
     const status = buildAssistantStatus({
       env: {
         TELEGRAM_BOT_TOKEN: "891055:SECRET",
-        TELEGRAM_USER_ID: "1029709001",
+        TELEGRAM_USER_ID: "1000000001",
       },
       config: sampleConfig(),
       cronStore: sampleCronStore(),
@@ -210,7 +210,7 @@ describe("assistant status aggregation", () => {
 
     try {
       const inputs = loadAssistantStatusInputs({
-        env: { TELEGRAM_BOT_TOKEN: "891055:SECRET", TELEGRAM_USER_ID: "1029709001" },
+        env: { TELEGRAM_BOT_TOKEN: "891055:SECRET", TELEGRAM_USER_ID: "1000000001" },
         projectRoot: directory,
         configPath,
         stateDir,
@@ -644,7 +644,7 @@ describe("assistant status CLI", () => {
   it("runs with injected status inputs", async () => {
     const result = await runAssistantStatusCli(["--json"], {
       loadInputs: () => ({
-        env: { TELEGRAM_BOT_TOKEN: "891055:SECRET", TELEGRAM_USER_ID: "1029709001" },
+        env: { TELEGRAM_BOT_TOKEN: "891055:SECRET", TELEGRAM_USER_ID: "1000000001" },
         config: sampleConfig(),
         cronStore: sampleCronStore(),
         cronState: sampleCronState(),

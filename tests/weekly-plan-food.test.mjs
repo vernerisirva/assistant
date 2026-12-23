@@ -326,7 +326,7 @@ describe("weekly plan food: plans stored before this change", () => {
       runWeeklyPlanCli(argv, {
         stateDir,
         memoryPath: join(stateDir, "memory.json"),
-        env: { TELEGRAM_USER_ID: "1029709001" },
+        env: { TELEGRAM_USER_ID: "1000000001" },
         schedules,
         todoistClient: todoist,
         sendMessage: async () => ({ messageId: 1 }),
@@ -395,7 +395,7 @@ describe("weekly plan food through the CLI", () => {
     runWeeklyPlanCli(argv, {
       stateDir,
       memoryPath,
-      env: { TELEGRAM_USER_ID: "1029709001" },
+      env: { TELEGRAM_USER_ID: "1000000001" },
       schedules,
       todoistClient: todoist,
       sendMessage: async (text) => {

@@ -32,7 +32,7 @@ describe("weekly plan: a change after the plan was applied", () => {
   const context = (extra = {}) => ({
     stateDir,
     memoryPath: join(stateDir, "memory.json"),
-    env: { TELEGRAM_USER_ID: "1029709001" },
+    env: { TELEGRAM_USER_ID: "1000000001" },
     schedules,
     todoistClient: todoist,
     sendMessage: async () => ({ messageId: 1 }),
