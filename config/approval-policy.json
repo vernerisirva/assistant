@@ -131,6 +131,8 @@
   "weeklyPlanReconciliation": {
     "appliesTo": "the-applied-weekly-plans-own-tasks-for-its-week",
     "writesRequire": "explicit-approval-of-the-exact-stored-proposal",
+    "unansweredProposal": "waits-and-is-listed-until-answered-or-a-day-it-touches-has-passed",
+    "aNo": "closes-the-proposal",
     "changesOnly": "what-the-user-asked-for-and-what-that-needs",
     "plansTheRestOfTheWeekAgain": "only-when-the-users-own-words-ask-for-it",
     "allowedChanges": ["create-task", "change-title-description-or-date", "delete-task"],

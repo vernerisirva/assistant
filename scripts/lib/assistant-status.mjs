@@ -5,8 +5,9 @@ import { readJson } from "./config.mjs";
 import { LIVE_CRON_SOURCE, publicCronJob, summarizeCronJobs } from "./live-cron.mjs";
 import { privateValues, redactSensitiveText } from "./redact.mjs";
 import { routineCronStatus } from "./routine-cron.mjs";
-import { readRoutineSkipStore, resolveRoutineSkipStorePath } from "./routine-skips.mjs";
+import { localDateInTimeZone, readRoutineSkipStore, resolveRoutineSkipStorePath } from "./routine-skips.mjs";
 import { formatLocalDateTime, nextWeekStart } from "./weekly-plan.mjs";
+import { openReconciliations } from "./weekly-plan-reconcile.mjs";
 import { createWeeklyPlanStore, summarizeWeeklyPlans } from "./weekly-plan-store.mjs";
 
 const defaultSkipStore = { version: 1, skips: [] };
@@ -24,6 +25,7 @@ export function buildAssistantStatus({
   liveCron,
   skipStore = defaultSkipStore,
   weeklyPlans = [],
+  isPlanBusy,
   gatewayLogText = "",
   gatewayErrLogText = "",
   loadIssues = [],
@@ -63,7 +65,7 @@ export function buildAssistantStatus({
     checks,
     telegram,
     automation: buildAutomation(liveCron, { skipStore, now, secrets }),
-    weeklyPlan: buildWeeklyPlanStatus(weeklyPlans, now),
+    weeklyPlan: buildWeeklyPlanStatus(weeklyPlans, now, isPlanBusy),
     recentActivity: {
       gatewayReadyAt: parsedLogs.gatewayReadyAt,
       telegramProviderStartedAt: parsedLogs.telegramProviderStartedAt,
@@ -104,6 +106,7 @@ export function loadAssistantStatusInputs({
     config,
     skipStore,
     weeklyPlans,
+    isPlanBusy: createWeeklyPlanStore({ stateDir: resolvedStateDir }).isBusy,
     gatewayLogText: logSource.stdoutPath ? readTextFile(logSource.stdoutPath) : "",
     gatewayErrLogText: logSource.stderrPath ? readTextFile(logSource.stderrPath) : "",
     logSource,
@@ -409,8 +412,8 @@ function lastScheduledRunAt(liveCron) {
   );
 }
 
-/** Answers: is a weekly plan pending, when does it apply, which version, was it applied? */
-function buildWeeklyPlanStatus(weeklyPlans, now) {
+/** Answers: is a weekly plan pending, when does it apply, which version, was it applied, does a change to it wait for approval? */
+function buildWeeklyPlanStatus(weeklyPlans, now, isPlanBusy) {
   const summary = summarizeWeeklyPlans(weeklyPlans, { now, currentWeekStart: nextWeekStart(now) });
   const localize = (entry) =>
     entry && {
@@ -421,6 +424,13 @@ function buildWeeklyPlanStatus(weeklyPlans, now) {
     pending: summary.pending.map(localize),
     latest: localize(summary.latest),
     upcomingWeek: localize(summary.upcomingWeek),
+    openChanges: openReconciliations(weeklyPlans, { today: localDateInTimeZone(now), isBusy: isPlanBusy }).map(({ document, record, state }) => ({
+      planId: document.planId,
+      weekId: document.weekId,
+      proposalId: record.id,
+      state,
+      since: record.approvedAt ?? record.createdAt,
+    })),
   };
 }
 

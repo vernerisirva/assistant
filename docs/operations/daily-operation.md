@@ -134,7 +134,7 @@ npm run --silent pending -- --text   # what the agent replies with
 npm run --silent pending             # the same as JSON: items, notes, checked and unavailable sources
 ```
 
-It covers a weekly plan awaiting review and a running focus session. An unreadable source shows up under `unavailable`, not as an empty list.
+It covers a weekly plan awaiting review, a change to an applied plan that waits for approval, and a running focus session. An unreadable source shows up under `unavailable`, not as an empty list.
 
 ## Capabilities
 

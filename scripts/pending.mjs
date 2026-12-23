@@ -21,7 +21,7 @@ const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
 
 export const PENDING_COVERAGE =
-  "Covers a weekly plan awaiting review and a running focus session. Approval prompts and questions asked in chat are not stored, so they are not listed.";
+  "Covers a weekly plan awaiting review, a change to an applied plan that waits for approval, and a running focus session. Other approval prompts and questions asked in chat are not stored, so they are not listed.";
 
 export function parsePendingArgs(argv) {
   const options = { text: false };

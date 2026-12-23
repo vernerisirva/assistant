@@ -12,12 +12,13 @@
  *   reconcile        after the plan was applied: propose the exact Todoist changes a new
  *                    change needs (add, change, remove), stored for approval; changes nothing.
  *                    Plans the rest of the week again only when the user's words ask for it (replan)
- *   reconcile-apply  make exactly a stored proposal's changes after the user's explicit approval
+ *   reconcile-apply  the user's answer to a stored proposal: make exactly its changes after an
+ *                    explicit approval, close it after a no
  *   accept    apply the displayed version now after an explicit OK; for a plan whose tasks
  *             couldn't be created, all or some, get those, once the user asks for them
  *   cancel    cancel a draft or pending plan, or one that couldn't be created; nothing is created
  *   show      print the current version
- *   status    read-only summary: pending? when? which version? applied?
+ *   status    read-only summary: pending? when? which version? applied? a change waiting for approval?
  *   apply-due deterministic check used by the scheduled command job: sends an
  *             undelivered proposal again, and applies plans whose window has passed
  *   install   install or update the two scheduled jobs through the Gateway cron CLI
@@ -28,7 +29,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTodoistClient } from "./lib/todoist.mjs";
 import { resolveTodoistProject, resolveTodoistSection, targetStatuses } from "./lib/todoist-targets.mjs";
-import { isPlainYes } from "./lib/approval-language.mjs";
+import { isPlainNo, isPlainYes } from "./lib/approval-language.mjs";
 import { resolveOpenClawCommand, resolveOpenClawStateDir } from "./lib/commands.mjs";
 import { projectPath, readJson } from "./lib/config.mjs";
 import { mergedEnv } from "./lib/env.mjs";
@@ -105,10 +106,13 @@ import {
   closedTaskState,
   createReconciliationRecord,
   createReconciliationTodoistGateway,
+  declineReconciliation,
+  describeOpenReconciliation,
   finishUnchanged,
   formatReconciliationProposal,
   isReconcilable,
   namedOperations,
+  openReconciliations,
   planReconciliation,
   reconciliationBase,
 } from "./lib/weekly-plan-reconcile.mjs";
@@ -1227,16 +1231,20 @@ async function show(options, context) {
   };
 }
 
-async function status(options, context) {
+/** Everything the plans' status says, and its text. */
+function readStatus(context) {
   const { timezone } = context.settings();
   const now = context.now();
   const { plans, issues } = context.store.listPlansWithIssues();
-  const summary = summarizeWeeklyPlans(plans, {
-    now,
-    currentWeekStart: nextWeekStart(now, timezone),
-  });
   const today = localDateInTimeZone(now, timezone);
+  const summary = summarizeWeeklyPlans(plans, { now, currentWeekStart: nextWeekStart(now, timezone) });
   const recoverable = recoverablePlans(plans, today);
+  const openChanges = openReconciliations(plans, { today, isBusy: context.store.isBusy });
+  return { summary, recoverable, openChanges, issues, today, timezone, text: describeStatus(summary, { timezone, today, recoverable, openChanges }) };
+}
+
+async function status(options, context) {
+  const { summary, recoverable, openChanges, issues, today, timezone, text } = readStatus(context);
   const localize = (entry) =>
     entry && {
       ...entry,
@@ -1251,12 +1259,24 @@ async function status(options, context) {
     ...(recoverable.length > 0
       ? { notCreated: recoverable.map((plan) => ({ planId: plan.planId, weekStart: plan.weekStart, status: plan.status, version: plan.apply.version, tasks: plan.status === "failed" ? "all" : nameTasks(missingTasks(plan, today)) })) }
       : {}),
+    ...(openChanges.length > 0
+      ? {
+          openChanges: openChanges.map(({ document, record, state }) => ({
+            planId: document.planId,
+            weekStart: document.weekStart,
+            proposalId: record.id,
+            state,
+            since: record.approvedAt ?? record.createdAt,
+            proposalText: formatReconciliationProposal(document, record),
+          })),
+        }
+      : {}),
     unreadablePlanFiles: issues,
     telegramText: [
-      describeStatus(summary, { timezone, today, recoverable }),
+      text,
       ...(issues.length > 0 ? [`${issues.length} weekly plan file(s) could not be read and are ignored.`] : []),
     ].join("\n"),
-    ...(summary.pending.length + recoverable.length > 0
+    ...(summary.pending.length + recoverable.length + openChanges.length > 0
       ? { guidance: "Before answering, changing, accepting or cancelling, run npm run --silent weekly-plan -- guide and follow it." }
       : {}),
   };
@@ -1266,8 +1286,11 @@ async function status(options, context) {
   return result;
 }
 
-/** @param recoverable this and next week's plans with tasks that couldn't be created (recoverablePlans) */
-function describeStatus(summary, { timezone, today, recoverable }) {
+/**
+ * @param recoverable this and next week's plans with tasks that couldn't be created (recoverablePlans)
+ * @param openChanges changes to applied plans that still need the user (openReconciliations)
+ */
+function describeStatus(summary, { timezone, today, recoverable, openChanges }) {
   const lines = [];
   for (const plan of summary.pending) {
     const week = formatWeekLabel(plan.weekStart);
@@ -1303,7 +1326,11 @@ function describeStatus(summary, { timezone, today, recoverable }) {
       `Reason: ${plan.failureReason ?? outcomes.find((outcome) => outcome.error)?.error}`,
     );
   }
-  if (summary.pending.length + failed.length === 0) lines.push("No weekly plan is pending.");
+  for (const change of openChanges) {
+    const { summary: what, detail, action } = describeOpenReconciliation(change, { timezone });
+    lines.push([`${what}.`, detail, action].filter(Boolean).join(" "));
+  }
+  if (summary.pending.length + failed.length + openChanges.length === 0) lines.push("No weekly plan is pending.");
   const latest = summary.latest;
   if (latest && !OPEN_STATUSES.includes(latest.status) && !failed.some((plan) => plan.planId === latest.planId)) {
     const week = formatWeekLabel(latest.weekStart);
@@ -1496,14 +1523,17 @@ async function proposeChanges({ planId, changes, replan = false, retry = false, 
     proposalId: proposal.id,
     changes: proposal.changes.length,
     telegramText: formatReconciliationProposal(stored, proposal),
-    message: `Reply with telegramText exactly. Only an explicit approval of it (Approve, Yes, OK) is carried out, with reconcile-apply --plan-id ${planId} --proposal-id ${proposal.id} --reply-stdin and their exact reply on stdin; anything else changes nothing.`,
+    message: `Reply with telegramText exactly. Only an explicit approval of it (Approve, Yes, OK) is carried out, with reconcile-apply --plan-id ${planId} --proposal-id ${proposal.id} --reply-stdin and their exact reply on stdin. Pass a no on the same way, which closes it; anything else changes nothing.`,
   };
 }
 
-/** Makes exactly a stored proposal's changes, after the user's explicit approval of it. */
+/** The user's answer to a stored proposal: makes exactly its changes after an explicit approval, and closes it after a no. */
 async function reconcileApply(options, context) {
   const store = context.store;
   const planId = options.planId ?? resolveProposalPlanId(store, options.proposalId);
+  if (isPlainNo(options.replyText)) {
+    return { planId, proposalId: options.proposalId, ...(await declineReconciliation({ store, planId, proposalId: options.proposalId, now: context.now, lockWaitMs: context.lockWaitMs })) };
+  }
   const result = await applyReconciliation({
     store,
     planId,
@@ -1521,7 +1551,7 @@ async function reconcileApply(options, context) {
       status: "not_approved",
       planId,
       telegramText: null,
-      message: "The reply is not an explicit approval, so nothing was changed. If they said no, reply that the tasks stay as they are.",
+      message: "The reply is neither a plain yes nor a plain no to this change, so nothing was changed and it still waits. If they want something else, run reconcile with that: it takes this one's place. Otherwise ask one short question.",
     };
   }
   return { status: result.status, planId, proposalId: options.proposalId, telegramText: result.telegramText };
@@ -1706,11 +1736,10 @@ function guide(context) {
   }
   let statusText;
   try {
-    const now = context.now();
-    const { timezone } = context.settings();
-    const { plans } = context.store.listPlansWithIssues();
-    const today = localDateInTimeZone(now, timezone);
-    statusText = describeStatus(summarizeWeeklyPlans(plans, { now, currentWeekStart: nextWeekStart(now, timezone) }), { timezone, today, recoverable: recoverablePlans(plans, today) });
+    const { text: current, openChanges } = readStatus(context);
+    // The answer to a change that waits needs its ids, also in a chat that never showed it.
+    const answers = openChanges.filter(({ state }) => state !== "running").map(({ document, record }) => `Their answer to that change goes to reconcile-apply --plan-id ${document.planId} --proposal-id ${record.id}.`);
+    statusText = [current, ...answers].join("\n");
   } catch (error) {
     statusText = `The weekly plan store could not be read: ${error.message}`;
   }

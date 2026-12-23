@@ -175,7 +175,14 @@ function describeGatewayLog(logs) {
   return [path ? `Gateway log: ${path} (${logs.source}).` : "Gateway log: not found."];
 }
 
+const OPEN_CHANGE = Object.freeze({ waiting: "waits for your approval", cut_off: "was cut off and waits for your approval", running: "is being made" });
+
 function describeWeeklyPlan(weeklyPlan) {
+  const changes = (weeklyPlan?.openChanges ?? []).map((change) => `a change to ${change.weekId} ${OPEN_CHANGE[change.state]}`);
+  return [describePlans(weeklyPlan), ...changes].join("; ");
+}
+
+function describePlans(weeklyPlan) {
   const pending = weeklyPlan?.pending ?? [];
   if (pending.length > 0) {
     return pending

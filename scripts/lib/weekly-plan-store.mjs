@@ -92,6 +92,7 @@ export function createWeeklyPlanStore({
   const locksDir = join(root, "locks");
 
   const planPath = (planId) => join(plansDir, `${requirePlanId(planId)}.json`);
+  const lockPathOf = (planId) => join(locksDir, `${requirePlanId(planId)}.lock`);
 
   function readPlan(planId) {
     const path = planPath(planId);
@@ -147,7 +148,7 @@ export function createWeeklyPlanStore({
    */
   async function withPlanLock(planId, fn, { waitMs = 0 } = {}) {
     mkdirSync(locksDir, { recursive: true });
-    const lockPath = join(locksDir, `${requirePlanId(planId)}.lock`);
+    const lockPath = lockPathOf(planId);
     const token = randomBytes(8).toString("hex");
     let descriptor;
     for (let waited = 0; descriptor === undefined; ) {
@@ -189,6 +190,12 @@ export function createWeeklyPlanStore({
     }
   }
 
+  /** Whether something is changing this plan right now. Only looks: takes no lock and waits for none. */
+  function isBusy(planId) {
+    const held = readLock(lockPathOf(planId));
+    return Boolean(held) && isProcessAlive(held.pid);
+  }
+
   async function mutatePlan(planId, mutate, lockOptions) {
     return withPlanLock(
       planId,
@@ -200,7 +207,7 @@ export function createWeeklyPlanStore({
     );
   }
 
-  return { root, plansDir, readPlan, writePlan, listPlans, listPlansWithIssues, withPlanLock, mutatePlan };
+  return { root, plansDir, readPlan, writePlan, listPlans, listPlansWithIssues, withPlanLock, isBusy, mutatePlan };
 }
 
 /** `{ pid, token, mtimeMs }` of a lock file, or null when it is gone. Unreadable content counts as ownerless. */

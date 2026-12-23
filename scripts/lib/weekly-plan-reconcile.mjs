@@ -46,7 +46,7 @@ import { localDateInTimeZone } from "./routine-skips.mjs";
 import { GOLF_ROLES_WITH_TASKS } from "./golf-week.mjs";
 import { readOpenTasksWithRetry } from "./weekly-plan-apply.mjs";
 import { freeOpId, groceryLists } from "./weekly-plan-exact.mjs";
-import { WEEKLY_PLAN_TIMEZONE, classifyExistingTask, formatWeekLabel, operationRequestId } from "./weekly-plan.mjs";
+import { WEEKLY_PLAN_TIMEZONE, classifyExistingTask, formatLocalDateTime, formatWeekLabel, operationRequestId } from "./weekly-plan.mjs";
 import { MONTHS, resolvePlanDay, shortWeekday } from "./weekly-plan-dates.mjs";
 import { versionEntry } from "./weekly-plan-store.mjs";
 
@@ -674,6 +674,94 @@ export async function applyReconciliation({
 }
 
 /**
+ * Closes a proposal the user turned down, or what is left of an approved one
+ * that was cut off, so it no longer waits. Nothing in Todoist changes, and
+ * what they turned down comes back only in a new proposal.
+ *
+ * @returns `{ status, telegramText }`
+ */
+export async function declineReconciliation({ store, planId, proposalId, now = () => new Date(), lockWaitMs = 0 }) {
+  const of = (document) => (document.reconciliations ?? []).find((entry) => entry.id === proposalId);
+  let was;
+  const document = await store.mutatePlan(
+    planId,
+    async (current) => {
+      was = of(current);
+      if (!was) throw new Error(`Weekly plan ${planId} has no proposal ${proposalId}.`);
+      if (was.status === "applying") return closeInterruptedReconciliations(current, now(), { declined: true });
+      if (was.status !== "proposed") return null;
+      const at = toIso(now());
+      return {
+        ...current,
+        updatedAt: at,
+        reconciliations: current.reconciliations.map((entry) => (entry === was ? { ...entry, status: "declined", finishedAt: at } : entry)),
+        history: [...current.history, { at, event: "reconciliation-declined", reconciliation: was.id }],
+      };
+    },
+    { waitMs: lockWaitMs },
+  );
+  const { changes, outcomes } = of(document);
+  const line = (change) => `• ${shortWeekday(change.date)} ${change.action === "create" ? change.payload.content : change.before.content}`;
+  if (was.status === "proposed") return { status: "declined", telegramText: "OK, the tasks stay as they are." };
+  const made = changes.filter((change) => outcomes[change.id]?.status === "done");
+  if (was.status !== "applying") return { status: was.status, telegramText: made.length > 0 ? `Those changes were already made.\n\n${formatReconciliationSummary(document, of(document))}` : "OK, nothing was changed." };
+  const unsure = changes.filter((change) => was.outcomes[change.id]?.status === "in_progress");
+  return {
+    status: "declined",
+    telegramText: [
+      "OK, the rest stays as it is.",
+      ...(made.length > 0 ? ["", "Already made:", ...made.map((change) => `${line(change)}: ${{ create: "added", update: "changed", delete: "removed" }[change.action]}`)] : []),
+      ...(unsure.length > 0 ? ["", "Cut off before Todoist answered, so please check:", ...unsure.map(line)] : []),
+    ].join("\n"),
+  };
+}
+
+/**
+ * The changes to applied plans that still need the user: proposed and not
+ * answered (`waiting`), or approved and cut off before everything was made
+ * (`cut_off`; `running` while it is being made). A change that can't be made
+ * any more, because a day it touches has passed, needs nothing.
+ *
+ * @param today the local date
+ * @param isBusy whether a plan is being changed right now (createWeeklyPlanStore)
+ * @returns `{ document, record, state }` for each
+ */
+export function openReconciliations(documents, { today: todayDate, isBusy = () => false }) {
+  const open = [];
+  for (const document of documents.filter(isReconcilable)) {
+    for (const record of document.reconciliations ?? []) {
+      const left = record.changes.filter((change) => !["done", "failed"].includes(record.outcomes?.[change.id]?.status));
+      const possible = left.filter((change) => !passedDay(change, todayDate));
+      if (record.status === "proposed" && possible.length === left.length) open.push({ document, record, state: "waiting" });
+      if (record.status === "applying" && possible.length > 0) open.push({ document, record, state: isBusy(document.planId) ? "running" : "cut_off" });
+    }
+  }
+  return open;
+}
+
+/** An open change (openReconciliations) for the user: what it is, how it stands, and what they can answer (null when there is nothing to). */
+export function describeOpenReconciliation({ document, record, state }, { timezone = WEEKLY_PLAN_TIMEZONE } = {}) {
+  const change = `A change to the weekly plan for ${formatWeekLabel(document.weekStart)}`;
+  if (state === "running") return { summary: change, detail: "It is being made right now.", action: null };
+  const summary = `${change}: ${record.summary.length > 0 ? record.summary.join(" · ") : describeCounts(record.changes)}`;
+  const when = (iso) => formatLocalDateTime(iso, timezone);
+  if (state === "waiting") {
+    return { summary, detail: `It has waited for your approval since ${when(record.createdAt)}.`, action: "Reply Approve to make it, or No to leave the tasks as they are." };
+  }
+  const done = record.changes.filter((entry) => record.outcomes?.[entry.id]?.status === "done").length;
+  return {
+    summary,
+    detail: `You approved it at ${when(record.approvedAt)}, and it was cut off with ${done} of ${record.changes.length} task${record.changes.length === 1 ? "" : "s"} done.`,
+    action: "Reply Approve to make the rest, or No to leave it.",
+  };
+}
+
+/** The day that rules a change out by now: its own, or the one it moves from, unless that had passed when it was proposed. */
+function passedDay(change, todayDate) {
+  return [change.date, change.overdue ? null : change.before?.due].filter((date) => date && todayDate && date < todayDate).sort()[0] ?? null;
+}
+
+/**
  * Why a proposal no longer matches Todoist; empty when it still does.
  *
  * @param changes the changes to check, all by default; the rest of the
@@ -691,8 +779,7 @@ export function staleReasons(record, open, todayDate, changes = record.changes) 
   const reasons = [];
   for (const change of changes) {
     const day = shortWeekday(change.date);
-    // A move's old day counts as much as its new one, unless it had passed when the move was proposed.
-    const passed = [change.date, change.overdue ? null : change.before?.due].filter((date) => date && todayDate && date < todayDate).sort()[0];
+    const passed = passedDay(change, todayDate);
     if (passed) {
       reasons.push(`${shortWeekday(passed)}: that day has passed.`);
       continue;
@@ -833,8 +920,10 @@ function inputsAsLeft({ targetInputs, targetPlan }, before, left) {
  * proposal the user approves, never resumed on top of later changes. A change
  * that was cut off mid-way stays unconfirmed: the new comparison sees Todoist
  * as it is, and leaves alone what it can't account for.
+ *
+ * @param declined the user said no to what is left, so the next change doesn't bring it along
  */
-export function closeInterruptedReconciliations(document, now) {
+export function closeInterruptedReconciliations(document, now, { declined = false } = {}) {
   const at = toIso(now);
   let next = document;
   for (const record of document.reconciliations ?? []) {
@@ -842,14 +931,14 @@ export function closeInterruptedReconciliations(document, now) {
     const outcomes = { ...record.outcomes };
     for (const change of record.changes) {
       if (outcomes[change.id]?.status === "in_progress") outcomes[change.id] = { status: "failed", error: "Cut off before Todoist answered, so it may or may not have been made." };
-      else if (!outcomes[change.id]) outcomes[change.id] = { status: "failed", error: "Not made: the run was cut off." };
+      else if (!outcomes[change.id]) outcomes[change.id] = { status: "failed", error: declined ? "Not made: you said no to the rest." : "Not made: the run was cut off." };
     }
-    const closed = finishRecord(next, { ...record, outcomes, interrupted: true }, at);
+    const closed = finishRecord(next, { ...record, outcomes, ...(declined ? {} : { interrupted: true }) }, at);
     next = {
       ...next,
       updatedAt: at,
       reconciliations: next.reconciliations.map((entry) => (entry.id === record.id ? closed : entry)),
-      history: [...next.history, { at, event: "reconciliation-interrupted", reconciliation: record.id, status: closed.status }],
+      history: [...next.history, { at, event: declined ? "reconciliation-declined" : "reconciliation-interrupted", reconciliation: record.id, status: closed.status }],
     };
   }
   return next;

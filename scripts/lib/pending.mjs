@@ -6,9 +6,9 @@
  * is stored. The weekly plan store gives a plan awaiting review with its
  * deadline, one waiting for an explicit OK, one held for a change the user
  * asked for (with the plan's question, if any), one whose tasks couldn't be
- * created, or an older one waiting for golf answers, and the focus record
- * gives a running session. Approval
- * prompts and other clarifying questions asked in chat are not stored
+ * created, an older one waiting for golf answers, or a change to an applied
+ * plan that waits for approval, and the focus record gives a running session.
+ * Other approval prompts and clarifying questions asked in chat are not stored
  * anywhere, so this view cannot list them and says so. Recommendations,
  * Todoist tasks, and memory are not pending actions and are never read here.
  *
@@ -23,6 +23,7 @@ import { redactSensitiveText } from "./redact.mjs";
 import { localDateInTimeZone } from "./routine-skips.mjs";
 import { formatLocalDateTime, formatWeekLabel, nameTasks } from "./weekly-plan.mjs";
 import { missingTasks, recoverablePlans } from "./weekly-plan-recovery.mjs";
+import { describeOpenReconciliation, openReconciliations } from "./weekly-plan-reconcile.mjs";
 import { createWeeklyPlanStore } from "./weekly-plan-store.mjs";
 
 const TYPE_ORDER = Object.freeze(["weekly_plan", "focus_session"]);
@@ -34,16 +35,25 @@ export function redactPendingText(text, secrets = []) {
   return redactSensitiveText(text, secrets).replace(secretWordsPattern, "<redacted>");
 }
 
-/** A weekly plan that was shown and waits for the user's OK, change, or cancel, also when its tasks couldn't be created, or an older one waiting for golf answers. */
+/**
+ * A weekly plan that was shown and waits for the user's OK, change, or cancel, also when its tasks couldn't be created, an
+ * older one waiting for golf answers, or a change to an applied one that they haven't approved or turned down.
+ */
 export const weeklyPlanPendingProvider = Object.freeze({
   id: "weekly-plan",
   label: "the weekly plan",
   read({ stateDir, now, timezone }) {
-    const { plans, issues } = createWeeklyPlanStore({ stateDir }).listPlansWithIssues();
+    const store = createWeeklyPlanStore({ stateDir });
+    const { plans, issues } = store.listPlansWithIssues();
     const items = [];
     const notes = [];
 
     const today = localDateInTimeZone(now, timezone);
+    for (const change of openReconciliations(plans, { today, isBusy: store.isBusy })) {
+      const { summary, detail, action } = describeOpenReconciliation(change, { timezone });
+      if (action) items.push({ type: "weekly_plan", source: "weekly-plan", summary, detail, since: change.record.approvedAt ?? change.record.createdAt, deadline: null, requiredAction: action });
+      else notes.push(`${summary}. ${detail}`);
+    }
     for (const plan of recoverablePlans(plans, today)) {
       const nothing = plan.status === "failed";
       items.push({
@@ -242,7 +252,7 @@ export function formatPendingActions({ items, notes, checked, unavailable }) {
 }
 
 export const PENDING_GUIDANCE =
-  "Reply with telegramText. This view is read-only: approving, changing, or cancelling an item follows its own rules (weekly plan accept, revise, or cancel; focus end). Chat is not stored: if earlier in this conversation you sent an approval prompt or a clarifying question that blocks an action the user asked for, and it is still unanswered, add one line after telegramText starting with `Also from our chat:`. Never add any other question, or tasks, reminders, deadlines, or recommendations.";
+  "Reply with telegramText. This view is read-only: approving, changing, or cancelling an item follows its own rules (a weekly plan or a change to one: npm run --silent weekly-plan -- guide; focus end). Chat is not stored: if earlier in this conversation you sent an approval prompt or a clarifying question that blocks an action the user asked for, and it is still unanswered, add one line after telegramText starting with `Also from our chat:`. Never add any other question, or tasks, reminders, deadlines, or recommendations.";
 
 function joinLabels(labels) {
   if (labels.length <= 1) return labels[0] ?? "";
