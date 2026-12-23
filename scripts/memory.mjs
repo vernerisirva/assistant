@@ -7,10 +7,11 @@
  *   forget     delete one memory by id
  *   unprotect  make one sensitive memory an ordinary one
  *
- * The store decides what is sensitive (scripts/lib/memory.mjs). Such a write
- * first returns what to show the user, and is carried out only when it comes
- * back with their plain yes and the proposal's id. The user's words arrive as
- * JSON through a quoted heredoc, so the shell never reads them.
+ * The assistant says how sensitive a memory is, because it understands hints no
+ * word list does, and the store checks (scripts/lib/memory.mjs). A sensitive
+ * write first returns what to show the user, and is carried out only when it
+ * comes back with their plain yes and the proposal's id. The user's words
+ * arrive as JSON through a quoted heredoc, so the shell never reads them.
  */
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -114,7 +115,7 @@ export async function runMemoryCli(
     return {
       commands: ["list", "remember", "forget", "unprotect"],
       examples: [
-        "npm run memory -- remember --json-stdin <<'JSON'\n{\"category\":\"food\",\"key\":\"breakfast\",\"value\":\"likes Greek yogurt\",\"source\":\"telegram\"}\nJSON",
+        "npm run memory -- remember --json-stdin <<'JSON'\n{\"category\":\"food\",\"key\":\"breakfast\",\"value\":\"likes Greek yogurt\",\"sensitivity\":\"low\"}\nJSON",
         "npm run memory -- list",
         "npm run memory -- list --include-sensitive",
         "npm run memory -- forget --id MEMORY_ID",
@@ -122,7 +123,7 @@ export async function runMemoryCli(
       ],
       categories: [...memoryCategories],
       safety:
-        "Ordinary preferences are saved when the user explicitly asks. Health, money, account numbers, feelings and whatever is already sensitive need the user's yes to exactly what they were shown, and stay sensitive. Passwords, codes and judgements of the user are never stored.",
+        "Ordinary preferences (\"sensitivity\": \"low\") are saved when the user explicitly asks. Health, money, account numbers, feelings and whatever is already sensitive need the user's yes to exactly what they were shown, and stay sensitive. Passwords, codes and judgements of the user are never stored.",
     };
   }
 
@@ -131,8 +132,9 @@ export async function runMemoryCli(
   }
 
   if (parsed.command === "remember") {
-    const { replyText, proposal, ...input } = parsed.jsonStdin ? await readJson(stdin, "remember") : parsed.options;
-    const result = saveMemory(memoryPath, input, { replyText, proposal, dryRun: parsed.dryRun, now, idGenerator });
+    const { replyText, proposal, ...input } = parsed.jsonStdin ? { source: "telegram", ...(await readJson(stdin, "remember")) } : parsed.options;
+    const result = saveMemory(memoryPath, input, { replyText, proposal, mustClassify: true, dryRun: parsed.dryRun, now, idGenerator });
+    if (result.status === "unclassified") return { remembered: false, status: "unclassified", guidance: CLASSIFY };
     const asked = result.status === "saved" ? null : askFor(result, buildMemoryApprovalPrompt(input, { replaces: result.replaces }), "remember");
     if (parsed.dryRun) {
       return {
@@ -172,6 +174,9 @@ export async function runMemoryCli(
 
   throw new Error(`Unknown memory command: ${parsed.command}`);
 }
+
+const CLASSIFY =
+  "Nothing is stored yet. Run it again with \"sensitivity\": \"sensitive\" if it says or only hints at health, treatment, pregnancy, addiction, disability, money, feelings, character or another private matter, of the user or anyone else, and \"low\" if it is a plain preference or routine. When unsure, sensitive.";
 
 /** Sensitive entries stay out of a list nobody asked to include them in: a scheduled run reads the same list. */
 function listForReader(entries, { includeSensitive = false }) {

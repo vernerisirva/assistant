@@ -1,10 +1,10 @@
 /**
  * The memory store: what the user asked Hilla to remember, in one local file.
  *
- * An entry is ordinary ("low") or sensitive. The store decides which, not its
- * caller alone: a sensitive entry stays sensitive through every update, and
- * anything sensitive is written only after the user's plain yes to exactly
- * that entry. Only `unprotectMemory` lowers one, after a yes to that alone.
+ * An entry is ordinary ("low") or sensitive. Whoever writes one says which, and
+ * the store checks: what reads as sensitive is, a sensitive entry stays so
+ * through every update, and it is written only after the user's plain yes to
+ * exactly that entry. Only `unprotectMemory` lowers one, after a yes to that alone.
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -33,15 +33,15 @@ export const isOrdinary = (entry) => entry?.sensitivity === "low";
  * Saves one memory, or says what it needs first. The decision is made and
  * carried out under one lock, against what the store holds at that moment.
  * @param replyText the user's exact reply to the proposal they were shown, with its id in `proposal`
+ * @param mustClassify an ordinary entry is saved only when the writer said it is one
  * @param dryRun only decides, and writes nothing
  * @returns `{ status: "saved", entry }`, with `unchanged` when the user already agreed to exactly this;
  *   `{ status: "approval_required", proposal, reason, replaces, problem }`: `reason` is what makes it sensitive (`health`,
  *   `money`, `account`, `feelings`, `protected` by an entry already saved, or `asked` for), `problem` why a yes that came
- *   doesn't count; or
- *   `{ status: "not_approved" }`
+ *   doesn't count; `{ status: "not_approved" }`; or `{ status: "unclassified" }`
  * @throws for what is never stored
  */
-export function saveMemory(memoryPath, input, { replyText, proposal, dryRun = false, now = new Date().toISOString(), idGenerator = randomUUID } = {}) {
+export function saveMemory(memoryPath, input, { replyText, proposal, mustClassify = false, dryRun = false, now = new Date().toISOString(), idGenerator = randomUUID } = {}) {
   const entryInput = normalizeMemoryInput(input);
   const never = neverStoredReason(entryInput);
   if (never) throw new Error(never);
@@ -57,6 +57,8 @@ export function saveMemory(memoryPath, input, { replyText, proposal, dryRun = fa
       const consent = checkConsent({ scope: "memory.remember", payload: { category, key, value, replaces }, replyText, proposal, now });
       if (consent.status === "refused") return { status: "not_approved" };
       if (consent.status === "ask") return { ...consent, status: "approval_required", reason, replaces: existing?.value ?? null };
+    } else if (mustClassify && (input.sensitivity ?? null) === null) {
+      return { status: "unclassified" };
     }
 
     const entry = {

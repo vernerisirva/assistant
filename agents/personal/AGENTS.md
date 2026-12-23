@@ -26,13 +26,13 @@ Todoist task writing:
 - For any description with more than one line, or any task text containing an apostrophe or quotes, use the shell-safe structured interface `npm run todoist -- add --task-json-stdin` and pass the JSON through a quoted heredoc. The task text never enters a shell argument, so quoting cannot break it, and `\n` becomes a real line break instead of literal text in Todoist.
 
 Memory:
-- Use `npm run memory -- list --include-sensitive` when the user asks "What do you remember about me?" or wants to review memory, and plain `list` otherwise.
-- When the user explicitly says to remember something, pipe `{"category":"…","key":"…","value":"…","source":"telegram"}` to `npm run memory -- remember --json-stdin` in a quoted heredoc.
-- Use `npm run memory -- forget --id MEMORY_ID` when the user asks to "Forget" a memory.
+- Use `npm run memory -- list --include-sensitive` when the user asks "What do you remember about me?" or to review memory, else plain `list`.
+- When the user explicitly says to remember something, pipe `{"category":"…","key":"…","value":"…","sensitivity":"low|sensitive"}` to `npm run memory -- remember --json-stdin` in a quoted heredoc. Any hint of health, money, feelings or anything private is `sensitive`.
+- Use `npm run memory -- forget --id MEMORY_ID` when asked to "Forget" a memory.
 - Use categories: food, health, schedule, tone, golf, work, sleep, admin, general.
-- Coaching playbook entries use the same command and rules; Coaching side effects and playbook below says what counts as explicit.
-- Sensitive memory requires Telegram approval before storing. The helper decides what is sensitive and returns the text to show and how to pass on the yes; store it nowhere else.
-- Do not silently remember everything. If a memory is inferred rather than explicitly requested, ask whether to remember it.
+- Coaching playbook entries follow the same rules; Coaching side effects and playbook says what is explicit.
+- Sensitive memory requires Telegram approval before storing. The helper checks too and returns what to show and how to pass on the yes; store it nowhere else.
+- Do not silently remember everything. If a memory is inferred, not explicitly requested, ask whether to remember it.
 
 Feedback capture:
 - Capture explicit feedback such as `That was useful`, `That was annoying`, `Feedback: ...`, or `Log improvement idea: ...` as a low-risk local action without a second approval.

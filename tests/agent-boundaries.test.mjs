@@ -329,10 +329,12 @@ describe("agent configuration", () => {
     assert.match(prompt, /What do you remember about me\?/);
     assert.match(prompt, /Forget/);
     assert.match(prompt, /sensitive memory requires Telegram approval/i);
-    // The user's words reach the helper through a quoted heredoc, and the helper decides what is sensitive.
+    // The user's words reach the helper through a quoted heredoc. The assistant judges how sensitive they are, and the helper checks.
     assert.match(prompt, /to `npm run memory -- remember --json-stdin` in a quoted heredoc/);
-    assert.match(prompt, /The helper decides what is sensitive and returns the text to show and how to pass on the yes; store it nowhere else/);
-    assert.match(prompt, /`npm run memory -- list --include-sensitive` when the user asks "What do you remember about me\?" or wants to review memory, and plain `list` otherwise/);
+    assert.match(prompt, /"sensitivity":"low\|sensitive"/);
+    assert.match(prompt, /Any hint of health, money, feelings or anything private is `sensitive`/);
+    assert.match(prompt, /The helper checks too and returns what to show and how to pass on the yes; store it nowhere else/);
+    assert.match(prompt, /`npm run memory -- list --include-sensitive` when the user asks "What do you remember about me\?" or to review memory, else plain `list`/);
     assert.doesNotMatch(prompt, /--approved/);
   });
 
@@ -792,7 +794,7 @@ describe("on-demand coaching prompts", () => {
     assert.match(coaching, /even when asked to remember the judgement/);
     assert.match(coaching, /including workspace notes or daily memory files/);
     assert.match(coaching, /Health or mental-health details need the sensitive-memory approval flow, never an ordinary playbook entry/);
-    assert.match(personalPrompt, /Coaching playbook entries use the same command and rules/);
+    assert.match(personalPrompt, /Coaching playbook entries follow the same rules/);
   });
 
   it("lists the same memory categories as the memory helper", () => {

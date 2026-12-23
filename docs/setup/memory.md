@@ -10,11 +10,11 @@ The file is local generated state and is not committed. It is meant for preferen
 
 ## Commands
 
-Remember a preference. The text goes in as JSON through a quoted heredoc, so the shell never reads it:
+Remember a preference. The text goes in as JSON through a quoted heredoc, so the shell never reads it, and `sensitivity` says whether it is an ordinary preference (`low`) or a private matter (`sensitive`); without it nothing is stored:
 
 ```bash
 npm run memory -- remember --json-stdin <<'JSON'
-{"category":"food","key":"breakfast","value":"likes Greek yogurt with berries","source":"telegram"}
+{"category":"food","key":"breakfast","value":"likes Greek yogurt with berries","sensitivity":"low"}
 JSON
 ```
 
@@ -34,13 +34,16 @@ npm run memory -- forget --id MEMORY_ID
 
 ## Sensitive Memories
 
-The store decides what is sensitive, not the assistant alone (`scripts/lib/memory-guard.mjs`): health, private finances, account and identity numbers, feelings, anything filed under `health` that isn't about training, and whatever the assistant marks with `"sensitivity":"sensitive"`. It reads English, Swedish and Finnish. When in doubt it asks.
+Sensitive is whatever says or hints at health, private finances, account and identity numbers, feelings, or another private matter, of the user or anyone else. Two parties judge that, and either is enough:
+
+- The assistant marks it. It understands hints that no list of words does (`Jobbar halvtid till april`), so it has to say `low` or `sensitive` for every memory.
+- The store reads the text itself, in English, Swedish and Finnish (`scripts/lib/memory-guard.mjs`), and asks when in doubt, also when the assistant said `low`. Anything filed under `health` that isn't about training counts as sensitive.
 
 Such a memory is stored only after the user's plain yes to exactly what they were shown. The first `remember` stores nothing and returns `approval_required` with the text to show and a `proposal`. After the yes, the same command carries the reply and that proposal:
 
 ```bash
 npm run memory -- remember --json-stdin <<'JSON'
-{"category":"health","key":"injury","value":"knee pain after running","source":"telegram","replyText":"ok","proposal":"PROPOSAL_ID"}
+{"category":"health","key":"injury","value":"knee pain after running","sensitivity":"sensitive","replyText":"ok","proposal":"PROPOSAL_ID"}
 JSON
 ```
 
@@ -78,7 +81,7 @@ On-demand coaching reuses this store for routines the user sets explicitly, one 
 
 ```bash
 npm run memory -- remember --json-stdin <<'JSON'
-{"category":"golf","key":"cue-word","value":"commit","source":"telegram"}
+{"category":"golf","key":"cue-word","value":"commit","sensitivity":"low"}
 JSON
 npm run memory -- list --category golf
 ```

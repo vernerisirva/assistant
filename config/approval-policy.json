@@ -338,7 +338,7 @@
   "memory": {
     "storage": "local-preferences-file",
     "sensitiveKinds": ["health-details", "private-finances", "account-and-identity-numbers", "feelings"],
-    "sensitivityIsDecidedBy": "the-store-from-the-text-and-what-is-already-saved",
+    "sensitivityIsDecidedBy": ["the-assistant-for-every-memory", "the-store-from-the-text-and-what-is-already-saved"],
     "sensitiveWriteRequires": "a-plain-yes-to-exactly-the-entry-shown",
     "sensitiveStaysSensitive": true,
     "makingOneOrdinaryRequires": "a-plain-yes-to-that-alone",

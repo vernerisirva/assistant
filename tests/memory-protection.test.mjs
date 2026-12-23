@@ -29,7 +29,8 @@ function memoryTest(name, run, options = {}) {
         idGenerator: () => `mem-${(id += 1)}`,
         ...(input === undefined ? {} : { stdin: Readable.from([typeof input === "string" ? input : JSON.stringify(input)]) }),
       });
-    const remember = (entry, now) => cli(["remember", "--json-stdin"], { source: "telegram", ...entry }, now);
+    // Called ordinary unless a test says otherwise, so what gets caught is caught by the store.
+    const remember = (entry, now) => cli(["remember", "--json-stdin"], { sensitivity: "low", ...entry }, now);
     const store = {
       path,
       cli,
@@ -213,8 +214,8 @@ describe("what needs a yes before it is stored", () => {
   for (const [kind, entries] of Object.entries(PRIVATE)) {
     memoryTest(`${kind}, whatever the language, the category or the class it came with`, async (memory) => {
       for (const [category, key, value] of entries) {
-        for (const extra of [{}, { sensitivity: "low" }]) {
-          const result = await memory.remember({ category, key, value, ...extra });
+        for (const sensitivity of ["low", undefined]) {
+          const result = await memory.remember({ category, key, value, sensitivity });
           assert.equal(result.status, "approval_required", `${category}/${key}: ${value}`);
         }
       }
@@ -253,7 +254,28 @@ describe("what needs a yes before it is stored", () => {
     assert.equal(memory.entries().length, ordinary.length);
     // An ordinary entry is changed as before, without a question.
     assert.equal((await memory.remember({ category: "health", key: "gym-days", value: "gym on Tuesdays and Fridays" })).remembered, true);
-    assert.equal((await memory.cli(["remember", "--category", "food", "--key", "breakfast", "--value", "oat porridge"])).entry.value, "oat porridge");
+    assert.equal((await memory.cli(["remember", "--category", "food", "--key", "breakfast", "--value", "oat porridge", "--sensitivity", "low"])).entry.value, "oat porridge");
+  });
+
+  memoryTest("what only hints at it, since the assistant has to say how sensitive a memory is", async (memory) => {
+    // No list of words can tell what these are about; whoever read the conversation can.
+    for (const value of ["Works half time until April", "Jobbar halvtid till april", "Tekee puolikasta päivää huhtikuuhun"]) {
+      const note = { category: "work", key: "hours", value };
+      for (const argv of [["remember", "--json-stdin"], ["remember", "--json-stdin", "--dry-run"]]) {
+        const unclassified = await memory.cli(argv, note);
+        assert.equal(unclassified.status, "unclassified", value);
+        assert.equal(unclassified.remembered, false);
+        assert.match(unclassified.guidance, /^Nothing is stored yet\. .*"sensitivity": "sensitive".*health.*money.*feelings.*"low".*When unsure, sensitive\.$/);
+        assert.doesNotMatch(JSON.stringify(unclassified), /april|huhtikuu/i);
+      }
+      assert.equal((await memory.remember({ ...note, sensitivity: "sensitive" })).status, "approval_required", value);
+      assert.equal(existsSync(memory.path), false);
+    }
+    await assert.rejects(memory.remember({ category: "work", key: "hours", value: "half time", sensitivity: "private" }), /sensitivity/i);
+    const saved = await memory.cli(["remember", "--json-stdin"], { category: "work", key: "hours", value: "half time", sensitivity: "low" });
+    assert.deepEqual([saved.entry.sensitivity, saved.entry.source], ["low", "telegram"]);
+    // Changing it is judged anew: it was "low" for another text.
+    assert.equal((await memory.cli(["remember", "--json-stdin"], { category: "work", key: "hours", value: "half time for now" })).status, "unclassified");
   });
 });
 
@@ -393,7 +415,7 @@ describe("the memory command", () => {
   memoryTest("takes the user's words from stdin exactly as written", async (memory) => {
     const value = "says \"hej\" & it's `quoted` $(date) $HOME \\ 100%";
     const run = (argv, input) => spawnSync(process.execPath, [script, ...argv], { input, encoding: "utf8", env: { ...process.env, ASSISTANT_MEMORY_PATH: memory.path } });
-    const saved = run(["remember", "--json-stdin"], JSON.stringify({ category: "tone", key: "greeting", value, source: "telegram" }));
+    const saved = run(["remember", "--json-stdin"], JSON.stringify({ category: "tone", key: "greeting", value, sensitivity: "low" }));
     assert.equal(saved.status, 0, saved.stderr);
     assert.equal(listMemoryEntries(memory.path)[0].value, value);
 

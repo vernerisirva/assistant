@@ -260,6 +260,8 @@ describe("memory CLI", () => {
         "breakfast",
         "--value",
         "likes Greek yogurt",
+        "--sensitivity",
+        "low",
       ], {
         memoryPath: memory.path,
         now: "2026-05-26T08:00:00.000Z",
@@ -306,7 +308,7 @@ describe("memory CLI", () => {
         ["sleep", "target-wake-time", "06:30"],
       ]) {
         const result = await runMemoryCli(
-          ["remember", "--category", category, "--key", key, "--value", value, "--source", "telegram"],
+          ["remember", "--category", category, "--key", key, "--value", value, "--sensitivity", "low", "--source", "telegram"],
           { memoryPath: memory.path, now: "2026-09-26T08:00:00.000Z" },
         );
         assert.equal(result.entry.sensitivity, "low");
