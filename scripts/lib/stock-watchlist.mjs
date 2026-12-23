@@ -26,7 +26,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { isApprovalMessage } from "./approval-language.mjs";
+import { YES_TO, isPlainYes } from "./approval-language.mjs";
 import { EXCHANGES, SOURCE_IDENTIFIERS, describeSecurity, nameKey, normalizeIdentifiers, normalizeSecurity, normalizeTicker, sameListing } from "./stock-identity.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
 import { cleanLine, comparableText, namesAccount, namesCredential, readsLikeInstructions } from "./text-safety.mjs";
@@ -435,7 +435,7 @@ function addSecurity(payload, context) {
         "Nothing is saved yet. Send telegramText unchanged (one short sentence before it is fine) and wait for the user's reply. Save only after a plain yes: run add again with the same JSON plus {\"approval\": {\"digest\": \"<digest>\", \"replyText\": \"<their exact reply>\"}}. If they change something, run a new preview instead.",
     };
   }
-  const refusal = approvalRefusal(context.approval, digest);
+  const refusal = approvalRefusal(context.approval, digest, new Set([...YES_TO.follow, ...YES_TO.save]));
   if (refusal) return refusal;
 
   return context.store.withLock(() => {
@@ -615,7 +615,7 @@ function changeRecord(action, payload, context, build) {
         "Nothing is saved yet. Send telegramText unchanged and wait for the user's reply. Save only after a plain yes: run the same command again with {\"id\": \"<watchId>\"}, the same change and {\"approval\": {\"digest\": \"<digest>\", \"replyText\": \"<their exact reply>\"}}.",
     };
   }
-  const refusal = approvalRefusal(context.approval, digest);
+  const refusal = approvalRefusal(context.approval, digest, built.to === null ? YES_TO.remove : YES_TO.save);
   if (refusal) return refusal;
   return context.store.withLock(() => {
     const current = context.store.read(record.id);
@@ -651,7 +651,7 @@ function removeSecurity(payload, context) {
       guidance: "Nothing is removed yet. Remove only after a plain yes, with the digest and their exact reply as approval.",
     };
   }
-  const refusal = approvalRefusal(context.approval, digest);
+  const refusal = approvalRefusal(context.approval, digest, YES_TO.remove);
   if (refusal) return refusal;
   return context.store.withLock(() => {
     if (record && context.store.read(id).revision !== record.revision) return changedSincePreview();
@@ -690,10 +690,11 @@ function resolveSelector(records, payload) {
   };
 }
 
-function approvalRefusal(approval, digest) {
+/** @param own what is a yes to this question besides "yes" */
+function approvalRefusal(approval, digest, own) {
   if (!approval || typeof approval !== "object" || Array.isArray(approval)) return invalid(["approval: must be {digest, replyText}"]);
   if (approval.digest !== digest) return changedSincePreview();
-  if (!isApprovalMessage(approval.replyText, { hasPendingApproval: true })) {
+  if (!isPlainYes(approval.replyText, own)) {
     return {
       ok: false,
       status: "not_approved",

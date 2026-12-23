@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { asksForRoutine, asksToReplace, isPlainYes, isRequest, tellsRoutine } from "../scripts/lib/consent-words.mjs";
+import { asksForRoutine, asksToReplace, isRequest, tellsRoutine } from "../scripts/lib/consent-words.mjs";
 
 const allOf = (replies, test, expected) =>
   assert.deepEqual(replies.filter((reply) => test(reply) !== expected), [], `expected ${expected}`);
@@ -140,35 +140,10 @@ describe("requests in the user's own words", () => {
   });
 });
 
-describe("a plain yes", () => {
-  it("is one when every part of the reply is", () => {
-    allOf(["Yes", "yes please", "Go ahead", "ok 👍", "please do", "Sure, thanks", "yes please, thank you", "Ja", "ja tack", "ja gärna", "ok gor sa", "Joo", "kyllä kiitos", "jep tee se", "ok kör, do it", "yes kiitos"], isPlainYes, true);
-    allOf(
-      [
-        "aye, crack on", "Go on then, that's great", "That would be lovely, thank you. Please proceed.", "yesss exactly that 🔥", "cool cool make it happen",
-        "självklart, fixa det", "jo men det är klart", "precis så vill jag ha det, tack", "aa jättebra, in med den",
-        "anna palaa vaan", "Se käy oikein hyvin, ole hyvä ja tee niin.", "hyvä on, lyö lukkoon", "tottakai, siitä vaan", "jep, confirmed, tack",
-      ],
-      isPlainYes,
-      true,
-    );
-  });
-
-  it("is not one with anything else in it, and never a request on its own", () => {
-    allOf(
-      ["", undefined, "Thanks", "perfect", "all good thanks", "fine, thanks", "det går bra tack", "ok thanks", "yes?", "ok…", "yes if you must", "ja ja", "joo joo", "yes no", "ja men inte nu", "joo ehkä", "yes to the first one", "ok 🙄", "not yes", "jo visst för det funkade ju", "jo visst", "yeah right", "yes 😏", "jaaa", "exactly the opposite", "precis tvärtom", "just joo", "go on then, but shorter", "hyvä on, mutta myöhemmin", "bet you won't", "klockrent, tack", "no", "nej", "ei"],
-      isPlainYes,
-      false,
-    );
-    allOf(["Yes", "ja", "joo", "ok", "Go ahead"], isRequest, false);
-  });
-});
-
 it("reads the longest message it accepts without getting stuck", () => {
   for (const unit of ["save ", "don't ", "save it as my ", "spara inte ", "'", "yes ", "my routine ", "ei "]) {
     const started = performance.now();
     asksForRoutine(unit.repeat(2000).slice(0, 2000), ["Bad-shot reset"]);
-    isPlainYes(unit.repeat(2000).slice(0, 2000));
     assert.ok(performance.now() - started < 2000, `slow on repeated ${JSON.stringify(unit)}`);
   }
 });

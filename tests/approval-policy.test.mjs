@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { approvalLanguagePolicy, isPlainYes } from "../scripts/lib/approval-language.mjs";
 import { FOCUS_STATE_FIELDS } from "../scripts/lib/focus.mjs";
 import { PLAYBOOK_DOMAINS } from "../scripts/lib/playbooks.mjs";
 
@@ -38,6 +39,13 @@ describe("approval policy", () => {
     assert.ok(
       policy.allowedWithoutExtraApproval.includes("draft-min-golf-booking-approval-request"),
     );
+  });
+
+  it("documents only approval wording that the code reads that way", () => {
+    for (const examples of [policy.approvalLanguage, approvalLanguagePolicy]) {
+      assert.deepEqual(examples.acceptedExamples.filter((reply) => !isPlainYes(reply)), []);
+      assert.deepEqual(examples.rejectedExamples.filter((reply) => isPlainYes(reply)), []);
+    }
   });
 
   it("uses flexible but explicit approval language", () => {

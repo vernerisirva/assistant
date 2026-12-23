@@ -13,73 +13,13 @@
  * this as my reset: stop, breathe, don't rush"), so quoted words and what
  * follows a colon or stands on the next line aren't read as an answer.
  */
-import { acceptedPhrases, approvalReplyText, normalizeApprovalText } from "./approval-language.mjs";
+import { isIronic, plainText as plain, withoutDots } from "./approval-language.mjs";
 import { isUnsure, saysNo } from "./plan-words.mjs";
 
 // Phones drop the dots ("lagg till", "lisaa"), but "andra" is another word than "ändra".
 const loose = (body) => body.replace(/ä(?!ndra)/g, "[äa]").replace(/ö/g, "[öo]").replace(/å/g, "[åa]");
 const word = (body) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${loose(body)})(?![\\p{L}\\p{N}])`, "iu");
 const start = (body) => new RegExp(`^(?:${loose(body)})(?![\\p{L}\\p{N}])`, "iu");
-
-// --- A plain yes ---------------------------------------------------------------
-
-const fold = (text) => text.replace(/[äå]/g, "a").replace(/ö/g, "o");
-const setOf = (phrases) => new Set(phrases.split("|").map(fold));
-const YES = setOf(
-  [
-    "yep|yeah|yup|aye|bet|you bet|absolutely|definitely|for sure|of course|by all means|agreed|exactly|exactly that|exactly like that|thats exactly it|thats the one|go for it|go on|go on then|crack on|make it happen|please do|do so|do that|lets do it|lets do that|lets go with that|that would be great|that would be lovely|that would be perfect|works for me|sounds great|sounds perfect|looks great|looks perfect|looks right|that looks right|that looks exactly right|thats right|thats correct|save away|ya|go",
-    "jajamän|jajamensan|javisst|jadå|jodå|jo|jo men visst|jo men absolut|jo men det är klart|det är klart|klart det|såklart|gärna|gärna det|gör så|precis|precis så|exakt|exakt så|det stämmer|så vill jag ha det|precis så vill jag ha det|fixa det|kör på det|in med den|in med det|sätt in den|sätt in det|låter toppen|låter perfekt|låter jättebra|ser toppen ut|ser perfekt ut|ser jättebra ut|det ser rätt ut|det ser precis rätt ut",
-    "jep|jeps|jees|kyllä|kyl|kyl maar|no kyllä|no kyl maar|no totta kai|no tottakai|totta kai|tottakai|tietysti|tietenkin|todellakin|ehdottomasti|tee niin|tee noin|tehdään niin|tehdään noin|niin tehdään|anna mennä|anna palaa|hoida|hoida homma|hyvä on|lyö lukkoon|siitä vaan|mee vaan|mene vaan|sinne vaan|just noin|juuri noin|just näin|juuri näin|just niin|juuri niin|just sitä|sitä just|juuri sitä|se käy|se käy hyvin|se käy oikein hyvin|käy oikein hyvin|se sopii|sopii mainiosti|näyttää hyvält|kuulostaa hyvält|näyttää oikealta|näyttää juuri oikealta",
-  ].join("|"),
-);
-const ACCEPTED = new Set([...acceptedPhrases].map(fold));
-const FILLER = setOf(
-  [
-    "please|pls|perfect|great|nice|good|cool|lovely|brilliant|awesome|excellent|thats great|thats perfect|thats lovely|thats grand|oh|ah|mm|mhm|mm hm|well|then|now|just|and",
-    "snälla|toppen|perfekt|bra|jättebra|fett bra|fint|kanon|klockrent|grymt|härligt|det går bra|det går jättebra|det går fint|varsågod|aa|nåjo|bara|nu|då",
-    "kiva|hienoa|hyvä|ole hyvä|loistavaa|mahtavaa|mainiota|oujee|vaan|vaa|vain|nyt|sitten",
-  ].join("|"),
-);
-// "Yes thanks" is a yes, but "all good thanks" and "det går bra tack" turn something down.
-const THANKS = setOf("thanks|thank you|tack|kiitos|kiitti");
-const THANKED = setOf("yes|sure|yes please|please|go ahead|do it|proceed|approved|confirmed|ja|japp|jepp|ja gärna|gör det|absolut|självklart|joo|juu|tee se|ja kör|kör");
-const LONGEST = 6;
-// Joy adds nothing to a yes and takes nothing from it; any other picture is something to ask about.
-const JOY = /[\u{1F525}\u{1F4AA}\u{1F64C}\u{1F389}\u{1F4AF}\u{1F60A}\u{1F600}\u{1F601}\u{1F604}\u{1F973}\u{1F929}\u{1FAE1}]\uFE0F?/gu;
-
-/**
- * A yes and nothing else, whichever way it is put together: "yes", "ja tack",
- * "jep tee se", "ok kör, do it". It doesn't say what it is for: see
- * `checkConsent` in shown-proposal.mjs.
- * @param own what is a yes to this one question, such as "delete it"
- */
-export function isPlainYes(reply, own = []) {
-  if (IRONIC.test(plain(reply))) return false;
-  // "Yesss" and "jepppp" are said with feeling; "jaaa" is a hesitation, so vowels stay as they are.
-  const text = String(reply ?? "").replace(JOY, " ").replace(/([b-df-hj-np-tv-z])\1{2,}/giu, "$1");
-  const words = approvalReplyText(text)?.split(" ") ?? [];
-  const ownYes = new Set(own.map((phrase) => fold(normalizeApprovalText(phrase))));
-  const longest = Math.max(LONGEST, ...[...ownYes].map((phrase) => phrase.split(" ").length));
-  const isYes = (phrase) => [YES, ACCEPTED, ownYes].some((yes) => yes.has(fold(phrase)));
-  const said = new Set();
-  let last = "";
-  for (let at = 0; at < words.length; ) {
-    let length = Math.min(longest, words.length - at);
-    for (; length > 0; length -= 1) {
-      const phrase = words.slice(at, at + length).join(" ");
-      if (isYes(phrase)) {
-        // "Joo joo" and "ja ja" brush something off.
-        if (said.has(phrase)) return false;
-        said.add(phrase);
-      } else if (!FILLER.has(fold(phrase)) && !(THANKS.has(fold(phrase)) && [YES, THANKED, ownYes].some((yes) => yes.has(fold(last))))) continue;
-      last = phrase;
-      break;
-    }
-    if (length === 0) return false;
-    at += length;
-  }
-  return said.size > 0;
-}
 
 // --- Requests ------------------------------------------------------------------
 
@@ -203,23 +143,11 @@ const LEFT_OPEN = [
   word("the one (?:about|for|with|from)|den (?:om|för|med|från) \\p{L}+|se joka|sen jossa"),
   word("(?<!(?:overwrite|replace|remove|delete|drop) )the (?:other|previous|first|second|third|last|old|earlier) (?:one|routine|version)|den (?:andra|förra|första|gamla|tidigare)(?= *$| (?:rutinen|versionen|istället))|(?:sen|se|ton|tuon) (?:toisen|toinen|edellisen|edellinen|vanhan|vanha|ensimmäisen|ekan)"),
 ];
-// Said the other way round from what it means.
-const IRONIC = new RegExp(
-  `(?<!\\p{L})(?:${loose(
-    [
-      "yeah,? right|as if|oh,? (?:great|sure|wonderful|joy|perfect|yeah|fantastic|brilliant)|sure,? (?:because|cause|why not)|because (?:that|it) (?:worked|went|helped)|what could (?:possibly )?go wrong|just what i need(?:ed)?|like that(?:'ll| will| would)? (?:help|work)",
-      "jo,? (?:visst|tjena|säkert|tack så mycket)|jaja|ja,? ja|visst,? (?:för|eftersom)|eller hur|som om|precis vad jag behöv\\p{L}*",
-      "joo,? ?joo|joopa joo|juu,? ?juu|just joo|just niin varmaan|joo varmaan|varmaan joo|no niinpä(?: niin)?|kyllä varmaan|vai niin|ihan kuin|juuri mitä tarvits\\p{L}*",
-    ].join("|"),
-  )})(?!\\p{L})|🙄|😒|🤨|🤡|👎|❌|🚫|🛑|(?<!\\S)/s(?!\\S)`,
-  "iu",
-);
 // Someone else's words, or a page's: "my coach said save it".
 const REPORTED = word(
   "(?<!(?<!\\p{L})i )(?:said|says|saying|told|asked|wrote|writes|suggested|thinks|quote)|(?:goes|went|(?:was|is|be) like)(?= *$)|(?<!(?<!\\p{L})jag )(?:sa|sade|säger|skrev|skriver|bad (?:mig|dig|om)|tyckte|tycker|föreslog|citat)|sanoi|sanoo|käski|pyysi|kirjoitti|ehdotti|neuvoi|(?<!(?:ota|otetaan|laita|lisää) )(?<!(?:ota|otetaan|laita|lisää) \\p{L}+ )\\p{L}+n mukaan|lukee|luki",
 );
 
-const plain = (reply) => String(reply ?? "").normalize("NFC").replace(/[‘’`´]/g, "'").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").trim();
 const ABOUT_SAVING = word("sav(?:e|ing)|stor(?:e|ing)|remember|record|spara|lagra|anteckna|tallen\\p{L}*|tallet\\p{L}*|muista");
 const clausesIn = (text) => text.split(/[.!?;,\n()]+(?!\d)|\s[–—-]+\s|\p{Extended_Pictographic}+/u).map((clause) => clause.replace(/\s+/g, " ").trim()).filter(Boolean);
 // Quoted words are someone's, or a text to be saved; the apostrophe of "don't" is no quotation mark.
@@ -249,7 +177,7 @@ function readAsk(text) {
 
 function readRequest(reply) {
   const text = plain(reply);
-  if (!text || text.length > 2000 || IRONIC.test(text)) return null;
+  if (!text || text.length > 2000 || isIronic(text)) return null;
   // What is to be saved starts at the first colon or line break; "22:30" has a colon of its own.
   const at = text.search(/(?<!\d):|:(?!\d)|\n/u);
   const [first, content] = at < 0 ? [text, ""] : [text.slice(0, at), text.slice(at + 1)];
@@ -291,7 +219,7 @@ const COMMON = new Set(
   ].join("|").split("|"),
 );
 // What a text is about, in whichever form its words stand: "visualize" and "visualization" start alike.
-const contentOf = (value) => (String(value ?? "").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).map((entry) => fold(entry).slice(0, 5)).filter((entry) => !COMMON.has(entry));
+const contentOf = (value) => (String(value ?? "").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).map((entry) => withoutDots(entry).slice(0, 5)).filter((entry) => !COMMON.has(entry));
 
 /**
  * Whether the reply asks for this routine to be written: a request that names
@@ -333,7 +261,7 @@ const STANDING = word(
  */
 export function tellsRoutine(reply, texts = []) {
   const text = plain(reply).toLowerCase();
-  if (!STANDING.test(text) || text.includes("?") || IRONIC.test(text) || REPORTED.test(text)) return false;
+  if (!STANDING.test(text) || text.includes("?") || isIronic(text) || REPORTED.test(text)) return false;
   const [told] = text.split(/[:,\n]/u);
   if (saysNo(told) || isUnsure(told)) return false;
   const said = new Set(contentOf(text.replace(STANDING, " ")));

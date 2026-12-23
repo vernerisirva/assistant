@@ -29,7 +29,7 @@ This adds detail to your standing orders and never overrides them.
    - `notificationLevel`: `important` (default), `critical` ("only the really urgent things"), `all`, or `off` ("follow it, but don't notify me").
    - `focusAreas`: what they said they care about, in their words, such as `["valuation", "dividend", "operating performance"]`.
    - `thesis` only if the user stated one (section 3).
-4. Send `telegramText` unchanged and wait. Only after a plain yes ("yes", "ok", "ja", "kyllä"), run `add` again with the same JSON plus `"approval": {"digest": "<digest>", "replyText": "<their exact reply>"}`, then send its `telegramText`. A question, a hedge or a change is not a yes: make the change and show the new preview.
+4. Send `telegramText` unchanged and wait. Only after a plain yes ("ok", "Ja, det ser bra ut", "Joo, tallenna se"), run `add` again with the same JSON plus `"approval": {"digest": "<digest>", "replyText": "<their exact reply>"}`, then send its `telegramText`. A question, a hedge or a change is not a yes: make the change and show the new preview.
 
 ```
 npm run --silent stocks -- add --json-stdin <<'JSON'

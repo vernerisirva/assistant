@@ -28,7 +28,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { isApprovalMessage } from "./approval-language.mjs";
+import { YES_TO, isPlainYes } from "./approval-language.mjs";
 import {
   NOTICE_UNITS,
   addDays,
@@ -821,7 +821,7 @@ function removeContract(payload, context) {
       guidance: "Nothing is deleted yet. Delete only after a plain yes, with the digest and their exact reply as approval.",
     };
   }
-  const refusal = approvalRefusal(context.approval, digest);
+  const refusal = approvalRefusal(context.approval, digest, YES_TO.remove);
   if (refusal) return refusal;
   return context.store.withLock(() => {
     if (record && context.store.read(id).revision !== record.revision) return changedSincePreview();
@@ -940,10 +940,11 @@ function resolveSelector(records, payload, options) {
   };
 }
 
-function approvalRefusal(approval, digest) {
+/** @param own what is a yes to this question besides "yes" */
+function approvalRefusal(approval, digest, own = YES_TO.save) {
   if (!approval || typeof approval !== "object" || Array.isArray(approval)) return invalid(["approval: must be {digest, replyText}"]);
   if (approval.digest !== digest) return changedSincePreview();
-  if (!isApprovalMessage(approval.replyText, { hasPendingApproval: true })) {
+  if (!isPlainYes(approval.replyText, own)) {
     return {
       ok: false,
       status: "not_approved",

@@ -668,14 +668,25 @@ describe("a weekly plan only some of whose tasks were created", () => {
     week.at("2026-10-31T08:01:00.000Z");
     const next = await week.run(["propose", "--send"]);
     week.at("2026-10-31T09:00:00.000Z");
-    for (const reply of ["Create the tasks now", "Try again"]) {
+    for (const reply of ["Create the tasks now", "Yes, create them", "Try again"]) {
       const unclear = await week.run(["accept", "--version", "1", "--reply-text", reply]);
       assert.deepEqual([unclear.planId, unclear.status], [next.planId, "not_accepted"], `${reply}: it could be about either`);
     }
+    assert.match((await week.run(["accept", "--version", "1", "--reply-text", "Yes, create them"])).message, /Ask which they mean, then run accept again with that plan's --plan-id/);
     const result = await week.run(["accept", "--version", "1", "--reply-text", "Create the missing ones"]);
     assert.deepEqual([result.planId, result.status], [thisWeek, "applied"]);
     assert.equal(week.store.readPlan(next.planId).status, "pending");
     assert.equal((await week.run(["accept", "--version", "1", "--reply-text", "OK"])).planId, next.planId);
+  });
+
+  it("is created on the same words once the user has said which week they meant", async () => {
+    await week.apply({ failing: /^Rörlighet .*[Ss]öndag/ });
+    week.at("2026-10-31T08:01:00.000Z");
+    const next = await week.run(["propose", "--send"]);
+    const said = (planId) => week.run(["accept", "--version", "1", "--plan-id", planId, "--reply-text", "Yes, create them"]);
+    assert.equal((await said(next.planId)).status, "applied");
+    assert.equal(week.plan().status, "applied_with_errors", "the other week waits for its own word");
+    assert.equal((await said(week.plan().planId)).status, "applied");
   });
 });
 

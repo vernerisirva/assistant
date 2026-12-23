@@ -13,9 +13,7 @@
  * against a program that wants to forge one.
  */
 import { createHash } from "node:crypto";
-import { isApprovalMessage } from "./approval-language.mjs";
-
-const isApproval = (reply) => isApprovalMessage(reply, { hasPendingApproval: true });
+import { isPlainYes } from "./approval-language.mjs";
 
 /**
  * Whether the user agreed to this, and to nothing else.
@@ -26,7 +24,7 @@ const isApproval = (reply) => isApprovalMessage(reply, { hasPendingApproval: tru
  * @returns `approved`; `refused` when a reply is neither; or `ask` with the id of the proposal to show, and with what
  *   was wrong with the yes that came: `missing`, `changed` or `expired`
  */
-export function checkConsent({ scope, payload, replyText, proposal, asked = false, isYes = isApproval, now }) {
+export function checkConsent({ scope, payload, replyText, proposal, asked = false, isYes = isPlainYes, now }) {
   const at = now ?? new Date();
   const ask = (problem) => ({ status: "ask", proposal: proposalId(scope, payload, at), ...(problem ? { problem } : {}) });
   if (String(replyText ?? "").trim() === "") return ask();
