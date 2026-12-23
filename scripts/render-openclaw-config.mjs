@@ -39,14 +39,14 @@ function agentThinkingDefault(agent) {
   return { thinkingDefault: agent.thinkingDefault };
 }
 
-/** An agent's list replaces the shared one, so it holds both. OpenClaw matches the name in the skill, not its folder. */
+/** The agent's own skills and the shared ones. OpenClaw matches the name in the skill, not its folder. */
 function agentSkills(promptDir) {
   const own = skillFolders(projectPath(promptDir, "skills"));
   for (const name of own) {
     const path = projectPath(promptDir, `skills/${name}/SKILL.md`);
     if (!new RegExp(`^name: ${name}$`, "m").test(readFileSync(path, "utf8"))) throw new Error(`${path} must say "name: ${name}", like its folder.`);
   }
-  return own.length > 0 ? { skills: [...own, ...SHARED_SKILLS] } : {};
+  return [...own, ...SHARED_SKILLS];
 }
 
 function skillFolders(root) {
@@ -122,7 +122,7 @@ export function buildOpenClawConfig(env, root = projectRoot) {
         agentDir: projectPath(root, agent.agentDir),
         model: env[agent.modelEnv],
         ...agentThinkingDefault(agent),
-        ...agentSkills(projectPath(root, agent.promptDir)),
+        skills: agentSkills(projectPath(root, agent.promptDir)),
       })),
     },
     bindings: [

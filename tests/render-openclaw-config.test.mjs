@@ -135,9 +135,9 @@ describe("buildOpenClawConfig", () => {
 
     assert.deepEqual(defaults.skills, shared);
     assert.deepEqual(
-      list.map(({ id, skills = defaults.skills }) => [id, [...skills].sort()]),
+      list.map(({ id, skills }) => [id, skills]),
       [
-        ["personal", ["browser-automation", "contract-renewals", "gog", "stock-watch", "travel-deals", "weather"]],
+        ["personal", ["contract-renewals", "stock-watch", "travel-deals", ...shared]],
         ["admin", shared],
         ["health", shared],
         ["research", shared],
