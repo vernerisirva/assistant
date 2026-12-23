@@ -160,18 +160,37 @@ describe("buildOpenClawConfig", () => {
     assert.throws(() => buildOpenClawConfig(env, root), /agents\/personal\/skills\/renamed\/SKILL\.md.*name: renamed/);
   });
 
-  it("starts Codex without its own list of the skills on this Mac or the programmers' guide, and its commands without the shell's startup files", () => {
+  it("starts Codex without the skills on this Mac, the programmers' guide and the services of the ChatGPT account, and its commands without the shell's startup files", () => {
     const { appServer } = buildOpenClawConfig(env, projectRoot).plugins.entries.codex.config;
 
     // A startup file such as ~/.zshrc can load a key of its own. Codex would keep
     // it in a saved shell and give it to every command, whatever clearEnv removes.
-    assert.deepEqual(appServer.args.slice(0, 11), [
+    assert.deepEqual(appServer.args.slice(0, 13), [
       ...["app-server", "--listen", "stdio://"],
       ...["-c", "skills.include_instructions=false"],
       ...["-c", "project_root_markers=[]"],
+      ...["-c", "features.apps=false"],
       ...["-c", "features.shell_snapshot=false"],
       ...["-c", "allow_login_shell=false"],
     ]);
+  });
+
+  it("leaves out the tools Hilla has no use for, and none of those it works with", () => {
+    const { tools } = buildOpenClawConfig(env, projectRoot);
+
+    assert.deepEqual(tools, {
+      deny: [
+        "gateway",
+        "nodes", "canvas", "node_inference", "file_fetch", "file_write", "dir_fetch", "dir_list",
+        "skill_workshop",
+        "image_generate", "music_generate", "video_generate", "tts",
+      ],
+    });
+    for (const needed of [
+      "cron", "message", "heartbeat_respond", "session_status",
+      "browser", "web_search", "web_fetch", "image", "pdf",
+      "memory_search", "memory_get", "sessions_send", "sessions_spawn", "sessions_history", "sessions_list",
+    ]) assert.ok(!tools.deny.includes(needed), needed);
   });
 
   it("keeps every credential in .env out of the environment of what the agents run", () => {

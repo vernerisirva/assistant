@@ -29,15 +29,18 @@ const SHARED_SKILLS = ["browser-automation", "gog", "weather"];
 // this Mac by itself and would show the coding skills again, so its own list is
 // off. It also looks for AGENTS.md files from the top of the repository down, and
 // the one at the top is the guide for people who program Hilla; with no marker for
-// "the top", an agent gets only its own from its workspace. The helpers read credentials from .env; in the environment of a turn they
-// would only end up in what `env` prints and in saved shells. ~/.zprofile and
-// ~/.zshrc can load one as well, so commands run without them, with the programs
-// the Gateway's own PATH finds.
+// "the top", an agent gets only its own from its workspace. Its "apps", the
+// services connected to the ChatGPT account, are off too: Hilla works with its own
+// helpers, which have the checks. The helpers read credentials from .env; in the
+// environment of a turn they would only end up in what `env` prints and in saved
+// shells. ~/.zprofile and ~/.zshrc can load one as well, so commands run without
+// them, with the programs the Gateway's own PATH finds.
 const CODEX_APP_SERVER = {
   args: [
     ...["app-server", "--listen", "stdio://"],
     ...["-c", "skills.include_instructions=false"],
     ...["-c", "project_root_markers=[]"],
+    ...["-c", "features.apps=false"],
     ...["-c", "features.shell_snapshot=false"],
     ...["-c", "allow_login_shell=false"],
   ],
@@ -59,6 +62,16 @@ export function codexAppServer(root = projectRoot) {
     sandbox: "danger-full-access",
   };
 }
+
+// Tools of OpenClaw that Hilla has no use for: they change the Gateway's own
+// configuration, work on other paired devices, write new skills, or make
+// pictures, music, video and speech.
+const UNUSED_TOOLS = [
+  "gateway",
+  "nodes", "canvas", "node_inference", "file_fetch", "file_write", "dir_fetch", "dir_list",
+  "skill_workshop",
+  "image_generate", "music_generate", "video_generate", "tts",
+];
 
 function agentThinkingDefault(agent) {
   if (agent.thinkingDefault === undefined) return {};
@@ -104,6 +117,9 @@ export function buildOpenClawConfig(env, root = projectRoot) {
         maxAttempts: RETRY_AFTER_MINUTES.length,
         backoffMs: RETRY_AFTER_MINUTES.map((minutes) => minutes * 60_000),
       },
+    },
+    tools: {
+      deny: UNUSED_TOOLS,
     },
     plugins: {
       ...(codexPluginPath
