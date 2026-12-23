@@ -8,6 +8,8 @@
  * `buildRoutineNotice`. That text is what the job sends: the findings in one
  * fixed shape, or NO_REPLY, which the Gateway's cron delivery never posts.
  */
+import { isOrdinary } from "./memory.mjs";
+
 const titleByRoutine = {
   "morning-brief": "Morning Brief",
   "midday-check-in": "Midday Check-In",
@@ -326,7 +328,7 @@ function section(id, instruction) {
 }
 
 function formatMemoryContext(memoryEntries) {
-  const usableEntries = memoryEntries.filter((entry) => entry.sensitivity !== "sensitive");
+  const usableEntries = memoryEntries.filter(isOrdinary);
 
   if (usableEntries.length === 0) {
     return ["No stored preferences yet."];

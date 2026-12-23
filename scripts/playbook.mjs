@@ -28,6 +28,7 @@ import {
   savePlaybook,
   updatePlaybook,
 } from "./lib/playbooks.mjs";
+import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -126,13 +127,6 @@ export async function runPlaybookCli(
       throw new Error(`Unknown playbook command: ${command}`);
   }
 }
-
-// Why a plain yes didn't save anything yet.
-const YES_PROBLEMS = {
-  missing: "A plain yes counts only for a proposal the user was shown, and this came with no proposal id. ",
-  changed: "The user said yes to something else: these details, or the saved routine, differ from what they were shown. ",
-  expired: "The user was shown this too long ago. ",
-};
 
 function withText(result) {
   if (result.status === "proposed") {

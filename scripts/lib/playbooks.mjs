@@ -22,7 +22,7 @@
  */
 import { asksForRoutine, asksToReplace, isPlainYes } from "./consent-words.mjs";
 import { isPersonalStateText } from "./focus.mjs";
-import { listMemoryEntries, readMemoryDocument, rememberMemoryEntry } from "./memory.mjs";
+import { isOrdinary, listMemoryEntries, readMemoryDocument, refuseOverSensitiveMemory, rememberMemoryEntry } from "./memory.mjs";
 import { checkConsent } from "./shown-proposal.mjs";
 import { judgesPerson, namesHealth } from "./text-safety.mjs";
 
@@ -70,7 +70,7 @@ const isGiven = (replyText) => String(replyText ?? "").trim() !== "";
 export function listPlaybooks(memoryPath, { domain } = {}) {
   const requested = domain ? normalizeDomain(domain) : null;
   return listMemoryEntries(memoryPath)
-    .filter((entry) => PLAYBOOK_DOMAINS.includes(entry.category) && entry.sensitivity === "low")
+    .filter((entry) => PLAYBOOK_DOMAINS.includes(entry.category) && isOrdinary(entry))
     .filter((entry) => !requested || entry.category === requested)
     .filter((entry) => entry.playbook || plainRoutineKeyPattern.test(entry.key))
     .map(toView);
@@ -80,7 +80,7 @@ export function listPlaybooks(memoryPath, { domain } = {}) {
 export function listCoachingSettings(memoryPath, { domain } = {}) {
   const requested = domain ? normalizeDomain(domain) : null;
   return listMemoryEntries(memoryPath)
-    .filter((entry) => COACHING_SETTING_KEYS.includes(`${entry.category}/${entry.key}`))
+    .filter((entry) => COACHING_SETTING_KEYS.includes(`${entry.category}/${entry.key}`) && isOrdinary(entry))
     .filter((entry) => !requested || entry.category === requested)
     .map((entry) => ({ key: `${entry.category}/${entry.key}`, value: entry.value }));
 }
@@ -131,12 +131,8 @@ export function savePlaybook(memoryPath, input, { replyText, proposal, replace =
   const key = slugify(playbook.name);
   if (!key) throw new Error("A playbook name needs at least one letter or digit.");
 
+  refuseOverSensitiveMemory(memoryPath, { category: domain, key, value: renderPlaybookValue(playbook) });
   const existing = readMemoryDocument(memoryPath).entries.find((entry) => entry.category === domain && entry.key === key);
-  if (existing?.sensitivity === "sensitive") {
-    const error = new Error(`${domain}/${key} is already saved as a sensitive memory, which playbooks never show or replace. Use another name.`);
-    error.code = "SENSITIVE_MEMORY";
-    throw error;
-  }
   if (existing && !replace) {
     const error = new Error(
       `${domain}/${key} is already saved. Change it with update, or replace it only when the user asked to replace it.`,

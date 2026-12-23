@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { listMemoryEntries, rememberMemoryEntry } from "../scripts/lib/memory.mjs";
+import { listMemoryEntries, readMemoryDocument, rememberMemoryEntry, writeMemoryDocument } from "../scripts/lib/memory.mjs";
 import { runMemoryCli } from "../scripts/memory.mjs";
 import {
   PLAYBOOK_LIMITS,
@@ -45,6 +45,13 @@ function withMemory() {
     idGenerator: () => `mem-${(ids += 1)}`,
     cleanup: () => rmSync(dir, { recursive: true, force: true }),
   };
+}
+
+/** An entry the user already approved as sensitive, put straight into the file. */
+function putSensitive(memory, entry) {
+  const document = readMemoryDocument(memory.path);
+  document.entries.push({ id: memory.idGenerator(), ...entry, sensitivity: "sensitive", source: "telegram", createdAt: NOW, updatedAt: NOW });
+  writeMemoryDocument(memory.path, document);
 }
 
 function save(memory, playbook, replyText = "Save that as my routine", options = {}) {
@@ -229,13 +236,13 @@ describe("playbook store", () => {
   it("lists playbooks and coaching settings, but no other memory", () => {
     const memory = withMemory();
     try {
-      const plain = (category, key, value, sensitivity = "low") =>
-        rememberMemoryEntry(memory.path, { category, key, value, sensitivity, source: "telegram" }, { now: NOW, idGenerator: memory.idGenerator });
+      const plain = (category, key, value) =>
+        rememberMemoryEntry(memory.path, { category, key, value, source: "telegram" }, { now: NOW, idGenerator: memory.idGenerator });
       plain("golf", "home_course", "Lakes course");
       plain("health", "daily_stretching", "15 minutes");
       plain("golf", "cue-word", "commit");
       plain("golf", "pre-round-routine", "Before the round: target, breath, commit. Cue: commit");
-      plain("sleep", "wind-down-routine", "Details", "sensitive");
+      putSensitive(memory, { category: "sleep", key: "wind-down-routine", value: "Details" });
       save(memory, badShotReset);
 
       const golf = listPlaybooks(memory.path, { domain: "golf" });
@@ -518,8 +525,7 @@ describe("playbook consent", () => {
   it("never shows or overwrites an entry that is stored as sensitive", () => {
     const memory = withMemory();
     try {
-      const synthetic = { category: "sleep", key: "wind-down-routine", value: "Synthetic private detail", sensitivity: "sensitive", source: "telegram" };
-      rememberMemoryEntry(memory.path, synthetic, { now: NOW, idGenerator: memory.idGenerator });
+      putSensitive(memory, { category: "sleep", key: "wind-down-routine", value: "Synthetic private detail" });
       const before = readFileSync(memory.path, "utf8");
       const routine = { domain: "sleep", name: "Wind-down routine", trigger: "At 22:30", steps: ["Stretch"] };
       for (const replyText of [null, "Yes", "Save that as my wind-down routine", "Replace it with this one"]) {

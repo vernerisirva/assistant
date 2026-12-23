@@ -100,6 +100,18 @@ describe("health details", () => {
     );
   });
 
+  it("are found when a condition, a procedure, or a medicine is only named", () => {
+    allOf(
+      [
+        "still healing from the caesarean", "weaning off codeine", "hot flushes all afternoon", "colour-blind, so no red and green", "restless legs at night", "grinding my teeth again", "two weeks sober", "trying for a baby", "disabled parking near the door",
+        "kejsarsnitt i mars", "dialys på måndagar", "gikten är tillbaka", "färgblind", "myrkrypningar i benen", "tandgnissling", "ta sömntabletten klockan 22", "värktabletter i väskan", "p-piller", "vi försöker få barn", "handikapparkering vid entrén", "överviktig sedan länge",
+        "keisarileikkaus maaliskuussa", "eturauhasen seuranta", "sydämentahdistin vaihdettiin", "kihti vaivaa", "värisokea", "umpilisäke poistettiin", "unipilleri kello 22", "ehkäisypillerit loppu", "lasta on yritetty vuosi", "invapaikka oven vieressä", "tupakkalakko alkoi",
+      ],
+      namesHealth,
+      true,
+    );
+  });
+
   it("are told from food, sport, and idioms", () => {
     allOf(
       [
@@ -125,6 +137,12 @@ describe("credentials, numbers, and private finances", () => {
       namesSecret,
       true,
     );
+    allOf(
+      ["the safe opens with left 10, right 20, left 30", "Kassaskåpet i hallen: vänster 10, höger 20, vänster 30", "vakuutuksen puhelintunnussana on esimerkki", "spare key under the third pot", "extranyckeln ligger under krukan", "vara-avain on kiven alla"],
+      namesSecret,
+      true,
+    );
+    allOf(["we can't afford the trip", "money is tight this month", "har inte råd med resan", "ont om pengar", "ei ole varaa matkaan", "rahat on loppu", "vuokra on myöhässä"], namesFinance, true);
     allOf(["my salary went up", "min lön höjdes", "palkkani nousi", "in debt to the bank", "behind on the mortgage", "min bonus", "elatusapu", "skulden hos Kronofogden", "ulosotossa"], namesFinance, true);
   });
 
@@ -272,6 +290,7 @@ describe("ordinary texts", () => {
           "smooth putting stroke", "hole 7 has a stroke index of 3", "we have a stroke play round on Saturday", "had a two stroke lead", "saved a stroke on the last hole", "strokes gained", "growing pains of a new team", "back issues of the magazine", "sick shot", "that was sick",
           "smarta mål för året", "smarta lösningar i hemmet", "varken kaffe eller te", "huvudproblemet är tempot", "golfproblem på utslagen", "recept på lax i ugn", "spara recept på köttbullar", "sjukt gott", "spruta vatten på bunkern", "gipsskivor till väggen", "bruten linje på kartan", "dosera kraften", "en smart telefon",
           "resepti oli hyvä", "uusi lohiresepti", "tallenna resepti", "pääongelma on tempo", "ilman suurta vaivaa", "ei viitsi nähdä vaivaa", "huimaa vauhtia", "videon leikkaus", "kulujen leikkaus", "labradorinnoutaja", "säästä riippuvainen", "psalmi", "PSA: the range is closed", "raskas painonnosto", "sairaan hyvä kierros", "tästä puuttuu päivä",
+          "Mysig stämning på restaurangen", "bra stämning i laget", "Övervikt på bagaget debiteras", "Övervikt kostar 50 euro per kilo", "ylipainomaksu laukusta", "Analysts rate the share Overweight", "See the appendix for the terms", "Appendix 2 lists the prices", "Litiumbatteri i vagnen", "litiumakku golfkärryyn", "hydration bladder for long rides", "munuaispata sunnuntaina", "sälekaihtimet keittiöön", "konsertti torstaina", "golf handikapp 18", "felkod och diagnos på bilen", "laughter is the best medicine", "skratt är bästa medicin", "nauru on paras lääke", "invalid due date",
           "wife works at the hospital", "lives near the hospital", "jobbar på sjukhuset", "bor nära sjukhuset", "työskentelee sairaalassa", "asuu sairaalan vieressä",
           "prefers oat milk", "vegetarian on weekdays", "gluten-free bread", "laktosfri mjölk", "laktoositon maito", "likes spicy food", "no shellfish for dinner", "gillar stark mat", "ei tulista ruokaa", "takes vitamin D", "ota D-vitamiini", "ta D-vitamin", "eight hours of sleep", "sover åtta timmar", "nukkuu kahdeksan tuntia", "power nap after lunch", "stretch for five minutes", "strength training twice a week", "styrketräning två gånger", "voimaharjoittelu kahdesti", "rest day on Sunday", "vilodag på söndag", "lepopäivä", "running shoes size 43", "head cover for the driver", "keep the left arm straight", "vänster arm rak", "vasen käsi suorana", "rotate the hips", "rotera höften", "kierrä lantiota", "bend the knees", "böj knäna", "koukista polvet",
       ],
@@ -280,6 +299,7 @@ describe("ordinary texts", () => {
     );
     allOf(
       [
+          "a password manager for the family", "lösenordshanterare", "salasananhallinta", "Kassaskåpet kostar 3 000 kr och väger 40 kg", "Safe costs 30 euros, 2 keys, 10 kg", "keys under the desk lamp shop",
           "Gym pass 24/7", "Ski pass 2027", "season pass for the club", "aim at the pin 150 m away", "the pin is 120 yards away", "pin position 3 today", "postal code 11122", "zip code 90210", "colour code 4021", "promo code SUMMER2026", "door key from the reception", "locker keys at the desk", "gate key in the box",
           "Lösen av lån utan avgift", "restvärde vid lösen", "postnummer 11122", "färgkod 4021", "rabattkod i appen", "nyckel till skåpet",
           "keskeiset tunnusluvut", "seuraan tunnuslukuja", "avainluvut paranivat", "postinumero 00100", "alennuskoodi sovelluksessa", "värikoodi 4021", "lähdekoodi", "ovien avaimet",

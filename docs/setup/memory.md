@@ -10,17 +10,20 @@ The file is local generated state and is not committed. It is meant for preferen
 
 ## Commands
 
-Remember a low-risk preference:
+Remember a preference. The text goes in as JSON through a quoted heredoc, so the shell never reads it, and `sensitivity` says whether it is an ordinary preference (`low`) or a private matter (`sensitive`); without it nothing is stored:
 
 ```bash
-npm run memory -- remember --category food --key breakfast --value "likes Greek yogurt with berries" --source telegram
+npm run memory -- remember --json-stdin <<'JSON'
+{"category":"food","key":"breakfast","value":"likes Greek yogurt with berries","sensitivity":"low"}
+JSON
 ```
 
-Review memories:
+Review memories. Sensitive ones are left out unless asked for:
 
 ```bash
 npm run memory -- list
 npm run memory -- list --category food
+npm run memory -- list --include-sensitive
 ```
 
 Forget a memory:
@@ -29,17 +32,32 @@ Forget a memory:
 npm run memory -- forget --id MEMORY_ID
 ```
 
-Draft a sensitive memory approval:
+## Sensitive Memories
+
+Sensitive is whatever says or hints at health, private finances, account and identity numbers, feelings, or another private matter, of the user or anyone else. Two parties judge that, and either is enough:
+
+- The assistant marks it. It understands hints that no list of words does (`Jobbar halvtid till april`), so it has to say `low` or `sensitive` for every memory.
+- The store reads the text itself, in English, Swedish and Finnish (`scripts/lib/memory-guard.mjs`), and asks when in doubt, also when the assistant said `low`. Anything filed under `health` that isn't about training counts as sensitive.
+
+Such a memory is stored only after the user's plain yes to exactly what they were shown. The first `remember` stores nothing and returns `approval_required` with the text to show and a `proposal`. After the yes, the same command carries the reply and that proposal:
 
 ```bash
-npm run memory -- remember --category health --key injury --value "knee pain after running" --sensitivity sensitive --dry-run
+npm run memory -- remember --json-stdin <<'JSON'
+{"category":"health","key":"injury","value":"knee pain after running","sensitivity":"sensitive","replyText":"ok","proposal":"PROPOSAL_ID"}
+JSON
 ```
 
-Store it after Telegram approval:
+The yes counts for that entry only, for a day, and only while the saved entry is still the one they saw. `--dry-run` shows the same without storing anything. `--approved` alone no longer stores anything.
+
+A sensitive memory stays sensitive. An update, another spelling of its key, the same key in another category, or a text that carries its words along needs the same yes and is stored as sensitive. Only a key that many subjects share, such as `note` or `morning`, says nothing about another category: `food/morning` is its own memory next to a sensitive `health/morning`, and is judged by its own text. Code that writes to the store directly is held to the same rule. The one way to make it ordinary is `unprotect`, which asks for a yes to that alone:
 
 ```bash
-npm run memory -- remember --category health --key injury --value "knee pain after running" --sensitivity sensitive --approved
+npm run memory -- unprotect --id MEMORY_ID
 ```
+
+Lists, routines and scheduled runs leave sensitive memories out, and so do meal plans: a plan can still include a food the user told Hilla about in a sensitive memory. An entry whose class is missing or unknown counts as sensitive.
+
+Never stored, even after a yes: passwords, codes and keys, and judgements of the user (`I always choke under pressure`), for which Hilla offers a routine instead.
 
 ## Categories
 
@@ -62,7 +80,9 @@ On-demand coaching reuses this store for routines the user sets explicitly, one 
 - `sleep/target-wake-time`, `sleep/wind-down-routine`
 
 ```bash
-npm run memory -- remember --category golf --key cue-word --value "commit" --source telegram
+npm run memory -- remember --json-stdin <<'JSON'
+{"category":"golf","key":"cue-word","value":"commit","sensitivity":"low"}
+JSON
 npm run memory -- list --category golf
 ```
 
