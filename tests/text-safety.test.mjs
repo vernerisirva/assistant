@@ -104,8 +104,8 @@ describe("health details", () => {
     allOf(
       [
         "still healing from the caesarean", "weaning off codeine", "hot flushes all afternoon", "colour-blind, so no red and green", "restless legs at night", "grinding my teeth again", "two weeks sober", "trying for a baby", "disabled parking near the door",
-        "kejsarsnitt i mars", "dialys på måndagar", "gikten är tillbaka", "färgblind", "myrkrypningar i benen", "tandgnissling", "vi försöker få barn", "handikapparkering vid entrén", "överviktig sedan länge",
-        "keisarileikkaus maaliskuussa", "eturauhasen seuranta", "sydämentahdistin vaihdettiin", "kihti vaivaa", "värisokea", "umpilisäke poistettiin", "lasta on yritetty vuosi", "invapaikka oven vieressä", "tupakkalakko alkoi",
+        "kejsarsnitt i mars", "dialys på måndagar", "gikten är tillbaka", "färgblind", "myrkrypningar i benen", "tandgnissling", "ta sömntabletten klockan 22", "värktabletter i väskan", "p-piller", "vi försöker få barn", "handikapparkering vid entrén", "överviktig sedan länge",
+        "keisarileikkaus maaliskuussa", "eturauhasen seuranta", "sydämentahdistin vaihdettiin", "kihti vaivaa", "värisokea", "umpilisäke poistettiin", "unipilleri kello 22", "ehkäisypillerit loppu", "lasta on yritetty vuosi", "invapaikka oven vieressä", "tupakkalakko alkoi",
       ],
       namesHealth,
       true,
