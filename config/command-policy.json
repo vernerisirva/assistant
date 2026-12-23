@@ -1,0 +1,116 @@
+{
+  "purpose": "The commands Hilla's agents may run without asking. scripts/lib/command-policy.mjs says whether a command is one of them.",
+  "helpers": {
+    "about": "npm run NAME, with the helper's own options after --. A helper keeps its own approval rules: this only says that starting it needs no question.",
+    "names": [
+      "assistant:status",
+      "calendar:create",
+      "calendar:plan",
+      "capabilities",
+      "contracts",
+      "doctor",
+      "feedback",
+      "focus",
+      "inbox:debug",
+      "memory",
+      "mingolf",
+      "pending",
+      "playbook",
+      "quiet:audit",
+      "quiet:disable",
+      "quiet:enable",
+      "quiet:reschedule",
+      "quiet:set-time",
+      "quiet:status",
+      "routine",
+      "routines:disable",
+      "routines:enable",
+      "routines:set-time",
+      "routines:skip",
+      "routines:skips",
+      "routines:status",
+      "routines:unskip",
+      "stocks",
+      "todoist",
+      "travel",
+      "weekly-plan"
+    ]
+  },
+  "notHelpers": {
+    "about": "Scripts in package.json that change how Hilla runs, or that only a developer needs. Every script is in one of the two lists.",
+    "names": [
+      "install:launchd",
+      "render:config",
+      "review",
+      "routines:install",
+      "routines:plan",
+      "start:openclaw",
+      "test",
+      "validate:env"
+    ]
+  },
+  "google": {
+    "about": "What gog may read. Sending, answering, labelling, moving, creating, changing and deleting are not here.",
+    "commands": [
+      "auth list",
+      "auth status",
+      "calendar calendars",
+      "calendar colors",
+      "calendar conflicts",
+      "calendar event",
+      "calendar events",
+      "calendar freebusy",
+      "calendar search",
+      "gmail get",
+      "gmail labels list",
+      "gmail messages search",
+      "gmail search",
+      "gmail thread get",
+      "schema",
+      "version"
+    ]
+  },
+  "web": {
+    "about": "Pages curl may read. A web address can carry text out, so only these hosts.",
+    "hosts": [
+      "wttr.in"
+    ]
+  },
+  "programs": {
+    "about": "Programs that only read or print, whatever their options are.",
+    "names": [
+      "basename",
+      "cat",
+      "cd",
+      "cut",
+      "date",
+      "dirname",
+      "echo",
+      "false",
+      "grep",
+      "head",
+      "jq",
+      "ls",
+      "nl",
+      "pwd",
+      "stat",
+      "tail",
+      "tr",
+      "true",
+      "which"
+    ],
+    "readingOptions": {
+      "about": "Programs that can do more than read. They run with the options that only read, which scripts/lib/command-policy.mjs knows.",
+      "names": [
+        "command",
+        "find",
+        "printf",
+        "rg",
+        "sed",
+        "sort",
+        "uniq",
+        "wc"
+      ]
+    }
+  }
+}
