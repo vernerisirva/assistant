@@ -331,12 +331,12 @@ describe("pending actions", () => {
       );
 
       const result = await runPendingCli([], {
-        env: { TODOIST_API_TOKEN: "tdst-9f2c1a7e4b3d8c6a", TELEGRAM_USER_ID: "1029709001" },
+        env: { TODOIST_API_TOKEN: "tdst-9f2c1a7e4b3d8c6a", TELEGRAM_USER_ID: "1000000001" },
         stateDir: state.stateDir,
         now: minutesAfter(SATURDAY_0900, 10),
       });
       const everything = JSON.stringify(result);
-      for (const secret of ["SECRET0123456789", "6Jf8VQXxpwv56VQ7", "tdst-9f2c1a7e4b3d8c6a", proposal.planId, "1029709001", "opId", "Private outcome text", "Run the validation script"]) {
+      for (const secret of ["SECRET0123456789", "6Jf8VQXxpwv56VQ7", "tdst-9f2c1a7e4b3d8c6a", proposal.planId, "1000000001", "opId", "Private outcome text", "Run the validation script"]) {
         assert.ok(!everything.includes(secret), secret);
       }
       assert.match(result.telegramText, /Focus session: 45-minute <redacted> block/);

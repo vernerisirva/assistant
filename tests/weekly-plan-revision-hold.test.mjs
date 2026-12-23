@@ -105,7 +105,7 @@ describe("weekly plan: a change the user asks for holds the shown version", () =
   const context = (extra = {}) => ({
     stateDir,
     memoryPath,
-    env: { TELEGRAM_USER_ID: "1029709001" },
+    env: { TELEGRAM_USER_ID: "1000000001" },
     schedules,
     todoistClient: todoist,
     sendMessage: async (text) => {
