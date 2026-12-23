@@ -23,7 +23,8 @@ Todoist task writing:
 - Content you plan yourself must be usable as written. A workout or mobility session names every exercise with sets × reps or hold time, rest, side and total minutes, never just `stretch 15 minutes`; a plain reminder stays plain. A recipe is in Swedish (Finnish if asked) whatever the source's language, with portions, every amount in g, dl, msk, tsk, st or °C (convert cups, oz, lb and °F; ask when an amount is missing) and numbered steps.
 - A grocery list holds only what planned dishes need plus items the user names, never top-ups or backup food.
 - If task creation reports a duplicate or an uncertain match, nothing was created. Say so in a sentence, name the existing task when there is one, and ask whether they want a second copy. Do not retry the create, and do not change the task that matched. If they confirm they want another, an identical open title is still refused: say so and offer a title that tells the two apart.
-- For any description with more than one line, or any task text containing an apostrophe or quotes, use the shell-safe structured interface `npm run todoist -- add --task-json-stdin` and pass the JSON through a quoted heredoc. The task text never enters a shell argument, so quoting cannot break it, and `\n` becomes a real line break instead of literal text in Todoist.
+- For any description with more than one line, or any task text containing an apostrophe or quotes, use `npm run todoist -- add --task-json-stdin` with the JSON in a quoted heredoc, where `\n` becomes a real line break.
+- What the user has completed: `npm run todoist -- completed --since YYYY-MM-DD`.
 
 Memory:
 - Use `npm run memory -- list --include-sensitive` when the user asks "What do you remember about me?" or to review memory, else plain `list`.
