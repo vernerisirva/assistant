@@ -688,7 +688,7 @@ export async function declineReconciliation({ store, planId, proposalId, now = (
     async (current) => {
       was = of(current);
       if (!was) throw new Error(`Weekly plan ${planId} has no proposal ${proposalId}.`);
-      if (was.status === "applying") return closeInterruptedReconciliations(current, now(), { declined: true });
+      if (was.status === "applying") return closeInterruptedReconciliations(current, now(), { declined: was.id });
       if (was.status !== "proposed") return null;
       const at = toIso(now());
       return {
@@ -921,13 +921,13 @@ function inputsAsLeft({ targetInputs, targetPlan }, before, left) {
  * that was cut off mid-way stays unconfirmed: the new comparison sees Todoist
  * as it is, and leaves alone what it can't account for.
  *
- * @param declined the user said no to what is left, so the next change doesn't bring it along
+ * @param declined the one run to end because the user said no to what is left, so the next change doesn't bring it along
  */
-export function closeInterruptedReconciliations(document, now, { declined = false } = {}) {
+export function closeInterruptedReconciliations(document, now, { declined = null } = {}) {
   const at = toIso(now);
   let next = document;
   for (const record of document.reconciliations ?? []) {
-    if (record.status !== "applying") continue;
+    if (record.status !== "applying" || (declined && record.id !== declined)) continue;
     const outcomes = { ...record.outcomes };
     for (const change of record.changes) {
       if (outcomes[change.id]?.status === "in_progress") outcomes[change.id] = { status: "failed", error: "Cut off before Todoist answered, so it may or may not have been made." };

@@ -208,7 +208,7 @@ describe("a plain no", () => {
   });
 
   it("is no other answer: a yes, a doubt, a delay, a question or another wish", () => {
-    allOf(["Yes", "No problem, go ahead", "Not now", "Not yet", "Maybe not", "No?", "No, make it Sunday", "No gym on Friday", "", "Yes, no, yes"], isPlainNo, false);
+    allOf(["Yes", "No problem, go ahead", "Not now", "Not yet", "Maybe not", "No?", "No, make it Sunday", "No gym on Friday", "", "No, maybe", "No, yes", "No, not sure"], isPlainNo, false);
     allOf(["Ja", "Inga problem, kör", "Inte nu", "Nej?", "Nej, ta söndag istället", "Kanske inte"], isPlainNo, false);
     allOf(["Joo", "Ei haittaa, tee se", "Ei vielä", "Ei tiistaina", "Ei kun sunnuntaina", "Ehkä ei", "En tiedä"], isPlainNo, false);
     // Whatever closes a question never also says yes to it.
