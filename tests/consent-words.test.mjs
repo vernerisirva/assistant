@@ -82,6 +82,8 @@ describe("requests in the user's own words", () => {
         "Save that as my reset: walk away, breathe, don't rush", "Save this as my reset:\nstop\nbreathe\ndon't change the grip", 'Add "don\'t look up" as the last step', "Set the cue to 'never up, never in'",
         "Spara: gå undan, andas, stressa inte", "Tallenna: kävele pois, hengitä, älä kiirehdi",
         "Save this as my reset: stop", "Save this as my reset: wait", "Save this as my tee cue: don't force it",
+        // Quoted, it is a text to save and no answer.
+        'Save my bad-shot reset with the cue "don\'t save it"', 'Save that reset, cue "if in doubt, exhale"', 'Spara rutinen med ordet "senare"', 'Tallenna rutiini sanalla "myöhemmin"',
       ],
       isRequest,
       true,

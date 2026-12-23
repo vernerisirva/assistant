@@ -34,6 +34,12 @@ describe("the text as a person sees it", () => {
     assert.equal(comparableText(undefined), "");
   });
 
+  it("is read through Markdown, also where that parts or joins the words", () => {
+    allOf(["my **knee** _hurts_", "high_blood_pressure"], namesHealth, true);
+    allOf(["har ett *lån* på **200 000** kr"], namesFinance, true);
+    allOf(["jag är *stressad*", "olen *ahdistunut*"], statesFeeling, true);
+  });
+
   it("stores and shows no hidden or control characters", () => {
     assert.equal(cleanLine("Vol\u200Bvo\u0007 V60\n2019 \u202Ex"), "Volvo V60 2019 x");
     assert.equal(cleanLine("*Hotel* <b>Sol</b>"), "Hotel b Sol /b");

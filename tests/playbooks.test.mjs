@@ -517,6 +517,11 @@ describe("playbook consent", () => {
 
       const again = change({ setCue: "trust it" });
       assert.equal(change({ setCue: "trust it" }, { replyText: "ok", proposal: again.proposal }).playbook.cue, "trust it");
+
+      // Also when it would end the same way: what it takes the place of is not what they saw.
+      const last = change({ setCue: "next shot" });
+      change({ setCue: "let go" }, { replyText: "Change the cue to let go" });
+      assert.equal(change({ setCue: "next shot" }, { replyText: "ok", proposal: last.proposal }).problem, "changed");
     } finally {
       memory.cleanup();
     }
@@ -562,7 +567,11 @@ describe("playbook consent", () => {
       assert.match(shown.replaces, /^Before the round: Visualize the first tee shot/);
       assert.equal(findPlaybook(memory.path, { name: "pre-round routine" }).playbook.steps.length, 3);
 
-      const replaced = replace("ja", { proposal: shown.proposal });
+      // Someone changed the saved one meanwhile, so the yes was to replacing another.
+      updatePlaybook(memory.path, { name: "pre-round routine" }, { setCue: "let go" }, { replyText: "Change the cue to let go", now: NOW });
+      assert.equal(replace("ja", { proposal: shown.proposal }).problem, "changed");
+
+      const replaced = replace("ja", { proposal: replace(null).proposal });
       assert.deepEqual([replaced.status, replaced.replaced], ["saved", true]);
       assert.equal(replace("Replace it with this one").status, "saved");
     } finally {
