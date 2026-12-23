@@ -227,6 +227,16 @@ describe("agent configuration", () => {
     assert.match(prompt, /not use a comment as a way to change the task itself/i);
   });
 
+  it("teaches both agents to let the Todoist helper ask, once, before a delete or reopen", () => {
+    const promptOf = (id) => readFileSync(`${agents.find((agent) => agent.id === id).promptDir}/AGENTS.md`, "utf8");
+
+    assert.match(promptOf("personal"), /Just run a Todoist delete or reopen: the first run only returns what to ask\./);
+    const prompt = promptOf("admin");
+    assert.match(prompt, /Run it without asking first: it changes nothing until the user has said yes/);
+    assert.match(prompt, /`approval_required` changed nothing\. Send its `text` in the user's language, once, and wait\. After a plain yes, run the command in its `guidance` with their exact reply; never write or guess the reply yourself\./);
+    assert.match(prompt, /can't be moved to another project, section or parent task here\. .*Never delete it and add it again instead\./);
+  });
+
   it("teaches the admin agent not to report a no-op as an update", () => {
     const prompt = readFileSync(
       `${agents.find((agent) => agent.id === "admin").promptDir}/AGENTS.md`,

@@ -51,7 +51,7 @@ npm run todoist -- update --match-content "Gym workout" --due friday
 npm run todoist -- close --task-id TASK_ID
 ```
 
-`exact-update` and `update` first resolve exactly one task by `--task-id` or by its title with `--match-content`. For a title they read every open task and compare the titles themselves: letter case, spacing, how accented letters are encoded, invisible formatting characters, and curly or straight quotes and dashes don't matter; letters, all other punctuation, Markdown and wording do. If no task or more than one has that title, or single entries in the list can't be read, nothing changes and the result is `clarification_needed`; if Todoist can't be reached at all, the command fails with that error. `matches` then lists the tasks to ask about, with their due dates: the ones that share the title, or the ones that only come close. `close`, `reopen` and `delete` take only an id.
+`exact-update` and `update` first resolve exactly one task by `--task-id` or by its title with `--match-content`. For a title they read every open task and compare the titles themselves: letter case, spacing, how accented letters are encoded, invisible formatting characters, and curly or straight quotes and dashes don't matter; letters, all other punctuation, Markdown and wording do. If no task or more than one has that title, or single entries in the list can't be read, nothing changes and the result is `clarification_needed`; if Todoist can't be reached at all, the command fails with that error. `matches` then lists the tasks to ask about, with their due dates: the ones that share the title, or the ones that only come close. `close`, `reopen` and `delete` take only an id; `exact-update --action complete` or `--action delete` takes a title too. A completed task is reopened by its id.
 
 A title with an apostrophe, quotes, `$` or backticks goes through stdin, so the shell never sees it:
 
@@ -83,7 +83,7 @@ The task text never enters a shell argument, so nothing in it can break the quot
 
 Individual flags, `--task-json`, and `--task-json-stdin` all feed the same normalization and plan builder, and an explicit flag wins over the same field in the JSON. `--task-json` and `--task-json-stdin` cannot be combined. Invalid or empty stdin fails with a clear error and sends nothing.
 
-`--dry-run` prints the exact payload without calling Todoist. Add `--text` for a readable preview that shows the description line by line plus any `Adjusted:` and `Check:` notes. The dry-run payload is byte-for-byte what a real `add` sends.
+`--dry-run` prints the exact payload without changing anything in Todoist. Add `--text` for a readable preview that shows the description line by line plus any `Adjusted:` and `Check:` notes. The dry-run payload is byte-for-byte what a real `add` sends.
 
 Supported `--task-json` fields: `content`, `description`, `dueString`, `dueLang`, `priority`, `projectId`, `sectionId`, `parentId`, `labels`, `deadlineDate`. Common aliases such as `due`, `due_string`, and `project_id` are accepted. Anything else is rejected instead of being forwarded to Todoist.
 
@@ -258,9 +258,8 @@ The comment action uses the same exact-target rules as every other
 (`--match-content`, or `--match-content-stdin`, which can't be combined with
 `--detail-stdin`), and an ambiguous title returns `clarification_needed` without
 writing anything. Missing comment text clarifies rather than writing an empty
-comment. The approval gates that already apply to exact updates apply here too,
-so sensitive content, anything affecting other people, and inferred content all
-require approval first.
+comment. A comment in a project others share waits for the user's yes, as every
+change there does; see the approval rule below.
 
 `--detail-stdin` reads the text verbatim from stdin, so apostrophes, quotes,
 backslashes and real line breaks all arrive exactly as written with no quoting
@@ -296,13 +295,14 @@ the update instead of being read as already-empty. The title is compared
 exactly, because Todoist stores and shows it literally: a rename that only
 changes case or spacing is a real change and is still sent.
 
-Exact updates compare against the task they already fetched. A flag-driven
-`update` reads the task first to compare. If that read fails, the update is sent
-rather than skipped, since a failed read is not evidence that nothing changed.
+Every change reads the task first, to compare and to see whose project it is in.
+If either can't be read, the command fails and nothing is sent: a failed read is
+not evidence that nothing changed, nor that the task is only the user's.
 
 Each outcome stays distinguishable: `execute_then_confirm` for a real update,
-`no_change_needed` for a skipped one, `clarify` when something is missing,
-`approval_required` when policy demands approval, and a raised error on failure.
+`no_change_needed` for a skipped one, `clarify` when something is missing or
+can't be done here, `approval_required` when the user has to be asked first,
+`not_approved` when their reply was not a yes, and a raised error on failure.
 
 ## Approval Rule
 
@@ -318,5 +318,33 @@ For screenshot/reference-derived formatting cleanup, the safe pattern is:
 2. Fetch/read the actual Todoist task content.
 3. Transform only the fetched content or explicit user-provided text.
 4. Update the task and confirm briefly.
+
+### What the command itself holds back
+
+`delete`, `reopen`, and any change or new task in a project others share change
+nothing the first time. They return the question to put to the user, and the
+command that carries the change out after their yes:
+
+```bash
+npm run --silent todoist -- delete --task-id TASK_ID
+# {"mode": "approval_required", "text": "Delete this Todoist task for good? …", "proposal": "ok-…", "guidance": "…"}
+npm run --silent todoist -- delete --task-id TASK_ID --approval-json-stdin <<'JSON'
+{"replyText": "yes, delete it", "proposal": "ok-…"}
+JSON
+```
+
+`replyText` is the user's exact reply. A change with content, such as a comment,
+a new title or a new task, takes it in the same JSON (`detail`,
+`replacementDescription`, or the `--task-json` fields), so it never has to be
+typed into the shell; `guidance` has it filled in. The task is read again: if it
+is no longer as it was shown, or the yes is more than 24 hours old, the command
+asks again. A dry run returns the same question.
+
+One change to one task of the user's own is not asked about. It costs one extra
+read, of the project, to see that nobody shares it.
+
+Todoist's update has no field for a project, section or parent, so
+`update --project "Work"` would confirm a move that never happened. It returns
+`clarify` and changes nothing.
 
 Todoist API docs: https://developer.todoist.com/api/v1/

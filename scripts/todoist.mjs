@@ -24,6 +24,8 @@ import {
   buildExactTodoistUpdatePlan,
   resolveExactTodoistTask,
 } from "./lib/todoist-exact-update.mjs";
+import { ALWAYS_ASK, changeTodoistTask } from "./lib/todoist-change.mjs";
+import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
 import { hasTransportEscapes, normalizeLineEndings } from "./lib/todoist-format.mjs";
 import { mergedEnv } from "./lib/env.mjs";
 import { projectPath } from "./lib/config.mjs";
@@ -32,7 +34,10 @@ import { reportCliError } from "./lib/redact.mjs";
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
 
-const writeCommands = new Set(["add", "update", "close", "reopen", "delete"]);
+const CHANGES = new Set(["add", "update", "exact-update", "close", "reopen", "delete"]);
+/** The commands that are one exact action. */
+const ACTIONS = Object.freeze({ close: "complete", reopen: "reopen", delete: "delete" });
+const PLACE_FIELDS = Object.freeze({ projectId: "project_id", sectionId: "section_id", parentId: "parent_id" });
 
 export function parseTodoistArgs(argv) {
   const [command = "help", ...rest] = argv;
@@ -41,6 +46,7 @@ export function parseTodoistArgs(argv) {
   let taskJsonStdin = false;
   let detailStdin = false;
   let matchContentStdin = false;
+  let approvalJsonStdin = false;
   let dryRun = false;
   let text = false;
   /**
@@ -81,6 +87,10 @@ export function parseTodoistArgs(argv) {
     }
     if (arg === "--match-content-stdin") {
       matchContentStdin = true;
+      continue;
+    }
+    if (arg === "--approval-json-stdin") {
+      approvalJsonStdin = true;
       continue;
     }
 
@@ -167,7 +177,12 @@ export function parseTodoistArgs(argv) {
   if (taskJsonStdin) parsed.taskJsonStdin = true;
   if (detailStdin) parsed.detailStdin = true;
   if (matchContentStdin) parsed.matchContentStdin = true;
+  if (approvalJsonStdin) parsed.approvalJsonStdin = true;
 
+  if (approvalJsonStdin && !CHANGES.has(command)) throw new Error(`${command} takes no --approval-json-stdin.`);
+  if (approvalJsonStdin && (matchContentStdin || detailStdin || taskJsonStdin)) {
+    throw new Error("Only one of --approval-json-stdin, --match-content-stdin, --detail-stdin and --task-json-stdin can read stdin. The text can go in the approval's JSON.");
+  }
   if (detailStdin && options.detail !== undefined) {
     throw new Error("Use either --detail or --detail-stdin, not both.");
   }
@@ -199,11 +214,18 @@ export async function runTodoistCli(argv, {
   env = mergedEnv(projectPath(projectRoot, ".env")),
   client,
   stdin = process.stdin,
+  now,
 } = {}) {
   const parsed = parseTodoistArgs(argv);
 
   if (parsed.taskJsonStdin) {
-    parsed.options = mergeTaskJson(await readTaskJsonFromStdin(stdin), parsed.options);
+    parsed.options = mergeTaskJson(normalizeTaskFieldKeys(await readJsonFromStdin(stdin, "--task-json-stdin")), parsed.options);
+  }
+
+  if (parsed.approvalJsonStdin) {
+    const { reply, fields } = readReply(await readJsonFromStdin(stdin, "--approval-json-stdin"), parsed.command);
+    parsed.options = { ...fields, ...parsed.options };
+    parsed.reply = reply;
   }
 
   if (parsed.detailStdin) {
@@ -224,18 +246,17 @@ export async function runTodoistCli(argv, {
         "npm run todoist -- add --task-json-stdin --dry-run --text <<'JSON'\n{\"content\":\"Review AI research updates\",\"description\":\"Goal:\\nFind 1-3 updates.\"}\nJSON",
         "npm run todoist -- exact-update --task-id TASK_ID --action format-description --dry-run",
         "npm run todoist -- exact-update --match-content \"Exact task title\" --action complete --dry-run",
+        "npm run todoist -- exact-update --match-content \"Exact task title\" --action delete",
       ],
+      approval:
+        "Deleting or reopening a task, and any change in a project others share, returns approval_required and changes nothing: show its text and wait. Its guidance has the command that carries it out after the user's yes.",
     };
   }
 
-  if (parsed.command === "update" && !parsed.options.taskId) {
-    const resolution = await resolveExactTarget(client ?? createTodoistClient({ token: env.TODOIST_API_TOKEN }), parsed.options);
-    if (resolution.status !== "exact") return resolution;
-    parsed.options = { ...parsed.options, taskId: resolution.task.id };
-  }
+  if (parsed.dryRun && parsed.command === "add") return dryRunAdd(parsed, { client, env, now });
 
-  if (parsed.dryRun && writeCommands.has(parsed.command)) {
-    return dryRunResult(parsed, { client, env });
+  if (parsed.dryRun && CHANGES.has(parsed.command) && parsed.command !== "exact-update" && parsed.options.taskId) {
+    return previewChange(parsed, { client, env, now });
   }
 
   const todoist = client ?? createTodoistClient({ token: env.TODOIST_API_TOKEN });
@@ -254,136 +275,99 @@ export async function runTodoistCli(argv, {
         );
       }
 
-      const plan = buildTodoistCreatePlan({ ...taskInput(parsed.options), ...resolution.target });
+      const fields = { ...taskInput(parsed.options), ...resolution.target };
+      const plan = buildTodoistCreatePlan(fields);
       const duplicateCheck = await checkForDuplicates(todoist, plan);
 
       if (duplicateCheck.status !== duplicateStatuses.none) {
         return blockedByDuplicates(plan, duplicateCheck, false);
       }
 
-      const task = await todoist.addTask(plan.payload, { requestId: randomUUID() });
-      return { dryRun: false, ...plan, duplicateCheck, task };
+      return { ...(await carryOut(todoist, parsed, plan, { fields, now })), duplicateCheck };
     }
-    case "update": {
-      const plan = buildTodoistUpdatePlan(parsed.options.taskId, taskInput(parsed.options));
-      const existing = await readTaskForComparison(todoist, plan.taskId);
-
-      if (existing && detectTodoistNoop(plan.payload, existing).noop) {
-        return noChangeNeeded(plan, false);
-      }
-
-      const task = await todoist.updateTask(plan.taskId, plan.payload, {
-        requestId: randomUUID(),
-      });
-      return { dryRun: false, ...plan, task };
-    }
+    case "update":
     case "exact-update":
-      return runExactUpdate(todoist, parsed);
     case "close":
-      return todoist.closeTask(parsed.options.taskId);
     case "reopen":
-      return todoist.reopenTask(parsed.options.taskId);
     case "delete":
-      return todoist.deleteTask(parsed.options.taskId);
+      return changeTask(todoist, parsed, { now });
     default:
       throw new Error(`Unknown Todoist command: ${parsed.command}`);
   }
 }
 
-async function dryRunResult(parsed, { client, env } = {}) {
-  if (parsed.command === "add") {
-    const reader = client ?? tryCreateClient(env);
-    let target = {};
+async function dryRunAdd(parsed, { client, env, now }) {
+  const reader = client ?? tryCreateClient(env);
+  let target = {};
 
-    // Names are resolved before the plan is built, so the preview shows the
-    // destination the real create would use.
-    if (parsed.options.projectName !== undefined || parsed.options.sectionName !== undefined) {
-      // A blank name needs no lookup to answer, so it is answered before the
-      // access check rather than being blamed on a missing token.
-      const blank = blankNamedTarget(parsed.options);
-      if (blank) {
-        return targetClarification(
-          buildTodoistCreatePlan(taskInput(parsed.options)),
-          { reason: blank, matches: [] },
-          true,
-        );
-      }
-
-      // Without Todoist access there is nothing to resolve the name against.
-      // Dropping it and previewing the task anyway would show it going to the
-      // Inbox, which is a destination the user did not ask for and the real
-      // create would never pick. A named destination is asked about, never
-      // quietly discarded.
-      if (!reader) {
-        return targetClarification(
-          buildTodoistCreatePlan(taskInput(parsed.options)),
-          {
-            reason:
-              `${namedTargetLabel(parsed.options)} cannot be resolved without Todoist access. ` +
-              "Set TODOIST_API_TOKEN, or give the destination as --project-id or --section-id.",
-            matches: [],
-          },
-          true,
-        );
-      }
-
-      const resolution = await resolveNamedTarget(reader, parsed.options);
-      if (resolution.status !== targetStatuses.resolved) {
-        return targetClarification(
-          buildTodoistCreatePlan(taskInput(parsed.options)),
-          resolution,
-          true,
-        );
-      }
-      target = resolution.target;
+  // Names are resolved before the plan is built, so the preview shows the
+  // destination the real create would use.
+  if (parsed.options.projectName !== undefined || parsed.options.sectionName !== undefined) {
+    // A blank name needs no lookup to answer, so it is answered before the
+    // access check rather than being blamed on a missing token.
+    const blank = blankNamedTarget(parsed.options);
+    if (blank) {
+      return targetClarification(
+        buildTodoistCreatePlan(taskInput(parsed.options)),
+        { reason: blank, matches: [] },
+        true,
+      );
     }
 
-    const plan = buildTodoistCreatePlan({ ...taskInput(parsed.options), ...target });
-
+    // Without Todoist access there is nothing to resolve the name against.
+    // Dropping it and previewing the task anyway would show it going to the
+    // Inbox, which is a destination the user did not ask for and the real
+    // create would never pick. A named destination is asked about, never
+    // quietly discarded.
     if (!reader) {
-      return {
-        ...plan,
-        dryRun: true,
-        duplicateCheck: { status: duplicateStatuses.unchecked, matches: [] },
-        confirmation: `Dry run only. No Todoist task was created for "${plan.payload.content}". Duplicate check not performed in dry-run mode.`,
-      };
+      return targetClarification(
+        buildTodoistCreatePlan(taskInput(parsed.options)),
+        {
+          reason:
+            `${namedTargetLabel(parsed.options)} cannot be resolved without Todoist access. ` +
+            "Set TODOIST_API_TOKEN, or give the destination as --project-id or --section-id.",
+          matches: [],
+        },
+        true,
+      );
     }
 
-    const duplicateCheck = await checkForDuplicates(reader, plan);
-    if (duplicateCheck.status !== duplicateStatuses.none) {
-      return blockedByDuplicates(plan, duplicateCheck, true);
+    const resolution = await resolveNamedTarget(reader, parsed.options);
+    if (resolution.status !== targetStatuses.resolved) {
+      return targetClarification(
+        buildTodoistCreatePlan(taskInput(parsed.options)),
+        resolution,
+        true,
+      );
     }
+    target = resolution.target;
+  }
 
+  const fields = { ...taskInput(parsed.options), ...target };
+  const plan = buildTodoistCreatePlan(fields);
+
+  if (!reader) {
     return {
       ...plan,
       dryRun: true,
-      duplicateCheck,
-      confirmation: `Dry run only. No Todoist task was created for "${plan.payload.content}". No matching open task was found.`,
+      duplicateCheck: { status: duplicateStatuses.unchecked, matches: [] },
+      confirmation: `Dry run only. No Todoist task was created for "${plan.payload.content}". Duplicate check not performed in dry-run mode.`,
     };
   }
 
-  if (parsed.command === "update") {
-    const plan = buildTodoistUpdatePlan(parsed.options.taskId, taskInput(parsed.options));
-    const reader = client ?? tryCreateClient(env);
-    const existing = reader ? await readTaskForComparison(reader, plan.taskId) : null;
-
-    if (existing && detectTodoistNoop(plan.payload, existing).noop) {
-      return noChangeNeeded(plan, true);
-    }
-
-    return {
-      ...plan,
-      dryRun: true,
-      confirmation: `Dry run only. Todoist task ${plan.taskId} was not changed.`,
-    };
+  const duplicateCheck = await checkForDuplicates(reader, plan);
+  if (duplicateCheck.status !== duplicateStatuses.none) {
+    return blockedByDuplicates(plan, duplicateCheck, true);
   }
+
+  const result = await carryOut(reader, parsed, plan, { fields, now });
+  if (result.mode !== "execute_then_confirm") return { ...result, duplicateCheck };
 
   return {
+    ...plan,
     dryRun: true,
-    command: parsed.command,
-    target: parsed.options.taskId ?? null,
-    payload: null,
-    confirmation: `Dry run only. Todoist task ${parsed.options.taskId} was not changed.`,
+    duplicateCheck,
+    confirmation: `Dry run only. No Todoist task was created for "${plan.payload.content}". No matching open task was found.`,
   };
 }
 
@@ -422,32 +406,6 @@ function blockedByDuplicates(plan, duplicateCheck, dryRun) {
       ? `Could not check for existing Todoist tasks, so nothing was created: ${duplicateCheck.error}`
       : describeDuplicateOutcome(duplicateCheck),
     confirmation: null,
-  };
-}
-
-/**
- * Reads the task an update targets so a no-op can be recognized. A failed read
- * only means the comparison cannot be made, so the update proceeds rather than
- * being skipped on no evidence.
- */
-async function readTaskForComparison(client, taskId) {
-  if (typeof client.getTask !== "function") return null;
-  try {
-    return await client.getTask(taskId);
-  } catch {
-    return null;
-  }
-}
-
-function noChangeNeeded(plan, dryRun) {
-  return {
-    ...plan,
-    dryRun,
-    mode: "no_change_needed",
-    command: null,
-    payload: null,
-    task: null,
-    confirmation: "No Todoist change was needed.",
   };
 }
 
@@ -575,10 +533,10 @@ function parseTaskJson(value) {
  * `$(...)`, and backticks cannot break or be expanded by the shell. It feeds
  * the same normalization and plan builder as --task-json and the flags.
  */
-async function readTaskJsonFromStdin(stream) {
+async function readJsonFromStdin(stream, flag) {
   if (!stream || stream.isTTY) {
     throw new Error(
-      "--task-json-stdin needs a JSON object on stdin. Pipe it in, for example with a quoted heredoc.",
+      `${flag} needs a JSON object on stdin. Pipe it in, for example with a quoted heredoc.`,
     );
   }
 
@@ -587,17 +545,28 @@ async function readTaskJsonFromStdin(stream) {
   const raw = Buffer.concat(chunks).toString("utf8").trim();
 
   if (!raw) {
-    throw new Error("--task-json-stdin received empty stdin. Provide a JSON object.");
+    throw new Error(`${flag} received empty stdin. Provide a JSON object.`);
   }
 
-  let parsed;
   try {
-    parsed = JSON.parse(raw);
+    return JSON.parse(raw);
   } catch (error) {
-    throw new Error(`--task-json-stdin must be valid JSON: ${error.message}`);
+    throw new Error(`${flag} must be valid JSON: ${error.message}`);
   }
+}
 
-  return normalizeTaskFieldKeys(parsed);
+/** The user's reply to a question from `carryOut`, with the text the change is about, so that is never retyped into the shell. */
+function readReply(json, command) {
+  if (!json || typeof json !== "object" || Array.isArray(json)) throw new Error("--approval-json-stdin must be a JSON object.");
+  const { replyText, proposal, ...rest } = json;
+  if (typeof replyText !== "string" || !replyText.trim()) {
+    throw new Error('--approval-json-stdin needs "replyText", the user\'s exact reply, and "proposal", the id of what they were shown.');
+  }
+  if (command === "add" || command === "update") return { reply: { replyText, proposal }, fields: normalizeTaskFieldKeys(rest) };
+  const allowed = command === "exact-update" ? ["detail", "replacementDescription"] : [];
+  const other = Object.keys(rest).filter((field) => !allowed.includes(field));
+  if (other.length > 0) throw new Error(`${command} takes no ${other.join(", ")} in --approval-json-stdin.`);
+  return { reply: { replyText, proposal }, fields: rest };
 }
 
 /**
@@ -640,45 +609,92 @@ async function resolveExactTarget(client, { taskId, matchContent }) {
   return resolveExactTodoistTask(tasks, { taskId, content: matchContent });
 }
 
-async function runExactUpdate(client, parsed) {
-  const resolution = await resolveExactTarget(client, parsed.options);
+/**
+ * One change to one existing task. One of the user's own goes straight through;
+ * for the rest see lib/todoist-change.mjs.
+ */
+async function changeTask(client, parsed, { now }) {
+  const found = await resolveExactTarget(client, parsed.options);
+  if (found.status !== "exact") return found;
+  const plan = planChange(parsed, found.task);
+  if (!plan.command) return { dryRun: parsed.dryRun, ...plan };
+  const { detail, replacementDescription } = parsed.options;
+  const fields = parsed.command === "update" ? withoutPlace(taskInput(parsed.options)) : { detail, replacementDescription };
+  return carryOut(client, parsed, plan, { task: found.task, fields, now });
+}
 
-  if (resolution.status !== "exact") {
-    return resolution;
-  }
+function planChange(parsed, task) {
+  if (parsed.command === "update") return planUpdate(task, parsed.options);
+  const { action, detail, replacementDescription } = parsed.options;
+  return buildExactTodoistUpdatePlan(task, { action: ACTIONS[parsed.command] ?? action, detail, replacementDescription });
+}
 
-  const plan = buildExactTodoistUpdatePlan(resolution.task, {
-    action: parsed.options.action,
-    detail: parsed.options.detail,
-    replacementDescription: parsed.options.replacementDescription,
-  });
-
-  if (parsed.dryRun || plan.mode !== "execute_then_confirm") {
+/** Todoist's update has no field for a place, so a move sent along would be confirmed without having happened. */
+function planUpdate(task, options) {
+  const input = taskInput(options);
+  const given = Object.keys(PLACE_FIELDS).filter((field) => input[field] !== undefined);
+  const elsewhere = given.some((field) => String(input[field] ?? "") !== String(task[PLACE_FIELDS[field]] ?? ""));
+  if (elsewhere || options.projectName !== undefined || options.sectionName !== undefined) {
     return {
-      dryRun: parsed.dryRun,
-      ...plan,
+      mode: "clarify",
+      command: null,
+      taskId: task.id,
+      payload: null,
+      confirmation: null,
+      reason: "A task can't be moved to another project, section or parent task here, so nothing was changed. The user can move it in Todoist. Any other change works without naming a place.",
     };
   }
 
-  if (plan.command === "close") {
-    await client.closeTask(plan.taskId);
-    return plan;
-  }
+  const rest = withoutPlace(input);
+  const plan = given.length > 0 && Object.keys(rest).length === 0 ? { taskId: task.id, descriptionLines: [] } : buildTodoistUpdatePlan(task.id, rest);
+  if (plan.payload && !detectTodoistNoop(plan.payload, task).noop) return plan;
+  return { ...plan, mode: "no_change_needed", command: null, payload: null, task: null, confirmation: "No Todoist change was needed." };
+}
 
-  if (plan.command === "update") {
-    await client.updateTask(plan.taskId, plan.payload, { requestId: randomUUID() });
-    return plan;
-  }
+function withoutPlace(input) {
+  return Object.fromEntries(Object.entries(input).filter(([field]) => !(field in PLACE_FIELDS)));
+}
 
-  if (plan.command === "comment") {
-    await client.addComment(
-      { taskId: plan.taskId, content: plan.payload.content },
-      { requestId: randomUUID() },
-    );
-    return plan;
+/** Makes the planned change, or returns what to ask the user first and how to pass on their answer. */
+async function carryOut(client, parsed, plan, { task, fields, now }) {
+  const { command, payload } = plan;
+  const result = await changeTodoistTask(client, { command, task, payload }, { reply: parsed.reply, dryRun: parsed.dryRun, now });
+  const nothing = { dryRun: parsed.dryRun, command: null, taskId: task?.id ?? null, payload: null, confirmation: null };
+  switch (result.status) {
+    case "unneeded":
+      return { ...nothing, mode: "no_change_needed", confirmation: result.reason };
+    case "refused":
+      return { ...nothing, mode: "not_approved", reason: "The reply isn't a plain yes to what was shown, so nothing was changed. Leave it as it is, or ask once if the reply was unclear." };
+    case "ask":
+      return { ...nothing, mode: "approval_required", text: result.text, proposal: result.proposal, guidance: howToAnswer(parsed, result, { task, fields }) };
+    case "allowed":
+      return { ...plan, mode: "execute_then_confirm", dryRun: true, confirmation: `Dry run only. Todoist task ${task?.id} was not changed.` };
+    default:
+      return { dryRun: false, ...plan, mode: "execute_then_confirm", ...(["add", "update"].includes(parsed.command) ? { task: result.response } : {}) };
   }
+}
 
-  return plan;
+function howToAnswer(parsed, { proposal, problem }, { task, fields }) {
+  const target = task ? ` --task-id ${task.id}` : "";
+  const action = parsed.command === "exact-update" ? ` --action ${parsed.options.action}` : "";
+  return [
+    `${YES_PROBLEMS[problem] ?? ""}Nothing was changed. Show the user the text, in their language, and wait. After a plain yes to it, run this with their exact reply:`,
+    `npm run --silent todoist -- ${parsed.command}${target}${action} --approval-json-stdin <<'JSON'`,
+    JSON.stringify({ replyText: "THEIR EXACT REPLY", proposal, ...fields }),
+    "JSON",
+  ].join("\n");
+}
+
+/** A dry run by id. Without Todoist it still shows what would be sent, but not whose task it is, and says so. */
+async function previewChange(parsed, { client, env, now }) {
+  try {
+    return await changeTask(client ?? createTodoistClient({ token: env.TODOIST_API_TOKEN }), parsed, { now });
+  } catch (error) {
+    const plan = planChange(parsed, { id: parsed.options.taskId });
+    if (!plan.command) return { dryRun: true, ...plan };
+    const missing = ALWAYS_ASK.has(plan.command) ? "It needs the user's yes, and Todoist couldn't be read to show them the task." : "Todoist couldn't be read, so this doesn't show whether it needs the user's yes.";
+    return { ...plan, dryRun: true, unread: error.message, confirmation: `Dry run only. Todoist task ${plan.taskId} was not changed. ${missing}` };
+  }
 }
 
 if (process.argv[1] && currentFile === resolve(process.argv[1])) {

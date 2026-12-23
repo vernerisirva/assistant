@@ -23,7 +23,7 @@ export const approvalLanguagePolicy = {
   ],
 };
 
-const acceptedPhrases = new Set([
+export const acceptedPhrases = new Set([
   "approve",
   "approved",
   "confirm",

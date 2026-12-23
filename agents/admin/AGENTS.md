@@ -57,6 +57,9 @@ JSON
 - Use `npm run todoist -- exact-update --match-content "Exact task title" --action complete --dry-run` to preview a change to a task the user names. Every `exact-update` action takes a title this way, and so does `update`, for example `npm run todoist -- update --match-content "Exact task title" --due friday --dry-run`. It acts only when exactly one open task has that title, whatever its case, spacing or style of quotes and dashes. A `clarification_needed` result changed nothing: ask which of its `matches` the user means, never pick one, then use `--task-id`.
 - When a title has an apostrophe, quotes, `$` or backticks, pass it on stdin so the shell never sees it: `exact-update --match-content-stdin --action complete <<'TITLE'`, the title on its own line, then `TITLE`.
 - Use `npm run todoist -- close --task-id TASK_ID --dry-run` to preview completion when needed.
+- To delete a task the user names, run `exact-update` with `--action delete`; to reopen one, `npm run todoist -- reopen --task-id TASK_ID`. Run it without asking first: it changes nothing until the user has said yes. The same goes for any change or new task in a project others share.
+- `approval_required` changed nothing. Send its `text` in the user's language, once, and wait. After a plain yes, run the command in its `guidance` with their exact reply; never write or guess the reply yourself. `not_approved` means the reply was no yes: leave the task as it is.
+- A task can't be moved to another project, section or parent task here. Say so, and that they can move it in Todoist. Never delete it and add it again instead.
 - Task creation checks the open tasks for a duplicate before creating anything. A `clarify` result means no task was created.
 - A duplicate is an exact title match ignoring case and spacing. A differing due date, a recurring existing task, an unreadable list, or a failed check all return `clarify` rather than creating or assuming.
 

@@ -2,14 +2,6 @@ import { isOpenTask } from "./todoist-duplicates.mjs";
 import { comparableTaskTitle, normalizeTodoistDescription } from "./todoist-format.mjs";
 import { detectTodoistNoop } from "./todoist-noop.mjs";
 
-const approvalRequiredActions = new Set([
-  "delete",
-  "bulk-edit",
-  "move",
-  "reopen",
-  "shared-update",
-]);
-
 /** How many close titles a question names at most. */
 const MAX_CLOSE_TITLES = 5;
 
@@ -110,32 +102,13 @@ export function appendExplicitTodoistDetail(description = "", detail = "") {
   return cleanDescription ? `${cleanDescription}\n\n${cleanDetail}` : cleanDetail;
 }
 
-export function buildExactTodoistUpdatePlan(task, {
-  action,
-  detail,
-  replacementDescription,
-  inferredUpdateContent = false,
-  sensitiveContent = false,
-  affectsOtherPeople = false,
-} = {}) {
+/**
+ * What one exact action would send. Whether it may be sent at once is decided
+ * in todoist-change.mjs, from the task and its project.
+ */
+export function buildExactTodoistUpdatePlan(task, { action, detail, replacementDescription } = {}) {
   if (!task?.id) {
     return clarify("One exact Todoist task is required.");
-  }
-
-  if (sensitiveContent) {
-    return approvalRequired("Sensitive Todoist update content requires approval.");
-  }
-
-  if (affectsOtherPeople) {
-    return approvalRequired("Todoist changes affecting other people require approval.");
-  }
-
-  if (inferredUpdateContent) {
-    return approvalRequired("Inferred Todoist update content requires approval.");
-  }
-
-  if (approvalRequiredActions.has(action)) {
-    return approvalRequired("Destructive, bulk, shared, or project-wide Todoist changes require approval.");
   }
 
   switch (action) {
@@ -179,6 +152,14 @@ export function buildExactTodoistUpdatePlan(task, {
         payload: null,
         confirmation: "Marked the Todoist task complete.",
       };
+    case "reopen":
+      return { mode: "approval_required", command: "reopen", taskId: task.id, payload: null, confirmation: "Reopened the Todoist task." };
+    case "delete":
+      return { mode: "approval_required", command: "delete", taskId: task.id, payload: null, confirmation: "Deleted the Todoist task." };
+    case "move":
+    case "bulk-edit":
+    case "shared-update":
+      return clarify("This helper changes one task at a time, and can't move it to another project or section. Nothing was changed.");
     default:
       return clarify("Unsupported exact Todoist update action.");
   }
@@ -230,17 +211,6 @@ function noChangeNeeded(task) {
     taskId: task.id,
     payload: null,
     confirmation: "No Todoist change was needed.",
-  };
-}
-
-function approvalRequired(reason) {
-  return {
-    mode: "approval_required",
-    command: null,
-    taskId: null,
-    payload: null,
-    confirmation: null,
-    reason,
   };
 }
 

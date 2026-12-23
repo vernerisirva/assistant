@@ -13,7 +13,7 @@
  * this as my reset: stop, breathe, don't rush"), so quoted words and what
  * follows a colon or stands on the next line aren't read as an answer.
  */
-import { approvalReplyText, isApprovalMessage } from "./approval-language.mjs";
+import { acceptedPhrases, approvalReplyText, normalizeApprovalText } from "./approval-language.mjs";
 import { isUnsure, saysNo } from "./plan-words.mjs";
 
 // Phones drop the dots ("lagg till", "lisaa"), but "andra" is another word than "ändra".
@@ -27,16 +27,17 @@ const fold = (text) => text.replace(/[äå]/g, "a").replace(/ö/g, "o");
 const setOf = (phrases) => new Set(phrases.split("|").map(fold));
 const YES = setOf(
   [
-    "yep|yeah|yup|aye|bet|you bet|absolutely|definitely|for sure|of course|by all means|agreed|exactly|exactly that|exactly like that|thats exactly it|thats the one|go for it|go on|go on then|crack on|make it happen|please do|do so|do that|lets do it|lets do that|lets go with that|that would be great|that would be lovely|that would be perfect|works for me|sounds great|sounds perfect|looks great|looks perfect|looks right|that looks right|that looks exactly right|thats right|save away|ya",
+    "yep|yeah|yup|aye|bet|you bet|absolutely|definitely|for sure|of course|by all means|agreed|exactly|exactly that|exactly like that|thats exactly it|thats the one|go for it|go on|go on then|crack on|make it happen|please do|do so|do that|lets do it|lets do that|lets go with that|that would be great|that would be lovely|that would be perfect|works for me|sounds great|sounds perfect|looks great|looks perfect|looks right|that looks right|that looks exactly right|thats right|thats correct|save away|ya|go",
     "jajamän|jajamensan|javisst|jadå|jodå|jo|jo men visst|jo men absolut|jo men det är klart|det är klart|klart det|såklart|gärna|gärna det|gör så|precis|precis så|exakt|exakt så|det stämmer|så vill jag ha det|precis så vill jag ha det|fixa det|kör på det|in med den|in med det|sätt in den|sätt in det|låter toppen|låter perfekt|låter jättebra|ser toppen ut|ser perfekt ut|ser jättebra ut|det ser rätt ut|det ser precis rätt ut",
     "jep|jeps|jees|kyllä|kyl|kyl maar|no kyllä|no kyl maar|no totta kai|no tottakai|totta kai|tottakai|tietysti|tietenkin|todellakin|ehdottomasti|tee niin|tee noin|tehdään niin|tehdään noin|niin tehdään|anna mennä|anna palaa|hoida|hoida homma|hyvä on|lyö lukkoon|siitä vaan|mee vaan|mene vaan|sinne vaan|just noin|juuri noin|just näin|juuri näin|just niin|juuri niin|just sitä|sitä just|juuri sitä|se käy|se käy hyvin|se käy oikein hyvin|käy oikein hyvin|se sopii|sopii mainiosti|näyttää hyvält|kuulostaa hyvält|näyttää oikealta|näyttää juuri oikealta",
   ].join("|"),
 );
+const ACCEPTED = new Set([...acceptedPhrases].map(fold));
 const FILLER = setOf(
   [
     "please|pls|perfect|great|nice|good|cool|lovely|brilliant|awesome|excellent|thats great|thats perfect|thats lovely|thats grand|oh|ah|mm|mhm|mm hm|well|then|now|just|and",
     "snälla|toppen|perfekt|bra|jättebra|fett bra|fint|kanon|klockrent|grymt|härligt|det går bra|det går jättebra|det går fint|varsågod|aa|nåjo|bara|nu|då",
-    "kiva|hienoa|hyvä|ole hyvä|loistavaa|mahtavaa|mainiota|oujee|vaan|vain|nyt|sitten",
+    "kiva|hienoa|hyvä|ole hyvä|loistavaa|mahtavaa|mainiota|oujee|vaan|vaa|vain|nyt|sitten",
   ].join("|"),
 );
 // "Yes thanks" is a yes, but "all good thanks" and "det går bra tack" turn something down.
@@ -50,24 +51,27 @@ const JOY = /[\u{1F525}\u{1F4AA}\u{1F64C}\u{1F389}\u{1F4AF}\u{1F60A}\u{1F600}\u{
  * A yes and nothing else, whichever way it is put together: "yes", "ja tack",
  * "jep tee se", "ok kör, do it". It doesn't say what it is for: see
  * `checkConsent` in shown-proposal.mjs.
+ * @param own what is a yes to this one question, such as "delete it"
  */
-export function isPlainYes(reply) {
+export function isPlainYes(reply, own = []) {
   if (IRONIC.test(plain(reply))) return false;
   // "Yesss" and "jepppp" are said with feeling; "jaaa" is a hesitation, so vowels stay as they are.
   const text = String(reply ?? "").replace(JOY, " ").replace(/([b-df-hj-np-tv-z])\1{2,}/giu, "$1");
   const words = approvalReplyText(text)?.split(" ") ?? [];
-  const isYes = (phrase) => YES.has(fold(phrase)) || isApprovalMessage(phrase, { hasPendingApproval: true });
+  const ownYes = new Set(own.map((phrase) => fold(normalizeApprovalText(phrase))));
+  const longest = Math.max(LONGEST, ...[...ownYes].map((phrase) => phrase.split(" ").length));
+  const isYes = (phrase) => [YES, ACCEPTED, ownYes].some((yes) => yes.has(fold(phrase)));
   const said = new Set();
   let last = "";
   for (let at = 0; at < words.length; ) {
-    let length = Math.min(LONGEST, words.length - at);
+    let length = Math.min(longest, words.length - at);
     for (; length > 0; length -= 1) {
       const phrase = words.slice(at, at + length).join(" ");
       if (isYes(phrase)) {
         // "Joo joo" and "ja ja" brush something off.
         if (said.has(phrase)) return false;
         said.add(phrase);
-      } else if (!FILLER.has(fold(phrase)) && !(THANKS.has(fold(phrase)) && (YES.has(fold(last)) || THANKED.has(fold(last))))) continue;
+      } else if (!FILLER.has(fold(phrase)) && !(THANKS.has(fold(phrase)) && [YES, THANKED, ownYes].some((yes) => yes.has(fold(last))))) continue;
       last = phrase;
       break;
     }
