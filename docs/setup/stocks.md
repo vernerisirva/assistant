@@ -39,7 +39,7 @@ The same hourly run then sorts each new event by importance and messages the use
 
 1. `resolve` reads official listings (read-only) and returns `resolved`, `ambiguous` or `none`. A company with two share classes and no class named, or a ticker on two exchanges, is ambiguous: the agent asks, and nothing is stored.
 2. `add` without approval saves nothing. It returns `telegramText` (the listing, the sources that can follow it, and the settings), `digest` and `sources`.
-3. After a plain yes, the agent runs the same `add` with `"approval": {"digest": "<digest>", "replyText": "<the exact reply>"}`. A listing that differs from the preview is refused (`changed_since_preview`), and the reply must pass the same approval check as other Hilla approvals (`not_approved`). The same listing cannot be added twice, and the watchlist holds at most `stockWatch.limits.maxSecurities` (25).
+3. After a plain yes, the agent runs the same `add` with `"approval": {"digest": "<digest>", "replyText": "<the exact reply>"}`. A listing that differs from the preview is refused (`changed_since_preview`), the reply must pass the same approval check as other Hilla approvals (`not_approved`), and a yes that is a day old, or can't be told to be for this preview, makes the agent show it again (`ask_again`). The same listing cannot be added twice, and the watchlist holds at most `stockWatch.limits.maxSecurities` (25).
 
 `thesis`, `ownership` and `remove` follow the same flow, and refuse a yes given for a record that changed since its preview. `settings` (sources, notification level, focus areas, pause and resume) runs on the user's request.
 

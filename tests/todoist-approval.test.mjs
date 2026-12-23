@@ -144,14 +144,22 @@ describe("deleting and reopening a Todoist task", () => {
   it("does nothing on a no, a condition, a question, a delay or anything unclear", async () => {
     for (const text of [
       "no", "nej", "ei", "don't delete it", "ta inte bort den", "älä poista", "keep it", "yes but not the subtasks", "delete it tomorrow", "ta bort den sen",
-      "poista se huomenna", "delete it?", "ska vi ta bort den?", "maybe", "kanske", "ehkä", "ok if it's done", "yes, delete both", "sure, whatever, great idea...", "👎",
-      "don't delete handla mat", "ta bort handla mat sen", "delete handla present", "delete everything", "yes, reopen it", "thanks", "I'm not sure", "delete the comment", "handla mat",
+      "poista se huomenna", "delete it?", "ska vi ta bort den?", "maybe", "kanske", "ehkä", "ok if it's done", "sure, whatever, great idea...", "👎",
+      "don't delete handla mat", "ta bort handla mat sen", "delete handla present", "yes, reopen it", "thanks", "I'm not sure", "delete the comment", "handla mat",
       "THEIR EXACT REPLY",
     ]) {
       const list = todoist([DINNER]);
       const result = await answer(list, await list.run(["delete", "--task-id", "dinner"]), text);
       assert.equal(result.mode, "not_approved", text);
       assert.match(result.reason, /nothing was changed/);
+      assert.deepEqual(list.writes, [], text);
+    }
+    // One question was asked, and the reply is about more: which ones isn't clear.
+    for (const text of ["yes, delete both", "delete everything"]) {
+      const list = todoist([DINNER]);
+      const result = await answer(list, await list.run(["delete", "--task-id", "dinner"]), text);
+      assert.equal(result.mode, "approval_required", text);
+      assert.match(result.guidance, /^The reply is for more than one question/);
       assert.deepEqual(list.writes, [], text);
     }
   });

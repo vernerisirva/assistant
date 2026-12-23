@@ -20,7 +20,7 @@
  * agents/personal/guides/playbooks.md for `npm run inbox:debug` and the tests.
  * Nothing executes on its result.
  */
-import { isPlainYes } from "./approval-language.mjs";
+import { isPlainNo, readYes } from "./approval-language.mjs";
 import { asksForRoutine, asksToReplace } from "./consent-words.mjs";
 import { isPersonalStateText } from "./focus.mjs";
 import { isOrdinary, listMemoryEntries, readMemoryDocument, refuseOverSensitiveMemory, rememberMemoryEntry } from "./memory.mjs";
@@ -59,10 +59,11 @@ export function isProfileText(value) {
  * @param texts what would be written: the routine's name, steps, cue
  */
 export function isExplicitPlaybookConsent(replyText, texts = []) {
-  return isPlainYes(replyText) || asksForRoutine(replyText, texts);
+  return readYes(replyText) !== null || asksForRoutine(replyText, texts);
 }
 
 const isGiven = (replyText) => String(replyText ?? "").trim() !== "";
+const REFUSED = "The user said no, so nothing was saved. Leave it at that.";
 
 // ---------------------------------------------------------------------------
 // Reading.
@@ -121,9 +122,9 @@ export function findPlaybook(memoryPath, { name, domain } = {}) {
  * Saves one playbook. Without `replyText` it only returns the proposal to show
  * (`proposed`), whose id a plain yes has to come back with.
  */
-export function savePlaybook(memoryPath, input, { replyText, proposal, replace = false, now, idGenerator } = {}) {
+export function savePlaybook(memoryPath, input, { replyText, proposal, questions, replace = false, now, idGenerator } = {}) {
   const texts = [input?.name, input?.trigger, input?.cue, ...(Array.isArray(input?.steps) ? input.steps : [])];
-  if (isGiven(replyText) && !isExplicitPlaybookConsent(replyText, texts)) {
+  if (isGiven(replyText) && !isPlainNo(replyText) && !isExplicitPlaybookConsent(replyText, texts)) {
     return notSaved("The reply is not an explicit request to save this routine. Offer once and save only after a clear yes.");
   }
 
@@ -134,7 +135,7 @@ export function savePlaybook(memoryPath, input, { replyText, proposal, replace =
 
   refuseOverSensitiveMemory(memoryPath, { category: domain, key, value: renderPlaybookValue(playbook) });
   const existing = readMemoryDocument(memoryPath).entries.find((entry) => entry.category === domain && entry.key === key);
-  if (existing && !replace) {
+  if (existing && !replace && !isPlainNo(replyText)) {
     const error = new Error(
       `${domain}/${key} is already saved. Change it with update, or replace it only when the user asked to replace it.`,
     );
@@ -148,11 +149,13 @@ export function savePlaybook(memoryPath, input, { replyText, proposal, replace =
     proposal,
     // Replacing what is saved takes words that ask for that; a request to save is not enough.
     asked: asksForRoutine(replyText, texts) && (!existing || asksToReplace(replyText)),
-    isYes: isPlainYes,
+    does: "save",
+    own: [],
     now,
+    questions,
   });
   if (consent.status === "refused") {
-    return notSaved(`${domain}/${key} is already saved, and the reply does not ask to replace it. Ask whether to replace it; nothing was changed.`);
+    return notSaved(consent.isNo ? REFUSED : `${domain}/${key} is already saved, and the reply does not ask to replace it. Ask whether to replace it; nothing was changed.`);
   }
   if (consent.status === "ask") return proposed(consent, { domain, key, ...playbook }, existing ? { replaces: existing.value } : {});
 
@@ -169,9 +172,9 @@ export function savePlaybook(memoryPath, input, { replyText, proposal, replace =
  * returns `clarify` and writes nothing, and so does a change nobody has agreed
  * to yet (`proposed`, as in `savePlaybook`).
  */
-export function updatePlaybook(memoryPath, target, change, { replyText, proposal, now } = {}) {
+export function updatePlaybook(memoryPath, target, change, { replyText, proposal, questions, now } = {}) {
   const texts = [target?.name, ...Object.values(change ?? {}).flatMap((value) => (value && typeof value === "object" ? Object.values(value) : [value]))];
-  if (isGiven(replyText) && !isExplicitPlaybookConsent(replyText, texts)) {
+  if (isGiven(replyText) && !isPlainNo(replyText) && !isExplicitPlaybookConsent(replyText, texts)) {
     return notSaved("The reply is not an explicit request to change this routine. Ask what they want changed.");
   }
 
@@ -226,9 +229,12 @@ export function updatePlaybook(memoryPath, target, change, { replyText, proposal
     replyText,
     proposal,
     asked: asksForRoutine(replyText, texts),
-    isYes: isPlainYes,
+    does: "change",
+    own: [],
     now,
+    questions,
   });
+  if (consent.status === "refused") return notSaved(REFUSED);
   if (consent.status === "ask") return proposed(consent, { domain: current.domain, key: current.key, ...playbook }, { changed: key });
   const entry = rememberMemoryEntry(
     memoryPath,

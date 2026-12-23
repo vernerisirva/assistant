@@ -29,7 +29,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTodoistClient } from "./lib/todoist.mjs";
 import { resolveTodoistProject, resolveTodoistSection, targetStatuses } from "./lib/todoist-targets.mjs";
-import { isPlainNo, isPlainYes } from "./lib/approval-language.mjs";
+import { YES_TO, isPlainNo, isPlainYes, readYes } from "./lib/approval-language.mjs";
 import { resolveOpenClawCommand, resolveOpenClawStateDir } from "./lib/commands.mjs";
 import { projectPath, readJson } from "./lib/config.mjs";
 import { mergedEnv } from "./lib/env.mjs";
@@ -51,7 +51,6 @@ import {
   formatRevisionHold,
   formatRevisionQuestion,
   formatWeekLabel,
-  isWeeklyPlanAcceptance,
   isoWeekId,
   nameTasks,
   nextWeekStart,
@@ -122,7 +121,9 @@ import { localDateInTimeZone } from "./lib/routine-skips.mjs";
 import { shortWeekday } from "./lib/weekly-plan-dates.mjs";
 import { listMemoryEntries } from "./lib/memory.mjs";
 import { DEFAULT_RECIPE_LANGUAGE, RecipeInputError, formatRecipeClarification, localizedMealName, parseRecipeLanguage } from "./lib/recipes.mjs";
+import { liveQuestions } from "./lib/open-questions.mjs";
 import { reportCliError } from "./lib/redact.mjs";
+import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
 import { readTextFromStdin } from "./lib/stdin.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
@@ -222,6 +223,23 @@ export async function runWeeklyPlanCli(argv, overrides = {}) {
     else parsed.options.replyText = await reply;
   }
 
+  const result = await runCommand(parsed, context);
+  noteQuestion(result, context);
+  return result;
+}
+
+/** What an OK to a shown plan, or to a shown change of an applied one, is an answer to (open-questions.mjs). */
+const planQuestion = (planId, version, { now }) => ({ key: `plan ${planId} v${version}`, does: "create", now: now() });
+const changeQuestion = (planId, record, { now }) => ({ key: `change to ${planId}: ${record.digest}`, does: "change", now: now() });
+
+/** Notes what a result asks the user: whether a plan is right, whether to try again, or whether to make a change. */
+function noteQuestion({ status, planId, version, proposalId }, context) {
+  const { questions, store } = context;
+  if (["pending", "failed", "applied_with_errors"].includes(status) && version) questions.asked(planQuestion(planId, version, context));
+  if (status === "proposed") questions.asked(changeQuestion(planId, store.readPlan(planId).reconciliations.find(({ id }) => id === proposalId), context));
+}
+
+async function runCommand(parsed, context) {
   switch (parsed.command) {
     case "help":
       return {
@@ -271,6 +289,7 @@ function createContext({
   env = mergedEnv(projectPath(root, ".env")),
   stateDir,
   store,
+  questions,
   loadPlanningConfig,
   schedules,
   todoistClient,
@@ -317,6 +336,7 @@ function createContext({
     settings,
     schedules: loadedSchedules,
     store: store ?? createWeeklyPlanStore({ stateDir: resolvedStateDir }),
+    questions: questions ?? liveQuestions({ root, env, stateDir: resolvedStateDir }),
     // Read-only: the golf week quotes a saved cue word and routine names.
     memoryPath: memoryPath ?? (env.ASSISTANT_MEMORY_PATH || projectPath(root, ".openclaw/state/memory/preferences.json")),
     planning: () => {
@@ -1039,13 +1059,27 @@ function requireQuestion(value) {
 async function accept(options, context) {
   const planId = resolveAcceptedPlanId(options, context);
   const shown = context.store.readPlan(planId);
+  const question = { ...planQuestion(planId, shown.currentVersion, context), askedAt: shown.apply?.finishedAt ?? shown.displayedAt };
+  const yes = readYes(options.replyText, YES_TO.create);
+  // Once an OK couldn't be carried out, "try again" is one too, and can be for nothing else.
+  const isYes = yes !== null || asksToCreate(options.replyText);
+  const problem = yes && context.questions.problemWith({ ...question, yes });
+  if (problem) {
+    const isSeen = problem !== "unseen";
+    if (isSeen) context.questions.asked(question);
+    return {
+      status: "not_accepted",
+      planId,
+      applied: false,
+      telegramText: null,
+      message: `${YES_PROBLEMS[problem]}Nothing was created. ${isSeen ? `Ask in one short sentence whether to create the plan for ${formatWeekLabel(shown.weekStart)} as it was shown, and` : "Send them the plan as it is now, wait for their OK to it, and"} run accept again with their answer.`,
+    };
+  }
   if (["failed", "applied", "applied_with_errors"].includes(shown.status)) return createMissing(shown, options, context);
   // "Create the tasks" could be about this week's missing ones as well as the plan that waits. "OK" is about what they saw last.
-  const today = localDateInTimeZone(context.now(), context.settings().timezone);
-  const isAboutEither = !options.planId && isWeeklyPlanAcceptance(options.replyText) && !isPlainYes(options.replyText) && recoverablePlans(context.store.listPlans(), today).length > 0;
-  // Once an OK couldn't be carried out, "try again" is one too.
-  const isAccepted = hasFailedAcceptance(shown) ? asksToCreate(options.replyText) : isWeeklyPlanAcceptance(options.replyText) && !isAboutEither;
-  if (!isAccepted) {
+  const today = localDateInTimeZone(question.now, context.settings().timezone);
+  const isAboutEither = !options.planId && yes?.named && recoverablePlans(context.store.listPlans(), today).length > 0;
+  if (hasFailedAcceptance(shown) ? !isYes : !yes || isAboutEither) {
     return {
       status: "not_accepted",
       planId,
@@ -1060,6 +1094,7 @@ async function accept(options, context) {
 }
 
 async function applyNow(planId, { trigger, expectedVersion }, context) {
+  context.questions.agreed(planQuestion(planId, expectedVersion, context));
   const result = await applyWeeklyPlan({
     store: context.store,
     planId,
@@ -1157,6 +1192,7 @@ async function cancel(options, context) {
     },
     { waitMs: context.lockWaitMs },
   );
+  context.questions.refused(planQuestion(planId, document.currentVersion, context));
   return {
     status: document.status,
     planId,
@@ -1366,7 +1402,7 @@ async function applyDue(options, context) {
   for (const document of store.listPlans()) {
     if (!isDeliveryRetryDue(document, now, { today })) continue;
     try {
-      await display(document.planId, { send: true }, context);
+      noteQuestion(await display(document.planId, { send: true }, context), context);
     } catch (error) {
       if (error.code === "PLAN_LOCKED" || error.deliveryFailed) continue;
       // Anything else pauses like a failed send, and the same error is reported once, not at every check.
@@ -1394,7 +1430,10 @@ async function applyDue(options, context) {
         ...(context.retryDelaysMs ? { retryDelaysMs: context.retryDelaysMs } : {}),
         timezone: context.settings().timezone,
       });
-      if (result.summary) summaries.push(result.summary);
+      if (result.summary) {
+        summaries.push(result.summary);
+        noteQuestion({ status: result.document.status, planId: document.planId, version: result.document.currentVersion }, context);
+      }
     } catch (error) {
       if (error.code === "PLAN_LOCKED") continue;
       failures += 1;
@@ -1531,7 +1570,24 @@ async function proposeChanges({ planId, changes, replan = false, retry = false, 
 async function reconcileApply(options, context) {
   const store = context.store;
   const planId = options.planId ?? resolveProposalPlanId(store, options.proposalId);
+  const document = store.readPlan(planId);
+  const record = document.reconciliations?.find(({ id, status }) => id === options.proposalId && ["proposed", "applying"].includes(status));
+  const question = record && changeQuestion(planId, record, context);
+  const yes = record && readYes(options.replyText, YES_TO.change);
+  const problem = yes && context.questions.problemWith({ ...question, askedAt: record.createdAt, yes });
+  if (problem) {
+    return {
+      status: "proposed",
+      planId,
+      proposalId: record.id,
+      changes: record.changes.length,
+      telegramText: formatReconciliationProposal(document, record),
+      message: `${YES_PROBLEMS[problem]}Nothing was changed. Show them telegramText again, and run this command again with their answer to it.`,
+    };
+  }
+  if (yes) context.questions.agreed(question);
   if (isPlainNo(options.replyText)) {
+    if (record) context.questions.refused(question);
     return { planId, proposalId: options.proposalId, ...(await declineReconciliation({ store, planId, proposalId: options.proposalId, now: context.now, lockWaitMs: context.lockWaitMs })) };
   }
   const result = await applyReconciliation({

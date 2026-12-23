@@ -44,6 +44,7 @@ import { localDate } from "./lib/contract-dates.mjs";
 import { mergedEnv } from "./lib/env.mjs";
 import { changedJobs, createGatewayCron, createProjectOpenClawRunner, publicCronJob } from "./lib/live-cron.mjs";
 import { resolveOpenClawStateDir } from "./lib/commands.mjs";
+import { liveQuestions } from "./lib/open-questions.mjs";
 import {
   ALERT_REQUEST_PATTERN,
   EVENT_ID_PATTERN,
@@ -254,6 +255,7 @@ export async function runStocksCli(argv, overrides = {}) {
         coverage: (security, monitoring) => sourceCoverage(security, monitoring, context.sources()).filter((source) => source.status !== "not_applicable"),
         maxWatched: context.settings().limits.maxSecurities,
         monitorRunning: context.monitorRunning(),
+        questions: context.questions,
       });
       // A removed security's events, source notes and alert notes go with it.
       if (command === "remove" && result.status === "removed" && result.watchId) {
@@ -290,6 +292,7 @@ function createContext(
     nodePath,
     baseStateDir,
     store: createWatchlistStore({ stateDir: watchDir }),
+    questions: liveQuestions({ root, env: resolvedEnv, stateDir: baseStateDir }),
     monitorStore,
     alertStore: createAlertStore({ stateDir: watchDir }),
     preferencesStore: createPreferencesStore({ stateDir: watchDir }),

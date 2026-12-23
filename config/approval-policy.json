@@ -472,6 +472,7 @@
   "approvalLanguage": {
     "mode": "flexible-explicit",
     "requiresPendingApprovalPrompt": true,
+    "countsOnlyFor": "the-last-question-the-user-was-shown-and-has-not-refused-within-a-day",
     "acceptedExamples": ["approve", "ok", "okay", "that's ok", "yes do it", "yes, looks good", "ja, det ser bra ut", "joo, näyttää hyvältä", "go ahead", "proceed", "sounds good", "looks good", "sure"],
     "rejectedExamples": ["no", "do not approve", "stop", "cancel", "is that ok?", "maybe ok", "yes, but move gym to friday"]
   },

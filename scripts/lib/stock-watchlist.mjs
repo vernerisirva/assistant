@@ -23,11 +23,12 @@
  * Nothing in this module trades, places orders, connects to a broker or
  * contacts anyone.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { YES_TO, isPlainYes } from "./approval-language.mjs";
+import { YES_TO } from "./approval-language.mjs";
 import { EXCHANGES, SOURCE_IDENTIFIERS, describeSecurity, nameKey, normalizeIdentifiers, normalizeSecurity, normalizeTicker, sameListing } from "./stock-identity.mjs";
+import { checkApproval } from "./shown-proposal.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
 import { cleanLine, comparableText, namesAccount, namesCredential, readsLikeInstructions } from "./text-safety.mjs";
 
@@ -138,11 +139,6 @@ function normalizeFocusAreas(input) {
 
 export function newWatchId(random = randomBytes) {
   return `sw-${random(4).toString("hex")}`;
-}
-
-/** A canonical, order-independent digest of what the user is asked to approve. */
-export function stockChangeDigest(action, { id = null, revision = 0, payload }) {
-  return createHash("sha256").update(canonicalJson({ scope: "stock-watch", action, id, revision, payload })).digest("hex").slice(0, 16);
 }
 
 export function canonicalJson(value) {
@@ -373,15 +369,18 @@ export function resolveWatched(records, selector = {}) {
 /**
  * Runs one watchlist action. `add`, `thesis`, `ownership` and `remove` are
  * previews unless the input carries `approval: {digest, replyText}` with the
- * preview's digest and a plain yes. `settings` runs on the user's request.
- * `coverage(security, monitoring)` says which sources can follow a security.
+ * preview's digest and a plain yes to it (`checkApproval`). `settings` runs on
+ * the user's request. `coverage(security, monitoring)` says which sources can
+ * follow a security, `questions` what else the user was asked.
  */
-export function runStockAction(action, input, { store, now = new Date(), random = randomBytes, coverage = () => [], maxWatched = DEFAULT_MAX_WATCHED, monitorRunning = false }) {
+export function runStockAction(action, input, { store, now = new Date(), random = randomBytes, coverage = () => [], maxWatched = DEFAULT_MAX_WATCHED, monitorRunning = false, questions }) {
   if (!STOCK_ACTIONS.includes(action)) throw new Error(`Unknown stock watchlist action: ${action}`);
   if (!input || typeof input !== "object" || Array.isArray(input)) return invalid(["the input must be a JSON object"]);
   const { approval, ...payload } = input;
   if (approval !== undefined && action === "settings") return invalid(["approval: settings run on the user's request and take no approval"]);
-  const context = { store, now, random, approval, coverage, maxWatched, monitorRunning };
+  if (approval !== undefined && (!approval || typeof approval !== "object" || Array.isArray(approval))) return invalid(["approval: must be {digest, replyText}"]);
+  const consent = (change, details, does, own) => checkApproval({ scope: `stock.${change}`, payload: details, does, own, approval, now, questions });
+  const context = { store, now, random, consent, coverage, maxWatched, monitorRunning };
   switch (action) {
     case "add":
       return addSecurity(payload, context);
@@ -421,9 +420,8 @@ function addSecurity(payload, context) {
   const { records } = context.store.listWithIssues();
   const blocked = addBlocked(records, draft, context);
   if (blocked) return blocked;
-  const digest = stockChangeDigest("add", { payload: draft });
-
-  if (context.approval === undefined) {
+  const { digest, refusal } = context.consent("add", { draft }, "save", [...YES_TO.follow, ...YES_TO.save]);
+  if (digest) {
     return {
       ok: true,
       status: "preview",
@@ -432,10 +430,9 @@ function addSecurity(payload, context) {
       sources: context.coverage(draft.security, draft.monitoring),
       telegramText: formatAddPreview(draft, context),
       guidance:
-        "Nothing is saved yet. Send telegramText unchanged (one short sentence before it is fine) and wait for the user's reply. Save only after a plain yes: run add again with the same JSON plus {\"approval\": {\"digest\": \"<digest>\", \"replyText\": \"<their exact reply>\"}}. If they change something, run a new preview instead.",
+        "Nothing is saved yet. Send telegramText unchanged (one short sentence before it is fine) and wait for the user's reply. Save only after a plain yes: run add again with the same JSON plus {\"approval\": {\"digest\": \"<digest>\", \"replyText\": \"<their exact reply>\"}}. A plain no goes the same way, which closes the question. If they change something, run a new preview instead.",
     };
   }
-  const refusal = approvalRefusal(context.approval, digest, new Set([...YES_TO.follow, ...YES_TO.save]));
   if (refusal) return refusal;
 
   return context.store.withLock(() => {
@@ -602,8 +599,8 @@ function changeRecord(action, payload, context, build) {
   if (built.unchanged) {
     return { ok: true, status: "unchanged", action, security: summarizeWatched(record), telegramText: `That doesn't change anything stored for ${describeSecurity(record.security)}.` };
   }
-  const digest = stockChangeDigest(action, { id: record.id, revision: record.revision, payload: { from: built.from, to: built.to, reason } });
-  if (context.approval === undefined) {
+  const { digest, refusal } = context.consent(action, { id: record.id, revision: record.revision, from: built.from, to: built.to, reason }, built.to === null ? "remove" : "save");
+  if (digest) {
     return {
       ok: true,
       status: "preview",
@@ -612,10 +609,9 @@ function changeRecord(action, payload, context, build) {
       watchId: record.id,
       telegramText: formatChangePreview(action, record, built),
       guidance:
-        "Nothing is saved yet. Send telegramText unchanged and wait for the user's reply. Save only after a plain yes: run the same command again with {\"id\": \"<watchId>\"}, the same change and {\"approval\": {\"digest\": \"<digest>\", \"replyText\": \"<their exact reply>\"}}.",
+        "Nothing is saved yet. Send telegramText unchanged and wait for the user's reply. Save only after a plain yes: run the same command again with {\"id\": \"<watchId>\"}, the same change and {\"approval\": {\"digest\": \"<digest>\", \"replyText\": \"<their exact reply>\"}}. A plain no goes the same way, which closes the question.",
     };
   }
-  const refusal = approvalRefusal(context.approval, digest, built.to === null ? YES_TO.remove : YES_TO.save);
   if (refusal) return refusal;
   return context.store.withLock(() => {
     const current = context.store.read(record.id);
@@ -637,8 +633,8 @@ function removeSecurity(payload, context) {
   if (resolution && resolution.status !== "resolved") return resolution;
   const record = resolution?.record ?? null;
   const id = record?.id ?? broken.id;
-  const digest = stockChangeDigest("remove", { id, revision: record?.revision ?? 0, payload: { id } });
-  if (context.approval === undefined) {
+  const { digest, refusal } = context.consent("remove", { id, revision: record?.revision ?? 0 }, "remove");
+  if (digest) {
     return {
       ok: true,
       status: "preview",
@@ -648,10 +644,9 @@ function removeSecurity(payload, context) {
       telegramText: record
         ? `Remove ${describeSecurity(record.security)} from your watchlist? Its settings${record.thesis ? ", your thesis" : ""} and the events I've found go with it, and I stop checking its sources. To keep everything, I can pause it instead. Reply yes to remove.`
         : "One watchlist record can't be read. Delete that record file? This can't be undone. Reply yes to delete.",
-      guidance: "Nothing is removed yet. Remove only after a plain yes, with the digest and their exact reply as approval.",
+      guidance: "Nothing is removed yet. Remove only after a plain yes, with the digest and their exact reply as approval. A plain no goes the same way, which closes the question.",
     };
   }
-  const refusal = approvalRefusal(context.approval, digest, YES_TO.remove);
   if (refusal) return refusal;
   return context.store.withLock(() => {
     if (record && context.store.read(id).revision !== record.revision) return changedSincePreview();
@@ -688,20 +683,6 @@ function resolveSelector(records, payload) {
     telegramText: `Which one do you mean? ${resolution.candidates.map((record) => describeSecurity(record.security)).join("; ")}.`,
     guidance: "Nothing was changed. Ask the user which one they mean, then run the command again with its id.",
   };
-}
-
-/** @param own what is a yes to this question besides "yes" */
-function approvalRefusal(approval, digest, own) {
-  if (!approval || typeof approval !== "object" || Array.isArray(approval)) return invalid(["approval: must be {digest, replyText}"]);
-  if (approval.digest !== digest) return changedSincePreview();
-  if (!isPlainYes(approval.replyText, own)) {
-    return {
-      ok: false,
-      status: "not_approved",
-      message: "The reply is not a plain yes, so nothing was saved. Ask the user to confirm the shown details, or make the change they asked for and show a new preview.",
-    };
-  }
-  return null;
 }
 
 function changedSincePreview() {

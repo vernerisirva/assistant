@@ -9,7 +9,6 @@
  * yes to exactly that, while the task is still as it was shown, carries it out.
  */
 import { randomUUID } from "node:crypto";
-import { isPlainYes } from "./approval-language.mjs";
 import { checkConsent } from "./shown-proposal.mjs";
 
 export const ALWAYS_ASK = new Set(["delete", "reopen"]);
@@ -22,6 +21,9 @@ const QUESTIONS = {
   comment: "Add this comment to a Todoist task that others share?",
   add: "Add this Todoist task to a project others share?",
 };
+
+/** What each question is about, for a yes that says so (`YES_TO`). */
+const DOES = { delete: "remove", reopen: "reopen", close: "complete", update: "change", comment: "create", add: "create" };
 
 /** What a yes to each question may say besides "yes". "…" is "it", or the name of what the question is about. */
 const OWN_WORDS = {
@@ -59,10 +61,11 @@ const WRITES = {
  * @param change `command` (add, update, comment, close, reopen or delete), the wire `payload`, and except for add the
  *   `task` as Todoist has it now
  * @param reply `replyText` and `proposal`, when the user has answered
+ * @param questions what else the user was asked (open-questions.mjs)
  * @returns by `status`: `done` with Todoist's `response`; `allowed` instead, on a dry run; `unneeded` with the `reason`;
  *   `ask` with the `text` to show, its `proposal` id and what was wrong with a yes that came (`problem`); or `refused`
  */
-export async function changeTodoistTask(client, change, { reply = {}, dryRun = false, now } = {}) {
+export async function changeTodoistTask(client, change, { reply = {}, dryRun = false, now, questions } = {}) {
   const { command, task, payload } = change;
   const reason = UNNEEDED[command]?.(task);
   if (reason) return { status: "unneeded", reason };
@@ -76,8 +79,10 @@ export async function changeTodoistTask(client, change, { reply = {}, dryRun = f
       payload: { payload, task: stateOf(task), project: [project.id, project.name, project.is_shared], along: along.map(({ id, content }) => [id, content]) },
       replyText: reply.replyText,
       proposal: reply.proposal,
-      isYes: (text) => isPlainYes(text, ownWords(change)),
+      does: DOES[command],
+      own: ownWords(change),
       now,
+      questions: dryRun ? undefined : questions,
     });
     if (consent.status !== "approved") return { ...consent, text: describe(change, project, along) };
   }

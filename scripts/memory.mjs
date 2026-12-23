@@ -25,6 +25,7 @@ import {
   unprotectMemory,
 } from "./lib/memory.mjs";
 import { projectPath } from "./lib/config.mjs";
+import { liveQuestions } from "./lib/open-questions.mjs";
 import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
 import { reportCliError } from "./lib/redact.mjs";
 
@@ -108,6 +109,7 @@ export async function runMemoryCli(
     stdin = process.stdin,
     now,
     idGenerator,
+    questions,
   } = {},
 ) {
   const parsed = parseMemoryArgs(argv);
@@ -134,7 +136,7 @@ export async function runMemoryCli(
 
   if (parsed.command === "remember") {
     const { replyText, proposal, ...input } = parsed.jsonStdin ? { source: "telegram", ...(await readJson(stdin, "remember")) } : parsed.options;
-    const result = saveMemory(memoryPath, input, { replyText, proposal, mustClassify: true, dryRun: parsed.dryRun, now, idGenerator });
+    const result = saveMemory(memoryPath, input, { replyText, proposal, questions, mustClassify: true, dryRun: parsed.dryRun, now, idGenerator });
     if (result.status === "unclassified") return { remembered: false, status: "unclassified", guidance: CLASSIFY };
     const asked = result.status === "saved" ? null : askFor(result, buildMemoryApprovalPrompt(input, { replaces: result.replaces }), "remember");
     if (parsed.dryRun) {
@@ -168,7 +170,7 @@ export async function runMemoryCli(
 
   if (parsed.command === "unprotect") {
     const { id, replyText, proposal } = parsed.jsonStdin ? await readJson(stdin, "unprotect") : parsed.options;
-    const result = unprotectMemory(memoryPath, id, { replyText, proposal, now });
+    const result = unprotectMemory(memoryPath, id, { replyText, proposal, questions, now });
     if (result.status !== "saved") return { unprotected: false, ...askFor(result, result.entry && buildMemoryApprovalPrompt(result.entry, { unprotect: true }), "unprotect") };
     return result.unchanged ? { unprotected: false, unchanged: true, entry: result.entry } : { unprotected: true, entry: result.entry };
   }
@@ -223,7 +225,7 @@ function askFor(result, prompt, command) {
       ...(isFood ? ["Meal plans don't see it either, so a plan can still include this food."] : []),
     ].join("\n"),
     proposal: result.proposal,
-    guidance: `${YES_PROBLEMS[result.problem] ?? ""}Nothing is stored yet. Show the user the text, in their language, and wait. After a plain yes, run npm run --silent memory -- ${command} --json-stdin with ${command === "remember" ? "the same category, key and value" : "the same id"}, their exact reply as "replyText" and "proposal": "${result.proposal}". Store it nowhere else.`,
+    guidance: `${YES_PROBLEMS[result.problem] ?? ""}Nothing is stored yet. Show the user the text, in their language, and wait. After a plain yes or no, run npm run --silent memory -- ${command} --json-stdin with ${command === "remember" ? "the same category, key and value" : "the same id"}, their exact reply as "replyText" and "proposal": "${result.proposal}". Store it nowhere else.`,
   };
 }
 
@@ -246,7 +248,7 @@ async function readJson(stdin, command) {
 
 if (process.argv[1] && currentFile === resolve(process.argv[1])) {
   try {
-    const result = await runMemoryCli(process.argv.slice(2));
+    const result = await runMemoryCli(process.argv.slice(2), { questions: liveQuestions({ root: projectRoot }) });
     console.log(JSON.stringify(result, null, 2));
   } catch (error) {
     reportCliError(error);

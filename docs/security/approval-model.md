@@ -6,6 +6,20 @@ Every approval prompt must say which agent is acting, what action is proposed, w
 
 Approval wording is flexible but must be explicit and tied to a pending approval prompt. Short natural replies such as `approve`, `ok`, `that's ok`, `yes do it`, `go ahead`, `proceed`, `sounds good`, and `looks good` are allowed, and so are their plain Swedish and Finnish equivalents such as `ja`, `okej`, `kör`, `ser bra ut`, `joo`, and `kyllä`. They combine as people combine them: `Yes, looks good`, `Ja, det ser bra ut`, `Joo, näyttää hyvältä`. Every part of such a reply has to be a yes, or add nothing to one (`please`, `tack`); one word more, such as `but` or `except`, and it is something to ask about. A question about one kind of thing takes the words for it too: `Yes, save it` saves, and deletes nothing. `scripts/lib/approval-language.mjs` decides that for every approval alike. Questions, hedges, and denials such as `maybe ok`, `probably`, `is that ok?`, `can you approve this?`, `no`, `stop`, and `cancel` are not approvals. Neither is a reply with a question mark in any script (`ok？`, `ok ❓`), an ellipsis (`ok…`), or an emoji other than 👍, 👌, ✅, ✔ or ☑ (`ok 👎`, `ok 🤔`).
 
+## Which Question A Yes Answers
+
+A `yes` says nothing about what it is for, and more than one question can wait at once. So every helper that asks first returns an id made from exactly what it would do and the state it found, and the yes counts only when it comes back with an id that still fits: not for another action or target, not for changed content, not after the thing itself has changed, and not a day later (`scripts/lib/shown-proposal.mjs`).
+
+The assistant passes the reply on, and could do that for the wrong question. `scripts/lib/open-questions.mjs` therefore notes when each question was asked and answered, and a yes carries out nothing when:
+
+- the user hasn't seen the question, because it was asked in the very turn their message started;
+- they have said no to it, and it hasn't been asked again;
+- they were asked something else in a later message, which the reply could be for.
+
+The assistant then asks again, and the next yes counts. The questions of one message are answered together. `Yes, both` covers the last two questions, `Yes, all of them` those of the last message, and neither counts when only one waits. Words that say what to do go to the question about that: `Yes, save it` saves the memory, though a Todoist question came after it.
+
+This holds for sensitive memories, routines, Todoist, contracts, stocks, the weekly plan and changes to it. The log is one owner-only file, `.openclaw/state/approvals/questions.json`. It keeps a day of hashes and times, never what was asked. A question the assistant asks only in its own words isn't in it, and nothing in it shows who wrote a reply. When it can't be read, a yes is still held to its id.
+
 ## Action Classes
 
 Read-only actions do not need approval:
@@ -75,7 +89,7 @@ Ask a clarifying question when the target is ambiguous, such as `change my tasks
 
 Telegram approval is still required for Todoist deletes, reopens, moves between projects/sections, bulk edits, shared/project-wide changes, sensitive content, inferred update content, or changes that affect other people.
 
-The code holds part of this, whatever a prompt says. Every change the Todoist command makes goes through `scripts/lib/todoist-change.mjs`; the weekly plan's own changes have their own approval, described below. Deleting or reopening a task, any change or new task in a project others share, and any change to a task assigned to someone else first returns `approval_required`: nothing has changed, `text` says what would happen (the task, its project and date, the open subtasks that go with it, that it repeats, that others share it), and `proposal` is an id made from exactly that. The change is made only when the user's plain yes, in English, Swedish or Finnish, comes back with that id within 24 hours and the task is still as it was shown. A no, a condition, a question or a yes to something else changes nothing. If Todoist can't say whose project it is, nothing changes either. Moves are refused, because Todoist's update ignores a new place.
+The code holds part of this, whatever a prompt says. Every change the Todoist command makes goes through `scripts/lib/todoist-change.mjs`; the weekly plan's own changes have their own approval, described below. Deleting or reopening a task, any change or new task in a project others share, and any change to a task assigned to someone else first returns `approval_required`: nothing has changed, `text` says what would happen (the task, its project and date, the open subtasks that go with it, that it repeats, that others share it), and `proposal` is an id made from exactly that. The change is made only when the user's plain yes, in English, Swedish or Finnish, comes back with that id within 24 hours, for this question and no later one, and the task is still as it was shown. A no, a condition, a question or a yes to something else changes nothing. If Todoist can't say whose project it is, nothing changes either. Moves are refused, because Todoist's update ignores a new place.
 
 One change to one task of the user's own goes straight through, with no extra question. Bulk edits, sensitive content and inferred content are for the assistant to notice, and so is a description replaced without being asked: the helper sees one change at a time and not the conversation. The id shows what was proposed, not who said yes, so it is no protection against a program that wants to forge a reply. `enforcedInCode` and `leftToTheAssistant` in `config/approval-policy.json` list which rule is which.
 
@@ -121,7 +135,7 @@ Sensitive feedback is not stored. Ask the user to rephrase without private healt
 
 ## Memory
 
-Hilla remembers what the user explicitly asks it to, in one local file. An ordinary preference is saved at once. A sensitive one (health, private finances, account and identity numbers, feelings) is saved only after the user's plain yes to exactly the entry they were shown, under the approval-language rules above; the yes comes back with the proposal's id and counts for a day, for that entry only, and only while what it would replace is unchanged.
+Hilla remembers what the user explicitly asks it to, in one local file. An ordinary preference is saved at once. A sensitive one (health, private finances, account and identity numbers, feelings) is saved only after the user's plain yes to exactly the entry they were shown, under the approval-language rules above; the yes comes back with the proposal's id and counts for a day, for that entry and question only, and only while what it would replace is unchanged.
 
 The assistant has to say for every memory whether it is sensitive, since it understands hints no word list does, and the store checks the text itself, in three languages: either one is enough to make it sensitive. Sensitive entries never lose their protection on the way: an update, a merge that carries their text along, another spelling of the key, the same key in another category (unless it is a word many subjects share, such as `note`), or a write from other code keeps them sensitive or is refused. Only `unprotect` makes one ordinary, after a yes to that alone. Lists, routines and scheduled runs leave sensitive entries out. Passwords, codes, keys and judgements of the user are never stored. The policy entry is `memory` in `config/approval-policy.json`; the commands are in `docs/setup/memory.md`.
 
@@ -196,7 +210,7 @@ The watch stops sending when the user turns a contract's watch off, when its job
 
 The stock watchlist keeps the listed companies the user asked Hilla to follow, how closely to follow each, and the investment thesis they chose to share. It is private: its own owner-only folder under the runtime state, one owner-only file per security, written atomically under a lock, never memory.
 
-Following a security, storing, changing or removing a thesis, recording whether the user owns shares, and removing a security are approval-gated. Each first returns a preview with a digest, and is committed only when it comes back with that digest and the user's own plain yes, under the approval-language rules above. Settings that only change how closely Hilla follows a stock (which sources, how loud, paused or not) run on the user's request.
+Following a security, storing, changing or removing a thesis, recording whether the user owns shares, and removing a security are approval-gated. Each first returns a preview with a digest, and is committed only when it comes back with that digest and the user's own plain yes to it within a day, under the approval-language rules above. Settings that only change how closely Hilla follows a stock (which sources, how loud, paused or not) run on the user's request.
 
 A security is always an exchange and the ticker on that exchange, from an official listing where one exists, never a ticker alone. When a name or ticker fits several securities (two share classes, two exchanges), Hilla asks before anything is stored. Following a stock never implies owning it: ownership stays unknown unless the user says otherwise and approves storing it, and no position size, purchase price, portfolio value or account detail is ever kept. A thesis is only the user's own stated assumptions; Hilla never writes, infers or rewrites one.
 
