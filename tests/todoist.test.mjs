@@ -37,13 +37,21 @@ import {
 import { detectTodoistNoop } from "../scripts/lib/todoist-noop.mjs";
 import { parseTodoistArgs, runTodoistCli } from "../scripts/todoist.mjs";
 
+/** A project of the user's own, which nobody shares. */
+const getProject = async (id) => ({ id, name: "Own", is_shared: false });
+
+/** Every request is recorded. A task or project read by its id is one of the user's own. */
 function recordingClient(calls, response = { id: "task-new", content: "Created" }, openTasks = []) {
   return createTodoistClient({
     token: "todoist-secret",
     fetchImpl: async (url, options) => {
       const method = options.method ?? "GET";
       calls.push({ url, options, method, body: JSON.parse(options.body ?? "null") });
-      return jsonResponse(method === "GET" ? { results: openTasks } : response);
+      if (method !== "GET") return jsonResponse(response);
+      const [, kind, id] = /\/api\/v1\/(tasks|projects)\/([^/?]+)$/.exec(url) ?? [];
+      if (kind === "tasks") return jsonResponse({ id, content: "Existing", project_id: "own" });
+      if (kind === "projects") return jsonResponse(await getProject(id));
+      return jsonResponse({ results: openTasks });
     },
   });
 }
@@ -416,18 +424,15 @@ describe("exact Todoist update helpers", () => {
     );
   });
 
-  it("rejects inferred substantive detail and unsafe exact update actions", () => {
-    assert.equal(
-      buildExactTodoistUpdatePlan(tasks[0], {
-        action: "append-detail",
-        inferredUpdateContent: true,
-      }).mode,
-      "approval_required",
-    );
-    assert.equal(
-      buildExactTodoistUpdatePlan(tasks[0], { action: "delete" }).mode,
-      "approval_required",
-    );
+  it("marks a delete and a reopen as needing approval, and has no plan for what it can't do", () => {
+    for (const action of ["delete", "reopen"]) {
+      const plan = buildExactTodoistUpdatePlan(tasks[0], { action });
+      assert.deepEqual([plan.mode, plan.command, plan.payload], ["approval_required", action, null]);
+    }
+    for (const action of ["move", "bulk-edit", "shared-update", "archive", undefined]) {
+      const plan = buildExactTodoistUpdatePlan(tasks[0], { action });
+      assert.deepEqual([plan.mode, plan.command, plan.payload], ["clarify", null, null], action);
+    }
   });
 });
 
@@ -439,6 +444,7 @@ describe("Todoist exact-update CLI flow", () => {
         calls.push(["getTask", taskId]);
         return { id: taskId, content: "AI video", description: "  Line one  \n\n\nLine two  " };
       },
+      getProject,
       async updateTask() {
         throw new Error("dry-run must not update");
       },
@@ -488,6 +494,7 @@ describe("Todoist exact-update CLI flow", () => {
         calls.push(["getTask", taskId]);
         return { id: taskId, content: "Gym workout", description: "" };
       },
+      getProject,
       async closeTask(taskId) {
         calls.push(["closeTask", taskId]);
         return true;
@@ -1435,6 +1442,7 @@ describe("preview and wire payload agree on clearing fields", () => {
       async getTask(taskId) {
         return { id: taskId, content: "AI video", description: "   \n  " };
       },
+      getProject,
       async updateTask(taskId, payload) {
         calls.push({ taskId, payload });
         return true;
@@ -2238,6 +2246,8 @@ describe("name targeting through the CLI", () => {
         { id: "s-ai-iv", name: "Interviews", project_id: "p-ai" },
       ]; },
       async getTasks() { calls.push(["getTasks"]); return openTasks; },
+      async getSection(id) { calls.push(["getSection"]); return { id, project_id: id === "s-raw" ? "p-raw" : "p-work" }; },
+      async getProject(id) { calls.push(["getProject"]); return getProject(id); },
       async addTask(payload, options) { calls.push(["addTask", payload, options?.requestId ? "has-request-id" : "none"]); return { id: "new" }; },
     };
   }
@@ -2249,7 +2259,7 @@ describe("name targeting through the CLI", () => {
       { client: namedClient(calls) },
     );
 
-    assert.deepEqual(calls.map((call) => call[0]), ["getProjects", "getSections", "getTasks", "addTask"]);
+    assert.deepEqual(calls.map((call) => call[0]), ["getProjects", "getSections", "getTasks", "getSection", "getProject", "addTask"]);
     assert.equal(calls[1][1], "p-work", "sections must be read scoped to the resolved project");
 
     const posted = calls.find((call) => call[0] === "addTask")[1];
@@ -2266,7 +2276,7 @@ describe("name targeting through the CLI", () => {
       { client: namedClient(calls) },
     );
 
-    assert.deepEqual(calls.map((call) => call[0]), ["getTasks", "addTask"]);
+    assert.deepEqual(calls.map((call) => call[0]), ["getTasks", "getSection", "getProject", "addTask"]);
     const posted = calls.find((call) => call[0] === "addTask")[1];
     assert.equal(posted.project_id, "p-raw");
     assert.equal(posted.section_id, "s-raw");
@@ -2504,6 +2514,7 @@ describe("name targeting through the CLI", () => {
       async getProjects() { return [{ id: "p-work", name: "Work" }]; },
       async getSections() { return []; },
       async getTasks() { return []; },
+      getProject,
       async addTask() { return { id: "new" }; },
       async addProject() { forbidden.push("addProject"); },
       async updateProject() { forbidden.push("updateProject"); },
@@ -2525,6 +2536,7 @@ describe("Todoist comments", () => {
     return {
       async getTask(taskId) { calls.push(["getTask", taskId]); return task; },
       async getTasks() { calls.push(["getTasks"]); return [task]; },
+      getProject,
       async addComment(input, options) {
         calls.push(["addComment", input, options?.requestId ? "has-request-id" : "none"]);
         return response;
@@ -2649,6 +2661,7 @@ describe("Todoist comments", () => {
   it("surfaces an API failure instead of reporting success", async () => {
     const client = {
       async getTask() { return task; },
+      getProject,
       async addComment() { throw new Error("Todoist API request failed: 500"); },
     };
 
@@ -2659,19 +2672,6 @@ describe("Todoist comments", () => {
       ),
       /Todoist API request failed: 500/,
     );
-  });
-
-  it("keeps the approval gates the exact-update path already applies", () => {
-    for (const flag of ["sensitiveContent", "affectsOtherPeople", "inferredUpdateContent"]) {
-      const plan = buildExactTodoistUpdatePlan(task, {
-        action: "comment",
-        detail: "waiting",
-        [flag]: true,
-      });
-
-      assert.equal(plan.mode, "approval_required", flag);
-      assert.equal(plan.payload, null);
-    }
   });
 
   it("never edits, completes or deletes while commenting", async () => {
@@ -2827,6 +2827,7 @@ describe("Todoist no-op updates", () => {
     const calls = [];
     const client = {
       async getTask() { return task; },
+      getProject,
       async updateTask(taskId, payload) { calls.push([taskId, payload]); return { id: taskId }; },
     };
 
@@ -2839,20 +2840,17 @@ describe("Todoist no-op updates", () => {
     assert.equal(result.mode, "execute_then_confirm");
   });
 
-  it("updates rather than skipping when the task cannot be read", async () => {
+  it("fails when the task cannot be read, instead of claiming that nothing had to change", async () => {
     const calls = [];
     const client = {
       async getTask() { throw new Error("Todoist API request failed: 503"); },
       async updateTask(taskId, payload) { calls.push([taskId, payload]); return { id: taskId }; },
     };
+    const run = (...flags) => runTodoistCli(["update", "--task-id", "task-1", "--content", "Call dad", ...flags], { client });
 
-    const result = await runTodoistCli(
-      ["update", "--task-id", "task-1", "--content", "Call dad"],
-      { client },
-    );
-
-    assert.equal(calls.length, 1, "an unreadable task must not be treated as identical");
-    assert.notEqual(result.mode, "no_change_needed");
+    await assert.rejects(run(), /Todoist API request failed: 503/);
+    assert.equal((await run("--dry-run")).mode, "execute_then_confirm");
+    assert.deepEqual(calls, []);
   });
 
   it("reports a no-op on a dry run instead of previewing a write", async () => {

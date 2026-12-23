@@ -394,6 +394,19 @@
       "shared-or-project-wide-change",
       "sensitive-content",
       "affects-other-people"
+    ],
+    "enforcedInCode": {
+      "delete-reopen-or-move-task": "a delete or reopen waits for a yes to exactly what was shown; a move is refused",
+      "ambiguous-task-target": "nothing changes unless exactly one open task has the id or title",
+      "shared-or-project-wide-change": "every change in a project others share waits for a yes to exactly what was shown",
+      "affects-other-people": "as in a shared project, for a task that is assigned to someone else"
+    },
+    "leftToTheAssistant": [
+      "bulk-edits",
+      "reference-derived-target-is-unclear",
+      "critical-update-content-inferred-from-image-or-ocr",
+      "replace-description-without-explicit-replace-instruction",
+      "sensitive-content"
     ]
   },
   "approvalRequired": [

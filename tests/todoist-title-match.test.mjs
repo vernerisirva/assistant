@@ -24,6 +24,9 @@ function fakeTodoist(tasks) {
       if (!task) throw new Error("Todoist API request failed: 404 Task not found");
       return structuredClone(task);
     },
+    async getProject(id) {
+      return { id, name: "Own", is_shared: false };
+    },
     async closeTask(id) {
       writes.push(["close", id]);
       return true;

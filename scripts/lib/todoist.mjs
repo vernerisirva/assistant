@@ -98,6 +98,10 @@ export function createTodoistClient({
     async getProjects() {
       return normalizePaginatedResults(await request("/projects"));
     },
+    async getProject(projectId) {
+      if (!projectId) throw new Error("Todoist didn't say which project the task is in, so nothing was changed.");
+      return request(`/projects/${encodeURIComponent(projectId)}`);
+    },
     /**
      * Reads every page. The endpoint is cursor-paginated, and a duplicate
      * check that saw only the first page would miss most open tasks, so a list
@@ -136,6 +140,9 @@ export function createTodoistClient({
       return normalizePaginatedResults(await request("/sections", {
         query: { project_id: projectId },
       }));
+    },
+    getSection(sectionId) {
+      return request(`/sections/${encodeURIComponent(sectionId)}`);
     },
     getTask(taskId) {
       requireTaskId(taskId);

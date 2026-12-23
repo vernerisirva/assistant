@@ -75,6 +75,10 @@ Ask a clarifying question when the target is ambiguous, such as `change my tasks
 
 Telegram approval is still required for Todoist deletes, reopens, moves between projects/sections, bulk edits, shared/project-wide changes, sensitive content, inferred update content, or changes that affect other people.
 
+The code holds part of this, whatever a prompt says. Every change the Todoist command makes goes through `scripts/lib/todoist-change.mjs`; the weekly plan's own changes have their own approval, described below. Deleting or reopening a task, any change or new task in a project others share, and any change to a task assigned to someone else first returns `approval_required`: nothing has changed, `text` says what would happen (the task, its project and date, the open subtasks that go with it, that it repeats, that others share it), and `proposal` is an id made from exactly that. The change is made only when the user's plain yes, in English, Swedish or Finnish, comes back with that id within 24 hours and the task is still as it was shown. A no, a condition, a question or a yes to something else changes nothing. If Todoist can't say whose project it is, nothing changes either. Moves are refused, because Todoist's update ignores a new place.
+
+One change to one task of the user's own goes straight through, with no extra question. Bulk edits, sensitive content and inferred content are for the assistant to notice, and so is a description replaced without being asked: the helper sees one change at a time and not the conversation. The id shows what was proposed, not who said yes, so it is no protection against a program that wants to forge a reply. `enforcedInCode` and `leftToTheAssistant` in `config/approval-policy.json` list which rule is which.
+
 ## Standing Authorization: Weekly Plan
 
 The user explicitly authorized one trusted routine on 2026-09-26. It is recorded as `trustedRoutines` → `weekly-plan` in `config/approval-policy.json` and enforced in code by `checkWeeklyPlanOperation` and a Todoist gateway that can only read open tasks and create tasks.

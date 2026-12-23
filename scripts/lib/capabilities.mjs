@@ -247,7 +247,7 @@ export const CAPABILITIES = Object.freeze(
       category: "todoist",
       title: "Change one task",
       summary: "rename, tidy, comment on, reschedule, label or complete it.",
-      limit: "One exact task at a time. If more than one could match, I ask which.",
+      limit: "One exact task at a time. If more than one could match, I ask which. In a project others share, I ask first.",
       examples: ["Change ‘Call dad’ to Friday", "Mark ‘Buy oats’ done", "Add a comment to ‘Prepare slides’: check the budget first"],
       requires: "todoist",
       effect: "external",
