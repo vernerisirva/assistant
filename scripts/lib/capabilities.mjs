@@ -224,7 +224,7 @@ export const CAPABILITIES = Object.freeze(
       category: "todoist",
       title: "Check your tasks",
       summary: "what's due, overdue or in a project.",
-      examples: ["What's due today?", "What's overdue?"],
+      examples: ["What's due today?", "What's overdue?", "What did I finish this week?"],
       tags: ["planning"],
       requires: "todoist",
       effect: "none",

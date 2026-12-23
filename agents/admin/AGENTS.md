@@ -43,6 +43,7 @@ Calendar creation preview:
 Todoist:
 - Use `npm run todoist -- projects` to inspect projects.
 - Use `npm run todoist -- tasks --filter today` or another Todoist filter for read-only task review.
+- For what the user has completed, use `npm run todoist -- completed --since YYYY-MM-DD`, with `--until YYYY-MM-DD` for an earlier last day. Its `note` says what is missing from it.
 - Use `npm run todoist -- add --content 'Task' --due tomorrow --dry-run` to preview a simple one-line task.
 - Use `--task-json-stdin` with a quoted heredoc as the canonical command whenever the task has a multiline description, an apostrophe, quotes, or any other awkward character. The task text never goes into a shell argument, so nothing can break the quoting and `$HOME`, `$(...)`, and backticks stay literal. `\n` in the JSON becomes a real line break in Todoist:
 

@@ -31,11 +31,15 @@ import { mergedEnv } from "./lib/env.mjs";
 import { projectPath } from "./lib/config.mjs";
 import { reportCliError } from "./lib/redact.mjs";
 import { readJsonFromStdin, readTextFromStdin } from "./lib/stdin.mjs";
+import { DEFAULT_ROUTINE_SKIP_TIMEZONE, localDateInTimeZone } from "./lib/routine-skips.mjs";
+import { addDays } from "./lib/weekly-plan-dates.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
 
 const CHANGES = new Set(["add", "update", "exact-update", "close", "reopen", "delete"]);
+/** Todoist answers for at most 3 months at a time. */
+const COMPLETED_MAX_WEEKS = 12;
 /** The commands that are one exact action. */
 const ACTIONS = Object.freeze({ close: "complete", reopen: "reopen", delete: "delete" });
 const PLACE_FIELDS = Object.freeze({ projectId: "project_id", sectionId: "section_id", parentId: "parent_id" });
@@ -144,6 +148,11 @@ export function parseTodoistArgs(argv) {
       case "--action":
         options.action = value;
         break;
+      case "--since":
+      case "--until":
+        if (command !== "completed") throw new Error(`${command} takes no ${arg}.`);
+        options[arg.slice(2)] = value;
+        break;
       case "--detail":
         options.detail = fromShellArgument("--detail", value);
         break;
@@ -202,6 +211,8 @@ export function parseTodoistArgs(argv) {
     throw new Error("--task-id or --match-content is required.");
   }
 
+  if (command === "completed" && !parsed.options.since) throw new Error("completed requires --since YYYY-MM-DD, the first day.");
+
   if (command === "exact-update") {
     if (!parsed.options.action) {
       throw new Error("--action is required.");
@@ -239,9 +250,10 @@ export async function runTodoistCli(argv, {
 
   if (parsed.command === "help") {
     return {
-      commands: ["projects", "tasks", "add", "update", "exact-update", "close", "reopen", "delete"],
+      commands: ["projects", "tasks", "completed", "add", "update", "exact-update", "close", "reopen", "delete"],
       examples: [
         "npm run todoist -- tasks --filter today",
+        "npm run todoist -- completed --since 2026-12-21 --until 2026-12-23",
         "npm run todoist -- add --content 'Buy oats' --due tomorrow --dry-run",
         "npm run todoist -- add --content 'Ask about pricing' --project 'Work' --section 'Interviews' --dry-run",
         "npm run todoist -- add --task-json-stdin --dry-run --text <<'JSON'\n{\"content\":\"Review AI research updates\",\"description\":\"Goal:\\nFind 1-3 updates.\"}\nJSON",
@@ -266,6 +278,8 @@ export async function runTodoistCli(argv, {
       return todoist.getProjects();
     case "tasks":
       return todoist.getTasks(parsed.options);
+    case "completed":
+      return completedTasks(todoist, parsed.options, { env, now });
     case "add": {
       const resolution = await resolveNamedTarget(todoist, parsed.options);
       if (resolution.status !== targetStatuses.resolved) {
@@ -295,6 +309,28 @@ export async function runTodoistCli(argv, {
     default:
       throw new Error(`Unknown Todoist command: ${parsed.command}`);
   }
+}
+
+/** What was completed from the start of one day to the end of another, on the user's days rather than UTC's. Read-only. */
+async function completedTasks(todoist, { since, until }, { env, now }) {
+  const timeZone = env.ASSISTANT_TIMEZONE?.trim() || DEFAULT_ROUTINE_SKIP_TIMEZONE;
+  const last = until ?? localDateInTimeZone(now, timeZone);
+  if (addDays(since, 0) > addDays(last, 0)) throw new Error(`--since comes after --until: ${since}, ${last}.`);
+  if (last >= addDays(since, COMPLETED_MAX_WEEKS * 7)) throw new Error(`Completed tasks can be listed for at most ${COMPLETED_MAX_WEEKS} weeks at a time.`);
+  // A day more on each side covers every time zone; the days themselves are compared here.
+  const tasks = await todoist.getCompletedTasks({ since: `${addDays(since, -1)}T00:00:00Z`, until: `${addDays(last, 2)}T00:00:00Z` });
+  const localTime = new Intl.DateTimeFormat("sv-SE", { timeZone, dateStyle: "short", timeStyle: "short" });
+  return {
+    since,
+    until: last,
+    tasks: tasks
+      .map((task) => ({ id: task.id, content: task.content, completed: localTime.format(new Date(task.completed_at)), projectId: task.project_id }))
+      .filter(({ completed }) => completed.slice(0, 10) >= since && completed.slice(0, 10) <= last)
+      .sort((a, b) => (a.completed < b.completed ? -1 : a.completed > b.completed ? 1 : 0)),
+    note:
+      "A repeating task is in this list only when it was completed for good, not for each time it was done, so never say that one wasn't done because it is missing here. " +
+      "In a shared project, someone else may have completed it.",
+  };
 }
 
 async function dryRunAdd(parsed, { client, env, now }) {

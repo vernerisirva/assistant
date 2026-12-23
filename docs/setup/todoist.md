@@ -28,7 +28,10 @@ Read-only examples:
 npm run todoist -- projects
 npm run todoist -- tasks --filter today
 npm run todoist -- tasks --filter 'overdue | today'
+npm run todoist -- completed --since YYYY-MM-DD
 ```
+
+`completed` lists what was completed from that day to today, or to `--until YYYY-MM-DD`, on your own days (`ASSISTANT_TIMEZONE`), for at most 12 weeks at a time. Todoist lists a repeating task there only when it is completed for good, not each time it is done.
 
 Draft write examples:
 

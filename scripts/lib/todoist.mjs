@@ -136,6 +136,21 @@ export function createTodoistClient({
         `Todoist has more than ${TODOIST_MAX_TASK_PAGES * TODOIST_TASK_PAGE_LIMIT} matching tasks, so the list could not be read completely.`,
       );
     },
+    /** Everything completed from `since` up to `until`, both UTC moments. A list that can't be read completely fails. */
+    async getCompletedTasks({ since, until }) {
+      const tasks = [];
+      let cursor = null;
+      for (let page = 0; page < TODOIST_MAX_TASK_PAGES; page += 1) {
+        const response = await request("/tasks/completed/by_completion_date", {
+          query: { since, until, limit: TODOIST_TASK_PAGE_LIMIT, cursor },
+        });
+        if (!Array.isArray(response?.items)) break;
+        tasks.push(...response.items);
+        cursor = response.next_cursor;
+        if (!cursor) return tasks;
+      }
+      throw new Error("Todoist's list of completed tasks could not be read completely.");
+    },
     async getSections({ projectId } = {}) {
       return normalizePaginatedResults(await request("/sections", {
         query: { project_id: projectId },
