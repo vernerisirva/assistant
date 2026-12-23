@@ -19,7 +19,7 @@ export function createWeek() {
   let planId;
   let telegramDown = false;
   let restore = () => {};
-  const run = (argv) =>
+  const run = (argv, extra) =>
     runWeeklyPlanCli(argv, {
       stateDir,
       memoryPath: join(stateDir, "memory.json"),
@@ -36,6 +36,7 @@ export function createWeek() {
       sleep: async () => {},
       retryDelaysMs: [0, 0],
       lockWaitMs: 1_000,
+      ...extra,
     });
   const store = createWeeklyPlanStore({ stateDir });
   const plan = () => store.readPlan(planId);

@@ -118,6 +118,7 @@ import { shortWeekday } from "./lib/weekly-plan-dates.mjs";
 import { listMemoryEntries } from "./lib/memory.mjs";
 import { DEFAULT_RECIPE_LANGUAGE, RecipeInputError, formatRecipeClarification, localizedMealName, parseRecipeLanguage } from "./lib/recipes.mjs";
 import { reportCliError } from "./lib/redact.mjs";
+import { readTextFromStdin } from "./lib/stdin.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -145,6 +146,7 @@ export function parseWeeklyPlanArgs(argv) {
   const booleanFlags = {
     "--send": "send",
     "--reply": "reply",
+    "--reply-stdin": "replyStdin",
     "--input-json-stdin": "inputJsonStdin",
     "--changes-json-stdin": "changesJsonStdin",
     "--text": "text",
@@ -179,17 +181,23 @@ export function parseWeeklyPlanArgs(argv) {
   if (options.send && options.reply) throw new Error("Use either --send or --reply, not both.");
   if (options.inputJson && options.inputJsonStdin) throw new Error("Use either --input-json or --input-json-stdin.");
   if (options.changesJson && options.changesJsonStdin) throw new Error("Use either --changes-json or --changes-json-stdin.");
+  if (options.replyStdin) {
+    if (!["accept", "cancel", "reconcile-apply"].includes(command)) throw new Error(`${command} takes no --reply-stdin.`);
+    if (options.replyText !== undefined) throw new Error("Use either --reply-text or --reply-stdin.");
+    if (options.reason !== undefined) throw new Error("Use either --reason or --reply-stdin.");
+  }
+  const replied = options.replyStdin || options.replyText !== undefined;
   if (command === "revise" && options.expectVersion === undefined) {
     throw new Error("revise requires --expect-version, the version the user was looking at.");
   }
-  if (command === "accept" && (options.version === undefined || options.replyText === undefined)) {
-    throw new Error("accept requires --version (the displayed version) and --reply-text (the user's exact reply).");
+  if (command === "accept" && (options.version === undefined || !replied)) {
+    throw new Error("accept requires --version (the displayed version) and --reply-stdin or --reply-text (the user's exact reply).");
   }
   if (command === "keep" && options.version === undefined) {
     throw new Error("keep requires --version, the version the user was looking at.");
   }
-  if (command === "reconcile-apply" && (options.proposalId === undefined || options.replyText === undefined)) {
-    throw new Error("reconcile-apply requires --proposal-id (from reconcile) and --reply-text (the user's exact reply).");
+  if (command === "reconcile-apply" && (options.proposalId === undefined || !replied)) {
+    throw new Error("reconcile-apply requires --proposal-id (from reconcile) and --reply-stdin or --reply-text (the user's exact reply).");
   }
   if (command === "answer" && !options.inputJson && !options.inputJsonStdin) {
     throw new Error('answer requires --input-json or --input-json-stdin with {"golf": {"replyText": "...", ...}}.');
@@ -202,6 +210,13 @@ export async function runWeeklyPlanCli(argv, overrides = {}) {
   const parsed = parseWeeklyPlanArgs(argv);
   const context = createContext(overrides);
 
+  if (parsed.options.replyStdin) {
+    const reply = readTextFromStdin(context.stdin, "--reply-stdin", "the user's exact reply");
+    // For a cancel the words are only a note: without them the week is cancelled all the same.
+    if (parsed.command === "cancel") parsed.options.reason = await reply.catch(() => undefined);
+    else parsed.options.replyText = await reply;
+  }
+
   switch (parsed.command) {
     case "help":
       return {
@@ -211,8 +226,8 @@ export async function runWeeklyPlanCli(argv, overrides = {}) {
           "npm run --silent weekly-plan -- propose --send --input-json-stdin <<'JSON'\n{\"days\":{\"wednesday\":\"heavy\"}}\nJSON",
           "npm run --silent weekly-plan -- revise --expect-version 1 --changes-json-stdin <<'JSON'\n{\"golf\":{\"replyText\":\"18 holes Wednesday, focus putting\",\"addRounds\":[{\"day\":\"wednesday\",\"holes\":18}],\"focus\":[\"Putting\"]}}\nJSON",
           "npm run --silent weekly-plan -- revise --expect-version 1 --changes-json '{\"targets\":{\"gym\":3}}'",
-          "npm run --silent weekly-plan -- accept --version 2 --reply-text \"OK\"",
-          "npm run --silent weekly-plan -- cancel --reason \"Skip this week\"",
+          "npm run --silent weekly-plan -- accept --version 2 --reply-stdin <<'TEXT'\nOK\nTEXT",
+          "npm run --silent weekly-plan -- cancel --reply-stdin <<'TEXT'\nSkip this week\nTEXT",
         ],
       };
     case "propose":
@@ -1474,7 +1489,7 @@ async function proposeChanges({ planId, changes, replan = false, retry = false, 
     proposalId: proposal.id,
     changes: proposal.changes.length,
     telegramText: formatReconciliationProposal(stored, proposal),
-    message: `Reply with telegramText exactly. Only an explicit approval of it (Approve, Yes, OK) is carried out, with reconcile-apply --plan-id ${planId} --proposal-id ${proposal.id} --reply-text "EXACT_REPLY"; anything else changes nothing.`,
+    message: `Reply with telegramText exactly. Only an explicit approval of it (Approve, Yes, OK) is carried out, with reconcile-apply --plan-id ${planId} --proposal-id ${proposal.id} --reply-stdin and their exact reply on stdin; anything else changes nothing.`,
   };
 }
 

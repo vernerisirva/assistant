@@ -235,8 +235,7 @@ describe("comparing Todoist titles", () => {
 describe("the documented way to change a task by its title", () => {
   it("is the one the agent is told, with asking when it isn't certain", () => {
     const admin = readFileSync("agents/admin/AGENTS.md", "utf8");
-    assert.match(admin, /exact-update --match-content "Exact task title" --action complete/);
-    assert.match(admin, /--match-content-stdin/);
+    assert.match(admin, /exact-update --match-content-stdin --action complete --dry-run <<'TITLE'`, the exact task title on its own line, then `TITLE`/);
     assert.match(admin, /A `clarification_needed` result changed nothing: ask which of its `matches` the user means, never pick one, then use `--task-id`\./);
   });
 

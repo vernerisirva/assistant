@@ -94,7 +94,7 @@ A routine with steps is a playbook: a name, a domain (`golf`, `work`, `sleep`, o
 
 ```bash
 npm run --silent playbook -- list --domain golf
-npm run --silent playbook -- show --name "bad-shot reset"
+npm run --silent playbook -- show --name 'bad-shot reset'
 npm run --silent playbook -- guide
 ```
 

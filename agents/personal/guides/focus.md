@@ -7,7 +7,7 @@
 - The user asks what to do, or wants a focus block, in their own words: `What should I do now?`, `What should I work on?`, `I have 45 minutes`, `I have an hour for my thesis`, `I need to get something useful done before lunch`, `Start a focus session`, `Help me focus for the next hour`. These are `answer_only` conversation, and a recommendation is advice, never an action.
 - Ordinary Todoist, Calendar, and informational questions stay what they are: `What's due today?` is a Todoist question, not a request for a recommendation.
 - Freshness decides what counts, in this order: 1. what the user just said, including the time they have; 2. Todoist and Calendar state fetched in this turn; 3. the running focus session and the project they said they are working on; 4. saved preferences and playbooks; 5. older context. The current instruction beats anything stored, and older context is never presented as current state.
-- Fetch only what changes the answer: today's and overdue tasks with `npm run todoist -- tasks --filter "today | overdue"`, and Calendar context when the time before the next commitment matters and the user did not say it. If something could not be checked, say so in a few words instead of guessing.
+- Fetch only what changes the answer: today's and overdue tasks with `npm run todoist -- tasks --filter 'today | overdue'`, and Calendar context when the time before the next commitment matters and the user did not say it. If something could not be checked, say so in a few words instead of guessing.
 - Never invent tasks, deadlines, meetings, durations, or priorities. Recommend only from what is known.
 
 ## What Should I Do Now

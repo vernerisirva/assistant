@@ -63,7 +63,7 @@ Each event needs `title`, `start`, and `end` ISO timestamps; `location`, `calend
 Validate a single proposed personal event without contacting Google Calendar:
 
 ```bash
-npm run calendar:create -- --title "Gym" --date 2026-07-09 --start 17:30 --duration 60 --dry-run
+npm run calendar:create -- --title 'Gym' --date 2026-07-09 --start 17:30 --duration 60 --dry-run
 ```
 
 The helper defaults the timezone to `Europe/Stockholm` and the calendar to the primary personal Calendar when neither is supplied. It returns one of: a policy-allowed preview / ready for a future safe create tool, clarification needed, or approval required. It never creates an event, even for a policy-allowed preview. Do not present its output as a completed Calendar change.
@@ -75,9 +75,9 @@ For a policy-allowed preview, use exactly one event with a clear title, date, st
 Capture explicit local feedback without sending it anywhere:
 
 ```bash
-npm run feedback -- add --type useful --message "That was useful"
-npm run feedback -- add --type annoying --message "That was annoying"
-npm run feedback -- add --type improvement --message "Morning brief was too long"
+npm run feedback -- add --type useful --message 'That was useful'
+npm run feedback -- add --type annoying --message 'That was annoying'
+npm run feedback -- add --type improvement --message 'Morning brief was too long'
 npm run feedback -- list
 ```
 
@@ -98,9 +98,9 @@ Preview how Hilla would route and classify a Telegram message without taking act
 
 ```bash
 npm run inbox:debug -- "Can you book golf tomorrow morning?"
-npm run inbox:debug -- --json "Send email to Anna saying I will be late"
-npm run inbox:debug -- --source screenshot --exact-task-target --complete-details "Clean up the formatting of this Todoist task"
-npm run inbox:debug -- --complete-details --target-calendar-clear "Create calendar event Gym on 2026-07-09 at 17:30 for 60 minutes"
+npm run inbox:debug -- --json 'Send email to Anna saying I will be late'
+npm run inbox:debug -- --source screenshot --exact-task-target --complete-details 'Clean up the formatting of this Todoist task'
+npm run inbox:debug -- --complete-details --target-calendar-clear 'Create calendar event Gym on 2026-07-09 at 17:30 for 60 minutes'
 npm run inbox:debug -- "I just made a double bogey"
 ```
 
@@ -110,7 +110,7 @@ A next-action or focus message shows a `Focus:` block with its kind, the time it
 
 ```bash
 npm run inbox:debug -- "I have 45 minutes, what should I do?"
-npm run inbox:debug -- --focus-active "I found another bug"
+npm run inbox:debug -- --focus-active 'I found another bug'
 ```
 
 ## Focus Sessions
@@ -194,7 +194,7 @@ Saved routines live in the memory store. Reading them is safe; saving or changin
 
 ```bash
 npm run --silent playbook -- list                       # saved playbooks and coaching settings
-npm run --silent playbook -- show --name "bad-shot reset"
+npm run --silent playbook -- show --name 'bad-shot reset'
 npm run --silent playbook -- guide                      # the playbook and debrief guide the agent follows
 npm run inbox:debug -- "That reset worked really well today"
 ```
@@ -202,7 +202,7 @@ npm run inbox:debug -- "That reset worked really well today"
 Create a Todoist task. Use `--content` for a one-line task, and `--task-json-stdin` as the canonical command whenever the description has more than one line or the text contains apostrophes or quotes:
 
 ```bash
-npm run todoist -- add --content "Call dad" --due tomorrow --dry-run
+npm run todoist -- add --content 'Call dad' --due tomorrow --dry-run
 
 npm run todoist -- add --task-json-stdin --dry-run --text <<'JSON'
 {
@@ -219,8 +219,8 @@ Preview or run exact Todoist updates after one task has been resolved:
 
 ```bash
 npm run todoist -- exact-update --task-id TASK_ID --action format-description --dry-run
-npm run todoist -- exact-update --task-id TASK_ID --action append-detail --detail "User-provided detail" --dry-run
-npm run todoist -- exact-update --match-content "Gym workout" --action complete
+npm run todoist -- exact-update --task-id TASK_ID --action append-detail --detail 'User-provided detail' --dry-run
+npm run todoist -- exact-update --match-content 'Gym workout' --action complete
 ```
 
 `--match-content` needs the task's whole title and acts only when exactly one open task has it. Otherwise nothing changes and the result lists the tasks to choose from: ask one clarifying question, then use `--task-id`.
