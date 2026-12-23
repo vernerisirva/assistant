@@ -27,6 +27,7 @@ import {
 import { hasTransportEscapes, normalizeLineEndings } from "./lib/todoist-format.mjs";
 import { mergedEnv } from "./lib/env.mjs";
 import { projectPath } from "./lib/config.mjs";
+import { reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -691,7 +692,7 @@ if (process.argv[1] && currentFile === resolve(process.argv[1])) {
         : JSON.stringify(result, null, 2),
     );
   } catch (error) {
-    console.error(error.message);
+    reportCliError(error);
     process.exit(1);
   }
 }

@@ -90,11 +90,10 @@ export function buildProposeMessage(settings) {
   ].join("\n");
 }
 
-export function buildWeeklyPlanCronCommands(jobs, { existingJobs = [], gatewayToken, openclawCommand = "openclaw" } = {}) {
+export function buildWeeklyPlanCronCommands(jobs, { existingJobs = [], openclawCommand = "openclaw" } = {}) {
   return jobs.map((job) => {
     const existing = existingJobs.find((candidate) => candidate.name === job.name);
     const args = existing ? ["cron", "edit", existing.id, "--enable", ...jobArgs(job)] : ["cron", "add", ...jobArgs(job), "--json"];
-    if (gatewayToken) args.push("--token", gatewayToken);
     return {
       action: existing ? "edit" : "add",
       jobName: job.name,

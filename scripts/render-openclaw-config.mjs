@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { mergedEnv, requiredEnvReport, REQUIRED_ENV_KEYS } from "./lib/env.mjs";
 import { readJson, projectPath, safeGeneratedPath, safeOpenClawPath } from "./lib/config.mjs";
+import { reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -233,7 +234,7 @@ if (process.argv[1] && currentFile === resolve(process.argv[1])) {
     const outputPath = writeOpenClawConfig();
     console.log(`Rendered OpenClaw config: ${outputPath}`);
   } catch (error) {
-    console.error(error.message);
+    reportCliError(error);
     process.exit(1);
   }
 }

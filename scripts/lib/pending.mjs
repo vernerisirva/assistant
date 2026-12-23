@@ -19,7 +19,7 @@
  * Read-only: no provider writes, locks, renames, or creates anything.
  */
 import { formatFocusStatus, isFocusSessionCurrent, readFocusSession, resolveFocusSessionPath } from "./focus.mjs";
-import { redactSensitiveText } from "./assistant-status.mjs";
+import { redactSensitiveText } from "./redact.mjs";
 import { localDateInTimeZone } from "./routine-skips.mjs";
 import { formatLocalDateTime, formatWeekLabel, nameTasks } from "./weekly-plan.mjs";
 import { missingTasks, recoverablePlans } from "./weekly-plan-recovery.mjs";
@@ -27,12 +27,11 @@ import { createWeeklyPlanStore } from "./weekly-plan-store.mjs";
 
 const TYPE_ORDER = Object.freeze(["weekly_plan", "focus_session"]);
 
-// Key-shaped text is masked even when the secret itself is unknown.
-const secretShapedPattern =
-  /\b(?:sk-(?:or-|proj-|live-)?[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|\d{8,10}:[A-Za-z0-9_-]{30,}|[A-Fa-f0-9]{32,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b|\b(?:password|passcode|passwd|token|secret|api[_ -]?key|bearer)\b\s*[:=]?\s*\S+/gi;
+// The words here are the user's own, such as a focus topic, so what follows "password" or "token" is masked too, and a shorter hex value.
+const secretWordsPattern = /\b[A-Fa-f0-9]{32,}\b|\b(?:password|passcode|passwd|token|secret|api[_ -]?key|bearer)\b\s*[:=]?\s*\S+/gi;
 
 export function redactPendingText(text, secrets = []) {
-  return redactSensitiveText(String(text ?? ""), secrets).replace(secretShapedPattern, "<redacted>");
+  return redactSensitiveText(text, secrets).replace(secretWordsPattern, "<redacted>");
 }
 
 /** A weekly plan that was shown and waits for the user's OK, change, or cancel, also when its tasks couldn't be created, or an older one waiting for golf answers. */

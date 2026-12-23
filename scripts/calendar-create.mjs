@@ -5,6 +5,7 @@ import {
   buildCalendarCreationPreview,
   formatCalendarCreationPreview,
 } from "./lib/calendar-create.mjs";
+import { reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 
@@ -61,7 +62,7 @@ if (process.argv[1] && currentFile === resolve(process.argv[1])) {
     const preview = await runCalendarCreateCli(process.argv.slice(2));
     console.log(parsed.options.json ? JSON.stringify(preview, null, 2) : formatCalendarCreationPreview(preview));
   } catch (error) {
-    console.error(error.message);
+    reportCliError(error);
     process.exit(1);
   }
 }

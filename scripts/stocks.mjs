@@ -42,8 +42,8 @@ import { fileURLToPath } from "node:url";
 import { projectPath, readJson } from "./lib/config.mjs";
 import { localDate } from "./lib/contract-dates.mjs";
 import { mergedEnv } from "./lib/env.mjs";
-import { changedJobs, createGatewayCron, createOpenClawCliRunner, createSecretRedactor, publicCronJob } from "./lib/live-cron.mjs";
-import { resolveOpenClawCommand, resolveOpenClawConfigPath, resolveOpenClawStateDir } from "./lib/commands.mjs";
+import { changedJobs, createGatewayCron, createProjectOpenClawRunner, publicCronJob } from "./lib/live-cron.mjs";
+import { resolveOpenClawStateDir } from "./lib/commands.mjs";
 import {
   ALERT_REQUEST_PATTERN,
   EVENT_ID_PATTERN,
@@ -92,6 +92,7 @@ import {
   summarizeWatched,
   watchlistStatus,
 } from "./lib/stock-watchlist.mjs";
+import { reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -298,7 +299,7 @@ function createContext(
     settings,
     alertSettings: () => stockAlertSettings(loadedSchedules()),
     cron: () => (cronCache ??= cron ?? createGatewayCron({ root, env: resolvedEnv })),
-    runAgent: runAgent ?? createAnalysisAgentRunner({ runOpenClaw: openClawRunner(root, resolvedEnv) }),
+    runAgent: runAgent ?? createAnalysisAgentRunner({ runOpenClaw: createProjectOpenClawRunner({ root, env: resolvedEnv }) }),
     sources: () => (sourcesCache ??= sources ?? createStockSources({ env: resolvedEnv, enabled: settings().sources })),
     /** A fetcher for one command, with the run's request budget and the cached robots.txt rules. */
     fetcher: ({ maxRequests } = {}) => {
@@ -343,23 +344,6 @@ function createContext(
     },
   };
   return context;
-}
-
-/** The Gateway's own CLI with the repo .env, config and state, as the scheduler runs it; output and failures are redacted. */
-function openClawRunner(root, env) {
-  const configPath = resolveOpenClawConfigPath(env, root);
-  let config = {};
-  try {
-    config = readJson(configPath);
-  } catch {
-    // A missing config fails at the first call with the CLI's own message.
-  }
-  return createOpenClawCliRunner({
-    command: () => resolveOpenClawCommand(env),
-    cwd: root,
-    env: { ...process.env, ...env, OPENCLAW_CONFIG_PATH: configPath, OPENCLAW_STATE_DIR: resolveOpenClawStateDir(env, root) },
-    redact: createSecretRedactor({ env, config }),
-  });
 }
 
 function readStateFailed(monitorStore, watchId) {
@@ -778,7 +762,7 @@ if (process.argv[1] && currentFile === resolve(process.argv[1])) {
     const result = await runStocksCli(argv);
     console.log(formatStocksCliResult(parseStocksArgs(argv).command, result));
   } catch (error) {
-    console.error(error.message);
+    reportCliError(error);
     process.exit(1);
   }
 }

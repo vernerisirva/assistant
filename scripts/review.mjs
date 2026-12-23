@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createOpenRouterClient, MISSING_KEY_MESSAGE, redactSecrets } from "./lib/openrouter.mjs";
@@ -6,12 +7,17 @@ import {
   buildReviewMessages,
   collectReviewContext,
   DEFAULT_OBJECTIVE,
+  filesWithCredentialShapes,
   formatReviewSummary,
+  MASKED_FOR_REVIEW,
   parseReviewResponse,
   plain,
+  privateSettings,
+  privateSettingsIn,
 } from "./lib/review.mjs";
-import { mergedEnv } from "./lib/env.mjs";
+import { mergedEnv, readEnvFile } from "./lib/env.mjs";
 import { projectPath, readJson } from "./lib/config.mjs";
+import { maskCredentialShapes, reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -52,6 +58,7 @@ export function parseReviewArgs(argv) {
 export async function runReviewCli(argv, {
   env = mergedEnv(projectPath(projectRoot, ".env")),
   config = readJson(projectPath(projectRoot, "config/review.json")),
+  settings = privateSettings({ env }),
   fetchImpl,
   git,
 } = {}) {
@@ -73,12 +80,27 @@ export async function runReviewCli(argv, {
     git,
   });
 
-  const messages = buildReviewMessages({
+  const texts = {
     objective: options.objective?.trim() || DEFAULT_OBJECTIVE,
     diff: context.diff,
-    diffStat: context.diffStat,
     commits: context.commits,
     testSummary: options.testSummary,
+  };
+
+  // The reviewer is another company and the branch is pushed to a public repository next.
+  const exposed = privateSettingsIn([context.history, ...Object.values(texts)], settings);
+  if (exposed.length > 0) {
+    throw new Error(
+      `This change holds the value of ${exposed.join(" and ")}, so nothing was sent. ` +
+        "Take it out of every commit on this branch before pushing. If a credential was already pushed, replace it.",
+    );
+  }
+
+  // Anything else shaped like one may be old, or invented for a test. The reviewer gets it masked, and the result says where it is.
+  const lookalikes = filesWithCredentialShapes(context.history);
+  const messages = buildReviewMessages({
+    ...Object.fromEntries(Object.entries(texts).map(([name, text]) => [name, maskCredentialShapes(text, MASKED_FOR_REVIEW)])),
+    diffStat: context.diffStat,
     truncated: context.truncated,
   });
 
@@ -98,6 +120,7 @@ export async function runReviewCli(argv, {
       secondSkipped,
       promptBytes,
       truncated: context.truncated,
+      lookalikes,
       limits: {
         maxCompletionTokens: config.maxCompletionTokens,
         maxDiffBytes: config.maxDiffBytes,
@@ -169,6 +192,7 @@ export async function runReviewCli(argv, {
     reviews,
     failures,
     secondSkipped,
+    lookalikes,
     totalCostUsd: cost.total,
     totalCostPartial: cost.partial,
     totalCostWarning:
@@ -193,6 +217,7 @@ export function formatReviewResult(result) {
       `- Prompt size: ${result.promptBytes} bytes`,
       result.truncated ? "- Diff would be truncated to the configured size limit." : null,
       result.secondSkipped ? "- A second opinion was requested but config.secondaryModel is not set." : null,
+      result.lookalikes.length > 0 ? `- ${describeLookalikes(result)}` : null,
       `- Caps: ${result.limits.maxCompletionTokens} completion tokens, ${result.limits.maxDiffBytes} diff bytes, $${result.limits.maxCostUsd} advisory cost ceiling`,
     ].filter(Boolean).join("\n");
   }
@@ -208,6 +233,7 @@ export function formatReviewResult(result) {
   if (result.secondSkipped) {
     sections.push("A second opinion was requested but config.secondaryModel is not set.");
   }
+  if (result.lookalikes.length > 0) sections.push(describeLookalikes(result));
   for (const failure of result.failures ?? []) {
     sections.push(`Reviewer ${plain(failure.model)} failed: ${plain(failure.message)}`);
   }
@@ -218,6 +244,10 @@ export function formatReviewResult(result) {
   if (result.totalCostWarning) sections.push(result.totalCostWarning);
 
   return sections.join("\n\n");
+}
+
+function describeLookalikes({ dryRun, lookalikes }) {
+  return plain(`Text that looks like a credential ${dryRun ? "would be" : "was"} masked for the reviewer, in ${lookalikes.join(", ")}. Make sure it is invented before you push.`);
 }
 
 /** A reviewer can only echo a key that was already in the diff, but not through here. */
@@ -253,14 +283,38 @@ function totalCost(reviews) {
   };
 }
 
+/** The private values of this checkout and shell, and of the main checkout, because a worktree has no .env of its own. */
+function localPrivateSettings() {
+  const roots = new Set([projectRoot, mainCheckout()]);
+  return [
+    ...privateSettings({ env: process.env }),
+    ...[...roots].flatMap((root) => privateSettings({ env: quietly(() => readEnvFile(projectPath(root, ".env"))), config: quietly(() => readJson(projectPath(root, ".openclaw/openclaw.json"))) })),
+  ];
+}
+
+function mainCheckout() {
+  const gitDirectory = quietly(() =>
+    execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: projectRoot, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(),
+  );
+  return typeof gitDirectory === "string" ? dirname(gitDirectory) : projectRoot;
+}
+
+function quietly(read) {
+  try {
+    return read();
+  } catch {
+    return {};
+  }
+}
+
 if (process.argv[1] && currentFile === resolve(process.argv[1])) {
   try {
     const options = parseReviewArgs(process.argv.slice(2));
-    const result = await runReviewCli(process.argv.slice(2));
+    const result = await runReviewCli(process.argv.slice(2), { settings: localPrivateSettings() });
     console.log(options.json ? JSON.stringify(result, null, 2) : formatReviewResult(result));
     process.exit(result.exitCode);
   } catch (error) {
-    console.error(error.message === MISSING_KEY_MESSAGE ? error.message : `Independent review failed: ${error.message}`);
+    reportCliError(error, { prefix: error.message === MISSING_KEY_MESSAGE ? "" : "Independent review failed: " });
     process.exit(REVIEW_EXIT.error);
   }
 }

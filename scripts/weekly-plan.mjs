@@ -23,14 +23,12 @@
  *   install   install or update the two scheduled jobs through the Gateway cron CLI
  *   guide     the personal agent's weekly-plan guide, with the current status (text)
  */
-import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { createTodoistClient } from "./lib/todoist.mjs";
 import { resolveTodoistProject, resolveTodoistSection, targetStatuses } from "./lib/todoist-targets.mjs";
-import { resolveOpenClawCommand, resolveOpenClawConfigPath, resolveOpenClawStateDir } from "./lib/commands.mjs";
+import { resolveOpenClawCommand, resolveOpenClawStateDir } from "./lib/commands.mjs";
 import { projectPath, readJson } from "./lib/config.mjs";
 import { mergedEnv } from "./lib/env.mjs";
 import {
@@ -114,12 +112,13 @@ import {
   reconciliationBase,
 } from "./lib/weekly-plan-reconcile.mjs";
 import { buildWeeklyPlanCronCommands, buildWeeklyPlanCronJobs, weeklyPlanJobStatus } from "./lib/weekly-plan-cron.mjs";
+import { createProjectOpenClawRunner } from "./lib/live-cron.mjs";
 import { localDateInTimeZone } from "./lib/routine-skips.mjs";
 import { shortWeekday } from "./lib/weekly-plan-dates.mjs";
 import { listMemoryEntries } from "./lib/memory.mjs";
 import { DEFAULT_RECIPE_LANGUAGE, RecipeInputError, formatRecipeClarification, localizedMealName, parseRecipeLanguage } from "./lib/recipes.mjs";
+import { reportCliError } from "./lib/redact.mjs";
 
-const execFileAsync = promisify(execFile);
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
 const COMMANDS = ["propose", "answer", "revise", "keep", "accept", "cancel", "show", "status", "apply-due", "reconcile", "reconcile-apply", "install", "guide", "help"];
@@ -271,25 +270,7 @@ function createContext({
   let planningCache;
   let todoistCache;
   const openclawCommand = () => resolveOpenClawCommand(env);
-  // Like the Gateway wrapper: the repo .env values (for example the Telegram
-  // bot token the rendered config refers to) plus the project config and state.
-  const openclawEnv = () => ({
-    ...process.env,
-    ...env,
-    OPENCLAW_CONFIG_PATH: resolveOpenClawConfigPath(env, root),
-    OPENCLAW_STATE_DIR: resolvedStateDir,
-  });
-  const execOpenClaw =
-    runOpenClaw ??
-    (async (args, { timeoutMs = 60_000 } = {}) => {
-      const { stdout } = await execFileAsync(openclawCommand(), args, {
-        cwd: root,
-        env: openclawEnv(),
-        timeout: timeoutMs,
-        maxBuffer: 4 * 1024 * 1024,
-      });
-      return stdout;
-    });
+  const execOpenClaw = runOpenClaw ?? ((args) => createProjectOpenClawRunner({ root, env, stateDir: resolvedStateDir })(args));
 
   const settings = () => {
     const weeklyPlan = loadedSchedules().weeklyPlan ?? {};
@@ -1564,12 +1545,7 @@ async function install(options, context) {
     nodePath: context.nodePath,
   });
   const existingJobs = await listCronJobs(context);
-  const config = readJsonIfPresent(resolveOpenClawConfigPath(env, context.root));
-  const commands = buildWeeklyPlanCronCommands(jobs, {
-    existingJobs,
-    gatewayToken: config.gateway?.remote?.token ?? config.gateway?.auth?.token,
-    openclawCommand: context.openclawCommand(),
-  });
+  const commands = buildWeeklyPlanCronCommands(jobs, { existingJobs, openclawCommand: context.openclawCommand() });
   const preview = commands.map(({ action, jobName, display }) => ({ action, jobName, display }));
   if (options.dryRun) return { dryRun: true, jobs: jobs.map(describeJob), commands: preview };
 
@@ -1591,7 +1567,7 @@ function describeJob(job) {
     kind: job.kind,
     schedule: job.schedule,
     ...(job.kind === "command" ? { argv: job.argv, cwd: job.cwd } : { agentId: job.agentId }),
-    delivery: { channel: job.delivery.channel, to: job.delivery.to },
+    delivery: { channel: job.delivery.channel, to: "<the allowlisted Telegram user>" },
     enabled: job.enabled,
   };
 }
@@ -1757,14 +1733,6 @@ function parseJsonOutput(stdout) {
   }
 }
 
-function readJsonIfPresent(path) {
-  try {
-    return existsSync(path) ? readJson(path) : {};
-  } catch {
-    return {};
-  }
-}
-
 export function formatWeeklyPlanCliResult(command, result, { json = false, text = false } = {}) {
   if (command === "apply-due" || command === "guide") return result.text;
   if (json) return JSON.stringify(result, null, 2);
@@ -1780,7 +1748,7 @@ if (process.argv[1] && currentFile === resolve(process.argv[1])) {
     console.log(formatWeeklyPlanCliResult(parsed.command, result, parsed.options));
     if (parsed.command === "apply-due" && result.failures > 0) process.exitCode = 1;
   } catch (error) {
-    console.error(error.message);
+    reportCliError(error);
     process.exit(1);
   }
 }

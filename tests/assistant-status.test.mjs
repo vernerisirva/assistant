@@ -10,8 +10,8 @@ import {
   buildAssistantStatus,
   loadAssistantStatusInputs,
   parseGatewayLogText,
-  redactSensitiveText,
 } from "../scripts/lib/assistant-status.mjs";
+import { redactSensitiveText } from "../scripts/lib/redact.mjs";
 import {
   formatAssistantStatus,
   parseAssistantStatusArgs,
@@ -118,7 +118,6 @@ describe("assistant status aggregation", () => {
       "buildAssistantStatus",
       "loadAssistantStatusInputs",
       "parseGatewayLogText",
-      "redactSensitiveText",
     ]);
   });
 

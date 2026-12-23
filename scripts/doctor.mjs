@@ -11,6 +11,7 @@ import {
 } from "./lib/commands.mjs";
 import { projectPath, safeGeneratedPath } from "./lib/config.mjs";
 import { mergedEnv, requiredEnvReport, REQUIRED_ENV_KEYS } from "./lib/env.mjs";
+import { todoistTokenStatus } from "./lib/todoist.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -52,6 +53,9 @@ const checks = [
   configCheck,
   stateCheck,
   ["required-env", report.missing.length === 0],
+  todoistTokenStatus(env).configured
+    ? ["todoist-token", true, "set (never shown)"]
+    : ["todoist-token", false, "TODOIST_API_TOKEN is not set, so Todoist can't be used"],
 ];
 
 for (const [name, ok, detail] of checks) {

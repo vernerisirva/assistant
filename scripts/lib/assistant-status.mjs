@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { readJson } from "./config.mjs";
 import { LIVE_CRON_SOURCE, publicCronJob, summarizeCronJobs } from "./live-cron.mjs";
+import { privateValues, redactSensitiveText } from "./redact.mjs";
 import { routineCronStatus } from "./routine-cron.mjs";
 import { readRoutineSkipStore, resolveRoutineSkipStorePath } from "./routine-skips.mjs";
 import { formatLocalDateTime, nextWeekStart } from "./weekly-plan.mjs";
@@ -31,7 +33,7 @@ export function buildAssistantStatus({
   now = new Date(),
   recentHours = 24,
 } = {}) {
-  const secrets = collectSecrets({ env, config });
+  const secrets = privateValues({ env, config });
   const parsedLogs = parseGatewayLogText([gatewayLogText, gatewayErrLogText].filter(Boolean).join("\n"), {
     now,
     recentHours,
@@ -267,19 +269,6 @@ export function parseGatewayLogText(text = "", { now = new Date(), recentHours =
   return result;
 }
 
-export function redactSensitiveText(text = "", secrets = []) {
-  let redacted = String(text);
-  for (const secret of secrets) {
-    if (!secret) continue;
-    redacted = redacted.split(String(secret)).join("<redacted>");
-  }
-  redacted = redacted.replace(
-    /(https:\/\/api\.telegram\.org\/bot)([^/\s]+)(\/[^\s]*)?/gi,
-    (_, prefix, token, suffix = "") => `${prefix}${token ? "<redacted>" : ""}${suffix}`,
-  );
-  return redacted;
-}
-
 function buildChecks({ env, config, paths, exists, parsedLogs, telegram }) {
   const telegramConfig = config?.channels?.telegram;
   const hasTelegramEnv = hasConfiguredSecret(resolveTelegramBotToken(env)) && hasConfiguredValue(env.TELEGRAM_USER_ID);
@@ -472,7 +461,7 @@ function buildSuggestedActions() {
 function readJsonFile(path, fallback, loadIssues) {
   if (!existsSync(path)) return fallback;
   try {
-    return JSON.parse(readFileSync(path, "utf8"));
+    return readJson(path);
   } catch (error) {
     loadIssues.push({
       severity: "warn",
@@ -525,19 +514,6 @@ function redactIssue(issue, secrets) {
   );
 }
 
-function collectSecrets({ env, config }) {
-  const secrets = new Set([
-    env.HILLA_TELEGRAM_BOT_TOKEN,
-    env.TELEGRAM_BOT_TOKEN,
-    env.OPENCLAW_GATEWAY_TOKEN,
-    env.GATEWAY_TOKEN,
-    // The user's Telegram id is private too; job names and Gateway errors can carry it.
-    /^\d{5,}$/.test(String(env.TELEGRAM_USER_ID ?? "").trim()) ? String(env.TELEGRAM_USER_ID).trim() : null,
-  ]);
-  collectSecretValues(config, secrets);
-  return [...secrets].filter((secret) => typeof secret === "string" && secret.length > 0);
-}
-
 /**
  * HILLA_TELEGRAM_BOT_TOKEN is the canonical name. The unprefixed name is still
  * read here so a runtime that has not migrated yet is reported accurately and
@@ -553,16 +529,4 @@ function hasConfiguredSecret(value) {
 
 function hasConfiguredValue(value) {
   return typeof value === "string" && value.trim().length > 0 && !/^\$\{[^}]+\}$/.test(value.trim());
-}
-
-function collectSecretValues(value, secrets, key = "") {
-  if (!value || typeof value !== "object") return;
-  for (const [childKey, childValue] of Object.entries(value)) {
-    const compoundKey = `${key}.${childKey}`.toLowerCase();
-    if (typeof childValue === "string" && /(token|secret|password|credential|key)$/.test(compoundKey)) {
-      secrets.add(childValue);
-    } else if (childValue && typeof childValue === "object") {
-      collectSecretValues(childValue, secrets, compoundKey);
-    }
-  }
 }

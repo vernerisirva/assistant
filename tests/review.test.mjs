@@ -14,6 +14,7 @@ import {
   collectReviewContext,
   formatReviewSummary,
   parseReviewResponse,
+  privateSettings,
   reconcileVerdict,
   REVIEW_VERDICTS,
 } from "../scripts/lib/review.mjs";
@@ -903,6 +904,84 @@ describe("hostile reviewer text cannot repaint the terminal", () => {
     assert.doesNotMatch(JSON.stringify(result), new RegExp(key));
     assert.doesNotMatch(formatReviewResult(result), new RegExp(key));
     assert.equal(result.verdict, "BLOCKERS");
+  });
+
+  describe("a change that holds a private value of this computer", () => {
+    const privateEnv = {
+      OPENROUTER_API_KEY: "sk-or-v1-synthetic-review-key-01",
+      TODOIST_API_TOKEN: "synthetic-todoist-token-1f2e3d",
+      TELEGRAM_USER_ID: "1000000001",
+      GMAIL_ACCOUNT: "someone@example.com",
+      PRIMARY_MODEL: "openai/some-model",
+    };
+    const gatewayConfig = { gateway: { auth: { token: "synthetic-gateway-token-7f3a" } }, channels: { telegram: { botToken: "${HILLA_TELEGRAM_BOT_TOKEN}" } } };
+    const review = (git, options = {}) =>
+      runReviewCli(options.argv ?? [], { config, git, env: privateEnv, settings: privateSettings({ env: privateEnv, config: gatewayConfig }), fetchImpl: options.fetchImpl ?? forbiddenFetch });
+    /** Git whose branch history is `history`, and whose net change shows nothing unusual. */
+    const gitWithHistory = (history) => {
+      const git = fakeGit();
+      return (args) => (args[0] === "log" && args.includes("-p") ? history : git(args));
+    };
+
+    it("is not sent, and the refusal names the setting without its value", async () => {
+      for (const [name, value] of [
+        ["TODOIST_API_TOKEN", privateEnv.TODOIST_API_TOKEN],
+        ["OPENROUTER_API_KEY", privateEnv.OPENROUTER_API_KEY],
+        ["TELEGRAM_USER_ID", privateEnv.TELEGRAM_USER_ID],
+        ["GMAIL_ACCOUNT", privateEnv.GMAIL_ACCOUNT],
+        ["gateway.auth.token", "synthetic-gateway-token-7f3a"],
+      ]) {
+        for (const argv of [[], ["--dry-run"]]) {
+          await assert.rejects(review(fakeGit(`diff --git a/a.mjs b/a.mjs\n-const a = "${value}";\n`), { argv }), (error) => {
+            assert.ok(error.message.startsWith(`This change holds the value of ${name}, so nothing was sent.`), error.message);
+            assert.equal(error.message.includes(value), false);
+            return true;
+          });
+        }
+      }
+    });
+
+    it("is found in a commit that a later one undid, in a commit message, in the objective and in the test summary", async () => {
+      const value = privateEnv.TODOIST_API_TOKEN;
+      await assert.rejects(review(gitWithHistory(`Add a\n+const a = "${value}";\nRemove it\n-const a = "${value}";\n`)), /holds the value of TODOIST_API_TOKEN/);
+      await assert.rejects(review(gitWithHistory(`Use ${encodeURIComponent(value)}\n`)), /holds the value of TODOIST_API_TOKEN/);
+      for (const option of ["--objective", "--test-summary"]) await assert.rejects(review(fakeGit(), { argv: [option, `failed with ${value}`] }), /holds the value of TODOIST_API_TOKEN/);
+    });
+
+    it("is found beyond the size at which the diff is cut", async () => {
+      const long = `diff --git a/a.mjs b/a.mjs\n${"+const a = 1;\n".repeat(30_000)}`;
+      const git = fakeGit(long);
+      await assert.rejects(review((args) => (args[0] === "log" && args.includes("-p") ? `${long}+${privateEnv.TODOIST_API_TOKEN}` : git(args))), /holds the value of TODOIST_API_TOKEN/);
+    });
+
+    it("is masked for the reviewer when it only looks like a credential, and the files to check are named", async () => {
+      const unknown = "ghp_0123456789abcdefghijABCDEFGHIJ012345";
+      const diff = `diff --git a/tests/a.test.mjs b/tests/a.test.mjs\n--- a/tests/a.test.mjs\n+++ b/tests/a.test.mjs\n@@ -1 +1,2 @@\n-const old = "${unknown}9";\n+const a = "${unknown}";\n`;
+      const undone = `Add b\n\ndiff --git a/scripts/b.mjs b/scripts/b.mjs\n--- /dev/null\n+++ b/scripts/b.mjs\n@@ -0,0 +1 @@\n+Bearer ${unknown}\n`;
+      const git = fakeGit(diff);
+      const branch = (args) => (args[0] === "log" && args.includes("-p") ? `${undone}\n${diff}` : git(args));
+      let sent = "";
+      const result = await review(branch, {
+        argv: ["--objective", `Replace ${unknown}`],
+        fetchImpl: async (url, request) => {
+          sent = request.body;
+          return jsonResponse(completion(cleanReview));
+        },
+      });
+      assert.equal(sent.includes(unknown), false);
+      assert.match(sent, /Replace <masked credential>/);
+      assert.match(sent, /\+const a = \\"<masked credential>\\";/);
+      for (const [output, tense] of [[formatReviewResult(result), "was"], [formatReviewResult(await review(branch, { argv: ["--dry-run"] })), "would be"]]) {
+        assert.ok(output.includes(`Text that looks like a credential ${tense} masked for the reviewer, in scripts/b.mjs, tests/a.test.mjs. Make sure it is invented before you push.`), output);
+        assert.equal(output.includes(unknown), false);
+      }
+    });
+
+    it("leaves every other change alone", async () => {
+      const result = await review(fakeGit('+const model = "openai/some-model"; // TODOIST_API_TOKEN, ${HILLA_TELEGRAM_BOT_TOKEN}\n'), { fetchImpl: async () => jsonResponse(completion(cleanReview)) });
+      assert.equal(result.verdict, "PASS");
+      assert.doesNotMatch(formatReviewResult(result), /masked/);
+    });
   });
 
   it("still rejects a fence tag the documentation does not describe", () => {

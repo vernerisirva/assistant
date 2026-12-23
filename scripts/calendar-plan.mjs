@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatCalendarPlan, planCalendarSnapshot } from "./lib/calendar-plan.mjs";
+import { reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 
@@ -64,7 +65,7 @@ if (process.argv[1] && currentFile === resolve(process.argv[1])) {
     const result = await runCalendarPlanCli(process.argv.slice(2));
     console.log(parsed.options.json ? JSON.stringify(result, null, 2) : parsed.range === "help" ? JSON.stringify(result, null, 2) : formatCalendarPlan(result));
   } catch (error) {
-    console.error(error.message);
+    reportCliError(error);
     process.exit(1);
   }
 }

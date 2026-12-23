@@ -18,7 +18,7 @@ Add it to your local `.env` file:
 TODOIST_API_TOKEN=your-token-here
 ```
 
-Do not commit or paste the token into chats, issues, logs, or docs.
+Do not commit or paste the token into chats, issues, logs, or docs. `npm run doctor` says whether it is set, without showing it.
 
 ## Local Commands
 

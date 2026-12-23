@@ -11,11 +11,11 @@ import {
   LIVE_CRON_RESTART_REQUIRED,
   LIVE_CRON_SOURCE,
   createGatewayCron,
-  createSecretRedactor,
   executeJobChange,
 } from "./lib/live-cron.mjs";
 import { projectPath } from "./lib/config.mjs";
 import { mergedEnv } from "./lib/env.mjs";
+import { reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -194,7 +194,7 @@ if (process.argv[1] && currentFile === resolve(process.argv[1])) {
     const result = await runQuietOpsCli(argv);
     console.log(parsed.options.json ? JSON.stringify(result, null, 2) : formatQuietOpsResult(result, parsed.command));
   } catch (error) {
-    console.error(createSecretRedactor({ env: mergedEnv(projectPath(projectRoot, ".env")) })(error.message));
+    reportCliError(error);
     process.exit(1);
   }
 }

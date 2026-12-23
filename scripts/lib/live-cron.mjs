@@ -18,6 +18,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolveOpenClawCommand, resolveOpenClawConfigPath, resolveOpenClawStateDir } from "./commands.mjs";
+import { createSecretRedactor } from "./redact.mjs";
 
 export const LIVE_CRON_SOURCE = "openclaw-gateway";
 
@@ -42,25 +43,32 @@ export class LiveCronError extends Error {
 }
 
 /**
- * The adapter the CLIs use: the Gateway's own OpenClaw CLI, run with the repo
- * .env plus the project config and state, as the Gateway's wrapper does. The
- * CLI reads the Gateway token from that config itself, so no token is ever
- * passed on a command line. The runtime is resolved on first use, so a missing
- * runtime becomes a clear error from the first call.
+ * The Gateway's own OpenClaw CLI, run with the repo .env plus the project
+ * config and state, as the Gateway's wrapper does. The CLI reads the Gateway
+ * token from that config itself, so no token is ever passed on a command line,
+ * and output from a failure is redacted. The runtime is resolved on first use,
+ * so a missing runtime becomes a clear error from the first call.
  */
+export function createProjectOpenClawRunner({ root, env = {}, stateDir }) {
+  const configPath = resolveOpenClawConfigPath(env, root);
+  return createOpenClawCliRunner({
+    command: () => resolveOpenClawCommand(env),
+    cwd: root,
+    env: { ...process.env, ...env, OPENCLAW_CONFIG_PATH: configPath, OPENCLAW_STATE_DIR: stateDir ?? resolveOpenClawStateDir(env, root) },
+    redact: createProjectRedactor({ root, env }),
+  });
+}
+
+/** The adapter the CLIs use. */
 export function createGatewayCron({ root, env = {}, runOpenClaw } = {}) {
   if (!root && !runOpenClaw) throw new LiveCronError("createGatewayCron needs the project root.");
-  const configPath = root ? resolveOpenClawConfigPath(env, root) : null;
-  const redact = createSecretRedactor({ env, config: configPath ? readJsonQuietly(configPath) : {} });
-  const run =
-    runOpenClaw ??
-    createOpenClawCliRunner({
-      command: () => resolveOpenClawCommand(env),
-      cwd: root,
-      env: { ...process.env, ...env, OPENCLAW_CONFIG_PATH: configPath, OPENCLAW_STATE_DIR: resolveOpenClawStateDir(env, root) },
-      redact,
-    });
-  return createLiveCron({ run, redact });
+  const redact = root ? createProjectRedactor({ root, env }) : createSecretRedactor({ env });
+  return createLiveCron({ run: runOpenClaw ?? createProjectOpenClawRunner({ root, env }), redact });
+}
+
+/** Masks the credentials of this environment and of the config the Gateway reads. A missing or damaged config fails at the first call with the CLI's own message. */
+function createProjectRedactor({ root, env }) {
+  return createSecretRedactor({ env, config: readJsonQuietly(resolveOpenClawConfigPath(env, root)) });
 }
 
 /** `redact` masks secrets and the Telegram id; views printed for people should pass through it. */
@@ -422,29 +430,6 @@ export function maskCronCommandForDisplay({ command, args }) {
 }
 
 /**
- * Masks secrets from the environment and config, and the user's Telegram id,
- * in anything a CLI failure could carry back.
- */
-export function createSecretRedactor({ env = {}, config = {} } = {}) {
-  const secrets = new Set();
-  for (const [key, value] of Object.entries(env)) {
-    if (typeof value === "string" && value.length >= 8 && /(TOKEN|KEY|SECRET|PASSWORD)$/i.test(key)) secrets.add(value);
-  }
-  collectConfigSecrets(config, secrets);
-  const ordered = [...secrets].sort((left, right) => right.length - left.length);
-  const telegramUserId = typeof env.TELEGRAM_USER_ID === "string" && /^\d{5,}$/.test(env.TELEGRAM_USER_ID.trim())
-    ? env.TELEGRAM_USER_ID.trim()
-    : null;
-
-  return (text) => {
-    let redacted = String(text ?? "");
-    for (const secret of ordered) redacted = redacted.split(secret).join("<redacted>");
-    if (telegramUserId) redacted = redacted.split(telegramUserId).join("<telegram-id>");
-    return redacted.replace(/\b\d{5,}:[A-Za-z0-9_-]{30,}/g, "<redacted>");
-  };
-}
-
-/**
  * Runs the CLI without a shell. A failure becomes one redacted line naming the
  * subcommand; its arguments (prompt text, Telegram destination) and stdout are
  * never echoed.
@@ -601,20 +586,6 @@ function isPlainObject(value) {
 
 function maskValue(kind, value) {
   return kind === "text" ? `<${value.length} chars>` : "<redacted>";
-}
-
-function collectConfigSecrets(value, secrets, key = "") {
-  if (!value || typeof value !== "object") return;
-  for (const [childKey, childValue] of Object.entries(value)) {
-    const compoundKey = `${key}.${childKey}`.toLowerCase();
-    if (typeof childValue === "string") {
-      if (/(token|secret|password|credential|key)$/.test(compoundKey) && childValue.length >= 8 && !/^\$\{[^}]+\}$/.test(childValue)) {
-        secrets.add(childValue);
-      }
-    } else if (childValue && typeof childValue === "object") {
-      collectConfigSecrets(childValue, secrets, compoundKey);
-    }
-  }
 }
 
 function errorMessage(error) {

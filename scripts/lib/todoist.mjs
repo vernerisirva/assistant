@@ -1,3 +1,5 @@
+import { redactSensitiveText } from "./redact.mjs";
+
 export const TODOIST_API_BASE_URL = "https://api.todoist.com/api/v1";
 /** Tasks per page; the API maximum. */
 export const TODOIST_TASK_PAGE_LIMIT = 200;
@@ -41,8 +43,13 @@ export function createTodoistClient({
   fetchImpl = globalThis.fetch,
   baseUrl = TODOIST_API_BASE_URL,
 } = {}) {
-  if (!token?.trim()) {
+  const credential = String(token ?? "").trim();
+  if (!credential) {
     throw new Error("TODOIST_API_TOKEN is required for Todoist access.");
+  }
+  // A header can't hold a line break, and the error for one quotes the whole value.
+  if (/[^\x21-\x7e]/.test(credential)) {
+    throw new Error("TODOIST_API_TOKEN holds a space, a line break or a character no token has, so it was not used. Copy it into .env again.");
   }
   if (typeof fetchImpl !== "function") {
     throw new Error("A fetch implementation is required for Todoist access.");
@@ -57,7 +64,7 @@ export function createTodoistClient({
     }
 
     const headers = {
-      Authorization: `Bearer ${token}`,
+      Authorization: `Bearer ${credential}`,
       Accept: "application/json",
     };
 
@@ -68,9 +75,16 @@ export function createTodoistClient({
     }
     if (requestId) headers["X-Request-Id"] = requestId;
 
-    const response = await fetchImpl(url.toString(), options);
+    let response;
+    try {
+      response = await fetchImpl(url.toString(), options);
+    } catch (error) {
+      // The same error, so a retry still sees its code, but without the token when it repeats the request.
+      if (String(error?.message).includes(credential)) error.message = redactSensitiveText(error.message, [credential]);
+      throw error;
+    }
     if (!response.ok) {
-      const details = await response.text().catch(() => "");
+      const details = redactSensitiveText(await response.text().catch(() => ""), [credential]);
       throw new Error(
         `Todoist API request failed: ${response.status}${details ? ` ${details}` : ""}`,
       );
