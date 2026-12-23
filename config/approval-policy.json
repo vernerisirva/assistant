@@ -340,6 +340,7 @@
     "fields": ["name", "domain", "trigger", "steps", "cue"],
     "domains": ["golf", "work", "sleep", "general"],
     "writeRequires": "explicit-request-or-yes-in-the-users-own-words",
+    "plainYesCountsFor": "exactly-the-proposal-the-user-was-shown",
     "neverStored": [
       "personality-traits",
       "judgements",

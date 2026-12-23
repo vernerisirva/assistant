@@ -82,6 +82,7 @@ describe("approval policy", () => {
     const playbooks = policy.personalPlaybooks;
     assert.equal(playbooks.storage, "existing-memory-store");
     assert.equal(playbooks.writeRequires, "explicit-request-or-yes-in-the-users-own-words");
+    assert.equal(playbooks.plainYesCountsFor, "exactly-the-proposal-the-user-was-shown");
     assert.deepEqual(playbooks.domains, [...PLAYBOOK_DOMAINS]);
     assert.deepEqual(playbooks.fields, ["name", "domain", "trigger", "steps", "cue"]);
     for (const never of ["personality-traits", "judgements", "feelings", "psychological-labels", "health-details", "debrief-conversations"]) {

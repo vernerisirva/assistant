@@ -976,6 +976,8 @@ describe("playbook and debrief prompts", () => {
 
   it("saves only on an explicit request or yes, never from a passing remark", () => {
     assert.match(guide, /A passing remark \(`That reset worked really well today`\) saves nothing: offer once, `Want me to save that as your bad-shot reset\?`, and stop there unless they say yes/);
+    assert.match(guide, /A plain `yes` counts only for what the user was shown\. So make the offer with the helper: run `save` \(or `update`\) without `replyText`/);
+    assert.match(guide, /When their words ask for it themselves [^\n]*, save right away and ask nothing more/);
     assert.match(guide, /with the user's exact words as `replyText`/);
     assert.match(guide, /Use the user's own wording for the steps and add none they never gave/);
     assert.match(guide, /If the result is `not_saved`, nothing was stored: ask/);

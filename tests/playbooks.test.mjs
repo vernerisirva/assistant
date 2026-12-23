@@ -85,10 +85,14 @@ describe("playbook store", () => {
   it("never saves without the user's explicit words", () => {
     const memory = withMemory();
     try {
-      for (const replyText of ["That reset worked really well today", "", undefined, "Maybe save it later", "No, don't save it", "Should I save it?", "Not now"]) {
+      for (const replyText of ["That reset worked really well today", "Maybe save it later", "No, don't save it", "Should I save it?", "Not now"]) {
         const result = savePlaybook(memory.path, badShotReset, { replyText, now: NOW, idGenerator: memory.idGenerator });
         assert.equal(result.status, "not_saved", String(replyText));
         assert.match(result.reason, /Offer once and save only after a clear yes/);
+      }
+      // With no words at all it is the proposal to show that comes back.
+      for (const replyText of ["", " ", undefined]) {
+        assert.equal(savePlaybook(memory.path, badShotReset, { replyText, now: NOW, idGenerator: memory.idGenerator }).status, "proposed", String(replyText));
       }
       assert.equal(existsSync(memory.path), false);
     } finally {
@@ -182,7 +186,8 @@ describe("playbook store", () => {
       const replaced = save(memory, { ...badShotReset, steps: ["Exhale", "Next shot"] }, "Replace my bad-shot reset with this one", { replace: true });
       assert.equal(replaced.replaced, true);
       assert.deepEqual(replaced.playbook.steps, ["Exhale", "Next shot"]);
-      assert.equal(save(memory, { ...badShotReset, steps: ["Exhale"] }, "Yes", { replace: true }).replaced, true);
+      assert.equal(save(memory, { ...badShotReset, steps: ["Exhale"] }, "Yes", { replace: true }).status, "proposed");
+      assert.equal(save(memory, { ...badShotReset, steps: ["Exhale"] }, "Yes, replace it", { replace: true }).replaced, true);
       assert.equal(listMemoryEntries(memory.path).length, 1);
 
       rememberMemoryEntry(memory.path, { category: "sleep", key: "wind-down-routine", value: "Phone away, dim lights, read", source: "telegram" }, { now: NOW, idGenerator: memory.idGenerator });
@@ -420,12 +425,14 @@ describe("playbook consent", () => {
       "Change my golf cue word to commit",
       "Add one breath before the target step",
       "Remove visualization from my pre-round routine",
-      "My pre-round routine is target, breath, commit",
       "Can you remember my bad-shot reset?",
       "Use this as my shutdown routine from now on",
+      "Kan du spara det här som min rutin?",
+      "Tallenna tämä mun resetiksi",
     ]) {
       assert.equal(isExplicitPlaybookConsent(reply), true, reply);
     }
+    assert.equal(isExplicitPlaybookConsent("My pre-round routine is target, breath, commit", ["target", "breath", "commit"]), true);
     for (const reply of [
       "That reset worked really well today",
       "That was useful",
@@ -435,10 +442,119 @@ describe("playbook consent", () => {
       "Not now",
       "Should I save it?",
       "Do you think it's worth saving?",
+      "Yes, add milk to the shopping list",
       "",
       undefined,
     ]) {
       assert.equal(isExplicitPlaybookConsent(reply), false, String(reply));
+    }
+  });
+
+  it("saves and changes nothing on a refusal, a condition, or a remark, in any of the user's languages", () => {
+    const memory = withMemory();
+    try {
+      save(memory, preRound);
+      const before = readFileSync(memory.path, "utf8");
+      const replies = [
+        "Please don't save that", "I'd rather you didn't save that", "Thanks, but there's no need to store it", "Yes if you must", "yes but don't save the last step", "I keep changing it every week", "my coach said save it",
+        "Spara inte det", "snälla spara inte den", "Ja om du vill", "ta bort den, eller nä behåll",
+        "Älä tallenna tätä", "Joo mutta ei toista vaihetta", "Tallenna jos se toimii huomenna", "tallenna, mut vaan arkipäiville",
+        "Yes mutta älä tallenna", "ja men don't save it",
+      ];
+      for (const replyText of replies) {
+        assert.equal(save(memory, badShotReset, replyText).status, "not_saved", replyText);
+        assert.equal(save(memory, { ...preRound, steps: ["Only this"] }, replyText, { replace: true }).status, "not_saved", replyText);
+        assert.equal(updatePlaybook(memory.path, { name: "pre-round routine" }, { setCue: "go" }, { replyText, now: NOW }).status, "not_saved", replyText);
+      }
+      assert.equal(readFileSync(memory.path, "utf8"), before);
+    } finally {
+      memory.cleanup();
+    }
+  });
+
+  it("ties a plain yes to the routine that was shown", () => {
+    const memory = withMemory();
+    try {
+      const shown = save(memory, badShotReset, null);
+      assert.equal(shown.status, "proposed");
+      assert.equal(shown.problem, undefined);
+      assert.deepEqual(shown.playbook.steps, [...badShotReset.steps]);
+
+      const alone = save(memory, badShotReset, "Yes");
+      assert.deepEqual([alone.status, alone.problem], ["proposed", "missing"]);
+      const other = save(memory, { ...badShotReset, steps: [...badShotReset.steps.slice(1)] }, "Yes", { proposal: shown.proposal });
+      assert.deepEqual([other.status, other.problem], ["proposed", "changed"]);
+      const old = save(memory, badShotReset, "Yes", { proposal: shown.proposal, now: "2026-09-28T10:00:00.000Z" });
+      assert.deepEqual([old.status, old.problem], ["proposed", "expired"]);
+      assert.equal(existsSync(memory.path), false);
+
+      assert.equal(save(memory, badShotReset, "Yes", { proposal: shown.proposal }).status, "saved");
+    } finally {
+      memory.cleanup();
+    }
+  });
+
+  it("ties a yes to a change to that change, and to the routine as it was then", () => {
+    const memory = withMemory();
+    try {
+      save(memory, preRound);
+      const change = (edit, options) => updatePlaybook(memory.path, { name: "pre-round routine" }, edit, { now: NOW, ...options });
+      const shown = change({ setCue: "trust it" });
+      assert.equal(shown.status, "proposed");
+      assert.equal(shown.playbook.cue, "trust it");
+      assert.equal(findPlaybook(memory.path, { name: "pre-round routine" }).playbook.cue, "commit");
+
+      assert.equal(change({ setCue: "let go" }, { replyText: "ok", proposal: shown.proposal }).problem, "changed");
+      change({ removeStep: "Commit" }, { replyText: "Remove the commit step" });
+      assert.equal(change({ setCue: "trust it" }, { replyText: "ok", proposal: shown.proposal }).problem, "changed");
+
+      const again = change({ setCue: "trust it" });
+      assert.equal(change({ setCue: "trust it" }, { replyText: "ok", proposal: again.proposal }).playbook.cue, "trust it");
+    } finally {
+      memory.cleanup();
+    }
+  });
+
+  it("never shows or overwrites an entry that is stored as sensitive", () => {
+    const memory = withMemory();
+    try {
+      const synthetic = { category: "sleep", key: "wind-down-routine", value: "Synthetic private detail", sensitivity: "sensitive", source: "telegram" };
+      rememberMemoryEntry(memory.path, synthetic, { now: NOW, idGenerator: memory.idGenerator });
+      const before = readFileSync(memory.path, "utf8");
+      const routine = { domain: "sleep", name: "Wind-down routine", trigger: "At 22:30", steps: ["Stretch"] };
+      for (const replyText of [null, "Yes", "Save that as my wind-down routine", "Replace it with this one"]) {
+        for (const replace of [false, true]) {
+          assert.throws(
+            () => save(memory, routine, replyText, { replace }),
+            (error) => error.code === "SENSITIVE_MEMORY" && !error.message.includes("Synthetic private detail"),
+          );
+        }
+      }
+      assert.equal(readFileSync(memory.path, "utf8"), before);
+    } finally {
+      memory.cleanup();
+    }
+  });
+
+  it("replaces a saved routine only on words that ask for it, or a yes to the shown replacement", () => {
+    const memory = withMemory();
+    try {
+      save(memory, preRound);
+      const next = { ...preRound, steps: ["Breathe", "Pick the target"] };
+      const replace = (replyText, options) => save(memory, next, replyText, { replace: true, ...options });
+
+      assert.match(replace("Save that as my pre-round routine").reason, /does not ask to replace it/);
+      assert.equal(replace("Ersätt inte den").status, "not_saved");
+      const shown = replace(null);
+      assert.equal(shown.status, "proposed");
+      assert.match(shown.replaces, /^Before the round: Visualize the first tee shot/);
+      assert.equal(findPlaybook(memory.path, { name: "pre-round routine" }).playbook.steps.length, 3);
+
+      const replaced = replace("ja", { proposal: shown.proposal });
+      assert.deepEqual([replaced.status, replaced.replaced], ["saved", true]);
+      assert.equal(replace("Replace it with this one").status, "saved");
+    } finally {
+      memory.cleanup();
     }
   });
 });
@@ -485,6 +601,17 @@ describe("playbook CLI", () => {
       const refused = await run(["save", "--json-stdin"], stdinOf({ replyText: "That worked well", domain: "work", name: "Other", trigger: "Later", steps: ["x"] }));
       assert.equal(refused.status, "not_saved");
       assert.match(refused.text, /^Nothing was saved\./);
+
+      const offered = { domain: "work", name: "Shutdown routine", trigger: "End of the day", steps: ["Write tomorrow's first task"] };
+      const proposed = await run(["save", "--json-stdin"], stdinOf(offered));
+      assert.equal(proposed.status, "proposed");
+      assert.match(proposed.text, /^Save this routine\?\nShutdown routine \(work\)\nWhen: End of the day\n1\. Write tomorrow's first task$/);
+      assert.match(proposed.guidance, /Nothing is saved yet/);
+      assert.equal((await run(["save", "--json-stdin"], stdinOf({ ...offered, replyText: "ja tack", proposal: proposed.proposal }))).status, "saved");
+      const cue = { name: "shutdown routine", change: { setCue: "done" } };
+      const change = await run(["update", "--json-stdin"], stdinOf(cue));
+      assert.match(change.text, /^Change Shutdown routine to this\?\n[\s\S]*\nCue: done$/);
+      assert.equal((await run(["update", "--json-stdin"], stdinOf({ ...cue, replyText: "Joo", proposal: change.proposal }))).status, "updated");
 
       await assert.rejects(run(["update", "--json-stdin"], stdinOf({ replyText: "Change it", name: "stuck reset", change: { setCue: "go" }, extra: 1 })), /not extra/);
       await assert.rejects(run(["save", "--json-stdin"], stdinOf("")), /needs a JSON object on stdin/);

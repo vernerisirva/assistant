@@ -78,7 +78,7 @@ npm run --silent playbook -- show --name "bad-shot reset"
 npm run --silent playbook -- guide
 ```
 
-`save` and `update` read JSON through a quoted heredoc and require the user's exact words as `replyText`: an explicit request, a standing-routine statement, or a plain yes to Hilla's offer. A remark such as `That reset worked really well today` saves nothing. Updates make one change to one exact playbook, and an unclear routine or step returns a question instead of a guess. The helper refuses trait, feeling, and judgement statements and health details. A debrief lesson is saved only after the user says yes.
+`save` and `update` read JSON through a quoted heredoc and require the user's exact words as `replyText`: an explicit request, a standing-routine statement, or a plain yes to exactly what Hilla showed. Without `replyText` they only return the proposal to show, with an id in `proposal`; a plain yes counts when it comes back with that id within a day, for the same routine, content and saved state. A remark such as `That reset worked really well today` saves nothing, and neither does a no, an "if", a "later" or a joke, in English, Swedish, Finnish or a mix. Updates make one change to one exact playbook, and an unclear routine or step returns a question instead of a guess. The helper refuses trait, feeling, and judgement statements and health details. A debrief lesson is saved only after the user says yes.
 
 ## Safety Rules
 
