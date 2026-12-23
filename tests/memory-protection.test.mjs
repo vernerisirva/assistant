@@ -94,7 +94,9 @@ describe("a sensitive memory", () => {
     const saved = await memory.remember({ category: "food", key: "morning", value: "oat porridge with berries" });
     assert.deepEqual([saved.remembered, saved.entry.sensitivity], [true, "low"]);
     assert.deepEqual(memory.entries().slice(0, 1), before);
-    // Its own words still protect it there, and so does what the text itself says.
+    // In its own place it stays protected, whatever the new text is about.
+    assert.equal((await memory.remember({ category: "health", key: "morning", value: "stretches for ten minutes" })).status, "approval_required");
+    // Its own words still protect it elsewhere, and so does what the text itself says.
     for (const value of ["Oat porridge, and two of the usual ones before breakfast", "blood pressure pills with oat porridge"]) {
       assert.equal((await memory.remember({ category: "food", key: "morning", value })).status, "approval_required", value);
     }
@@ -220,7 +222,11 @@ describe("what needs a yes before it is stored", () => {
       // Nothing recognisable, but the assistant itself filed it under health, and it isn't about training.
       ["health", "morning", "the usual one before breakfast, two on Sundays"], ["health", "note", "hoitaja soittaa perjantaisin"], ["health", "anteckning", "den vanliga på morgonen"],
     ],
-    money: [["admin", "salary", "salary is 42,000 kr a month"], ["admin", "lan", "har ett lån på 200 000 kr"], ["general", "velka", "velkaa pankille 3 000 e"], ["admin", "iban", "FI00 0000 0000 0000 00"]],
+    money: [
+      ["admin", "salary", "salary is 42,000 kr a month"], ["admin", "lan", "har ett lån på 200 000 kr"], ["general", "velka", "velkaa pankille 3 000 e"], ["admin", "iban", "FI00 0000 0000 0000 00"],
+      // Only hints: no word here is about money in every text.
+      ["general", "note", "often in the overdraft before payday"], ["admin", "bostad", "bostadsbidraget dras in i mars"], ["general", "syksy", "otti pikavipin syksyllä"],
+    ],
     feelings: [["work", "mood", "feels anxious before presentations"], ["work", "känsla", "jag är stressad på jobbet"], ["general", "olo", "olen usein ahdistunut iltaisin"]],
   };
   for (const [kind, entries] of Object.entries(PRIVATE)) {
