@@ -120,8 +120,9 @@ describe("deleting and reopening a Todoist task", () => {
       delete: [
         "ok", "Yes, delete it", "go ahead", "delete it please", "delete it, thanks", "yes, delete handla mat", "Ja", "ja, ta bort den", "ta bort den", "ta bort den, tack", "Ta bort Handla mat!",
         "kör", "kor pa", "ok, ta bort uppgiften", "Joo", "joo poista se", "poista", "poista handla mat, kiitos", "jep", "yes, ta bort den", "yes, I'm sure", "ja jag är säker",
+        "sure, delete it for good", "yep, bin it", "ja, ta bort den för gott", "joo, poista se kokonaan",
       ],
-      reopen: ["yes please", "yes, reopen it", "ja, öppna den igen", "joo, avaa se uudelleen", "reopen ring tandläkaren", "öppna ring tandläkaren igen"],
+      reopen: ["yes, bring it back", "yes please", "yes, reopen it", "ja, öppna den igen", "joo, avaa se uudelleen", "reopen ring tandläkaren", "öppna ring tandläkaren igen"],
     };
     for (const [command, texts] of Object.entries(replies)) {
       for (const text of texts) {
@@ -129,6 +130,11 @@ describe("deleting and reopening a Todoist task", () => {
         await answer(list, await list.run([command, "--task-id", command === "delete" ? "dinner" : "done"]), text);
         assert.equal(list.writes.length, 1, `${command}: ${text}`);
       }
+    }
+    for (const text of ["japp, markera som klar", "ja tack, markera den som gjord", "kyllä, merkitse valmiiksi", "yes, mark it as done"]) {
+      const list = todoist([task("milk", "Köp mjölk", { project_id: "family" })]);
+      await answer(list, await list.run(["close", "--task-id", "milk"]), text);
+      assert.deepEqual(list.writes, [["POST", "/tasks/milk/close"]], text);
     }
     const long = todoist([task("long", "Boka tid hos tandläkaren för hela familjen (innan jul!)")]);
     await answer(long, await long.run(["delete", "--task-id", "long"]), "Ja, ta bort boka tid hos tandlakaren for hela familjen innan jul");
@@ -190,10 +196,23 @@ describe("deleting and reopening a Todoist task", () => {
     assert.match((await many.run(["delete", "--task-id", "dinner"])).text, /Its 8 open subtasks are deleted with it: "Sak 0", "Sak 1", "Sak 2", "Sak 3", "Sak 4" and 3 more\.$/);
   });
 
-  it("says when a deleted task repeats, and when a reopened one brings its parent back", async () => {
-    const list = todoist([task("bins", "Ta ut soporna", { due: weekly }), { ...DONE, parent_id: "dinner" }, { ...DINNER, checked: true }]);
+  it("says when a deleted task repeats", async () => {
+    const list = todoist([task("bins", "Ta ut soporna", { due: weekly })]);
     assert.match((await list.run(["delete", "--task-id", "bins"])).text, /Due: every monday\.\nIt repeats, and none of its later days are kept\.$/);
-    assert.match((await list.run(["reopen", "--task-id", "done"])).text, /\nIf the task it belongs to is completed, that one is reopened too\.$/);
+  });
+
+  it("names the completed tasks that a reopened one brings back, and asks again when that has changed", async () => {
+    const tasks = [task("party", "Fest", { checked: true }), { ...DINNER, parent_id: "party" }, { ...DONE, parent_id: "dinner" }];
+    const list = todoist(tasks);
+    const asked = await list.run(["reopen", "--task-id", "done"]);
+    assert.match(asked.text, new RegExp(`\n1 completed task above it is reopened with it: "Fest"\\.$`));
+    const since = todoist(tasks.map((entry) => ({ ...entry, checked: true })));
+    const again = await answer(since, asked, "yes");
+    assert.equal(again.mode, "approval_required");
+    assert.match(again.text, new RegExp(`\n2 completed tasks above it are reopened with it: "${DINNER.content}", "Fest"\\.$`));
+    assert.deepEqual(since.writes, []);
+    const under = todoist([DINNER, { ...DONE, parent_id: "dinner" }]);
+    assert.doesNotMatch((await under.run(["reopen", "--task-id", "done"])).text, /above it/, "an open task above it stays as it is");
   });
 
   it("says so, without asking, when there is nothing to do", async () => {
@@ -246,6 +265,12 @@ describe("a Todoist task in a project others share", () => {
     const changed = todoist([SHARED]);
     const result = await changed.run(["exact-update", "--task-id", "milk", "--action", "comment"], { reply: { replyText: "ok", proposal: asked.proposal, detail: "tre liter" } });
     assertAsked(result, changed, /Comment: tre liter/);
+  });
+
+  it("says which subtasks are completed with it, unless it repeats and only moves on", async () => {
+    const child = { ...SHARED, id: "oat", content: "Köp havremjölk", parent_id: "milk" };
+    assert.match((await todoist([SHARED, child]).run(["close", "--task-id", "milk"])).text, /\nIts 1 open subtask is completed with it: "Köp havremjölk"\.$/);
+    assert.doesNotMatch((await todoist([{ ...SHARED, due: weekly }, child]).run(["close", "--task-id", "milk"])).text, /subtask/);
   });
 
   it("asks about a task that is someone else's to do, also when nobody shares the project any more", async () => {

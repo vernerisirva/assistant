@@ -25,9 +25,9 @@ const QUESTIONS = {
 
 /** What a yes to each question may say besides "yes". "…" is "it", or the name of what the question is about. */
 const OWN_WORDS = {
-  delete: "delete|remove|ta bort|radera|poista|poista pois|pois vaan|sen voi poistaa|im sure|jag är säker|olen varma|oon varma|delete …|remove …|get rid of …|ta bort …|radera …|släng …|bort med …|poista …|poista … pois|poista … vaan",
-  reopen: "reopen|återöppna|öppna igen|avaa|avaa uudelleen|avaa uudestaan|reopen …|open … again|återöppna …|öppna …|öppna … igen|avaa …|avaa … uudelleen|avaa … uudestaan|palauta …",
-  close: "mark as done|bocka av|klarmarkera|kuittaa|kuittaa pois|merkitse tehdyksi|merkkaa tehdyksi|complete …|tick … off|check … off|mark … done|mark … as done|mark … complete|bocka av …|klarmarkera …|markera … klar|markera … som klar|kuittaa …|kuittaa … tehdyksi|merkitse … tehdyksi|merkkaa … tehdyksi|ruksaa …",
+  delete: "delete|remove|ta bort|radera|poista|poista pois|pois vaan|sen voi poistaa|im sure|jag är säker|olen varma|oon varma|delete …|delete … for good|remove …|get rid of …|bin …|ta bort …|ta bort … för gott|radera …|släng …|bort med …|poista …|poista … pois|poista … kokonaan|poista … vaan",
+  reopen: "reopen|återöppna|öppna igen|avaa|avaa uudelleen|avaa uudestaan|reopen …|open … again|bring … back|återöppna …|öppna …|öppna … igen|avaa …|avaa … uudelleen|avaa … uudestaan|palauta …",
+  close: "mark as done|bocka av|klarmarkera|markera som klar|kuittaa|kuittaa pois|merkitse tehdyksi|merkitse valmiiksi|merkkaa tehdyksi|complete …|tick … off|check … off|mark … done|mark … as done|mark … complete|bocka av …|klarmarkera …|markera … klar|markera … som klar|markera … som gjord|kuittaa …|kuittaa … tehdyksi|merkitse … tehdyksi|merkitse … valmiiksi|merkkaa … tehdyksi|ruksaa …",
   update: "change it|change the task|ändra den|ändra det|ändra uppgiften|muuta se|update …|uppdatera …|päivitä …",
   comment: "add|post|lägg till|lisää|add …|post …|lägg till …|skriv …|lisää …|kirjoita …",
   add: "add|lägg till|lisää|add …|create …|lägg till …|skapa …|lisää …|luo …",
@@ -70,16 +70,16 @@ export async function changeTodoistTask(client, change, { reply = {}, dryRun = f
   const projects = await projectsOf(client, change);
   const project = projects.find((entry) => !isOwn(entry)) ?? projects[0];
   if (ALWAYS_ASK.has(command) || (project && !isOwn(project)) || isForSomeoneElse(task)) {
-    const subtasks = command === "delete" ? await openSubtasks(client, task) : [];
+    const along = await changedAlong(client, change);
     const consent = checkConsent({
       scope: `todoist.${command}`,
-      payload: { payload, task: stateOf(task), project: [project.id, project.name, project.is_shared], subtasks: subtasks.map(({ id, content }) => [id, content]) },
+      payload: { payload, task: stateOf(task), project: [project.id, project.name, project.is_shared], along: along.map(({ id, content }) => [id, content]) },
       replyText: reply.replyText,
       proposal: reply.proposal,
       isYes: (text) => isPlainYes(text, ownWords(change)),
       now,
     });
-    if (consent.status !== "approved") return { ...consent, text: describe(change, project, subtasks) };
+    if (consent.status !== "approved") return { ...consent, text: describe(change, project, along) };
   }
   return dryRun ? { status: "allowed" } : { status: "done", response: await WRITES[command](client, change) };
 }
@@ -100,8 +100,17 @@ async function projectsOf(client, { command, task, payload }) {
   return Promise.all([...new Set(places.map((place) => place.project_id))].map((id) => client.getProject(id)));
 }
 
-/** Every open task below this one, at any level: Todoist deletes them with it. */
-async function openSubtasks(client, task) {
+/**
+ * The tasks Todoist changes along with this one: every open one below a task that is deleted or completed (one that
+ * repeats only moves to its next day), and every completed one above a task that is reopened.
+ */
+async function changedAlong(client, { command, task }) {
+  if (command === "reopen") {
+    const above = [];
+    for (let id = task.parent_id; id && !above.some((entry) => entry.id === id); id = above.at(-1).parent_id) above.push(await client.getTask(id));
+    return above.filter(({ checked }) => checked);
+  }
+  if (command !== "delete" && (command !== "close" || task.due?.is_recurring)) return [];
   const tasks = await client.getTasks({ projectId: task.project_id });
   if (!Array.isArray(tasks)) throw new Error("Todoist returned an unreadable task list, so nothing was changed.");
   const family = [task];
@@ -117,9 +126,15 @@ function stateOf(task) {
 }
 
 const MAX_NAMED = 5;
+const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+const ALONG = {
+  delete: (count) => `Its ${plural(count, "open subtask is", "open subtasks are")} deleted with it`,
+  close: (count) => `Its ${plural(count, "open subtask is", "open subtasks are")} completed with it`,
+  reopen: (count) => `${plural(count, "completed task above it is", "completed tasks above it are")} reopened with it`,
+};
 const FIELDS = [["content", "title"], ["description", "description"], ["due_string", "due date"], ["deadline_date", "deadline"], ["priority", "priority (4 is the most urgent)"], ["labels", "labels"]];
 
-function describe({ command, task, payload }, project, subtasks) {
+function describe({ command, task, payload }, project, along) {
   const share = project.is_shared === true ? "share" : "may share";
   const lines = [
     QUESTIONS[command].replace("others share", `others ${share}`),
@@ -134,13 +149,12 @@ function describe({ command, task, payload }, project, subtasks) {
       lines.push(command === "add" ? `${name[0].toUpperCase()}${name.slice(1)}: ${value}` : `New ${name}: ${value}`);
     }
   }
-  if (subtasks.length > 0) {
-    const named = subtasks.slice(0, MAX_NAMED).map(({ content }) => `"${content}"`).join(", ");
-    const more = subtasks.length - MAX_NAMED;
-    lines.push(`Its ${subtasks.length} open subtask${subtasks.length > 1 ? "s are" : " is"} deleted with it: ${named}${more > 0 ? ` and ${more} more` : ""}.`);
+  if (along.length > 0) {
+    const named = along.slice(0, MAX_NAMED).map(({ content }) => `"${content}"`).join(", ");
+    const more = along.length - MAX_NAMED;
+    lines.push(`${ALONG[command](along.length)}: ${named}${more > 0 ? ` and ${more} more` : ""}.`);
   }
   if (command === "delete" && task.due?.is_recurring) lines.push("It repeats, and none of its later days are kept.");
-  if (command === "reopen" && task.parent_id) lines.push("If the task it belongs to is completed, that one is reopened too.");
   if (ALWAYS_ASK.has(command) && !isOwn(project)) lines.push(`Others ${share} this project, so it is ${command === "delete" ? "deleted" : "reopened"} for them too.`);
   return lines.join("\n");
 }
