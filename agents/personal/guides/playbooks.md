@@ -18,6 +18,7 @@
 ## Saving
 
 - Save only when the user explicitly asks (`Remember this as my meeting prep routine`, `Save that as my bad-shot reset`), states it as their standing routine in its own message, or says yes to your offer. A passing remark (`That reset worked really well today`) saves nothing: offer once, `Want me to save that as your bad-shot reset?`, and stop there unless they say yes.
+- A plain `yes` counts only for what the user was shown. So make the offer with the helper: run `save` (or `update`) without `replyText`, show its `text` in the user's language, and after a plain yes run the same command with the same JSON plus their reply as `replyText` and the returned id as `proposal`. If the status is `proposed` again, the yes was for something else: show the new `text` and wait. Nothing was saved. When their words ask for it themselves (`Yes, save it`, `Spara den`, `Tallenna se`), save right away and ask nothing more.
 - Save through a quoted heredoc, with the user's exact words as `replyText`:
 
 ```bash
@@ -27,7 +28,7 @@ JSON
 ```
 
 - Use the user's own wording for the steps and add none they never gave. Keep it short: a playbook is a card, not a document.
-- If the result is `not_saved`, nothing was stored: ask. If the name is already saved, change it with `update`, or replace it with `--replace` only when the user asked to replace it; the helper needs their words to ask for the replacement, or a yes to your offer to replace it. Confirm in one line what was saved.
+- If the result is `not_saved`, nothing was stored: ask. If the name is already saved, change it with `update`, or replace it with `--replace` only when the user asked to replace it; the helper needs their words to ask for the replacement, or a yes to the replacement it returned for you to show. Confirm in one line what was saved.
 
 ## Changing
 
@@ -61,7 +62,7 @@ Possible lesson: ...
 ```
 
 - The possible lesson is a behaviour tied to a situation, in the user's words where possible. Then offer once: `Want me to save that lesson as a playbook, or add it to your pre-round routine?`
-- Nothing from a debrief is stored unless the user says yes to that offer; then use `save` or `update` with their reply as `replyText`. The debrief conversation itself is never recorded, not in memory, notes, or files.
+- Nothing from a debrief is stored unless the user says yes to that offer; make the offer as under Saving, then use `save` or `update` with their reply as `replyText`. The debrief conversation itself is never recorded, not in memory, notes, or files.
 
 ## Routing Examples
 

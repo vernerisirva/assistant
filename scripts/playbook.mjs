@@ -8,6 +8,9 @@
  *   save    save a playbook from JSON on stdin, with the user's exact words
  *   update  make one change to one playbook from JSON on stdin, with the user's exact words
  *
+ * Without the user's words, save and update only return the proposal to show; a
+ * plain yes counts together with that proposal's id.
+ *
  * Playbooks are entries in the existing memory store. The user's words arrive
  * only as JSON through a quoted heredoc, never as shell arguments. Nothing here
  * touches Todoist, Calendar, reminders, or messages.
@@ -94,7 +97,7 @@ export async function runPlaybookCli(
           "npm run --silent playbook -- update --json-stdin <<'JSON'\n{\"replyText\":\"Change my pre-round cue to commit\",\"name\":\"pre-round routine\",\"change\":{\"setCue\":\"commit\"}}\nJSON",
         ],
         safety:
-          "Playbooks are entries in the existing memory store, written only with the user's explicit words. Traits, feelings, judgements, and health details are refused. Nothing touches Todoist, Calendar, reminders, or messages.",
+          "Playbooks are entries in the existing memory store, written only with the user's explicit words, or their plain yes to the proposal they were shown. Traits, feelings, judgements, and health details are refused. Nothing touches Todoist, Calendar, reminders, or messages.",
       };
     case "guide":
       return playbookGuide({ root, memoryPath });
@@ -108,23 +111,38 @@ export async function runPlaybookCli(
       return { ...result, text: result.status === "found" ? formatPlaybook(result.playbook) : result.question ?? "No playbook by that name." };
     }
     case "save": {
-      const { replyText, ...playbook } = await readJsonObject(stdin);
-      const result = savePlaybook(memoryPath, playbook, { replyText, replace: options.replace, now, idGenerator });
+      const { replyText, proposal, ...playbook } = await readJsonObject(stdin);
+      const result = savePlaybook(memoryPath, playbook, { replyText, proposal, replace: options.replace, now, idGenerator });
       return withText(result);
     }
     case "update": {
-      const { replyText, name, domain, change, ...unknown } = await readJsonObject(stdin);
+      const { replyText, proposal, name, domain, change, ...unknown } = await readJsonObject(stdin);
       if (Object.keys(unknown).length > 0) {
-        throw new Error(`update reads replyText, name, domain, and change; not ${Object.keys(unknown).join(", ")}.`);
+        throw new Error(`update reads replyText, proposal, name, domain, and change; not ${Object.keys(unknown).join(", ")}.`);
       }
-      return withText(updatePlaybook(memoryPath, { name, domain }, change, { replyText, now }));
+      return withText(updatePlaybook(memoryPath, { name, domain }, change, { replyText, proposal, now }));
     }
     default:
       throw new Error(`Unknown playbook command: ${command}`);
   }
 }
 
+// Why a plain yes didn't save anything yet.
+const YES_PROBLEMS = {
+  missing: "A plain yes counts only for a proposal the user was shown, and this came with no proposal id. ",
+  changed: "The user said yes to something else: these details, or the saved routine, differ from what they were shown. ",
+  expired: "The user was shown this too long ago. ",
+};
+
 function withText(result) {
+  if (result.status === "proposed") {
+    const question = result.changed ? `Change ${result.playbook.name} to this?` : result.replaces ? `Replace your saved ${result.playbook.name}?\nNow: ${result.replaces}\nNew:` : "Save this routine?";
+    return {
+      ...result,
+      text: `${question}\n${formatPlaybook(result.playbook)}`,
+      guidance: `${YES_PROBLEMS[result.problem] ?? ""}Nothing is saved yet. Show the user the text, in their language, and wait. After a plain yes, run the same command with the same JSON plus their exact reply as "replyText" and "proposal": "${result.proposal}". If they want it otherwise, change the JSON and run it with their words.`,
+    };
+  }
   if (result.status === "saved") return { ...result, text: `Saved ${result.playbook.name} (${result.playbook.domain}).\n${formatPlaybook(result.playbook)}` };
   if (result.status === "updated") return { ...result, text: `Updated ${result.playbook.name}.\n${formatPlaybook(result.playbook)}` };
   if (result.status === "clarify") return { ...result, text: result.question };
