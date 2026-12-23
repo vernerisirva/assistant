@@ -79,13 +79,14 @@ if (report.missing.length > 0) {
 /**
  * Codex can save the shell it starts, with every variable in it, and load it
  * into each command. The rendered config turns that off, but another version of
- * Codex may not know those settings, so this looks at the files that are there.
+ * Codex may not know those settings, so this looks at the files that are there,
+ * for any variable that is named like a credential.
  */
 function savedShellsWithCredentials() {
-  const credentials = namedCredentials({ env }).map(([, value]) => value.trim()).filter((value) => value.length >= 16);
   return readJson(projectPath(projectRoot, "config/agents.json"))
     .map((agent) => projectPath(projectRoot, join(agent.agentDir, "codex-home/shell_snapshots")))
     .filter((folder) => existsSync(folder))
     .flatMap((folder) => readdirSync(folder).map((name) => readFileSync(join(folder, name), "utf8")))
-    .filter((text) => credentials.some((value) => text.includes(value))).length;
+    .map((text) => [...text.matchAll(/^(?:export|declare -x|typeset -x) (\w+)=(.*)$/gm)].map(([, name, value]) => [name, value]))
+    .filter((exported) => namedCredentials({ env: Object.fromEntries(exported) }).length > 0).length;
 }

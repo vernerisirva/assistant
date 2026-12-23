@@ -442,13 +442,15 @@ describe("every command, in a checkout where everything fails and leaks", () => 
     const doctor = async () => (await run(["doctor"])).output;
     assert.match(await doctor(), /^PASS saved-shells$/m);
     mkdirSync(shells, { recursive: true });
-    writeFileSync(join(shells, "a.sh"), "export LANG=C.UTF-8\nexport OPENROUTER_API_KEY=\n");
+    writeFileSync(join(shells, "a.sh"), "export LANG=C.UTF-8\nexport OPENROUTER_API_KEY=\nexport TODOIST_API_TOKEN=''\n_complete() { local token=$1 }\n");
     assert.match(await doctor(), /^PASS saved-shells$/m);
     writeFileSync(join(shells, "b.sh"), `export LANG=C.UTF-8\nexport OPENROUTER_API_KEY=${ENV.OPENROUTER_API_KEY}\n`);
+    // Also one this checkout doesn't know: it comes from the user's own startup file.
+    writeFileSync(join(shells, "c.sh"), "declare -x SOMEWHERE_PASSWORD='short one'\n");
     const output = await doctor();
     rmSync(join(root, ".openclaw/agents"), { recursive: true });
-    assert.match(output, /^WARN saved-shells: 1 file in the agents' codex-home\/shell_snapshots holds a credential\./m);
-    assert.deepEqual(leaked(output), []);
+    assert.match(output, /^WARN saved-shells: 2 files in the agents' codex-home\/shell_snapshots hold a credential\./m);
+    assert.deepEqual([...leaked(output), ...output.match(/short one/g) ?? []], []);
   });
 
   it("prints and stores nothing private, whatever fails", async () => {
