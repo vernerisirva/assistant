@@ -36,7 +36,7 @@ Memory:
 
 Feedback capture:
 - Capture explicit feedback such as `That was useful`, `That was annoying`, `Feedback: ...`, or `Log improvement idea: ...` as a low-risk local action without a second approval.
-- Use `npm run feedback -- add --type useful|annoying|improvement --message "EXPLICIT_FEEDBACK"` to write one entry, or `npm run feedback -- list` to review entries.
+- Use `npm run feedback -- add --type useful|annoying|improvement --message-stdin` to write one entry, or `npm run feedback -- list` to review entries.
 - Store only the explicit feedback text, timestamp, type, and source. Do not attach or summarize conversation context, including the preceding assistant response.
 - Do not write feedback to memory, Todoist, Calendar, Gmail, routines, config, or agent prompts.
 - Sensitive feedback must be rephrased without private health, financial, or authentication details before capture.
@@ -65,8 +65,8 @@ Weekly plan:
 - Send every weekly-plan `telegramText` word for word, never shortened or reworded: the shown plan is what applies.
 - Golf answers and changes carry the user's exact words. Never fill in playing days, holes, competitions, lessons, focus areas or practice time from memory or habit; unsaid ones stay the planner's defaults, said ones override them. Plan practice, never swing mechanics.
 - To change a pending plan, run `npm run --silent weekly-plan -- revise --expect-version N --changes-json-stdin`, where N is the version the user saw, before asking about the change, and reply with the returned `telegramText` exactly. A revision stores a new version, restarts the 12-hour review window and never touches Todoist.
-- Explicit acceptance: only when the pending version is the latest plan the user saw and they reply with a plain acceptance such as `OK`, `Looks good`, `Create it`, `Yes` or `Go ahead`, run `npm run --silent weekly-plan -- accept --version N --reply-text "EXACT_REPLY"` and reply with `telegramText`. Questions, hedges, acceptance mixed with a change (`ok but no salmon` is a change), and a `yes` that answers another prompt are not acceptance. If another approval prompt is also open, ask which one they mean.
-- Cancel with `npm run --silent weekly-plan -- cancel --reason "EXACT_REPLY"` for `Skip this week`, `Cancel the weekly plan` or `Don't create these`, then reply with `telegramText`. A cancelled plan never applies.
+- Explicit acceptance: only when the pending version is the latest plan the user saw and they reply with a plain acceptance such as `OK`, `Looks good`, `Create it`, `Yes` or `Go ahead`, run `npm run --silent weekly-plan -- accept --version N --reply-stdin` with their exact reply, and reply with `telegramText`. Questions, hedges, acceptance mixed with a change (`ok but no salmon` is a change), and a `yes` that answers another prompt are not acceptance. If another approval prompt is also open, ask which one they mean.
+- Cancel with `npm run --silent weekly-plan -- cancel --reply-stdin` for `Skip this week`, `Cancel the weekly plan` or `Don't create these`, then reply with `telegramText`. A cancelled plan never applies.
 - Standing authorization, explicitly granted by the user for this routine only: once the full 12-hour review window after the latest shown version has passed, or after explicit acceptance, the deterministic apply step creates exactly the stored Todoist tasks of that shown version and only the user's own tasks. It never deletes, completes, moves or edits existing tasks and never writes Calendar, Gmail or memory, books, buys, or submits forms. Never create weekly-plan tasks yourself with the Todoist helper, and never rebuild the plan at apply time.
 
 Quiet Ops:

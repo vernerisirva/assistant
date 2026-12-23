@@ -30,6 +30,7 @@ import { hasTransportEscapes, normalizeLineEndings } from "./lib/todoist-format.
 import { mergedEnv } from "./lib/env.mjs";
 import { projectPath } from "./lib/config.mjs";
 import { reportCliError } from "./lib/redact.mjs";
+import { readJsonFromStdin, readTextFromStdin } from "./lib/stdin.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -241,12 +242,12 @@ export async function runTodoistCli(argv, {
       commands: ["projects", "tasks", "add", "update", "exact-update", "close", "reopen", "delete"],
       examples: [
         "npm run todoist -- tasks --filter today",
-        "npm run todoist -- add --content \"Buy oats\" --due tomorrow --dry-run",
-        "npm run todoist -- add --content \"Ask about pricing\" --project \"Work\" --section \"Interviews\" --dry-run",
+        "npm run todoist -- add --content 'Buy oats' --due tomorrow --dry-run",
+        "npm run todoist -- add --content 'Ask about pricing' --project 'Work' --section 'Interviews' --dry-run",
         "npm run todoist -- add --task-json-stdin --dry-run --text <<'JSON'\n{\"content\":\"Review AI research updates\",\"description\":\"Goal:\\nFind 1-3 updates.\"}\nJSON",
         "npm run todoist -- exact-update --task-id TASK_ID --action format-description --dry-run",
-        "npm run todoist -- exact-update --match-content \"Exact task title\" --action complete --dry-run",
-        "npm run todoist -- exact-update --match-content \"Exact task title\" --action delete",
+        "npm run todoist -- exact-update --match-content-stdin --action complete --dry-run <<'TITLE'\nExact task title\nTITLE",
+        "npm run todoist -- exact-update --match-content-stdin --action delete <<'TITLE'\nExact task title\nTITLE",
       ],
       approval:
         "Deleting or reopening a task, and any change in a project others share, returns approval_required and changes nothing: show its text and wait. Its guidance has the command that carries it out after the user's yes.",
@@ -527,34 +528,6 @@ function parseTaskJson(value) {
   return normalizeTaskFieldKeys(parsed);
 }
 
-/**
- * Structured task input over stdin. This is the shell-safe path: task text is
- * never embedded in a quoted shell argument, so apostrophes, quotes, `$HOME`,
- * `$(...)`, and backticks cannot break or be expanded by the shell. It feeds
- * the same normalization and plan builder as --task-json and the flags.
- */
-async function readJsonFromStdin(stream, flag) {
-  if (!stream || stream.isTTY) {
-    throw new Error(
-      `${flag} needs a JSON object on stdin. Pipe it in, for example with a quoted heredoc.`,
-    );
-  }
-
-  const chunks = [];
-  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
-  const raw = Buffer.concat(chunks).toString("utf8").trim();
-
-  if (!raw) {
-    throw new Error(`${flag} received empty stdin. Provide a JSON object.`);
-  }
-
-  try {
-    return JSON.parse(raw);
-  } catch (error) {
-    throw new Error(`${flag} must be valid JSON: ${error.message}`);
-  }
-}
-
 /** The user's reply to a question from `carryOut`, with the text the change is about, so that is never retyped into the shell. */
 function readReply(json, command) {
   if (!json || typeof json !== "object" || Array.isArray(json)) throw new Error("--approval-json-stdin must be a JSON object.");
@@ -567,30 +540,6 @@ function readReply(json, command) {
   const other = Object.keys(rest).filter((field) => !allowed.includes(field));
   if (other.length > 0) throw new Error(`${command} takes no ${other.join(", ")} in --approval-json-stdin.`);
   return { reply: { replyText, proposal }, fields: rest };
-}
-
-/**
- * Comment and detail text, or a task's title, straight from stdin. Nothing is
- * quoted, escaped or parsed, so apostrophes, quotes, backslashes and real line
- * breaks all arrive exactly as written. This is the same principle as
- * --task-json-stdin: text the user wrote never travels through a shell argument.
- */
-async function readTextFromStdin(stream, flag, what) {
-  if (!stream || stream.isTTY) {
-    throw new Error(
-      `${flag} needs text on stdin. Pipe it in, for example with a quoted heredoc.`,
-    );
-  }
-
-  const chunks = [];
-  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
-  const raw = Buffer.concat(chunks).toString("utf8");
-
-  if (!raw.trim()) {
-    throw new Error(`${flag} received empty stdin. Provide ${what}.`);
-  }
-
-  return raw;
 }
 
 function mergeTaskJson(taskJson, options) {

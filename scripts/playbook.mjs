@@ -94,7 +94,7 @@ export async function runPlaybookCli(
         examples: [
           "npm run --silent playbook -- guide",
           "npm run --silent playbook -- list --domain golf",
-          'npm run --silent playbook -- show --name "bad-shot reset"',
+          "npm run --silent playbook -- show --name 'bad-shot reset'",
           "npm run --silent playbook -- save --json-stdin <<'JSON'\n{\"replyText\":\"Save that as my bad-shot reset\",\"domain\":\"golf\",\"name\":\"Bad-shot reset\",\"trigger\":\"After a poor shot\",\"steps\":[\"Walk away from the shot\",\"Slow exhale\",\"Say: next shot\"],\"cue\":\"next shot\"}\nJSON",
           "npm run --silent playbook -- update --json-stdin <<'JSON'\n{\"replyText\":\"Change my pre-round cue to commit\",\"name\":\"pre-round routine\",\"change\":{\"setCue\":\"commit\"}}\nJSON",
         ],

@@ -34,6 +34,8 @@ Draft a booking approval request from an exact visible tee time:
 npm run mingolf -- booking-request --club "Stockholms Golfklubb" --course "Gamla banan" --date 2026-05-23 --time 09:40 --players 2 --price "650 SEK/player" --payment pay-later --cancellation "Cancel by 18:00 the day before"
 ```
 
+Hilla passes the same details as JSON on stdin (`booking-request --json-stdin`): what the booking page says about price, payment and cancellation is copied from the page, and must not go through the shell.
+
 The booking request returns an approval prompt with the required fields: agent, action, target, expected effect, risk, and approval options. Before the assistant attempts the exact booking, the user must reply with a clear natural approval such as `approve`, `ok`, `that's ok`, `yes do it`, `go ahead`, `proceed`, `sounds good`, or `looks good`.
 
 Questions, hedges, and denials do not count as approval. Examples that must stop the flow: `maybe ok`, `probably`, `is that ok?`, `can you approve this?`, `no`, `stop`, and `cancel`.

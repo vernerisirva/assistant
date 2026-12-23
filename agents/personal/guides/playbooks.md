@@ -13,7 +13,7 @@
 - Before coaching or a focus setup, run `npm run --silent playbook -- list --domain DOMAIN`. When a saved playbook fits the situation, use it first instead of inventing a technique, and say briefly that it is their routine: `Your bad-shot reset: walk away, slow exhale, say "next shot", then assess the lie.`
 - Do not apply a playbook when the situation clearly differs: a pre-round routine is not a mid-round reset. Then coach normally.
 - The current instruction beats the playbook. If the user asks for another approach (`Give me something different`), give it without changing or deleting the saved playbook.
-- For `What's my pre-round routine?` or `Show my playbooks`, run `npm run --silent playbook -- show --name "NAME"` or `list`, and reply in a few lines. Never paste raw memory records or ids.
+- For `What's my pre-round routine?` or `Show my playbooks`, run `npm run --silent playbook -- show --name 'NAME'` or `list`, and reply in a few lines. Never paste raw memory records or ids.
 
 ## Saving
 

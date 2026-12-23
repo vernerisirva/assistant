@@ -6,6 +6,7 @@ import {
   formatCalendarCreationPreview,
 } from "./lib/calendar-create.mjs";
 import { reportCliError } from "./lib/redact.mjs";
+import { readTextFromStdin } from "./lib/stdin.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 
@@ -21,6 +22,10 @@ export function parseCalendarCreateArgs(argv) {
     }
     if (arg === "--json") {
       options.json = true;
+      continue;
+    }
+    if (arg === "--title-stdin") {
+      options.titleStdin = true;
       continue;
     }
     if (["--recurring", "--multiple", "--possible-duplicate", "--guests-unclear", "--sensitive-content", "--affects-other-people", "--inferred-substantive-content", "--requires-browser-submission"].includes(arg)) {
@@ -45,14 +50,16 @@ export function parseCalendarCreateArgs(argv) {
     else throw new Error(`Unknown Calendar creation option: ${arg}`);
   }
 
+  if (options.titleStdin && request.title !== undefined) throw new Error("Use either --title or --title-stdin.");
   return { options, request };
 }
 
-export async function runCalendarCreateCli(argv) {
+export async function runCalendarCreateCli(argv, { stdin = process.stdin } = {}) {
   const parsed = parseCalendarCreateArgs(argv);
   if (!parsed.options.dryRun) {
     throw new Error("Calendar creation v1 is preview-only. Re-run with --dry-run; no Calendar write tool is configured.");
   }
+  if (parsed.options.titleStdin) parsed.request.title = await readTextFromStdin(stdin, "--title-stdin", "the event's title");
   return buildCalendarCreationPreview(parsed.request);
 }
 

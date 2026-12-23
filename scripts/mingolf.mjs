@@ -3,9 +3,12 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { approvalLanguagePolicy } from "./lib/approval-language.mjs";
 import { reportCliError } from "./lib/redact.mjs";
+import { readJsonFromStdin } from "./lib/stdin.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const sourceUrl = "https://mingolf.golf.se/";
+
+const FIELDS = ["club", "area", "date", "from", "to", "players", "holes", "course", "time", "price", "payment", "cancellation", "notes"];
 
 const forbiddenActions = [
   "book-tee-time",
@@ -24,6 +27,10 @@ export function parseMinGolfArgs(argv) {
 
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
+    if (arg === "--json-stdin") {
+      options.jsonStdin = true;
+      continue;
+    }
     const value = rest[index + 1];
 
     if (value === undefined || value.startsWith("--")) {
@@ -160,16 +167,26 @@ export function buildMinGolfBookingApproval(options = {}) {
   };
 }
 
-export async function runMinGolfCli(argv) {
+/** The details as JSON: what a booking page says is copied from the page, so it stays out of the shell. A flag wins. */
+async function withStdinFields({ jsonStdin, ...flags }, stdin) {
+  if (!jsonStdin) return flags;
+  const fields = await readJsonFromStdin(stdin, "--json-stdin");
+  if (!fields || typeof fields !== "object" || Array.isArray(fields)) throw new Error("--json-stdin needs a JSON object.");
+  const unknown = Object.keys(fields).filter((key) => !FIELDS.includes(key));
+  if (unknown.length > 0) throw new Error(`Unknown Min Golf field: ${unknown.join(", ")}`);
+  return { ...fields, ...flags };
+}
+
+export async function runMinGolfCli(argv, { stdin = process.stdin } = {}) {
   const parsed = parseMinGolfArgs(argv);
 
   if (parsed.command === "help") {
     return {
       commands: ["search", "booking-request"],
       examples: [
-        'npm run mingolf -- search --club "Stockholms Golfklubb" --date 2026-05-23 --from 08:00 --to 12:00 --players 2',
-        'npm run mingolf -- search --area Stockholm --date 2026-05-23 --players 1 --holes 18',
-        'npm run mingolf -- booking-request --club "Stockholms Golfklubb" --course "Gamla banan" --date 2026-05-23 --time 09:40 --players 2 --price "650 SEK/player" --payment pay-later --cancellation "Cancel by 18:00 the day before"',
+        "npm run mingolf -- search --club 'Stockholms Golfklubb' --date 2026-05-23 --from 08:00 --to 12:00 --players 2",
+        "npm run mingolf -- search --area Stockholm --date 2026-05-23 --players 1 --holes 18",
+        "npm run mingolf -- booking-request --json-stdin <<'JSON'\n{\"club\":\"Stockholms Golfklubb\",\"course\":\"Gamla banan\",\"date\":\"2026-05-23\",\"time\":\"09:40\",\"players\":2,\"price\":\"650 SEK/player\",\"payment\":\"pay-later\",\"cancellation\":\"Cancel by 18:00 the day before\"}\nJSON",
       ],
       phase1Boundary:
         "Search only prepares a read-only browser plan. Booking, payment, cancellation, adding players, editing bookings, cart booking, and check-in require explicit Telegram approval.",
@@ -179,11 +196,11 @@ export async function runMinGolfCli(argv) {
   }
 
   if (parsed.command === "search") {
-    return buildMinGolfSearchPlan(parsed.options);
+    return buildMinGolfSearchPlan(await withStdinFields(parsed.options, stdin));
   }
 
   if (parsed.command === "booking-request") {
-    return buildMinGolfBookingApproval(parsed.options);
+    return buildMinGolfBookingApproval(await withStdinFields(parsed.options, stdin));
   }
 
   throw new Error(`Unknown Min Golf command: ${parsed.command}`);
