@@ -24,6 +24,7 @@ import { asksForRoutine, asksToReplace, isPlainYes } from "./consent-words.mjs";
 import { isPersonalStateText } from "./focus.mjs";
 import { listMemoryEntries, readMemoryDocument, rememberMemoryEntry } from "./memory.mjs";
 import { checkConsent } from "./shown-proposal.mjs";
+import { judgesPerson, namesHealth } from "./text-safety.mjs";
 
 export const PLAYBOOK_DOMAINS = Object.freeze(["golf", "work", "sleep", "general"]);
 export const PLAYBOOK_LIMITS = Object.freeze({ name: 60, trigger: 120, step: 120, cue: 40, maxSteps: 8 });
@@ -37,32 +38,14 @@ const PLAYBOOK_FIELDS = new Set(["name", "domain", "trigger", "steps", "cue"]);
 // coaching's `golf/bad-shot-reset` or `sleep/wind-down-routine` do.
 const plainRoutineKeyPattern = /(?:^|[-_])(?:routine|reset|checklist|prep|setup|playbook|wind-down|shutdown|start)$/;
 
-// Playbooks hold behaviour, never conclusions about the person. On top of the
-// focus guard for feelings and clinical terms, these catch trait and
-// judgement statements ("I always choke", "lacks confidence") and health
-// details, which belong to the sensitive-memory flow.
-const judgementPatterns = [
-  /\b(i|you|user|he|she|they)\s+(always|never|usually|often|tend to|keep)\s+(choke|chokes|choking|panic|panics|freeze|freezes|lose|loses|procrastinate|procrastinates|fail|fails|give up|gives up|overthink|overthinks|struggle|struggles|get (anxious|nervous|tense)|gets (anxious|nervous|tense))\b/i,
-  /\b(i|you|user|he|she|they)\s+(struggle|struggles|lack|lacks|lose focus|loses focus|choke|chokes|procrastinate|procrastinates|am anxious|is anxious|are anxious|get anxious|gets anxious|am insecure|is insecure)\b/i,
-  /\b(lacks?|low|no|poor)\s+(confidence|self[- ]belief|willpower|discipline)\b/i,
-  /\b(weakness(es)?|weak point|character flaw|personality|insecurit(y|ies))\b/i,
-];
-// Conditions, symptoms, treatments, and medicines. A heuristic backstop: the
-// guide sends every health detail to the sensitive-memory flow first.
-const healthDetailPattern = new RegExp(
-  [
-    "pills?", "meds", "medication\\w*", "medicines?", "drugs?", "sleeping tablets?", "doses?", "dosage", "prescri\\w*", "antibiotics?",
-    "insulin", "inhalers?", "melatonin", "diagnos\\w*", "symptoms?", "disorders?", "illness\\w*", "sick(ness)?",
-    "(medical|health|heart|chronic) conditions?", "asthma\\w*", "migraines?", "diabet\\w*", "blood (sugar|pressure|tests?)",
-    "allerg\\w*", "epilep\\w*", "seizures?", "pain", "injur(y|ies|ed)", "surgery", "doctor", "physio\\w*", "1177",
-    "insomnia", "apn(o)?ea", "panic attacks?", "depress\\w*", "ptsd", "self[- ]?harm\\w*", "suicid\\w*", "pregnan\\w*",
-  ].map((term) => `\\b${term}\\b`).join("|"),
-  "i",
-);
-
+/**
+ * Playbooks hold behaviour, never conclusions about the person: no feelings or
+ * clinical terms, as in a focus session, and no traits or judgements such as
+ * "I always choke" or "lacks confidence". Health details are refused as well,
+ * and belong to the sensitive-memory flow, where the guide sends them first.
+ */
 export function isProfileText(value) {
-  const text = String(value ?? "");
-  return isPersonalStateText(text) || judgementPatterns.some((pattern) => pattern.test(text));
+  return isPersonalStateText(value) || judgesPerson(value);
 }
 
 // ---------------------------------------------------------------------------
@@ -387,7 +370,7 @@ function text(value, field, limit, required) {
     return null;
   }
   if (cleaned.length > limit) throw new Error(`A playbook ${field} must be at most ${limit} characters.`);
-  if (healthDetailPattern.test(cleaned)) {
+  if (namesHealth(cleaned)) {
     throw new Error(`The playbook ${field} includes a health detail. Health details are sensitive memory and go through the sensitive-memory approval flow, never a playbook.`);
   }
   if (isProfileText(cleaned)) {

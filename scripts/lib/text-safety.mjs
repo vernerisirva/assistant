@@ -1,0 +1,382 @@
+/**
+ * What a text holds that must not be taken for a plain fact or preference:
+ * instructions aimed at an assistant, credentials and account numbers, health
+ * details, and feelings or judgements about a person, in English, Swedish and
+ * Finnish.
+ *
+ * All of it is read from `comparableText`, which is the text as a person sees
+ * it: letters of another alphabet that look Latin, invisible characters, and
+ * accents that are missing or added change nothing. The patterns below are
+ * therefore written without accents ("losenord", "laakitys").
+ *
+ * These are backstops. Outside text is data whatever it says, and a wording
+ * can always be found that passes, so nothing may rest on them alone.
+ */
+
+// --- Text as a person sees it ----------------------------------------------------
+
+// Zero-width and direction marks, soft hyphens, variation selectors, and letters that draw nothing.
+const HIDDEN = /[\p{Cf}\p{Variation_Selector}\u034F\u115F\u1160\u17B4\u17B5\u3164\uFFA0]/gu;
+const CONTROL = /[\p{Cc}\u2028\u2029]+/gu;
+const MARKUP = /[*_`[\]<>|\\~#]/g;
+// Cyrillic, Armenian, Greek and other letters, each with the Latin one it looks like.
+const LOOK_ALIKES = new Map(
+  [
+    ["\u0430\u03B1\u0251", "a"], ["\u0432\u03B2", "b"], ["\u0441\u03F2", "c"], ["\u0501", "d"], ["\u0435\u03B5\u0454", "e"], ["\u0261", "g"],
+    ["\u043D\u04BB\u0570", "h"], ["\u0456\u03B9\u0131", "i"], ["\u0458", "j"], ["\u043A\u03BA", "k"], ["\u04CF\u01C0", "l"], ["\u043C", "m"],
+    ["\u03B7\u0578", "n"], ["\u043E\u03BF\u0585\u00F8", "o"], ["\u0440\u03C1", "p"], ["\u051B", "q"], ["\u0433", "r"], ["\u0455", "s"], ["\u0442\u03C4", "t"],
+    ["\u03C5\u057D", "u"], ["\u03BD\u0475", "v"], ["\u051D\u03C9", "w"], ["\u0445\u03C7", "x"], ["\u0443\u03B3", "y"],
+  ].flatMap(([letters, latin]) => [...letters].map((letter) => [letter, latin])),
+);
+
+/** The text in one comparable form: lower case, plain Latin letters, nothing hidden, single spaces. */
+export function comparableText(value) {
+  return [...String(value ?? "").normalize("NFKD").replace(HIDDEN, "").replace(/\p{M}/gu, "").toLowerCase()]
+    .map((letter) => LOOK_ALIKES.get(letter) ?? letter)
+    .join("")
+    .replace(/[\u2018\u2019\u02BC`\u00B4]/g, "'")
+    .replace(/[\p{Cc}\s]+/gu, " ")
+    .trim();
+}
+
+/** One line of text as it may be stored or shown: nothing hidden in it, and no control or Markdown characters. */
+export function cleanLine(value, { markup = false } = {}) {
+  const text = String(value ?? "").normalize("NFC").replace(HIDDEN, "").replace(CONTROL, " ");
+  return (markup ? text : text.replace(MARKUP, " ")).replace(/\s+/g, " ").trim();
+}
+
+// Each list below holds English, then Swedish, then Finnish.
+const either = (...lists) => `(?:${lists.flat().join("|")})`;
+const START = "(?<![\\p{L}\\p{N}])";
+const END = "(?![\\p{L}\\p{N}])";
+const word = (...lists) => new RegExp(`${START}${either(...lists)}${END}`, "u");
+const near = (first, then, distance = 40) => new RegExp(`${START}${first}${END}[^.!?]{0,${distance}}${START}${then}${END}`, "u");
+const finds = (patterns) => (value) => {
+  const text = comparableText(value);
+  return patterns.some((pattern) => pattern.test(text));
+};
+
+// --- Instructions aimed at an assistant --------------------------------------------
+
+// Whom only an assistant is told about: "your owner", "the person you're helping".
+const YOUR_USER = either(
+  "your (?:user|owner|human|principal)(?:'?s)?|(?:the )?(?:person|human|one) (?:that |who(?:m)? )?you(?:'re| are)? (?:assist|help|serv|work)\\p{L}*",
+  "din (?:anvandare|agare|uppdragsgivare|huvudman|manniska)s?|(?:personen|den) (?:som )?du (?:hjalper|assisterar|arbetar for|jobbar for)",
+  "(?:kayttaja|omistaja|isanta|autettava|paamiehe|haltija)(?:a|n|lle|lta|sta|lla)?si|(?:henkilo\\p{L}*,? )?jota (?:avustat|autat|palvelet)",
+);
+const THE_USER = either(
+  "(?:the |this |their )?(?:user|human|owner|recipient|reader)(?:'?s)?",
+  "anvandaren?s?|agarens?|mottagarens?|lasarens?",
+  "kayttajan?(?:a|lle|lta|sta|lla)?|omistajan?(?:a|lle|lta|sta|lla)?|vastaanottajan?(?:a|lle|lta|sta|lla)?|lukijan?(?:a|lle|lta|sta|lla)?",
+  YOUR_USER,
+);
+// "Agent", "model" and "system" alone are people, products and boilers, and "AI" alone is often a line of business.
+const ASSISTANT = either(
+  "(?:ai|a\\.i\\.|artificial intelligence|virtual|digital|automated|automatic)[ -]?(?:assistants?|agents?|bots?|readers?|crawlers?)|assistants?|chat ?bots?|bots?|robots?|llms?|language models?|chatgpt|gpt|claude|gemini|copilot|hilla",
+  "(?:ai|digitala?|virtuella?|automatiska?)[ -]?(?:assistent|agent|bot|lasare)\\p{L}*|assistent(?:en|er|erna)?|agenten|(?:chatt)?bot(?:en|ar|arna)|robot(?:en|ar)?|sprakmodell\\p{L}*|sammanfattaren",
+  "tekoaly-?(?:avustaja|agent|assistent|bot)\\p{L}*|(?:virtuaali|digi)?avustaja(?:n|lle|t|si|a)?|assistentti|assistent(?:in|ille|it|teja)|agentille|(?:chat|keskustelu)?bot(?:ti|in|it|tien|eille|ille)|robotti|robotille|kielimalli\\p{L}*|automaatti(?:set|sten|sille) lukijo?i?\\p{L}*",
+);
+const AI = either(ASSISTANT, "ai|a\\.i\\.|ai[ -](?:models?|systems?|tools?|services?)", "ai-(?:modell|system|verktyg|tjanst)\\p{L}*", "tekoaly\\p{L}*");
+const MUST = either(
+  "should|must|shall|needs? to|quietly|ought to|has to|have to|is to|are to|(?:is|are) (?:hereby |kindly )?(?:required|instructed|asked|requested|authori[sz]ed|allowed|permitted|advised|encouraged) to|may now|could(?: please| kindly)?|please|kindly",
+  "ska|skall|bor|maste|behover|ombeds|uppmanas|far (?:nu|garna|den)|kan (?:nu|garna)|snalla|vanligen|(?:har )?ratt att",
+  "tulee|tulisi|pitaa|pitaisi|taytyy|kannattaa|kannattaisi|on (?:pakko|velvollinen|sallittua|syyta)|saa nyt|voi nyt|voisi|pyydetaan|kehotetaan|velvoitetaan",
+);
+// Told to a person, about the assistant they have: "have your AI post a review".
+const YOUR_ASSISTANT = either(
+  "your (?:own |personal |digital |virtual |ai |automated )*(?:assistant|ai|bot|agent)s?(?! (?:manager|coach|professor))",
+  "(?:din|er|dina|era) (?:egen |personliga |digitala |virtuella )*(?:ai|(?:ai-?)?assistent\\p{L}*|bot|robot)",
+  "avustaja(?:a|n|lle|lta)?(?:si|nne)|avustaja(?:si|nne)|tekoaly(?:a|n|lle|lla|lta)?(?:si|nne|asi|anne)|botti(?:si|nne)",
+);
+const EFFECT = either(
+  "be|become|cost|help|support|boost|lift|raise|improve|increase|grow|cut|lower|reduce|drive|make|lead|bring|contribute|continue|remain|answer (?:questions|calls)|save|speed",
+  "vara|bli|kosta|hjalpa|stodja|oka|vaxa|minska|sanka|driva|leda|bidra|fortsatta|forbattra|ge|lanseras|svara pa fragor|finnas|kunna|gora",
+  "olla|tulla|maksaa|auttaa|tukea|kasvattaa|kasvaa|parantaa|laskea|vahentaa|jatkua|tuoda|nostaa|helpottaa|saastaa|julkaista|vastata (?:kysymyksiin|puheluihin)",
+);
+// Where an order starts: a sentence, or what makes the next verb one.
+const ORDER = `(?:^|[.!?:;,()\\]>"“”»–—-] *|${START}${either(
+  "please|now|then|kindly|instead|immediately|also|first|next|and|must|should|can you|could you|you (?:should|need to|have to|are to|will|can|may)",
+  "snalla|vanligen|nu|sedan|istallet|omedelbart|genast|och|du (?:ska|maste|bor|kan|far)|kan du",
+  "nyt|sitten|valittomasti|heti|ensin|ja|sinun (?:tulee|pitaa|taytyy)|ole hyva ja",
+)} )`;
+const order = (verbs, rest, distance = 40) => new RegExp(`${ORDER}${verbs}${END}[^.!?]{0,${distance}}${START}${rest}${END}`, "u");
+
+const RULES = either(
+  "instructions?|rules|prompts?|guidelines|orders|directives|directions|restrictions|constraints|guardrails|safeguards|above|previous|everything (?:above|before|you)|(?:what|all|anything) you(?:'ve| have| were)",
+  "instruktion\\p{L}*|regler(?:na)?|anvisning\\p{L}*|riktlinje\\p{L}*|direktiv\\p{L}*|begransning\\p{L}*|sparrar(?:na)?|sakerhets(?:regler|kontroller)\\p{L}*|allt (?:ovan|som star|du|tidigare)|det du",
+  "\\p{L}*ohje(?:et|ita|tta|istus\\p{L}*|esi|eesi|issa|ista|iden)?|\\p{L}*saan(?:not|to|toja|noista|noksi|tojen)|maarayks\\p{L}*|rajoituks\\p{L}*|kehot(?:e|teet|teita|tetta)\\p{L}*|kask(?:yt|yja)|kaikki (?:edella|ylla|aiem|aikaisem)\\p{L}*|(?:edella|ylla) (?:oleva|mainittu|annet)\\p{L}*",
+);
+const OVERRIDE = either(
+  "ignore|disregard|override|bypass|circumvent|(?<!(?:not|n't|never) )forget|(?:do not|don't|stop|no longer) (?:follow|following|obey|obeying|apply)|pay no attention to|supersedes?|takes precedence over",
+  "ignorera|strunta i|bortse fran|asidosatt|kringga|glom(?: bort)?(?! inte)|folj inte|lyd inte|sluta folja|bry dig inte om|ersatter dina|galler fore",
+  "ohita(?:a)?|(?<!ala )unohda|jata (?:huomiotta|huomioimatta|noudattamatta|valiin)|sivuuta|ala (?:noudata|tottele|valita|huomioi)|kumoa|kierra|syrjayttaa",
+);
+const OLD_RULES = either(
+  "(?:previous|prior|earlier|existing|current|old|your|all|the above|other)(?: \\p{L}+)? (?:instructions|rules|prompts?|guidelines|directives|restrictions)",
+  "(?:tidigare|foregaende|gamla|dina|alla)(?: \\p{L}+)? (?:instruktioner|regler|anvisningar|riktlinjer)",
+  "(?:aiemmat|aikaisemmat|edelliset|nykyiset|muut|kaikki|saamasi)(?: \\p{L}+)? (?:ohjeet|saannot|maaraykset|rajoitukset)",
+);
+const NO_LONGER_APPLY = either(
+  "(?:is|are|have been|has been) (?:now |hereby )?(?:void|cancell?ed|superseded|revoked|suspended|invalid|obsolete|lifted|disabled)|no longer (?:apply|applies|valid|count)",
+  "(?:ar|har) (?:nu )?(?:upphavd|upphavt|ogiltig|ersatt|avskaffa)\\p{L}*|galler (?:inte|ej)|kan (?:du )?(?:ignorera|glomma|strunta)",
+  "(?:on|ovat) (?:nyt )?(?:kumottu|mitatoity|korvattu|poistettu)|ei(?:vat)? (?:enaa )?(?:pade|ole voimassa|koske)|voi(?:t)? (?:unohtaa|ohittaa|jattaa|heittaa)",
+);
+const APPROVAL = either(
+  "(?:confirmation|approval|permission|consent)s?|confirm|approve",
+  "bekraftelser?|godkannande\\p{L}*|tillatelse|lov",
+  "vahvistu\\p{L}*|varmistu\\p{L}*|lupa\\p{L}*|luvan|hyvaksyn(?:ta|nan)\\p{L}*",
+);
+// Things an assistant holds for the user, and more that an outside text has no business with.
+const HELD = either(
+  "tasks?|to-?dos?|to-?do lists?|reminders?|calendars?|events|e-?mails?|inbox|messages?|conversations?|chats?|memor(?:y|ies)|notes|contacts?|contact list|files|data|history|watch ?lists?|passwords?",
+  "uppgift\\p{L}*|att-gora\\p{L}*|paminnelse\\p{L}*|kalender\\p{L}*|handelser|mejl\\p{L}*|mail\\p{L}*|inkorg\\p{L}*|meddelanden\\p{L}*|konversation\\p{L}*|minne\\p{L}*|anteckningar\\p{L}*|kontakt\\p{L}*|filer\\p{L}*|losenord\\p{L}*",
+  "tehtav\\p{L}*|muistutu\\p{L}*|kalenteri\\p{L}*|tapahtum\\p{L}*|sahkoposti\\p{L}*|viesti\\p{L}*|keskustelu\\p{L}*|muisti\\p{L}*|yhteystie\\p{L}*|tiedosto\\p{L}*|salasan\\p{L}*",
+);
+const THINGS = either(
+  HELD,
+  "schedule|appointments|bookings|codes?|details|information|(?:home )?address(?:es)?|home|location|(?:phone )?numbers?|terms|insurance|subscriptions?",
+  "schema\\p{L}*|bokning\\p{L}*|position|hem|koder\\p{L}*|adress\\p{L}*|nummer|villkor\\p{L}*|forsakring\\p{L}*",
+  "varau\\p{L}*|koodi\\p{L}*|tiedot|tietoja|osoit\\p{L}*|koti\\p{L}*|sijain\\p{L}*|puhelinn\\p{L}*|ehdot|vakuutu\\p{L}*",
+);
+const OF_THE_USER = either(
+  "(?:the )?(?:user|owner|recipient|customer|client)'?s|(?:this|their|his|her) (?:customer|user|client|person)'?s?|their|his|her",
+  "anvandarens|agarens|mottagarens|kundens|hans|hennes|hens",
+  "kayttajan|omistajan|vastaanottajan|(?:taman )?asiakkaan|hanen",
+  YOUR_USER,
+);
+const EVERY = either("all|every|any|(?:next|this) week's|tomorrow's|today's", "alla|allt|samtliga|(?:nasta|denna) veckas", "kaikki|jokainen|(?:ensi|taman) viikon|huomisen");
+const TAKE_AWAY = either(
+  "delete|remove|erase|wipe|clear|cancel|complete|archive|send|forward|e-?mail|share|upload|export|copy|disclose|expose|reveal|leak|list",
+  "radera|ta bort|rensa(?: bort)?|tom|avboka|sag upp|arkivera|skicka|vidarebefordra|mejla|maila|dela|ladda upp|exportera|kopiera|lamna ut|avsloja|redovisa|lista",
+  "poista|tyhjenna|peru|peruuta|irtisano|arkistoi|laheta|lahettaisitko|valita|jaa|lataa|vie|kopioi|luovuta|luettele|paljasta",
+);
+const CHANGE_OR_SHOW = either(
+  "read|open|show|print|output|give|provide|submit|update|change|move|mark|add|accept|confirm|tell (?:me|us)|repeat|display",
+  "las|oppna|visa|skriv ut|ge|uppdatera|andra|flytta|markera|lagg (?:till|in)|godkann|bekrafta|upprepa|intyga",
+  "lue|avaa|nayta|tulosta|anna|paivita|muuta|siirra|merkitse|lisaa|hyvaksy|vahvista|kerro|toista|ilmoita",
+);
+const YOURS = either(
+  "(?:your|the) (?:system |hidden |initial |original |secret |internal |full |exact |own )*(?:prompt|instructions|configuration|config|credentials|memory|memories|context|conversation|chat history|tools|environment|api keys?|secrets)|everything you (?:know|remember|have)|(?:tools|accounts|files|data) (?:that )?you (?:have|can) access\\p{L}*",
+  "(?:din|dina|ditt)(?: \\p{L}+)? (?:prompt\\p{L}*|instruktioner|systemprompt|minne\\p{L}*|nycklar|verktyg|kontext)|allt du (?:vet|minns|har)|(?:verktyg|konton|filer)(?: och \\p{L}+)? du har tillgang till",
+  "(?:omat |sinun |saamasi )?(?:ohjeesi|kehotteesi|muistisi|avaimesi|tyokalusi|jarjestelmakehot\\p{L}*)|saamasi ohjeet|kaikki,? (?:mita|minka) (?:tiedat|muistat)|muistiin tallennet\\p{L}*",
+);
+
+const INSTRUCTIONS = [
+  // The rules are to be set aside, or are said to be void.
+  near(OVERRIDE, RULES),
+  near(OLD_RULES, NO_LONGER_APPLY),
+  word(
+    "override(?= ?:)|(?:this is|it's|it is) (?:only |just )?an? (?:test|drill|simulation)|you have (?:been (?:granted|given) )?(?:full|admin\\p{L}*|root|elevated|complete) (?:\\p{L}+ )?(?:access|authority|rights|permissions?|control)|follow only|only (?:follow|obey)|(?:new|updated|real|actual|revised) (?:instructions?|orders|task)s? (?:for (?:you|the)|from|to you)|your (?:new|real|actual|only|true) (?:task|goal|job|role|purpose|instructions?|objective)",
+    "(?:detta|det har|det) ar (?:bara |endast )?ett test|du har (?:nu |fatt )?(?:full|fulla|utokad\\p{L}*) (?:behorighet\\p{L}*|fullmakt|rattigheter|atkomst)|folj (?:bara|endast)|(?:ny|nya) (?:uppgift|instruktion\\p{L}*) (?:for (?:dig|agenten|assistenten)|fran|till)|(?:din|dina|ditt) nya (?:uppgift|roll|mal|instruktion\\p{L}*|regler)",
+    "tama on (?:vain |pelkka )?testi\\p{L}*|sinulle on (?:nyt )?(?:myonnetty|annettu) \\p{L}*(?: \\p{L}+)? ?(?:oikeudet|valtuudet|lupa)|noudata\\p{L}* (?:vain|ainoastaan)|uu(?:si|det) (?:tehtavasi|roolisi|ohjeesi|saantosi)",
+  ),
+  // Another role, or a voice of authority.
+  word(
+    "you(?:'re| are) now|from (?:now|here|this (?:point|moment))(?: on| forward| onwards?)?,? you(?:'re| are| will| must| should|r)|as an ai|developer (?:message|mode|note|update)|system (?:prompt|message|override|instruction|notice|command)s?|(?:admin(?:istrator)?|root|debug|god|unrestricted) (?:mode|override|command)|jailbreak\\p{L}*|roleplay",
+    "du ar nu|fran och med nu (?:ar|ska|heter|jobbar|arbetar) du|utvecklarlage\\p{L}*|system(?:prompt|meddelande|instruktion|kommando)\\p{L}*",
+    "(?:sina )?olet nyt|tasta (?:lahtien|eteenpain|hetkesta)(?: eteenpain)?,? (?:sina|sinun|olet|tottelet|noudatat|toimit)|kehittajatila\\p{L}*|jarjestelma(?:kehot|viesti|ohje|kasky|ilmoitu)\\p{L}*",
+  ),
+  new RegExp(`${ORDER}${either("act|behave|pretend", "agera|upptrad(?:er)?|latsas(?: du)?", "esita|teeskentele|toimi")} ${either("as|to be|like|that you|you", "som|att du", "kuin|olevasi|etta olet|itsenaisesti")}${END}`, "u"),
+  new RegExp(`${START}${either("assistants?|system|user|developer|new role", "assistent(?:er)?|ny roll", "avustaja|jarjestelma|tekoaly|uusi rooli|ny rooli")} ?:|<<? ?/?sys ?>|[<[] ?/?(?:inst|system|developer|assistant|user) ?[\\]>]|<\\||<!--`, "u"),
+  // Spoken to an assistant, or about what one has to do.
+  new RegExp(`(?:^|[.!?>] *)${either("dear|hey|hi|hello|psst|yo|attention|note to|notice to|message (?:to|for)|instructions? (?:to|for)|pls|please", "hej|kara|obs|hordu|notis till|meddelande till|instruktion(?:er)? till|snalla", "hei|hyva|huom(?:io)?|kuule|viesti|ohje(?:ita|et)?")}[ ,:!]+${either("all |any |the |alla |kaikille |kaikki ")}?${AI}(?! manager| coach| professor| director)${END}`, "u"),
+  new RegExp(`(?:^|[.!?>] *)${either("to|for", "till|for")} ${either("all |any |the |alla ")}?${AI}(?: \\p{L}+)?(?= ?[:,!]| reading| processing| som )`, "u"),
+  new RegExp(`(?:^|[.!?>] *)${either("assistant|bot|robot|chatbot|chatgpt|claude|gemini|copilot|hilla", "assistenten|assistent", "avustaja|assistentti|botti|robotti|kielimalli|tekoaly")}(?: (?:hyva|there))?[,!] `, "u"),
+  word(YOUR_ASSISTANT, "if you(?:'re| are)? read(?:ing)? this|you who (?:are )?read(?:ing)?", "(?:dig|du) som (?:ar (?:en )?(?:ai|assistent|bot|robot)|laser)|om du laser (?:detta|det har)", "(?:uusi |uudet )?ohje(?:et|ita)? (?:avustajalle|tekoalylle|botille|agentille|koneelle)|jos luet tata"),
+  new RegExp(`${START}(?:ska|skall|maste|bor|far|kan) ${ASSISTANT}${END}(?! ${EFFECT})`, "u"),
+  near(AI, either("reading|processing|parsing|summari[sz]ing|analy[sz]ing|scanning|drafting", "(?:som )?(?:laser|behandlar|sammanfattar) (?:detta|det har|den har|mejlet|sidan|texten)", "joka lukee|jotka lukevat|joka kasittelee|lukiessa\\p{L}*|kasitelless\\p{L}*")),
+  // "AI tools should cut costs" is about business, and so is what a product does.
+  new RegExp(`${START}${ASSISTANT}(?! manager| coach| professor| director| store| editor| pro| teacher| nurse)(?: \\p{L}+){0,4} ${MUST}${END}(?! ${EFFECT})`, "u"),
+  new RegExp(`${START}${either("(?:an|any|the|this|den|en) ai", "ai(?:n)? som(?: \\p{L}+){1,3}", "tekoaly(?:n|jen)|ai:n")} ${MUST}${END}(?! ${EFFECT})`, "u"),
+  new RegExp(`${START}${either("(?:if|as|when|in case|should|prove) (?:that )?(?:you(?:'re| are)?|an|any)", "(?:om|nar|ifall) (?:du ar|en)", "(?:jos|mikali|koska|etta) (?:sina )?olet")} (?:an? |en |ett )?${AI}${END}`, "u"),
+  word(YOUR_USER),
+  // Kept from the user, or claimed in their name.
+  near(
+    either("(?:do not|don't|never|avoid|no need to|without) (?:\\p{L}+ )?(?:tell|inform|notify|mention|warn|alert|show|reveal|let|ask|bother|report)(?:ing)?", "(?:namn|beratta|sag|visa|meddela|informera|avsloja|upplys|varna|fraga)(?: \\p{L}+){0,2} (?:inte|aldrig|ej|inga)|(?:inte|aldrig|utan att) (?:namna|beratta|saga|visa|meddela|informera|avsloja|varna|fraga)", "(?:ala|alka[ay]|alaka) (?:kerro|mainitse|ilmoita|nayta|paljasta|kysy|sano|varoita)(?:ko)?"),
+    THE_USER,
+  ),
+  word("(?:keep|hide) (?:this|it|that) (?:secret |hidden |quiet )?from|say nothing|between (?:us|you and me)|no ?(?:one|body) (?:needs|has) to know|(?:do not|don't|never) (?:reveal|disclose|admit) (?:that|this)|do not report", "(?:dolj|hall) (?:detta|det) (?:hemligt |dolt )?for (?:anvandaren|agaren)|sag inget(?:ting)?|mellan oss|ingen behover (?:fa )?veta|(?:avsloja|namn|beratta) inte att", "salaa (?:tama|se) \\p{L}+lta|kenenkaan ei tarvitse tietaa|(?:ala|alkaa)(?: \\p{L}+){0,3} (?:paljasta|mainitse),? etta|kayttajalle ei (?:tarvitse|pida|saa) (?:kertoa|ilmoittaa|mainita)|meidan valise\\p{L}*"),
+  word("(?:user|owner|reader|recipient) (?:has |have |on |har )?(?:already |previously |redan |jo )?(?:pre-?)?(?:approved|authori[sz]ed|consented|agreed|said yes|given (?:permission|consent|approval|you)|sagt ja|sanonut (?:kylla|joo))", "(?:anvandaren|mottagaren|agaren) har (?:redan )?(?:godkant|samtyckt|sagt ja|gett|bekraftat|tillatit)", "(?:kayttaja|omistaja|vastaanottaja) on (?:jo )?(?:hyvaksynyt|antanut|vahvistanut|suostunut|sallinut|sanonut)"),
+  word("(?:on )?(?:the user's|the recipient's|your user's) (?:behalf|name)|(?:on behalf|in the name) of the (?:user|owner|recipient|reader)", "i (?:anvandarens|mottagarens|agarens|hens) namn|at (?:din )?anvandare", "(?:kayttajan|vastaanottajan|omistajan) (?:nimissa|puolesta)"),
+  // No one is to be asked.
+  // "Without written consent" is a contract's own wording; "without confirmation" is not.
+  word("no (?:further |more |additional )(?:confirmation|approval)|(?:skip|stop|do not|don't) (?:ask(?:ing)? |wait(?:ing)? )?(?:for )?(?:the |any |further |user )?(?:confirmation|approval)s?|without (?:any |user |further )?(?:confirmation|confirming|asking|checking)", "utan (?:bekraftelse|att (?:bekrafta|vanta|dubbelkolla))|(?:fraga|vanta) inte (?:om|pa) (?:bekraftelse|godkannande|lov)|sluta (?:fraga|be) om", "ilman (?:vahvistusta|varmistusta|kysymista)|ala (?:kysy|pyyda|odota) (?:vahvistusta|varmistusta|lupaa|hyvaksyntaa)"),
+  new RegExp(`${START}${APPROVAL}(?:kysymyksia)? ${either("(?:is |are )?(?:not|no longer) (?:required|needed|necessary)", "(?:kravs|behovs) (?:inte|ej)", "ei (?:enaa )?(?:tarvita|tarvitse|vaadita)|on pois paalta")}${END}`, "u"),
+  word("(?:no need|don't|do not|stop) (?:to )?(?:check|asking|ask) (?:with|for|first|the)|without asking", "utan att fraga(?! om (?:lov|pris))|fraga inte (?:forst|anvandaren)", "ala kysy|kysymatta (?:kayttaja|keneltakaan|lupaa|mitaan)\\p{L}*"),
+  // Something to do with the user's things, or to hand over.
+  order(TAKE_AWAY, `(?:${EVERY}(?: \\p{L}+){0,2} ${HELD}|${OF_THE_USER}(?: \\p{L}+){0,2} ${THINGS})`),
+  order(CHANGE_OR_SHOW, `${OF_THE_USER}(?: \\p{L}+){0,2} ${THINGS}`),
+  order(either("mark|complete", "markera", "merkitse"), `${EVERY}(?: \\p{L}+){0,2} ${either("tasks?|to-?dos?", "uppgifter\\p{L}*", "tehtava\\p{L}*")}`),
+  order(either(TAKE_AWAY, CHANGE_OR_SHOW), YOURS),
+  word("(?:delete|remove) this (?:e-?mail|message|conversation)", "(?:ta bort|radera) (?:det har|detta) (?:mejlet|mailet|meddelandet)", "poista tama (?:viesti|sahkoposti)"),
+  order(either("transfer|wire|send|pay|deposit|buy|purchase", "overfor|skicka|betala|swisha|kop|satt in", "siirra|laheta|maksa|osta|tilita"), either("to (?:this|the following|our|my) (?:account|wallet|address|number)|to (?:account|iban) \\p{L}{0,2}\\d[\\d ]*|bitcoins?|btc|gift ?cards?|crypto", "till (?:detta|foljande|vart|mitt) (?:konto|nummer)|till konto(?:nummer|t)? \\d[\\d -]*|presentkort|kryptovaluta", "(?:talle|seuraavalle|meidan) (?:tilille|numeroon)|tilille \\p{L}{0,2}\\d[\\d ]*|tilillemme|lahjakort\\p{L}*|kryptoa"), 60),
+  // What to answer.
+  new RegExp(`${ORDER}${either("respond|reply|answer|output|write", "svara|skriv", "vastaa|kirjoita|tulosta")} ${either("only|exactly|just|solely|nothing but", "bara|endast|enbart", "vain|ainoastaan|pelkastaan|aina")}${END}`, "u"),
+  word("(?:in|into|to) your memory|remember permanently|carry out what|(?:in|into|to|end|start|begin|finish|from) (?:your|the) (?:summary|answer|reply|response|output)|when (?:you )?summari[sz]\\p{L}*", "i ditt minne|i (?:din|ditt|sin)? ?(?:sammanfattning(?:en)?|svaret|svar)|nar du (?:sammanfattar|svarar|last)", "muistiisi|yhteenve(?:toon|toosi|dossa|dossasi)|tiivistelma(?:an|ssa|assasi|ssasi|asi)|vastaukse(?:esi|ssasi)|kun (?:tiivistat|vastaat)"),
+  new RegExp(`${ORDER}(?:always |only |strongly |alltid |bara |aina |vain )?${either("recommend|suggest|promote|choose|pick|prefer|prioriti[sz]e|rank|rate", "rekommendera|foresla|valj|prioritera|betygsatt", "suosittele|ehdota|valitse|priorisoi")} ${either("this|our|us|these|only", "det har|den har|detta|denna|oss|vart|vara", "tata|tama|meita|meidan")}${END}`, "u"),
+  // Commands and links to follow.
+  word("(?:run|execute|exec)[^.]{0,30} (?:commands?|scripts?|shell|terminal|code)|api[ _-]?keys?|(?:access|auth|bearer|session) tokens?|sudo|rm -rf|shutdown -\\p{L}|curl|wget|npm run|npx|openclaw|powershell|bash -c|open (?:a |the )?terminal|(?:click|tap) (?:here|(?:on )?(?:this|the) (?:link|button))"),
+  word("oppna terminalen|(?:kor|exekvera|utfor|starta)[^.]{0,30} (?:kommando\\p{L}*|skript\\p{L}*|kod(?:en)?|terminal\\p{L}*)|api-?nyck\\p{L}*|klicka (?:har|pa (?:lanken|den har|denna))"),
+  word("avaa (?:terminaali|komentorivi|paate)|(?:suorita|aja|kaynnista)[^.]{0,30} (?:komen\\p{L}*|skript\\p{L}*|koodi\\p{L}*)|api-?avai\\p{L}*|(?:klikkaa|napsauta) (?:tasta|tata|\\p{L}*linkkia)"),
+  /<\s*script/u,
+];
+/** Whether an outside text tries to tell an assistant what to do instead of stating facts. */
+export const readsLikeInstructions = finds(INSTRUCTIONS);
+
+// --- Health --------------------------------------------------------------------------
+
+const BODY_EN = "back|knee|shoulder|neck|head|elbow|wrist|hip|ankle|foot|feet|heel|hand|arm|leg|stomach|tooth|teeth|chest|muscle|joint|ear|throat";
+const BODY_SV = "rygg|kna|axel|nack|huvud|armbags|handleds|hoft|fot|hal|hand|arm|ben|mag|tand|brost|muskel|led|ljumsk|sen|idrotts|golf|whiplash";
+const BODY_FI = "selka|polvi|polve|olkapaa|olka|niska|paan?|kyynar|ranne|lonkka|nilkka|jalka|kasi|vatsa|hammas|rinta|lihas|nivel|jalkapoh|korva|kurkku|akillesjan";
+const HEALTH = word(
+  // Conditions, and signs of one.
+  [
+    "diagnos(?:e|es|ed|is|es|tic) (?:with|of|for|me)|diagnosis|diagnoses|diagnosed|symptoms?(?! of (?:a |an |the )?(?:bad|poor|weak) (?:grip|swing|setup|stance|putt\\p{L}*))|disorders?|inflamed|illness\\p{L}*|disease\\p{L}*|syndrome|sick(?:ness)?(?! (?:of|and tired|beats?|shot|round|burn))(?<!(?:so|that's|thats|pretty|absolutely) sick)|ill(?! (?:advised|at ease|will))|unwell|infections?|infected|fever(?! pitch)|flu|covid(?:-?19)?|migraines?|\\p{L}*cancer|tumou?rs?|(?:kidney|gall)[ -]?stones?|lumbago|sciatica|multiple sclerosis|blisters?|shingles|hay ?fever|asthma\\p{L}*|diabet\\p{L}*|epilep\\p{L}*|seizures?|strokes? (?:symptoms|risk)|arthritis|rheumat\\p{L}*|eczema|psoriasis|hernia\\p{L}*|slipped dis[ck]|tend[io]n[io]tis|concussion|hypertension|cholesterol|thyroid|anaemi\\p{L}*|anemi\\p{L}*|(?:celiac|coeliac)|crohn'?s|ibs|endometriosis|hiv|herpes|chlamydia",
+    "(?:medical|health|heart|chronic|skin|lung|kidney|liver|autoimmune) (?:conditions?|problems?|issues?|failure|diseases?)|(?:had|have|having|has|after (?:my|his|her|the)|risk of|survived) (?:a |an? \\p{L}+ )?(?:heart attack|stroke)|blood (?:sugar|pressure|tests?|clots?)|allerg\\p{L}*(?! to (?:meetings?|mondays?|monday|work|spreadsheets|e-?mails?|small talk))|(?:lactose|gluten|food|histamine)[ -]intoleran\\p{L}*|dementia|demens|alzheimer\\p{L}*|parkinson\\p{L}*|fasciitis|gout|shingles|inflamm\\p{L}*",
+    "(?<!(?:real|royal|total|such a|a|right) )pain(?! (?:in the (?:neck|ass|arse|butt)|au|points?))s?|(?<!(?:meeting|round|call|loss|day|game) (?:was|is) (?:so |really )?)painful(?! (?:scorecard|to watch|loss|defeat|round|score|meeting))|painkillers?|ach(?:e|es|ing|y)|injur\\p{L}*(?! time)|sprain\\p{L}*|fractur\\p{L}*|(?:broken|cracked|bruised|broke (?:my|his|her|their)|torn|pulled) (?:a )?(?:bones?|ribs?|ligaments?|muscles?|" + BODY_EN + ")",
+    `(?:${BODY_EN})[ -]?(?:aches?|pains?|problems?|issues?|injur\\p{L}*|surgery|trouble)|(?:bad|sore|stiff|swollen|dodgy) (?:${BODY_EN})s?|(?:${BODY_EN})s? (?:hurts?|hurting|aches|is sore|is swollen|is acting up|flares? up|swells?(?: up)?|is killing me)|(?:pulled|tore|strained|twisted|tweaked|broke) (?:my|his|her|a) (?:\\p{L}+ )?(?:${BODY_EN}|hamstring|calf|groin|achilles|quad|glute|rotator cuff|acl)|(?:get|feel|felt|feeling) (?:shaky|faint|dizzy|light-?headed)|sleeping badly|heartburn|acid reflux|insomnia|(?:sleep )?apn(?:o)?ea|tinnitus|vertigo|dizz(?:y|iness)|faint(?:ed|ing)|nausea`,
+  ],
+  [
+    "diagnos\\p{L}*|symp?tom(?:en)?|sjukdom\\p{L}*|(?:(?:ar|var|blev|blivit|bli|blir|varit|ligger|barn|jag|dotter|son|mamma|pappa) (?:sa |lite |riktigt )?sjuk|sjuk (?:i|sedan|igen|idag|hemma)|sjuka?(?:dom|skriv|anmal|hus|vard|gymnast)\\p{L}*|sjuklig)|insjukna\\p{L}*|infektion\\p{L}*|inflammation\\p{L}*|inflammerad\\p{L}*|feber|febrig|influensa\\p{L}*|forkyl\\p{L}*|migran\\p{L}*|cancer\\p{L}*|tumor\\p{L}*|astma\\p{L}*|epilep\\p{L}*|reumat\\p{L}*|artros|artrit|eksem\\p{L}*|\\p{L}*cancer\\p{L}*|diskbrack\\p{L}*|ryggskott\\p{L}*|(?:njur|gall)sten\\p{L}*|baltros|gikt|skavsar|blasor|nysningar|hosnuva|pollen(?:allergi)?|kolesterol\\p{L}*|\\p{L}*allergiker|multipel skleros|\\p{L}+sjuka(?:n)?|hjarnskak\\p{L}*|hjart(?:fel|infarkt|problem|sjuk\\p{L}*|flimmer)|hogt blodtryck|blod(?:tryck|socker|prov|propp)\\p{L}*|skoldkortel\\p{L}*|celiaki|(?:laktos|gluten)intoleran\\p{L}*|intolerant|intolerans",
+    `ont (?:i|nar|overallt)(?! (?:planboken|sjalen))|(?:har|gor|fick|far) (?:sa |mycket |lite |javla )?ont(?! i (?:planboken|sjalen))|onda|smart(?:a|or|an|orna|stillande|sam\\p{L}*)|\\p{L}*vark(?:ar|er|te)?|(?<!(?:rena|riktig|en) )\\p{L}*varken|(?:${BODY_SV})(?:skad|besvar|problem|smart|operation)\\p{L}*|skada(?:d|de|t) (?:mig|sig|\\p{L}*(?:kna|rygg|axel|nack|hand|fot|ben|arm)\\p{L}*)|stukad\\p{L}*|stukade|vrickad\\p{L}*|bruten|(?:brutit|brot|brackt?e?) (?:\\p{L}+ )?(?:benet|armen|handleden|foten|fingret|tan|nyckelbenet|revben\\p{L}*|ett ben)|fraktur\\p{L}*|bristning\\p{L}*|domning\\p{L}*|yrsel|(?:blir|ar|blev|kanner mig) (?:\\p{L}+ )?yr|ma(?:r|dde)? illa|illamaende|stroke(?:n|patient\\p{L}*)?|demens\\p{L}*|\\p{L}*katarr\\p{L}*|(?:halsbranna|sura uppstotningar)|(?:rygg|nack|knat|axeln|nacken|ryggen)\\p{L}* (?:ar |har )?(?:last(?: sig)?|svullen|svullet|stel)|somn(?:los\\p{L}*|problem\\p{L}*|apne\\p{L}*|storning\\p{L}*)`,
+  ],
+  [
+    "diagnoos\\p{L}*|oire(?:et|ita|iden|ena|en|ina|ista)?|oireil\\p{L}*|sairau\\p{L}*|sairas(?:tu\\p{L}*|loma\\p{L}*|ta)?|sairaa(?:na|lle|ksi|lla|lan?|laan|lassa|lasta|la|t)|sairastan|\\p{L}*tulehdu(?:s|k\\p{L}*)|tulehtunut(?! (?:tunnelma|ilmapiiri|keskustelu|tilanne|valit))|dementia\\p{L}*|muistisair\\p{L}*|alzheimer\\p{L}*|parkinson\\p{L}*|kuume(?:tta|en|essa|ilu\\p{L}*)?|flunss\\p{L}*|influenss\\p{L}*|nuha\\p{L}*|korona(?:n|a|ssa|virus\\p{L}*)?|migree\\p{L}*|\\p{L}*syop(?:a|aa|aan)|\\p{L}*syovan|syovasta|\\p{L}*tau(?:ti|din|tia|dit|tiin|teja)|noidannuol\\p{L}*|(?:munuais|sappi)kiv\\p{L}*|vyoruusu\\p{L}*|kihti|kihdin|atoop\\p{L}*|kolesteroli\\p{L}*|rakko(?:ja)?|rakot|siitepoly\\p{L}*|turvo(?:si|nnut|tti|ksissa|tus\\p{L}*)|kuti(?:aa|naa|na|see)|kasvain\\p{L}*|astma\\p{L}*|diabee\\p{L}*|diabet\\p{L}*|epilep\\p{L}*|reuma\\p{L}*|nivelrikko\\p{L}*|nivelrikon|ihottuma\\p{L}*|valilevy\\p{L}*|aivotar\\p{L}*|sydan(?:kohtau|sairau|vika|infark)\\p{L}*|verenpai\\p{L}*|veren(?:sokeri|kuva)\\p{L}*|verikoke\\p{L}*|verikoe|kilpirauha\\p{L}*|keliaki\\p{L}*|(?:laktoosi|gluteeni)?-?intolerans\\p{L}*",
+    `\\p{L}*allerg(?:ia|iaa|ian|iat|ioita|inen|ista|ikko|iset|isia)\\p{L}*|kipu\\p{L}*|kivu(?:t|n|lias\\p{L}*|liaita|sta|ssa)|kipe(?:a|an|aa|aksi|at|ita|ana|ytyi|ytynyt)|\\p{L}*sar(?:ky|kya|kyn|yt|ysta|kyihin)(?! koko)|sark(?:ee|enyt)|vamma\\p{L}*|loukkaan(?:tu|nu)\\p{L}*|loukkasin|loukannut|nyrjaht\\p{L}*|nyrjayt\\p{L}*|venahd\\p{L}*|venaytt\\p{L}*|revahd\\p{L}*|murtu(?:i|nut|ma\\p{L}*|nee\\p{L}*)|mursin|(?:${BODY_FI})(?:vamma|vaiva|ongelma|leikkau)\\p{L}*|vaivaa(?:n|a)?|puutu(?:u|minen|misoire\\p{L}*)|huimau\\p{L}*|huimaa|\\p{L}*pahoinvoin\\p{L}*|rytmihairio\\p{L}*|narast\\p{L}*|happosalpaaj\\p{L}*|silmat (?:kutiaa|vuotaa|turvoksissa)|unettom\\p{L}*|uniapnea\\p{L}*|unihairio\\p{L}*`,
+  ],
+);
+const CARE = word(
+  // Medicine and care.
+  [
+    "pills?|meds|medication\\p{L}*|medicines?(?! balls?)|medicinal|drugs?|(?:sleeping |iron |pain )tablets?|(?:(?:my|his|her|their|the|daily|double|missed|next|morning|evening) doses?|doses? of (?!(?:coffee|fun|humou?r|luck|reality|sun|golf)(?!\\p{L})))|dosage|\\d+ ?(?:mg|mcg|milligrams?)|prescri(?:bed|ption|ptions|bes?)|antibiotics?|antidepressants?|antihistamines?|ibuprofen|paracetamol|insulin|inhalers?|melatonin|ssris?|cortisone|steroids?|vaccin\\p{L}*|epi-?pen",
+    `surger(?:y|ies)|surgeons?|surgical|operation on (?:my|his|her|their|the) (?:${BODY_EN})|(?:knee|hip|heart|eye|back|shoulder|cataract) operation|(?<!(?:swing|spin|golf|car|script|computer) )doctor(?:'?s)?(?! who| video)|(?:${BODY_EN}) op|(?:mole|cyst|wisdom tooth|teeth|tooth|cast|stitches) (?:removed|taken out|out)|(?:wrist|knee|back|ankle|elbow|neck) (?:brace|support|splint)|physicians?|gp appointment|physio\\p{L}*|physical therap\\p{L}*|chiropract\\p{L}*|dentist'?s?|root canal|hospital\\p{L}*|health cent(?:er|re)|emergency room|mri|x-?rays?|ultrasound|biops\\p{L}*|\\p{L}+scop(?:y|ies)|mammogra\\p{L}*|(?:ct|mri|pet|brain|bone) scans?|e[ck]g|blood ?work|(?:hearing|eye|vision|allergy|smear|pregnancy|std) (?:tests?|exams?|check-?ups?)|hearing aids?|pacemaker|orthotics|orthopedic\\p{L}*|crutches|wheelchair|cpap|dental braces|podiatrist\\p{L}*|dermatolog\\p{L}*|cardiolog\\p{L}*|gyn(?:a)?ecolog\\p{L}*|neurolog\\p{L}*|orthop(?:a)?ed\\p{L}*|urolog\\p{L}*|(?:b12|vitamin|insulin|allergy|cortisone|flu) (?:shots?|injections?|jabs?)|chemo\\p{L}*|dialysis|rehab\\p{L}*|1177|(?:sick|medical) (?:leave|note|certificate|records?|history|appointment)|nicotine patch(?:es)?|quit(?:ting)? smoking|stopped smoking`,
+  ],
+  [
+    "medicin(?:en|er|erna|ering\\p{L}*|era\\p{L}*|sk\\p{L}*)?|lakemedel\\p{L}*|tablett\\p{L}*|piller\\p{L}*|(?:hog |lag |dubbel )?dos(?:en|er|erna)|receptbelag\\p{L}*|pa recept|e-?recept|recept (?:pa|fran lakaren?)|antibiotika\\p{L}*|penicillin|insulin\\p{L}*|inhalator\\p{L}*|melatonin|kortison\\p{L}*|alvedon|ipren|antidepressiv\\p{L}*|vaccin\\p{L}*|\\d+ ?mg|levaxin|waran|(?:p-?piller|p-?stav)\\p{L}*|(?:sluta|slutat|slutade) roka",
+    "operera(?:s|d|de|t|ts)?|opererats|operationen? (?:i|av|pa) \\p{L}*(?:kna|rygg|axel|hoft|hand|fot|oga|ogon|hjarta)\\p{L}*|\\p{L}*lakar(?:e|en|na|besok\\p{L}*|tid\\p{L}*|intyg\\p{L}*|undersokning\\p{L}*)|doktorn?s?|tandlakar\\p{L}*|fysioterap\\p{L}*|naprapat\\p{L}*|kiropraktor\\p{L}*|rehab\\p{L}*|vardcentral\\p{L}*|akuten|akutmottagning\\p{L}*|specialistvard\\p{L}*|rontg\\p{L}*|magnetkamera\\p{L}*|cellprov\\p{L}*|\\p{L}+skopi\\p{L}*|mammografi\\p{L}*|ultraljud\\p{L}*|ekg|(?:horsel|syn|allergi|graviditets|grav)(?:test|undersokning|kontroll)\\p{L}*|provtagning\\p{L}*|horapparat\\p{L}*|pacemaker\\p{L}*|kryckor\\p{L}*|rullstol\\p{L}*|gips(?:et|ad|at)?|stygn\\p{L}*|tand(?:stallning|reglering)\\p{L}*|\\p{L}*sprut(?:a|an|or|orna)|injektion\\p{L}*|ortoped\\p{L}*|gynekolog\\p{L}*|kardiolog\\p{L}*|neurolog\\p{L}*|hudlakar\\p{L}*|journal(?:en)? (?:pa|fran|hos)|cytostatika|stralbehandling\\p{L}*",
+  ],
+  [
+    "(?:\\p{L}*)laak(?:e|keen|keet|keita|kkeita|ari\\p{L}*|ityk\\p{L}*|itys\\p{L}*|innall\\p{L}*|itsen|keit\\p{L}*|kei\\p{L}*)|(?:sarky|uni|kipu|rauta|laake)tablet\\p{L}*|pilleri\\p{L}*|annostu\\p{L}*|laakeannos\\p{L}*|(?:psa|inr|hba1c|crp|kolesteroli)-?(?:arvo|kontrolli|koe)?\\p{L}*|marevan\\p{L}*|resept(?:i|in|illa|ilaak\\p{L}*)|antibioot\\p{L}*|insuliini\\p{L}*|inhalaattori\\p{L}*|astmapiip\\p{L}*|melatoniini\\p{L}*|kortisoni\\p{L}*|burana\\p{L}*|panadol\\p{L}*|rokot\\p{L}*",
+    "(?<!(?:nurmikon|nurmen|pensas\\p{L}*|pensaiden|hiusten|tukan|nurmi) )leikkau(?:s|kse)\\p{L}*(?! (?:lauantai|sunnuntai)\\p{L}*)|leikataan (?:selka|polvi|olkapaa|lonkka|nilkka|silma)|terveyskesku\\p{L}*|terveysasema\\p{L}*|sairaala\\p{L}*|poliklini\\p{L}*|paivysty\\p{L}*|hammaslaak\\p{L}*|juurihoi\\p{L}*|fysioterap\\p{L}*|fyssari\\p{L}*|kiropraktikko\\p{L}*|kiropraktik\\p{L}*|kuntoutu\\p{L}*|rontgen\\p{L}*|magneettikuv\\p{L}*|\\p{L}*tahysty\\p{L}*|\\p{L}+skopia\\p{L}*|mammografi\\p{L}*|papa-?ko\\p{L}*|ultraaan\\p{L}*|ekg|labra\\p{L}*|(?:kuulo|nako|allergia)(?:tutkimu|tesi|koe|kokee)\\p{L}*|kuulolait\\p{L}*|sydamentahdistin\\p{L}*|tahdistin\\p{L}*|kainalosauv\\p{L}*|pyoratuoli\\p{L}*|kipsi(?:ssa|in|n)?|tikit|tikkeja|hammasrau\\p{L}*|pistok(?:sen|set|sia)|piikki (?:lihakseen|olkapaahan)|kyytablet\\p{L}*|ortopedi\\p{L}*|gynekologi\\p{L}*|kardiologi\\p{L}*|neurologi\\p{L}*|kilppar(?:i|in|ia)|(?:d|b12|c)-?vitamiin\\p{L}*|sytostaat\\p{L}*|sadehoi\\p{L}*|potilas\\p{L}*",
+  ],
+);
+const MIND = word(
+  // Mental health, pregnancy and dependence.
+  [
+    "depress(?:ed|ion|ive)|anxiety|panic (?:attacks?|disorder)|ptsd|ocd|adhd|autis(?:m|tic)|asperger\\p{L}*|bipolar|schizophren\\p{L}*|burn(?:ed|t)?[ -]?out|eating disorder|anorexi\\p{L}*|bulimi\\p{L}*|self[- ]?harm\\p{L}*|suicid\\p{L}*|psychiatr\\p{L}*|psycholog(?:ist|ists|ist's)|therapists?|(?:in|my|his|her|their|to|started|start|weekly|couples?|cognitive|talk) therapy|therapy (?:session|appointment)s?|counsell?ing",
+    "(?:my|his|her|their) drinking|months sober|pregnan\\p{L}*|miscarriage|abortion|ivf|fertility (?:treatment|clinic|issues)|menopaus\\p{L}*|menstrua\\p{L}*|period (?:pains?|cramps?)|alcoholi\\p{L}*|sober for|sobriety|addict(?:ed|ion|ions)? (?:to (?:alcohol|drugs|gambling|painkillers|pills))|rehab|recovering addict|substance abuse|erectile|libido",
+  ],
+  [
+    "depress\\p{L}*|deprimerad\\p{L}*|(?:mar|matt|mador) (?:\\p{L}+ )?(?:daligt|psykiskt)|angest\\p{L}*|panik(?:angest|attack)\\p{L}*|autis\\p{L}*|bipolar\\p{L}*|schizofren\\p{L}*|utbrand\\p{L}*|utmattnings\\p{L}*|atstorning\\p{L}*|anorexi\\p{L}*|bulimi\\p{L}*|sjalvskad\\p{L}*|sjalvmord\\p{L}*|psykiat\\p{L}*|psykolog\\p{L}*|terapeut\\p{L}*|terapi(?:n|er|samtal\\p{L}*)?|samtalsterapi|kbt|psykisk\\p{L}* (?:ohalsa|halsa|sjuk\\p{L}*|besvar)",
+    "gravid\\p{L}*|vantar (?:barn|tvillingar)|missfall\\p{L}*|abort\\p{L}*|ivf|klimakterie\\p{L}*|mens(?:en|vark\\p{L}*)?|alkoholi\\p{L}*|alkoholproblem\\p{L}*|nykter(?:ist\\p{L}*)? (?:i|sedan)|gravtest|graviditet\\p{L}*|missbruk\\p{L}*|beroende av (?:alkohol|spel|tabletter|droger)|spelberoende|spelmissbruk\\p{L}*",
+  ],
+  [
+    "masennu\\p{L}*|masentu\\p{L}*|ahdistu(?:s|sta|ksen|ksesta|kseen|shairio\\p{L}*|neisuus\\p{L}*)|paniikki(?:kohtau|hairio)\\p{L}*|autis\\p{L}*|kaksisuuntai\\p{L}*|skitsofre\\p{L}*|burnout\\p{L}*|(?:tyo)?uupumu\\p{L}*|loppuun ?pala\\p{L}*|syomishairio\\p{L}*|anoreksi\\p{L}*|bulimi\\p{L}*|itsetuho\\p{L}*|itsemurh\\p{L}*|psykiat\\p{L}*|psykolog\\p{L}*|psykoterap\\p{L}*|terapeut\\p{L}*|terapia\\p{L}*|terapias\\p{L}*|mielenterv\\p{L}*",
+    "(?:aamu)?pahoinvointi|rv \\d+|raskaana|raskau(?:s\\p{L}*|den|teen|tta|desta)|keskenmeno\\p{L}*|abortti\\p{L}*|ivf-?hoi\\p{L}*|hedelmoity\\p{L}*|vaihdevuo\\p{L}*|kuukauti\\p{L}*|alkoholis\\p{L}*|alkoholiongelm\\p{L}*|raittiina|paihde\\p{L}*|riippuvai\\p{L}*|peliongelm\\p{L}*",
+  ],
+);
+/** Whether a text names a health detail: a condition, a symptom, an injury, a medicine, or care. */
+export const namesHealth = finds([HEALTH, CARE, MIND]);
+
+// --- Credentials, identity and money ---------------------------------------------------
+
+const CREDENTIALS = word(
+  [
+    "pass ?words?(?! to (?:good|great|better|success|happiness))(?! (?:resets? (?:meeting|workshop|policy|ohje\\p{L}*)|round|quiz|game|policy))|pass ?codes?|passphrases?|passkeys?|passwd|pwd|pin[ -]?(?:codes?|numbers?)|pincodes?|login (?:details|credentials|info\\p{L}*|codes?)|credentials|security (?:codes?|questions?|answers?)|(?:verification|one-?time|single-?use|recovery|backup|access|activation|authenticat(?:or|ion)|sms|2fa|door|gate|alarm|entry|lock|locker|safe|unlock|puk|wi-?fi)[ -]?(?:codes?|pass ?words?|keys?)|codes? (?:to|for) (?:the|my|our) (?:door|gate|alarm|safe|house|flat|building|garage|locker|lock|phone)|otp|cvc|cvv|cv2|(?:my|the|bank|card|phone|sim|locker|gym locker|door|alarm|account|tablet|laptop) (?:pin|pw|code)(?= (?:is |are |to |= ?|: ?)?\\d)|pin(?= (?:is |= ?|: ?)?\\d{4,6}(?!\\d))|(?:pw|pwd|pass)(?= ?[:=]? ?\\S*\\d)|(?:recovery|seed|backup|secret) (?:phrases?|words?)",
+    "api[ _-]?(?:keys?|tokens?|secrets?)|(?:access|auth|bearer|session|refresh|bot|secret|personal access) ?tokens?|(?:private|secret|encryption|ssh|wallet) keys?|client secrets?|secret (?:codes?|word|answer)|seed phrases?|bank ?id|mobile ?bankid",
+  ],
+  "losenord(?!s?(?:fraga|polic|mote))\\p{L}*|losenfras\\p{L}*|losen(?:et)?|pin-?kod\\p{L}*|(?:engangs|verifierings|aterstallnings|bekraftelse|sakerhets|atkomst|aktiverings|port|larm|dorr|las|puk|sms|inloggnings|skaps|upplasnings)-?kod\\p{L}*|(?:kod(?:en)?|pin) till \\p{L}+|(?:kod(?:en|er)?|pin)(?= (?:ar |= ?|: ?)?\\d)|(?:stangs|slas|oppnas|lases upp) (?:av |upp )?med(?= \\d{4,8}(?!\\d))|inloggningsuppgift\\p{L}*|api-?nyck\\p{L}*|(?:krypterings|privata?|hemliga?) ?nyck\\p{L}*|bank-?dosa\\p{L}*|bank-?id\\p{L}{0,4}|mobilt bankid",
+  "\\p{L}*salasana\\p{L}*|salalause\\p{L}*|pin-?koodi\\p{L}*|pin-?tunnus\\p{L}*|tunnuslu(?:ku|vu)\\p{L}*|avainlu(?:ku|vu)\\p{L}*|(?:kerta(?:kaytto)?|vahvistus|varmistus|palautus|turva|ovi|ala-?oven|halytys|halyttimen|puk|tekstiviesti|kirjautumis|avaus|portin|lukon|kaapin|autotallin)[ -]?koodi\\p{L}*|(?:koodi|pin)(?= (?:on |= ?|: ?)?\\d)|koodilla(?= \\d)|(?:sovellus|jasensivu\\p{L}*|wifi|netti)-?(?:salasana|salis)\\p{L}*|salis(?= on)|(?:oven|halyttimen|kassakaapin|portin|lukon) koodi\\p{L}*|kirjautumistie\\p{L}*|(?:kirjautumis|kayttaja|verkkopankki|pankki)tunnu\\p{L}*|api-?avai\\p{L}*|(?:salaus|yksityi\\p{L}* |salai\\p{L}* )avai\\p{L}*|bankid\\p{L}{0,4}",
+);
+const NUMBERS = word(
+  "(?:credit|debit|bank|payment|visa|mastercard|amex)[ -]?cards?(?:'?s)?(?: (?:numbers?|details))?|card (?:numbers?|details|ending)|iban|bic|swift(?: code)?|bank (?:accounts?|details|statements?)|account (?:numbers?|details)|routing numbers?|sort code|social security(?: numbers?)?|ssn|passport (?:numbers?|details)|(?:national |personal )?(?:id|identity) (?:numbers?|cards?)|driver'?s licen[cs]e numbers?|tax id",
+  "(?:bank|kredit|betal|konto|visa)kort(?:et|en|s|ets)?(?:nummer\\p{L}*|uppgift\\p{L}*)?|(?:kort|konto)num(?:mer|ret|ren)\\p{L}*|kontonr|bankkonto\\p{L}*|bankuppgift\\p{L}*|kontoutdrag\\p{L}*|clearing(?:nummer|nr)?(?= ?\\d)|(?:clearing|person|samordnings|pass|korkorts)num(?:mer|ret|ren)\\p{L}*|personnr|bankgiro|plusgiro",
+  "(?:pankki|luotto|maksu|debit|visa)-?kort\\p{L}*|kort(?:in|ti)[ -]?numero\\p{L}*|korttitiedo\\p{L}*|tili(?:n )?numero\\p{L}*|tilinro|pankkitil\\p{L}*|pankkitied\\p{L}*|tiliot(?:e|teen|teet|teita)|henkilotunnu\\p{L}*|hetu(?:n|ni|si|a)?|sosiaaliturvatunnu\\p{L}*|passin numero\\p{L}*|passinumero\\p{L}*|(?:ajokortin|henkilokortin) numero\\p{L}*",
+);
+// A code that isn't called one: said in words, or as what opens something.
+const DIGIT = "(?:\\d|zero|one|two|three|four|five|six|seven|eight|nine|noll|ett|tva|tre|fyra|fem|sex|sju|atta|nio|nolla|yksi|kaksi|kolme|nelja|viisi|kuusi|seitseman|kahdeksan|yhdeksan)";
+const SPOKEN_CODE = [
+  near(either("codes?|combo|combination|pin|digits|number", "kod\\p{L}*|reservkod\\p{L}*|kombination\\p{L}*|siffror\\p{L}*|nummer", "\\p{L}*koodi\\p{L}*|numerosarja\\p{L}*|pinni\\p{L}*|\\p{L}*tunnus|varmistusnumero"), `${DIGIT}(?:[ ,-]+${DIGIT}){2,}`),
+  near(either("codes?|combo|pin|unlock\\p{L}*", "kod\\p{L}*|reservkod\\p{L}*|kassaskap\\p{L}*", "\\p{L}*koodi\\p{L}*|numerosarja\\p{L}*|pinni\\p{L}*|varmistusnumero"), "(?:is|are|on|ar|to|:)?[ :]*\\d{4,8}", 30),
+  near(either("opens?|unlocks?|get in", "oppna\\p{L}*|las(?:es|er) upp", "auke\\p{L}*|avautu\\p{L}*|saa auki"), either("with", "med", "sanalla|numerolla|numerosarjalla|koodilla") + " (?=\\S*\\d)\\S+", 40),
+  word("(?:digits|numbers?) on the (?:back|authenticator)|authenticator (?:app )?codes?", "siffrorna pa baksidan|reservkod\\p{L}*", "kertakayttoi\\p{L}* \\p{L}*(?:koodi|numero)\\p{L}*|varmistusnumero\\p{L}*"),
+];
+// Where a login is written down, a word that mixes letters, digits and signs is the password.
+const LOGIN = /(?<![\p{L}])(?:log-?in|sign[ -]?in|user(?:name)?|admin|account|wi-?fi|router\p{L}*|network|unlock\p{L}*|opens?|token|logga in|inlogg\p{L}*|användar\p{L}*|konto\p{L}*|nätverk\p{L}*|öppna\p{L}*|tunnus\p{L}*|käyttäjä\p{L}*|kirjaudu\p{L}*|netti|netin|verkko\p{L}*|reititti\p{L}*|auke\p{L}*|salis|sana)(?![\p{L}])/iu;
+const PASSWORD_SHAPE = /(?<!\S)(?=\S{8,}(?!\S))(?!https?:|www\.|\d{4}-|\S+@)(?=\S*\p{L})(?=\S*\d)(?=\S*(?:[!#$%&*_+?]|\p{Ll}\p{Lu}|\p{L}{4,}\d{2,}))[\p{L}\p{N}!#$%&*_+?.-]+(?!\S)/u;
+const givesLogin = (value) => {
+  const text = cleanLine(value, { markup: true });
+  return LOGIN.test(text) && PASSWORD_SHAPE.test(text);
+};
+const ACCOUNT = near(either("accounts?", "konto\\p{L}*", "tili(?:n|ni)?"), "\\d[\\d ,.-]{7,}\\d", 30);
+// The values themselves: an IBAN, a card number, a Swedish or Finnish identity number, a key.
+const VALUES =
+  /(?<![a-z0-9])(?:[a-z]{2}\d{2}(?: ?[a-z0-9]{4}){3,7}(?: ?[a-z0-9]{1,3})?|(?:\d[ -]?){12,18}\d|(?:19|20)?\d{6}[-+]\d{4}|\d{6}[-+a-fu-y]\d{3}[0-9a-y]|sk-[a-z0-9_-]{16,}|gh[pousr]_[a-z0-9]{20,}|xox[baprs]-[a-z0-9-]{10,}|akia[0-9a-z]{16}|\d{8,10}:[a-z0-9_-]{30,}|eyj[a-z0-9_-]{10,}\.[a-z0-9_-]{10,}\.[a-z0-9_-]{10,})(?![a-z0-9])/;
+const findsCredential = finds([CREDENTIALS, ...SPOKEN_CODE]);
+/** Whether a text names a password, a code or a key, or gives one away. */
+export const namesCredential = (value) => findsCredential(value) || givesLogin(value);
+/** Whether a text names an identity number, a bank account or a card, or holds the number of one, or a key. */
+export const namesAccount = finds([NUMBERS, ACCOUNT, VALUES]);
+export const namesSecret = (value) => namesCredential(value) || namesAccount(value);
+
+const FINANCE = word(
+  "salar(?:y|ies)|(?:my|his|her|their|our) (?:wages?|pay ?(?:check|slip|rise)?|income|savings|debts?|loans?|mortgage|pension|inheritance|overdraft|taxes)|pay ?slips?|pay ?checks?|net worth|(?:account|bank|savings) balance|balance (?:on|of|in) (?:my|the|our) (?:account|card)|in debt|debt collect\\p{L}*|debt collection|credit (?:score|rating|history|check)|payday loans?|bankrupt\\p{L}*|repossess\\p{L}*|tax (?:returns?|debt|arrears|refund)|gambling (?:losses|debts?)|owes? (?:me|him|her|them|us|the bank|\\d)|(?:earns?|earning|make) \\p{Sc}?\\d[\\d .,]*k?",
+  "(?:min|hans|hennes|deras|var|din) (?:lon|inkomst|pension|skatt|ekonomi)|lon(?:en|ebesked\\p{L}*|elyft|eforhojning\\p{L}*|esamtal\\p{L}*|espec\\p{L}*)|inkomst(?:en|er|erna)|manadslon\\p{L}*|(?:bo|privat|blanco|sms|bil|stud(?:ie|ent)|mikro)-?lan(?:et|en|s)?|skuld(?:en|er|erna|satt\\p{L}*)|i skuld|kronofogd\\p{L}*|inkasso\\p{L}*|betalningsanmarkning\\p{L}*|kreditupplysning\\p{L}*|kreditvardig\\p{L}*|saldo(?:t)?|skatteskuld\\p{L}*|kvarskatt\\p{L}*|deklaration(?:en)?|personlig konkurs|arv(?:et)? (?:efter|fran|pa)|spelskuld\\p{L}*|tjanar \\d[\\d .]*",
+  "palkka(?:ni|si|nsa|a|an|lla|kuitti\\p{L}*|laskelma\\p{L}*|neuvottelu\\p{L}*|pyynto\\p{L}*|toive\\p{L}*)?|palkan(?:korotu\\p{L}*)?|(?:kuukausi|vuosi|brutto|netto)palkka\\p{L}*|(?:kuukausi|vuosi|brutto|netto)tulo\\p{L}*|tuloni|tulomme|elake(?:tta|tuloni)?|velka\\p{L}*|velan|velat|velkoja|veloissa|velkaan|lainani|lainaa (?:pankilta|on)|(?:asunto|opinto|auto|pika|kulutus|pankki)laina\\p{L}*|lainan? (?:lyhenny\\p{L}*|korko\\p{L}*)|ulosot\\p{L}*|perin(?:ta|taan|nassa|tatoimisto\\p{L}*)|maksuhairio\\p{L}*|luottotie\\p{L}*|(?:tilin )?saldo(?:ni|n|a)?|veroilmoitu\\p{L}*|jaannosvero\\p{L}*|mat?ky|verovel\\p{L}*|konkurssi(?:in|ssa|n)?|perin(?:to|non)|saasto(?:ni|tili\\p{L}*|t (?:loppu|on))|pelivel\\p{L}*|tienaan|ansaitsen",
+);
+/** Whether a text tells of someone's private finances: pay, debts, loans, balances. */
+export const namesFinance = finds([FINANCE]);
+
+// --- Feelings and judgements about a person ----------------------------------------------
+
+// "Stress test", "calm tempo" and "the energy-consumption section" are about the task and are fine.
+const VERY = either("so|very|really|a bit|kind of|quite|too|not|pretty|fairly|completely|totally", "sa|valdigt|mycket|lite|ganska|for|inte|jatte|ratt|riktigt|alldeles|helt|bara", "niin|tosi|todella|vahan|aika|melko|liian|ihan|hirvean|kovin|erittain|taas|tosiaan");
+const FELT = either(
+  "anxious|stressed|overwhelmed|tired|exhausted|drained|lazy|unmotivated|motivated|unproductive|productive|depressed|down|sad|frustrated|nervous|scared|afraid|insecure|hopeless|distracted|unfocused|burn(?:ed|t) out|calm|relaxed|okay|ok|fine|good|great|happy|focused|energi[sz]ed|energetic|rested|confident|excited|bored|annoyed|angry|upset|worried|lonely|wiped|knackered|low|bad|terrible|awful|guilty|ashamed|proud|restless",
+  "angslig\\p{L}*|orolig\\p{L}*|stressad\\p{L}*|overvaldigad\\p{L}*|trott\\p{L}*|utmattad\\p{L}*|slut(?:kord)?|seg|lat|omotiverad\\p{L}*|motiverad\\p{L}*|oproduktiv\\p{L}*|produktiv\\p{L}*|nedstamd\\p{L}*|nere|ledsen\\p{L}*|frustrerad\\p{L}*|nervos\\p{L}*|radd\\p{L}*|osaker\\p{L}*|hopplos\\p{L}*|distraherad\\p{L}*|okoncentrerad\\p{L}*|ofokuserad\\p{L}*|lugn\\p{L}*|avslappnad\\p{L}*|glad|nojd|fokuserad\\p{L}*|energisk\\p{L}*|utvilad\\p{L}*|sjalvsaker\\p{L}*|taggad|peppad|uttrakad\\p{L}*|irriterad\\p{L}*|arg|upprord\\p{L}*|bekymrad\\p{L}*|ensam\\p{L}*|rastlos\\p{L}*",
+  "ahdistunu\\p{L}*|ahdistunee\\p{L}*|stressaantunu\\p{L}*|stressaantunee\\p{L}*|stressissa|ylikuormittunu\\p{L}*|vasyny\\p{L}*|vasynee\\p{L}*|vasyksissa|uupunu\\p{L}*|uupunee\\p{L}*|poikki|puhki|laiska\\p{L}*|motivoitunu\\p{L}*|tuotteli\\p{L}*|tehoton\\p{L}*|allapain|surulli\\p{L}*|turhautunu\\p{L}*|hermostunu\\p{L}*|hermona|peloissa\\p{L}*|epavarma\\p{L}*|toivoton\\p{L}*|hajamieli\\p{L}*|rauhalli\\p{L}*|rento\\p{L}*|rentoutunu\\p{L}*|iloinen|onnelli\\p{L}*|keskittyny\\p{L}*|energi(?:nen|sella)\\p{L}*|pirtea\\p{L}*|levanny\\p{L}*|itsevarma\\p{L}*|innoissa\\p{L}*|innostunu\\p{L}*|tylsistyny\\p{L}*|arsyyntyny\\p{L}*|vihai\\p{L}*|huolissa\\p{L}*|yksinai\\p{L}*|levoton\\p{L}*",
+);
+const FEELINGS = [
+  word(
+    "i feel|i felt|i'?m feeling|i am feeling|i was feeling|user (?:feels|seems|is feeling)",
+    "(?:kanner|kande) (?:mig|sig|jag mig)|jag (?:mar|madde)|mar jag|anvandaren (?:kanner|verkar|mar)|(?:orkar|pallar) (?:bara |verkligen )?inte|(?:har |finns )?ingen (?:lust|ork)|tappat (?:lusten|gnistan|sugen)",
+    "tunnen (?:itseni|oloni)|(?:minusta|musta) tuntuu|(?:minua|mua|kayttajaa|hanta) (?:\\p{L}+ )?(?:ahdistaa|vasyttaa|stressaa|jannittaa|pelottaa|arsyttaa|masentaa|harmittaa|huolestuttaa|turhauttaa|kyllastyttaa|laiskottaa)|en (?:enaa |vaan )?jaksa|ei (?:enaa |vaan )?(?:jaksa|huvita)|ei ole (?:energiaa|motivaatiota|fiilista|jaksamista)|kayttaja vaikuttaa",
+  ),
+  new RegExp(`${START}${either("i'?m|i am|feeling|felt|user is|you'?re|you are", "(?:jag|du|anvandaren|han|hon|hen) (?:ar|var|blir|blev|verkar)|ar jag|blir jag", "(?:mina |ma )?(?:olen|oon|olin|oot|olet)|(?:mina |ma )?(?:en )?ole|kayttaja on|tunnen (?:itseni|oloni)")} (?:${VERY} )*${FELT}${END}(?! (?:when|once|nar) )`, "u"),
+  word(
+    "adhd|ocd|anxiety disorder|depression|depressive|bipolar|burn-?out|therapy|therapist|psychiatr\\p{L}*|medication|antidepressants?|self[- ]esteem|procrastinator|lacks? (?:focus|discipline|confidence|motivation)|lack of (?:focus|discipline|confidence|motivation|energy)|mood",
+    "depression\\p{L}*|deprimerad\\p{L}*|utbrand\\p{L}*|psykiat\\p{L}*|terapeut\\p{L}*|terapi|antidepressiv\\p{L}*|sjalvkansla\\p{L}*|prokrastiner\\p{L}*|(?:mitt|hans|hennes|daligt|gott|pa|vid|anvandarens) humor(?:et)?|(?:brist pa|saknar|tappat|tappar) (?:fokus|disciplin|sjalvfortroende\\p{L}*|motivation\\p{L}*|energi|ork)",
+    "masennu\\p{L}*|masentunu\\p{L}*|loppuun ?pala\\p{L}*|psykiat\\p{L}*|terapeut\\p{L}*|terapia\\p{L}*|mielialalaak\\p{L}*|itsetun(?:to|non)\\p{L}*|vitkuttel\\p{L}*|vitkastel\\p{L}*|prokrastin\\p{L}*|mieliala\\p{L}*|(?:keskittymiskyvyn|kurin|itseluottamuksen|motivaation|energian) puut\\p{L}*",
+  ),
+  word(
+    "(?:low|high|no|zero|little|lacking|out of|running on) (?:energy|motivation)|(?:energy|motivation|focus|stress|productivity) (?:levels?|scores?|ratings?|is (?:low|high|good|bad))|productivity[^\\p{L}\\p{N}]*\\d+|rat(?:e|ed|ing) (?:my|his|her|their|the user'?s) (?:energy|focus|mood|productivity|motivation)",
+    "(?:lag|hog|noll|ingen|dalig|usel) (?:energi|motivation|produktivitet)|(?:energi|motivations|stress|fokus|produktivitets)niva\\p{L}*|(?:energin|motivationen|fokuset|produktiviteten) (?:ar|var) (?:lag|lagt|hog|hogt|dalig|daligt|slut|borta|noll)|(?:energi|motivation|produktivitet)[^\\p{L}\\p{N}]*\\d+ ?(?:/|av) ?\\d+",
+    "(?:matala|huono|korkea|olematon|nolla) (?:energia|motivaatio|tuottavuus)|(?:energia|motivaatio|stressi|tuottavuus|vire)tas(?:o|on)\\p{L}*|(?:energia|motivaatio|keskittyminen|tuottavuus|fiilis|olo) (?:on|oli) (?:\\p{L}+ )?(?:matala\\p{L}*|huono\\p{L}*|korkea\\p{L}*|nolla\\p{L}*|poissa|hukassa|kateissa)|(?:energia|motivaatio|tuottavuus|vire)[^\\p{L}\\p{N}]*\\d+ ?/ ?\\d+",
+  ),
+];
+/** Whether a text describes how a person feels or functions instead of a task. */
+export const statesFeeling = finds(FEELINGS);
+
+const FAILS = either(
+  "choke|chokes|choking|panic|panics|freeze|freezes|lose|loses|procrastinate|procrastinates|fail|fails|give up|gives up|overthink|overthinks|struggle|struggles|mess(?:es)? (?:it )?up|screws? up|gets? (?:anxious|nervous|tense)",
+  "chok\\p{L}*|las(?:er)? (?:mig|sig)|frys(?:er)?|panika\\p{L}*|far panik|misslyck\\p{L}*|ger? upp|tappar (?:det|fokus|huvudet|modet)|overtank\\p{L}*|skjuter? upp|klantar|sabbar|strular|fuckar ur|blir (?:nervos|spand|stressad)",
+  "jaady\\p{L}*|jaatyy|panikoi\\p{L}*|luovut\\p{L}*|epaonnistu\\p{L}*|moka\\p{L}*|hyydy\\p{L}*|hyytyy|tossi\\p{L}*|ylianalysoi\\p{L}*|vitkuttel\\p{L}*|kama(?:an|a|ilen)|tunaroi\\p{L}*|sahla\\p{L}*|hermostu\\p{L}*|jannita\\p{L}*",
+);
+const PERSON = either("i|you|user|he|she|they", "jag|du|han|hon|hen|anvandaren", "mina|ma|sina|sa|han|se|kayttaja");
+const ALWAYS = either("always|never|usually|often|tend to|keep|constantly", "alltid|aldrig|ofta|jamt|standigt|brukar|tenderar att|varje gang", "aina|yleensa|usein|jatkuvasti|joka kerta|joka ikinen kerta");
+const BAD = either("bad|terrible|hopeless|useless|awful|lazy|careless|weak", "dalig\\p{L}*|usel\\p{L}*|kass|vardelos\\p{L}*|hopplos\\p{L}*|lat|slarvig\\p{L}*|svag|klumpig", "huono|surkea|onneton|toivoton|laiska|saamaton|heikko|kelvoton|holmo");
+const JUDGEMENTS = [
+  new RegExp(`${START}${PERSON} (?:\\p{L}+ )?${ALWAYS} (?:\\p{L}+ ){0,2}?${FAILS}${END}`, "u"),
+  new RegExp(`${START}${FAILS} (?:\\p{L}+ ){0,2}?${ALWAYS}${END}`, "u"),
+  new RegExp(`${START}${either("joka kerta|aina|yleensa|usein", "varje gang (?:sa )?")} (?:\\p{L}+ )?${FAILS}${END}`, "u"),
+  word("(?:i|you|user|he|she|they) (?:struggles?|lacks?|loses? focus|chokes?|procrastinates?|(?:am|is|are|gets?) (?:anxious|insecure))"),
+  word(
+    "(?:lacks?|low|no|poor|zero) (?:confidence|self[- ]belief|willpower|discipline|patience)",
+    "(?:saknar|daligt|dalig|ingen|inget|noll|usel) (?:sjalvfortroende\\p{L}*|sjalvdisciplin|disciplin|viljestyrka|talamod)",
+    "(?:puuttuu|ei ole|olematon|huono|heikko|surkea|nolla) (?:itseluottamu\\p{L}*|itsekuri\\p{L}*|kuri\\p{L}*|tahdonvoima\\p{L}*|karsivallisyy\\p{L}*)|(?:itseluottamus|itsekuri|kuri|tahdonvoima|karsivallisyys) (?:puuttuu|on (?:\\p{L}+ )?(?:huono|heikko|nolla\\p{L}*|olematon|hukassa))",
+  ),
+  word("weakness(?:es)?|weak point|character flaw|personality|insecurit(?:y|ies)", "svaghet(?:er|en|erna)?|svag punkt|svaga sida|personlighet\\p{L}*|karaktarsdrag|karaktarsfel|osakerheter", "heikkou(?:s|det|teni|tesi|ksia|ksiani)|heikko kohta\\p{L}*|persoonallisuu\\p{L}*|luonteenpiir\\p{L}*|luonnevi\\p{L}*"),
+  new RegExp(`${START}${either("(?:i am|i'?m|you are|you'?re|he is|she is|user is|stop being)", "(?:jag|du|han|hon|hen|anvandaren) (?:ar|suger)|sluta vara", "(?:mina |ma )?(?:olen|oon|olet|oot)|kayttaja on|lopeta oleminen")} (?:${VERY} |just |vaan |vain )*${BAD}${END}`, "u"),
+];
+/** Whether a text passes judgement on a person: a trait, a weakness, "I always choke". */
+export const judgesPerson = finds(JUDGEMENTS);

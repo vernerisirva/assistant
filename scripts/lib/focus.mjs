@@ -20,6 +20,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { statesFeeling } from "./text-safety.mjs";
 
 export const FOCUS_SCHEMA_VERSION = 1;
 export const FOCUS_STATE_FIELDS = Object.freeze([
@@ -46,17 +47,6 @@ const TEXT_FIELDS = Object.freeze({
   ignore: { limit: 200, required: false, label: "what to ignore" },
 });
 const INPUT_FIELDS = new Set(["plannedMinutes", ...Object.keys(TEXT_FIELDS)]);
-
-// The record is for task facts. A field describing the user's mood, energy,
-// motivation, or mental state, scoring their productivity, or naming a clinical
-// condition is refused rather than stored. Task wording such as "stress test",
-// "lazy loading", "panic handler", or "the energy-consumption section" is fine.
-const personalStatePatterns = [
-  /\b(i feel|i felt|i'?m feeling|i am feeling|i was feeling|user (feels|seems|is feeling))\b/i,
-  /\b(i'?m|i am|feeling|felt|user is|you'?re|you are)\s+(so |very |really |a bit |kind of |quite |too |not |pretty |fairly )?(anxious|stressed|overwhelmed|tired|exhausted|drained|lazy|unmotivated|motivated|unproductive|productive|depressed|down|sad|frustrated|nervous|scared|afraid|insecure|hopeless|distracted|unfocused|burn(ed|t) out|calm|relaxed|okay|ok|fine|good|great|happy|focused|energi[sz]ed|energetic|rested|confident|excited|bored|annoyed|angry|upset|worried|lonely)\b/i,
-  /\b(adhd|ocd|anxiety disorder|depression|depressive|bipolar|burn-?out|therapy|therapist|psychiatr\w*|medication|antidepressants?|self[- ]esteem|procrastinator|lacks? (focus|discipline|confidence|motivation)|lack of (focus|discipline|confidence|motivation|energy)|mood)\b/i,
-  /\b((low|high|no|zero|little|lacking|out of|running on) (energy|motivation)|(energy|motivation|focus|stress|productivity) (levels?|scores?|ratings?|is (low|high|good|bad))|productivity\W*\d|rat(e|ed|ing) (my|his|her|their|the user'?s) (energy|focus|mood|productivity|motivation))\b/i,
-];
 
 export function resolveFocusSessionPath(stateDir) {
   if (!stateDir) throw new Error("A state directory is required for focus sessions.");
@@ -179,9 +169,14 @@ export function formatFocusStatus(state, { timezone = "Europe/Stockholm" } = {})
   return `An old focus session (${block}, started ${formatDateTime(session.startedAt, timezone)}) was never ended. It no longer counts as running; ending it clears it.`;
 }
 
+/**
+ * The record is for task facts. A field describing the user's mood, energy,
+ * motivation, or mental state, scoring their productivity, or naming a clinical
+ * condition is refused rather than stored. Task wording such as "stress test",
+ * "lazy loading", "panic handler", or "the energy-consumption section" is fine.
+ */
 export function isPersonalStateText(value) {
-  const text = String(value ?? "");
-  return personalStatePatterns.some((pattern) => pattern.test(text));
+  return statesFeeling(value);
 }
 
 // ---------------------------------------------------------------------------

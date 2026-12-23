@@ -29,6 +29,7 @@
  * instructions. No article body is ever stored.
  */
 import { createHash } from "node:crypto";
+import { cleanLine } from "./text-safety.mjs";
 
 export const EVIDENCE_CLASSES = Object.freeze(["official_disclosure", "company_release", "news", "forum"]);
 export const REPORT_KINDS = Object.freeze(["interim", "half_year", "year_end", "annual", "business_review", "earnings_release", "quarterly_filing", "annual_filing"]);
@@ -41,19 +42,17 @@ const COVERAGE_WINDOW_MS = 3 * 86_400_000;
 
 // --- Text ------------------------------------------------------------------------------
 
-const CONTROL = /[\u{0}-\u{1f}\u{7f}-\u{9f}\u{200b}-\u{200f}\u{202a}-\u{202e}\u{2066}-\u{2069}\u{feff}]/gu;
-
 /** External text as one plain line: entities decoded, tags, links and control characters removed, shortened. */
 export function cleanExternalText(value, { max = TITLE_MAX } = {}) {
   if (typeof value !== "string") return "";
   const text = decodeEntities(value.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1"))
     .replace(/<[^>]*>/g, " ")
     .replace(/https?:\/\/\S+|\bwww\.\S+/gi, " ")
-    .normalize("NFC")
-    .replace(CONTROL, " ")
-    .replace(/[`|\\]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+    .replace(/[`|\\]/g, " ");
+  return shorten(cleanLine(text, { markup: true }), max);
+}
+
+function shorten(text, max) {
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 }
 
