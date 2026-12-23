@@ -81,11 +81,12 @@ describe("requests in the user's own words", () => {
       [
         "Save that as my reset: walk away, breathe, don't rush", "Save this as my reset:\nstop\nbreathe\ndon't change the grip", 'Add "don\'t look up" as the last step', "Set the cue to 'never up, never in'",
         "Spara: gå undan, andas, stressa inte", "Tallenna: kävele pois, hengitä, älä kiirehdi",
+        "Save this as my reset: stop", "Save this as my reset: wait", "Save this as my tee cue: don't force it",
       ],
       isRequest,
       true,
     );
-    allOf(["Save this as my reset: walk away, breathe. No wait, don't save it.", "Spara: gå undan, andas. Nej, spara inte", "Tallenna tämä: hengitä, lyö. Eiku ei sittenkään"], isRequest, false);
+    allOf(["Save that: don't save it", "Save that: no", "Spara den: nej", "Tallenna se: ei sittenkään", "Save this as my reset: walk away, breathe. No wait, don't save it.", "Spara: gå undan, andas. Nej, spara inte", "Tallenna tämä: hengitä, lyö. Eiku ei sittenkään"], isRequest, false);
   });
 
   it("counts a request only for the routine it is about", () => {

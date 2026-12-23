@@ -530,6 +530,12 @@ describe("playbook consent", () => {
           );
         }
       }
+      // An update looks its routine up among the entries that may be shown, so it can't reach this one either.
+      for (const name of ["wind-down routine", "sleep/wind-down-routine"]) {
+        const result = updatePlaybook(memory.path, { name }, { addStep: "Stretch" }, { replyText: "Add stretch to my wind-down routine", now: NOW });
+        assert.equal(result.status, "clarify");
+        assert.doesNotMatch(JSON.stringify(result), /Synthetic private detail/);
+      }
       assert.equal(readFileSync(memory.path, "utf8"), before);
     } finally {
       memory.cleanup();

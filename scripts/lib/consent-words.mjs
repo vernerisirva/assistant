@@ -264,7 +264,9 @@ export const isRequest = (reply) => readRequest(reply) !== null;
 function isTakenBack(content) {
   const clauses = clausesIn(content);
   const last = clauses.at(-1) ?? "";
-  return clauses.length > 1 && !/^stopp?$|^seis$/iu.test(last) && (ONLY_NO.test(last) || (isRefusal(last) && ABOUT_SAVING.test(last)));
+  if (isRefusal(last) && ABOUT_SAVING.test(last)) return true;
+  // One "stop" or "wait" is a step of its own; one "no" is an answer.
+  return !/^stopp?$|^seis$/iu.test(last) && ONLY_NO.test(last) && (clauses.length > 1 || !/^(?:wait|vänta|vanta|odota|oota)\P{L}*$/iu.test(last));
 }
 
 // "Yes, add milk to the shopping list" is a request too, for something else.
