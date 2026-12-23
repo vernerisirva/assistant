@@ -38,7 +38,7 @@ Every write is a preview unless its JSON carries `approval`:
 
 1. `add` (or `update`, `renew`, `end`, `remove`) without approval saves nothing. It returns `telegramText` (what would be stored, what is still unknown, and the question), `digest` and `questions`.
 2. The agent sends the text unchanged and waits.
-3. After a plain yes, the agent runs the same command with `"approval": {"digest": "<digest>", "replyText": "<the exact reply>"}`. The helper recomputes the digest, so a contract that differs from the preview is refused (`changed_since_preview`), and the reply must pass the same approval check as other Hilla approvals: a question, hedge, denial or emoji other than 👍👌✅ saves nothing (`not_approved`). An update also refuses when the contract changed since its preview.
+3. After a plain yes, the agent runs the same command with `"approval": {"digest": "<digest>", "replyText": "<the exact reply>"}`. The digest stands for exactly what the preview showed, so a contract that differs from it is refused (`changed_since_preview`), and the reply must pass the same approval check as other Hilla approvals: a question, hedge, denial or emoji other than 👍👌✅ saves nothing (`not_approved`). Nor does a yes count a day later, or when it can't be told to be for this preview (`ask_again`, see [the approval model](../security/approval-model.md#which-question-a-yes-answers)). An update also refuses when the contract changed since its preview.
 
 `monitor` (renewal watch on or off for one contract) is the one write without a preview: it changes no contract details and runs on the user's request.
 

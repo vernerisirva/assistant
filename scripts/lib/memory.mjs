@@ -8,7 +8,6 @@
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { YES_TO, isPlainYes } from "./approval-language.mjs";
 import { isAbout, isSameKey, neverStoredReason, sensitiveReason } from "./memory-guard.mjs";
 import { checkConsent } from "./shown-proposal.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
@@ -34,6 +33,7 @@ export const isOrdinary = (entry) => entry?.sensitivity === "low";
  * Saves one memory, or says what it needs first. The decision is made and
  * carried out under one lock, against what the store holds at that moment.
  * @param replyText the user's exact reply to the proposal they were shown, with its id in `proposal`
+ * @param questions what else the user was asked (open-questions.mjs)
  * @param mustClassify an ordinary entry is saved only when the writer said it is one
  * @param dryRun only decides, and writes nothing
  * @returns `{ status: "saved", entry }`, with `unchanged` when the user already agreed to exactly this;
@@ -42,7 +42,7 @@ export const isOrdinary = (entry) => entry?.sensitivity === "low";
  *   doesn't count; `{ status: "not_approved" }`; or `{ status: "unclassified" }`
  * @throws for what is never stored
  */
-export function saveMemory(memoryPath, input, { replyText, proposal, mustClassify = false, dryRun = false, now = new Date().toISOString(), idGenerator = randomUUID } = {}) {
+export function saveMemory(memoryPath, input, { replyText, proposal, questions, mustClassify = false, dryRun = false, now = new Date().toISOString(), idGenerator = randomUUID } = {}) {
   const entryInput = normalizeMemoryInput(input);
   const never = neverStoredReason(entryInput);
   if (never) throw new Error(never);
@@ -55,7 +55,7 @@ export function saveMemory(memoryPath, input, { replyText, proposal, mustClassif
     if (reason) {
       const { category, key, value } = entryInput;
       const replaces = existing ? { id: existing.id, value: existing.value, sensitivity: existing.sensitivity ?? null } : null;
-      const consent = checkConsent({ scope: "memory.remember", payload: { category, key, value, replaces }, replyText, proposal, isYes: (reply) => isPlainYes(reply, YES_TO.save), now });
+      const consent = checkConsent({ scope: "memory.remember", payload: { category, key, value, replaces }, does: "save", replyText, proposal, now, questions: dryRun ? undefined : questions });
       if (consent.status === "refused") return { status: "not_approved" };
       if (consent.status === "ask") return { ...consent, status: "approval_required", reason, replaces: existing?.value ?? null };
     } else if (existing?.playbook && !entryInput.playbook) {
@@ -104,7 +104,7 @@ export function refuseOverSensitiveMemory(memoryPath, input) {
  * Makes one sensitive memory an ordinary one, after a plain yes to that alone.
  * @returns as `saveMemory`, with `unprotected` once it is done
  */
-export function unprotectMemory(memoryPath, id, { replyText, proposal, now = new Date().toISOString() } = {}) {
+export function unprotectMemory(memoryPath, id, { replyText, proposal, questions, now = new Date().toISOString() } = {}) {
   if (!String(id ?? "").trim()) throw new Error("Memory id is required.");
   return withFileLockSync(memoryPath, () => {
     const document = readMemoryDocument(memoryPath);
@@ -113,7 +113,7 @@ export function unprotectMemory(memoryPath, id, { replyText, proposal, now = new
     const existing = document.entries[index];
     if (isOrdinary(existing)) return { status: "saved", unchanged: true, entry: existing };
     const { category, key, value } = existing;
-    const consent = checkConsent({ scope: "memory.unprotect", payload: { id, category, key, value }, replyText, proposal, now });
+    const consent = checkConsent({ scope: "memory.unprotect", payload: { id, category, key, value }, replyText, proposal, now, questions });
     if (consent.status === "refused") return { status: "not_approved" };
     if (consent.status === "ask") return { ...consent, status: "approval_required", entry: existing };
     const entry = { ...existing, sensitivity: "low", updatedAt: now };

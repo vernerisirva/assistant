@@ -28,6 +28,7 @@ import {
   savePlaybook,
   updatePlaybook,
 } from "./lib/playbooks.mjs";
+import { liveQuestions } from "./lib/open-questions.mjs";
 import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
 import { reportCliError } from "./lib/redact.mjs";
 
@@ -83,6 +84,7 @@ export async function runPlaybookCli(
     stdin = process.stdin,
     now,
     idGenerator,
+    questions,
   } = {},
 ) {
   const { command, options } = parsePlaybookArgs(argv);
@@ -114,7 +116,7 @@ export async function runPlaybookCli(
     }
     case "save": {
       const { replyText, proposal, ...playbook } = await readJsonObject(stdin);
-      const result = savePlaybook(memoryPath, playbook, { replyText, proposal, replace: options.replace, now, idGenerator });
+      const result = savePlaybook(memoryPath, playbook, { replyText, proposal, questions, replace: options.replace, now, idGenerator });
       return withText(result);
     }
     case "update": {
@@ -122,7 +124,7 @@ export async function runPlaybookCli(
       if (Object.keys(unknown).length > 0) {
         throw new Error(`update reads replyText, proposal, name, domain, and change; not ${Object.keys(unknown).join(", ")}.`);
       }
-      return withText(updatePlaybook(memoryPath, { name, domain }, change, { replyText, proposal, now }));
+      return withText(updatePlaybook(memoryPath, { name, domain }, change, { replyText, proposal, questions, now }));
     }
     default:
       throw new Error(`Unknown playbook command: ${command}`);
@@ -135,7 +137,7 @@ function withText(result) {
     return {
       ...result,
       text: `${question}\n${formatPlaybook(result.playbook)}`,
-      guidance: `${YES_PROBLEMS[result.problem] ?? ""}Nothing is saved yet. Show the user the text, in their language, and wait. After a plain yes, run the same command with the same JSON plus their exact reply as "replyText" and "proposal": "${result.proposal}". If they want it otherwise, change the JSON and run it with their words.`,
+      guidance: `${YES_PROBLEMS[result.problem] ?? ""}Nothing is saved yet. Show the user the text, in their language, and wait. After a plain yes or no, run the same command with the same JSON plus their exact reply as "replyText" and "proposal": "${result.proposal}". If they want it otherwise, change the JSON and run it with their words.`,
     };
   }
   if (result.status === "saved") return { ...result, text: `Saved ${result.playbook.name} (${result.playbook.domain}).\n${formatPlaybook(result.playbook)}` };
@@ -179,7 +181,7 @@ export function formatPlaybookCliResult(command, result) {
 if (process.argv[1] && currentFile === resolve(process.argv[1])) {
   try {
     const argv = process.argv.slice(2);
-    const result = await runPlaybookCli(argv);
+    const result = await runPlaybookCli(argv, { questions: liveQuestions({ root: projectRoot }) });
     console.log(formatPlaybookCliResult(parsePlaybookArgs(argv).command, result));
   } catch (error) {
     reportCliError(error);

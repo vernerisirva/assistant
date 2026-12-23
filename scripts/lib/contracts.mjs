@@ -28,7 +28,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { YES_TO, isPlainYes } from "./approval-language.mjs";
 import {
   NOTICE_UNITS,
   addDays,
@@ -40,6 +39,7 @@ import {
   isIsoDate,
   nextKeyDate,
 } from "./contract-dates.mjs";
+import { checkApproval } from "./shown-proposal.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
 import { cleanLine, comparableText, namesAccount, namesCredential, readsLikeInstructions } from "./text-safety.mjs";
 
@@ -368,7 +368,7 @@ export function newContractId(random = randomBytes) {
   return `ct-${random(4).toString("hex")}`;
 }
 
-/** A canonical, order-independent digest of what the user is asked to approve. */
+/** A canonical, order-independent digest. */
 export function changeDigest(action, { id = null, revision = 0, payload }) {
   return createHash("sha256").update(canonicalJson({ action, id, revision, payload })).digest("hex").slice(0, 16);
 }
@@ -626,19 +626,21 @@ export function findDuplicates(records, fields) {
 /**
  * Runs one register action. Without `input.approval` it is always a preview
  * and nothing is written. With `{ approval: { digest, replyText } }` the same
- * change is committed when the digest still matches and the reply is a plain
- * approval. `monitor` needs no approval.
- */
-/**
+ * change is committed when the digest still fits it and the reply is a plain
+ * yes to that preview (`checkApproval`). `monitor` needs no approval.
+ *
  * `watchRunning` says whether the daily renewal watch has really run lately,
  * so saved and watched contracts are promised alerts only when they will get them.
+ * `questions` is what else the user was asked (open-questions.mjs).
  */
-export function runContractAction(action, input, { store, now = new Date(), today, random = randomBytes, watchRunning = false }) {
+export function runContractAction(action, input, { store, now = new Date(), today, random = randomBytes, watchRunning = false, questions }) {
   if (!CONTRACT_ACTIONS.includes(action)) throw new Error(`Unknown contract action: ${action}`);
   if (!input || typeof input !== "object" || Array.isArray(input)) return invalid(["the input must be a JSON object"]);
   const { approval, ...payload } = input;
   if (approval !== undefined && action === "monitor") return invalid(["approval: monitor runs on the user's request and takes no approval"]);
-  const context = { store, now, today, random, approval, watchRunning };
+  if (approval !== undefined && (!approval || typeof approval !== "object" || Array.isArray(approval))) return invalid(["approval: must be {digest, replyText}"]);
+  const consent = (change, details, does = "save") => checkApproval({ scope: `contract.${change}`, payload: details, does, approval, now, questions });
+  const context = { store, now, today, random, consent, watchRunning };
   switch (action) {
     case "add":
       return addContract(payload, context);
@@ -668,9 +670,8 @@ function addContract(payload, context) {
   const { records } = context.store.listWithIssues();
   const duplicates = findDuplicates(records, draft);
   if (duplicates.length > 0) return duplicateResult(draft, duplicates);
-  const digest = changeDigest("add", { payload: draft });
-
-  if (context.approval === undefined) {
+  const { digest, refusal } = context.consent("add", { draft });
+  if (digest) {
     return {
       ok: true,
       status: "preview",
@@ -678,10 +679,9 @@ function addContract(payload, context) {
       digest,
       questions: intakeQuestions(draft),
       telegramText: formatAddPreview(draft, context),
-      guidance: "Nothing is saved yet. Send telegramText unchanged (one short sentence before it is fine) and wait for the user's reply. Save only after a plain yes: run add again with the same contract and {\"approval\": {\"digest\": \"<digest>\", \"replyText\": \"<their exact reply>\"}}. If they change something, run a new preview instead.",
+      guidance: "Nothing is saved yet. Send telegramText unchanged (one short sentence before it is fine) and wait for the user's reply. Save only after a plain yes: run add again with the same contract and {\"approval\": {\"digest\": \"<digest>\", \"replyText\": \"<their exact reply>\"}}. A plain no goes the same way, which closes the question. If they change something, run a new preview instead.",
     };
   }
-  const refusal = approvalRefusal(context.approval, digest);
   if (refusal) return refusal;
 
   return context.store.withLock(() => {
@@ -807,8 +807,8 @@ function removeContract(payload, context) {
   if (resolution && resolution.status !== "resolved") return resolution;
   const record = resolution?.record ?? null;
   const id = record?.id ?? broken.id;
-  const digest = changeDigest("remove", { id, revision: record?.revision ?? 0, payload: { id } });
-  if (context.approval === undefined) {
+  const { digest, refusal } = context.consent("remove", { id, revision: record?.revision ?? 0 }, "remove");
+  if (digest) {
     return {
       ok: true,
       status: "preview",
@@ -818,10 +818,9 @@ function removeContract(payload, context) {
       telegramText: record
         ? `Delete ${describeContractName(record)} from your contract register, with its history? This can't be undone. To keep the history, I can mark it ended instead. Reply yes to delete.`
         : "One contract record in your register can't be read. Delete that record file? This can't be undone. Reply yes to delete.",
-      guidance: "Nothing is deleted yet. Delete only after a plain yes, with the digest and their exact reply as approval.",
+      guidance: "Nothing is deleted yet. Delete only after a plain yes, with the digest and their exact reply as approval. A plain no goes the same way, which closes the question.",
     };
   }
-  const refusal = approvalRefusal(context.approval, digest, YES_TO.remove);
   if (refusal) return refusal;
   return context.store.withLock(() => {
     if (record && context.store.read(id).revision !== record.revision) return changedSincePreview();
@@ -885,9 +884,8 @@ function changeRecord(action, payload, context, build) {
   if (changes.length === 0) {
     return { ok: true, status: "unchanged", action, contract: summarizeContract(record, context), telegramText: `That doesn't change anything stored for ${describeContractName(record)}.` };
   }
-  const digest = changeDigest(action, { id: record.id, revision: record.revision, payload: { changes, reason } });
-
-  if (context.approval === undefined) {
+  const { digest, refusal } = context.consent(action, { id: record.id, revision: record.revision, changes, reason });
+  if (digest) {
     return {
       ok: true,
       status: "preview",
@@ -895,10 +893,9 @@ function changeRecord(action, payload, context, build) {
       digest,
       contractId: record.id,
       telegramText: formatChangePreview(action, record, built.next, changes, context),
-      guidance: "Nothing is saved yet. Send telegramText unchanged and wait for the user's reply. Save only after a plain yes: run the same command again with {\"id\": \"<contractId>\"}, the same change and {\"approval\": {\"digest\": \"<digest>\", \"replyText\": \"<their exact reply>\"}}.",
+      guidance: "Nothing is saved yet. Send telegramText unchanged and wait for the user's reply. Save only after a plain yes: run the same command again with {\"id\": \"<contractId>\"}, the same change and {\"approval\": {\"digest\": \"<digest>\", \"replyText\": \"<their exact reply>\"}}. A plain no goes the same way, which closes the question.",
     };
   }
-  const refusal = approvalRefusal(context.approval, digest);
   if (refusal) return refusal;
   return context.store.withLock(() => {
     const current = context.store.read(record.id);
@@ -938,20 +935,6 @@ function resolveSelector(records, payload, options) {
     telegramText: `Which one do you mean? ${resolution.candidates.map((record) => describeContractName(record)).join("; ")}.`,
     guidance: "Nothing was changed. Ask the user which contract they mean, then run the command again with its id.",
   };
-}
-
-/** @param own what is a yes to this question besides "yes" */
-function approvalRefusal(approval, digest, own = YES_TO.save) {
-  if (!approval || typeof approval !== "object" || Array.isArray(approval)) return invalid(["approval: must be {digest, replyText}"]);
-  if (approval.digest !== digest) return changedSincePreview();
-  if (!isPlainYes(approval.replyText, own)) {
-    return {
-      ok: false,
-      status: "not_approved",
-      message: "The reply is not a plain yes, so nothing was saved. Ask the user to confirm the shown details, or make the change they asked for and show a new preview.",
-    };
-  }
-  return null;
 }
 
 function changedSincePreview() {

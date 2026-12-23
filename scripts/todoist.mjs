@@ -25,6 +25,7 @@ import {
   resolveExactTodoistTask,
 } from "./lib/todoist-exact-update.mjs";
 import { ALWAYS_ASK, changeTodoistTask } from "./lib/todoist-change.mjs";
+import { liveQuestions } from "./lib/open-questions.mjs";
 import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
 import { hasTransportEscapes, normalizeLineEndings } from "./lib/todoist-format.mjs";
 import { mergedEnv } from "./lib/env.mjs";
@@ -227,6 +228,7 @@ export async function runTodoistCli(argv, {
   client,
   stdin = process.stdin,
   now,
+  questions,
 } = {}) {
   const parsed = parseTodoistArgs(argv);
 
@@ -262,7 +264,7 @@ export async function runTodoistCli(argv, {
         "npm run todoist -- exact-update --match-content-stdin --action delete <<'TITLE'\nExact task title\nTITLE",
       ],
       approval:
-        "Deleting or reopening a task, and any change in a project others share, returns approval_required and changes nothing: show its text and wait. Its guidance has the command that carries it out after the user's yes.",
+        "Deleting or reopening a task, and any change in a project others share, returns approval_required and changes nothing: show its text and wait. Its guidance has the command that takes the user's answer.",
     };
   }
 
@@ -298,14 +300,14 @@ export async function runTodoistCli(argv, {
         return blockedByDuplicates(plan, duplicateCheck, false);
       }
 
-      return { ...(await carryOut(todoist, parsed, plan, { fields, now })), duplicateCheck };
+      return { ...(await carryOut(todoist, parsed, plan, { fields, now, questions })), duplicateCheck };
     }
     case "update":
     case "exact-update":
     case "close":
     case "reopen":
     case "delete":
-      return changeTask(todoist, parsed, { now });
+      return changeTask(todoist, parsed, { now, questions });
     default:
       throw new Error(`Unknown Todoist command: ${parsed.command}`);
   }
@@ -598,14 +600,14 @@ async function resolveExactTarget(client, { taskId, matchContent }) {
  * One change to one existing task. One of the user's own goes straight through;
  * for the rest see lib/todoist-change.mjs.
  */
-async function changeTask(client, parsed, { now }) {
+async function changeTask(client, parsed, { now, questions }) {
   const found = await resolveExactTarget(client, parsed.options);
   if (found.status !== "exact") return found;
   const plan = planChange(parsed, found.task);
   if (!plan.command) return { dryRun: parsed.dryRun, ...plan };
   const { detail, replacementDescription } = parsed.options;
   const fields = parsed.command === "update" ? withoutPlace(taskInput(parsed.options)) : { detail, replacementDescription };
-  return carryOut(client, parsed, plan, { task: found.task, fields, now });
+  return carryOut(client, parsed, plan, { task: found.task, fields, now, questions });
 }
 
 function planChange(parsed, task) {
@@ -641,9 +643,9 @@ function withoutPlace(input) {
 }
 
 /** Makes the planned change, or returns what to ask the user first and how to pass on their answer. */
-async function carryOut(client, parsed, plan, { task, fields, now }) {
+async function carryOut(client, parsed, plan, { task, fields, now, questions }) {
   const { command, payload } = plan;
-  const result = await changeTodoistTask(client, { command, task, payload }, { reply: parsed.reply, dryRun: parsed.dryRun, now });
+  const result = await changeTodoistTask(client, { command, task, payload }, { reply: parsed.reply, dryRun: parsed.dryRun, now, questions });
   const nothing = { dryRun: parsed.dryRun, command: null, taskId: task?.id ?? null, payload: null, confirmation: null };
   switch (result.status) {
     case "unneeded":
@@ -663,7 +665,7 @@ function howToAnswer(parsed, { proposal, problem }, { task, fields }) {
   const target = task ? ` --task-id ${task.id}` : "";
   const action = parsed.command === "exact-update" ? ` --action ${parsed.options.action}` : "";
   return [
-    `${YES_PROBLEMS[problem] ?? ""}Nothing was changed. Show the user the text, in their language, and wait. After a plain yes to it, run this with their exact reply:`,
+    `${YES_PROBLEMS[problem] ?? ""}Nothing was changed. Show the user the text, in their language, and wait. After a plain yes or no to it, run this with their exact reply:`,
     `npm run --silent todoist -- ${parsed.command}${target}${action} --approval-json-stdin <<'JSON'`,
     JSON.stringify({ replyText: "THEIR EXACT REPLY", proposal, ...fields }),
     "JSON",
@@ -685,7 +687,7 @@ async function previewChange(parsed, { client, env, now }) {
 if (process.argv[1] && currentFile === resolve(process.argv[1])) {
   try {
     const parsed = parseTodoistArgs(process.argv.slice(2));
-    const result = await runTodoistCli(process.argv.slice(2));
+    const result = await runTodoistCli(process.argv.slice(2), { questions: liveQuestions({ root: projectRoot }) });
     const printable = parsed.text && result?.descriptionLines !== undefined;
     console.log(
       printable

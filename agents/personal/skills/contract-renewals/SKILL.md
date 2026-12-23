@@ -56,7 +56,7 @@ The preview says what is still unknown, and the helper returns `questions`, most
 
 1. Run the command without approval. It saves nothing and returns `telegramText`, `digest` and `questions`. If `ok` is false, fix every listed problem, or ask the user, and run it again.
 2. Send `telegramText` unchanged. One short sentence before it is fine, such as what you couldn't read in the document.
-3. Only after a plain yes to that preview ("ok", "Ja, det ser bra ut", "Joo, tallenna se"), run the same command with the same contract plus `"approval": {"digest": "<digest>", "replyText": "<their exact reply>"}`, then send its `telegramText`. A question, a hedge or a change is not a yes: make the change and show the new preview. If the helper answers `changed_since_preview`, show the new preview.
+3. Only after a plain yes to that preview ("ok", "Ja, det ser bra ut", "Joo, tallenna se"), run the same command with the same contract plus `"approval": {"digest": "<digest>", "replyText": "<their exact reply>"}`, then send its `telegramText`. Pass a plain no on the same way: it closes the question. A question, a hedge or a change is not a yes: make the change and show the new preview. If the helper answers `changed_since_preview` or `ask_again`, the yes doesn't count for this: run the command again without approval, show that preview, and wait.
 
 ```
 npm run --silent contracts -- add --json-stdin <<'JSON'

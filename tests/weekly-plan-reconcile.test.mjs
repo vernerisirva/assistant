@@ -597,7 +597,7 @@ describe("weekly plan reconciliation, approval and policy", () => {
     assert.doesNotMatch(apply, /updateTask|deleteTask|weekly-plan-reconcile/);
     const reconcile = readFileSync("scripts/lib/weekly-plan-reconcile.mjs", "utf8");
     assert.doesNotMatch(reconcile, /closeTask|reopenTask|moveTask|addComment|project_id:/);
-    assert.match(reconcile, /if \(!isPlainYes\(replyText, YES_TO\.change\)\) \{\n    return \{ status: "not_approved"/);
+    assert.match(reconcile, /if \(!readYes\(replyText, YES_TO\.change\)\) \{\n    return \{ status: "not_approved"/);
   });
 });
 

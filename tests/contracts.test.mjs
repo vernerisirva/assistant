@@ -141,7 +141,7 @@ describe("contract register: saving", () => {
     try {
       const preview = run("add", carInsurance);
       assert.equal(preview.status, "preview");
-      assert.match(preview.digest, /^[0-9a-f]{16}$/);
+      assert.match(preview.digest, /^ok-[0-9a-z]+-[0-9a-f]{16}$/);
       assert.deepEqual(recordFiles(store), []);
       assert.match(preview.telegramText, /^Here's what I'd save to your contract register:\n\nCar insurance · Example Försäkring — Comprehensive car insurance\nPrice: 5 400 SEK a year\nRenews or ends: 1 Mar 2027\nDiscount ends: 1 Mar 2027\n/);
       assert.match(preview.telegramText, /Not known yet: notice period, whether it renews automatically, price after the discount, deductible\./);

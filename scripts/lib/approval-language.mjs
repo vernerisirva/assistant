@@ -128,6 +128,14 @@ export const YES_TO = Object.freeze({
   ),
 });
 
+// What a yes to more than one question says instead of "it": how many, the words, and what "to them" is.
+const SEVERAL = [
+  [2, "both|both of them|them both|båda|båda två|bägge|molemmat|kumpikin", "to both|to both of them|till båda|till bägge|molempiin|molemmille|kumpaankin"],
+  [3, "all three|all 3|alla tre|kaikki kolme", "to all three|to all 3|till alla tre|kaikkiin kolmeen|kaikille kolmelle"],
+  [Infinity, "all|all of them|them all|everything|alla|allihop|allihopa|allt|kaikki|ihan kaikki", "to all|to all of them|to everything|till alla|till allihop|till allt|kaikkiin|kaikille|kaikkeen"],
+].map(([count, words, to]) => ({ count, words: words.split("|"), to: to.split("|") }));
+const IT = /(?<!\p{L})(?:it|them|den|det|dem|dom|se|ne)(?!\p{L})/u;
+
 // Said the other way round from what it means.
 const loose = (body) => body.replace(/ä/g, "[äa]").replace(/ö/g, "[öo]").replace(/å/g, "[åa]");
 const IRONIC = new RegExp(
@@ -200,6 +208,23 @@ export function isPlainYes(reply, own = []) {
   const isRepeated = (phrase) => yes.indexOf(phrase) !== yes.lastIndexOf(phrase);
   if (kinds.has("mutter") || yes.some(isRepeated)) return yes.some((phrase) => !TEPID.has(phrase) && !isRepeated(phrase));
   return yes.length > 0;
+}
+
+/**
+ * A yes, and what it says it is for.
+ * @param own as in `isPlainYes`
+ * @returns null when it is no plain yes; else `named`, whether it says what to do ("delete it"), so that it answers no other
+ *   kind of question, and `count`, how many questions it answers: 1, 2 for "both", Infinity for "all of them"
+ */
+export function readYes(reply, own = []) {
+  if (isPlainYes(reply)) return { named: false, count: 1 };
+  if (isPlainYes(reply, own)) return { named: true, count: 1 };
+  for (const { count, words, to } of SEVERAL) {
+    if (isPlainYes(reply, [...words, ...to])) return { named: false, count };
+    const ofAll = [...own].filter((phrase) => IT.test(phrase)).flatMap((phrase) => words.map((word) => phrase.replace(IT, word)));
+    if (isPlainYes(reply, [...own, ...words, ...to, ...ofAll])) return { named: true, count };
+  }
+  return null;
 }
 
 /** A no and nothing else: "no thanks", "nej, låt det vara", "ei, anna olla". "No, make it Sunday" is a change, and "not now" isn't an answer yet. */

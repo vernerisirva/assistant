@@ -10,8 +10,8 @@ import { fakeTodoist } from "./fake-todoist.mjs";
 const schedules = JSON.parse(readFileSync("config/schedules.json", "utf8"));
 export const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
-/** An applied plan in a temporary state directory, with a clock the test sets and the user's own Todoist. */
-export function createWeek() {
+/** An applied plan in a temporary state directory, with a clock the test sets and the user's own Todoist. `context` goes to every command. */
+export function createWeek(context = {}) {
   const stateDir = mkdtempSync(join(tmpdir(), "weekly-plan-exact-"));
   const todoist = fakeTodoist();
   const sent = [];
@@ -36,6 +36,7 @@ export function createWeek() {
       sleep: async () => {},
       retryDelaysMs: [0, 0],
       lockWaitMs: 1_000,
+      ...context,
       ...extra,
     });
   const store = createWeeklyPlanStore({ stateDir });
