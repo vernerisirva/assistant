@@ -40,7 +40,8 @@ const SHAPES = [
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
   /\b[A-Fa-f0-9]{40,}\b/g,
   /(\b(?:Bearer|Basic)\s+)(?=\S*\d|\S{20})[A-Za-z0-9._~+/=-]{8,}/gi,
-  /(\b[A-Z][A-Z0-9_]*(?:TOKEN|KEY|SECRET|PASSWORD)=["']?)(?![$<]|[^\s"']*\.\.\.)[^\s"']{8,}/g,
+  /(\b[A-Z][A-Z0-9_]{0,60}KEY=["']?)(?![$<]|[^\s"']*\.\.\.)[^\s"'&]{8,}/g,
+  /(\b[\w-]{0,60}(?:token|secret|password|passphrase|api[_-]?key)=["']?)(?![$<]|[^\s"']*\.\.\.)[^\s"'&]{8,}/gi,
   /("[\w.-]*(?:token|secret|password|api_?key)\\*"\s*:\s*\\*")(?![$<])(?:[^"\\]|\\(?!")){8,}/gi,
 ];
 
