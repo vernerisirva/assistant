@@ -437,6 +437,20 @@ describe("every command, in a checkout where everything fails and leaks", () => 
     assert.ok(results.filter(({ output }) => output.includes("<redacted>")).length >= 14, "most commands name the unknown option, so the check is not empty");
   });
 
+  it("says in the doctor when a saved shell of an agent holds a credential, and doesn't show it", async () => {
+    const shells = join(root, ".openclaw/agents/health/agent/codex-home/shell_snapshots");
+    const doctor = async () => (await run(["doctor"])).output;
+    assert.match(await doctor(), /^PASS saved-shells$/m);
+    mkdirSync(shells, { recursive: true });
+    writeFileSync(join(shells, "a.sh"), "export LANG=C.UTF-8\nexport OPENROUTER_API_KEY=\n");
+    assert.match(await doctor(), /^PASS saved-shells$/m);
+    writeFileSync(join(shells, "b.sh"), `export LANG=C.UTF-8\nexport OPENROUTER_API_KEY=${ENV.OPENROUTER_API_KEY}\n`);
+    const output = await doctor();
+    rmSync(join(root, ".openclaw/agents"), { recursive: true });
+    assert.match(output, /^WARN saved-shells: 1 file in the agents' codex-home\/shell_snapshots holds a credential\./m);
+    assert.deepEqual(leaked(output), []);
+  });
+
   it("prints and stores nothing private, whatever fails", async () => {
     const working = [
       ["assistant-status", "--include-logs"],
