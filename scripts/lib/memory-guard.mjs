@@ -75,7 +75,7 @@ export function neverStoredReason({ key, value, playbook }) {
 }
 
 // Keys that many subjects share say nothing about whether two entries are about the same thing.
-const SHARED_KEYS = new Set(
+export const COMMON_KEYS = new Set(
   "morning mornings evening evenings night weekend weekday daily weekly time times day days goal goals target note notes info plan plans routine routines habit habits preference preferences general other misc reminder reminders morgon morgnar kvall kvallar helg helger vardag mal anteckning anteckningar rutin rutiner vana vanor tid dag dagar ovrigt aamu aamut ilta illat viikonloppu arki tavoite tavoitteet muistiinpano rutiini tapa tavat aika paiva paivat muut".split(" "),
 );
 const normalized = (value) => comparableText(String(value)).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -89,7 +89,7 @@ export const isSameKey = (left, right) => normalized(words(left)) === normalized
  */
 export function isAbout(entry, { key, value }) {
   const name = normalized(words(key));
-  if (isSameKey(entry.key, key) && !name.split(" ").every((word) => SHARED_KEYS.has(word))) return true;
+  if (isSameKey(entry.key, key) && !name.split(" ").every((word) => COMMON_KEYS.has(word))) return true;
   const known = normalized(entry.value);
   const isPhrase = known.length >= 10 && (known.match(/\p{L}{3,}/gu) ?? []).length >= 2;
   return isPhrase && ` ${normalized(value)} `.includes(` ${known} `);

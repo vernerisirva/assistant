@@ -118,9 +118,9 @@ describe("a memory with a last day", () => {
     await memory.remember({ category: "schedule", key: "away", value: "in Turku", until: "2027-01-08" }, january);
     await memory.remember({ category: "schedule", key: "away", value: "tells the neighbours before every trip" }, "2027-01-09T08:00:00.000Z");
     assert.deepEqual(await memory.all("2027-01-09T08:00:00.000Z"), [
-      ["away", "in Oslo", "2026-12-27", "over"],
-      ["away", "in Turku", "2027-01-08", "over"],
       ["away", "tells the neighbours before every trip"],
+      ["away", "in Turku", "2027-01-08", "over"],
+      ["away", "in Oslo", "2026-12-27", "over"],
     ]);
   });
 
@@ -179,7 +179,7 @@ describe("a sensitive memory with a last day", () => {
     const shown = await memory.remember({ ...PILLS, sensitivity: "sensitive", until: "2026-12-30" });
     assert.match(shown.text, /health\/antibiotics: one tablet in the morning and one in the evening \(until Wed 30 Dec 2026\)/);
     assert.equal(shown.approvalPrompt.until, "2026-12-30");
-    assert.match(shown.guidance, /the same category, key, value and until/);
+    assert.match(shown.guidance, /the same category, key, value, sensitivity, until and avoid, their exact reply/);
     const answer = { ...PILLS, sensitivity: "sensitive", replyText: "ok", proposal: shown.proposal };
     for (const until of ["2027-12-30", "none"]) {
       const other = await memory.remember({ ...answer, until });
@@ -224,7 +224,7 @@ describe("what reads memory", () => {
   memoryTest("shows coaching settings with their last day", async (memory) => {
     await memory.remember({ category: "golf", key: "cue-word", value: "smooth" });
     await memory.remember({ category: "golf", key: "cue-word", value: "commit", until: "2099-12-31" });
-    assert.match(formatPlaybookList([], listCoachingSettings(memory.path)), /golf\/cue-word: commit \(until 2099-12-31\); golf\/cue-word: smooth$/);
+    assert.match(formatPlaybookList([], listCoachingSettings(memory.path)), /golf\/cue-word: commit \(until 2099-12-31\); golf\/cue-word: smooth \(paused until 2099-12-31\)$/);
   });
 
   memoryTest("saves a routine beside a temporary note with its name", async (memory) => {
@@ -255,10 +255,10 @@ describe("memories saved before they could have a last day", () => {
     assert.deepEqual(await memory.routine(NOW), [
       "schedule/gym (saved 2026-10-05): No gym this week",
       "schedule/job (saved 2026-06-20): New job starts 2026-08-17",
-      "schedule/odd: Nobody knows",
+      "schedule/odd (saved 2026-10-05): Nobody knows",
       "schedule/round (saved 2026-05-31): Shot 82 on 2026-05-31, best round so far",
       "schedule/trip (until 2027-02-14): Boat trip 2027-02-10 to 2027-02-14, tickets are booked",
-      "schedule/yoga: Yoga on Mondays",
+      "schedule/yoga (saved 2026-10-05): Yoga on Mondays",
     ]);
     assert.deepEqual((await memory.all(NOW)).filter((entry) => entry.includes("over")).map(([key]) => key), ["dentist"]);
     assert.equal(memory.stored(), before);

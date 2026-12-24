@@ -18,7 +18,7 @@ npm run memory -- remember --json-stdin <<'JSON'
 JSON
 ```
 
-List memories. `--all` is for reviewing them: it adds the sensitive ones and those that are over:
+List memories, each with the days it holds. `--all` is for reviewing them: it adds the sensitive ones and those that are over or were replaced:
 
 ```bash
 npm run memory -- list
@@ -34,7 +34,7 @@ npm run memory -- forget --id MEMORY_ID
 
 ## Names
 
-A memory is called by its category and its key, such as `food/breakfast`. The assistant makes the key up, so a key is no more than its words: `Gym Days`, `gym_days` and `gym-days` are one memory, and so are `äter-frukost` and `ater frukost` (`scripts/lib/memory-names.mjs`). What the user says now changes the memory that has the name, and never adds a second one.
+A memory is called by its category and its key, such as `food/breakfast`. The assistant makes the key up, so a key is no more than its words: `Gym Days`, `gym_days` and `gym-days` are one memory, and so are `äter-frukost` and `ater frukost` (`scripts/lib/memory-names.mjs`). What the user says now changes the memory that has the name; the answer says what it said before.
 
 Each preference that code reads has one name. Other names for it, in English, Swedish and Finnish, lead there:
 
@@ -43,6 +43,38 @@ Each preference that code reads has one name. Other names for it, in English, Sw
 - `golf/cue-word`, `work/deep-work-block` and `sleep/target-wake-time`, for [coaching](#coaching-playbook).
 
 Memories from before this keep their spelling in the file until they change, and are read under these names. Where one thing was saved twice then, the newest counts.
+
+## What Takes The Place Of What
+
+The newest word counts. Under one name there is one memory that lasts, so a change under the same name simply changes it. But people change their mind in new words: `likes salmon` one autumn, `ei syö enää kalaa` the next. So before a memory is stored, the store looks for ordinary ones that may be about the same thing (`scripts/lib/memory-related.mjs`): a shared word, one that means the same in English, Swedish or Finnish, or a food. That is a comparison of words, not a call to a model.
+
+If it finds any, nothing is stored yet. They come back in `related`, with the days they were saved, and the assistant runs the command again with `replaces`: the ids of those that no longer hold, or `"none"` when they all do. When it can't tell, and it matters, it asks the user.
+
+```bash
+npm run memory -- remember --json-stdin <<'JSON'
+{"category":"food","key":"dislikes","value":"ei syö enää kalaa","avoid":["fish"],"replaces":["MEMORY_ID"],"sensitivity":"low"}
+JSON
+```
+
+- What is replaced stays in the file as it was, and nothing uses it any more. `list --all` shows it, marked `over` and with what replaced it (`replacedBy`), so what held once can be told from what holds now. It is gone when the user asks to forget it.
+- Forgetting the newer one brings the older one back, and the answer says so.
+- With a last day (`until`), the newer one only stands in for the older one while it holds: `vegan in January` doesn't end `salmon twice a week`, which is marked `pausedUntil` and counts again in February.
+- The words can't show everything. When nothing seems related, the memory is stored, and the answer lists what else its category has (`others`), for the assistant to look over.
+- A saved routine is changed only with the [playbook commands](#personal-playbooks), and an ordinary memory can't take the place of a sensitive one. Sensitive ones are never in `related` or `others`. What a sensitive memory takes the place of is part of what the user is shown and says yes to.
+
+Where two memories still disagree, one with a last day counts while it holds, and otherwise the one saved last. Lists and routines say so and carry the days, and what the user says in the chat comes before all of them.
+
+## Memories That Start Later
+
+`I'm in the office every day from 1 February` changes nothing before February. Such a memory carries `from`, its first day:
+
+```bash
+npm run memory -- remember --json-stdin <<'JSON'
+{"category":"work","key":"office","value":"in the office every day","from":"2027-02-01","sensitivity":"low"}
+JSON
+```
+
+Until then it stands beside what holds now, which ends by itself the day before. When a text sounds as if it starts later and comes without a first day, the store asks for it; `"from": "none"` says that it holds already. The weekly plan goes by the memories that hold in the week it plans.
 
 ## Temporary Memories
 
@@ -58,7 +90,7 @@ The assistant works the date out. When a text sounds temporary and comes without
 
 After its last day nothing uses the memory any more: not lists, not routines, not the weekly plan. It is not deleted. `list --all` still shows it, marked `over`, until the user asks to forget it.
 
-A temporary memory never replaces a lasting one with the same key. This week's `food/breakfast` stands beside the usual one, counts while it holds, and then the usual one counts again. No write changes a memory that is over. For a sensitive memory the user's yes covers the last day too.
+A temporary memory never replaces a lasting one. This week's `food/breakfast` stands beside the usual one, counts while it holds, and then the usual one counts again. No write changes a memory that is over. For a sensitive memory the user's yes covers the days it holds too.
 
 Memories saved before they could have a last day are read as they are, and never rewritten for it. One whose text names a date later than the day it was saved (`dentist, 2026-06-03`) ends after that date, unless it says that something starts or comes back then. One that sounds temporary without such a date still holds, and routines see the day it was saved next to it, so an old `this week` can't pass for the current one.
 

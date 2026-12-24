@@ -32,7 +32,7 @@ function memoryTest(name, run) {
         dir,
         path,
         cli,
-        remember: (entry, now) => cli(["remember", "--json-stdin"], { sensitivity: "low", until: "none", avoid: "none", ...entry }, now),
+        remember: (entry, now) => cli(["remember", "--json-stdin"], { sensitivity: "low", until: "none", avoid: "none", replaces: "none", ...entry }, now),
         list: async () => (await cli(["list"])).entries.map(({ category, key, value }) => [`${category}/${key}`, value]),
         entries: () => JSON.parse(readFileSync(path, "utf8")).entries,
         text: () => readFileSync(path, "utf8"),
@@ -114,7 +114,7 @@ describe("a memory's name", () => {
     ]);
     assert.equal(readSavedGolfRoutines(memory.path).normalWeek, "18 holes Tuesday and Thursday");
     assert.equal(readSavedGolfRoutines(memory.path).saved.cueWord, "tempo");
-    assert.deepEqual(listCoachingSettings(memory.path).map(({ value }) => value), ["tempo", "commit", "smooth"]);
+    assert.deepEqual(listCoachingSettings(memory.path).map(({ value }) => value), ["tempo", "commit"]);
 
     // What the user says now changes the one that counts.
     const { entry } = await memory.remember({ category: "golf", key: "usual golf week", value: "18 holes Saturday and Sunday" });

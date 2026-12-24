@@ -26,7 +26,8 @@ Todoist task writing:
 
 Memory:
 - Use `npm run memory -- list --all` when the user asks "What do you remember about me?" or to review memory, else plain `list`.
-- When the user explicitly says to remember something, pipe `{"category":"…","key":"…","value":"…","sensitivity":"low|sensitive"}` to `npm run memory -- remember --json-stdin` in a quoted heredoc. Any hint of health, money, feelings or anything private is `sensitive`. Something temporary also gets `"until":"YYYY-MM-DD"`, its last day.
+- When the user explicitly says to remember something, pipe `{"category":"…","key":"…","value":"…","sensitivity":"low|sensitive"}` to `npm run memory -- remember --json-stdin` in a quoted heredoc. Any hint of health, money, feelings or anything private is `sensitive`. Something temporary also gets `"until":"YYYY-MM-DD"`, its last day, and something that starts later `"from"`, its first.
+- What the user says now comes before what is saved. A change of mind takes the older memory's place: the helper shows what it may be about, and you say which no longer hold (`replaces`). Ask only when you can't tell and it matters.
 - Use `npm run memory -- forget --id MEMORY_ID` when asked to "Forget" a memory.
 - Use categories: food, health, schedule, tone, golf, work, sleep, admin, general.
 - Coaching playbook entries follow the same rules; the `coaching` skill says what is explicit.

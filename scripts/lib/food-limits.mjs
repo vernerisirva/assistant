@@ -13,7 +13,7 @@
  * whether something can't be checked: never what such a memory says, or which
  * food it names. So no plan, message or log can give that away.
  */
-import { FOOD_KIND_NAMES, isFood, namesFoodKind, namesOfIngredient, namesOfMeal } from "./food-words.mjs";
+import { FOOD_KIND_NAMES, isFood, kindsOfFood, namesFoodKind, namesOfIngredient, namesOfMeal } from "./food-words.mjs";
 import { word } from "./plan-words.mjs";
 
 const OTHER = "other";
@@ -63,6 +63,16 @@ const namedIn = (avoid) => (avoid ?? []).filter((food) => food !== OTHER);
 
 /** The foods in `avoid` for the user to read: "gluten, shrimp", or "" when it names none. */
 export const describeAvoid = (avoid) => namedIn(avoid).map((food) => namesOf(food)[0]).join(", ");
+
+/** The kinds that the foods in `avoid` are, or belong to. */
+export const kindsAvoided = (avoid) => (Array.isArray(avoid) ? avoid : []).filter((food) => food !== OTHER && food).flatMap((food) => kindsOfFood(namesOf(food).flat().filter(Boolean)));
+
+/** The foods in the first lists that nothing in the second ones rules out any more, for the user to read, or "". */
+export function describeFreed(before, after) {
+  const still = new Set(after.flat().map((food) => JSON.stringify(food)));
+  const isStill = (food) => still.has(JSON.stringify(food)) || kindsAvoided([food]).some((kind) => still.has(JSON.stringify(kind)));
+  return describeAvoid([...new Map(before.flat().map((food) => [JSON.stringify(food), food])).values()].filter((food) => !isStill(food)));
+}
 
 /** Whether `avoid` has something no recipe can be checked for. */
 export const hasOther = (avoid) => (avoid ?? []).includes(OTHER);
