@@ -37,9 +37,10 @@ import {
 
 export const DEFAULT_RETRY_DELAYS_MS = Object.freeze([2_000, 5_000]);
 /**
- * If Todoist cannot be reached at the deadline (offline laptop, outage), the
- * plan waits for the next check instead of failing, at most this many times
- * (two hours of 15-minute checks). Then it fails once, with one message.
+ * If Todoist cannot be reached at the deadline (offline laptop, outage), or
+ * something else goes wrong, the plan waits for the next check instead of
+ * failing, at most this many times (two hours of 15-minute checks). Then it
+ * fails once, with one message.
  */
 export const MAX_APPLY_DEFERRALS = 8;
 
@@ -129,19 +130,8 @@ export async function applyWeeklyPlan({
           store.writePlan(recordAcceptanceFailure(document, { now: now() }));
           throw new Error(`Could not reach Todoist, so nothing was created and the plan stays pending: ${message}`);
         }
-        const attempts = (document.applyDeferrals?.count ?? 0) + 1;
-        if (attempts < maxDeferrals) {
-          store.writePlan(recordApplyDeferral(document, { error: message, now: now() }));
-          return { applied: false, reason: "todoist-unavailable", deferred: true, document, summary: null };
-        }
-        document = store.writePlan(
-          abandonApply(document, {
-            reason: `Todoist could not be reached after ${attempts} checks: ${message}`,
-            trigger,
-            now: now(),
-          }),
-        );
-        return { applied: false, reason: "todoist-unavailable", document, summary: summaryOf(document) };
+        const reason = (checks) => `Todoist could not be reached after ${checks} checks: ${message}`;
+        return { applied: false, reason: "todoist-unavailable", ...putOff(document, { store, error: message, reason, trigger, now: now(), maxDeferrals }) };
       }
       openTasks = read.tasks;
     }
@@ -238,6 +228,30 @@ export async function applyWeeklyPlan({
   }, { waitMs: lockWaitMs });
 }
 
+/**
+ * After an unexpected error the plan is treated as when Todoist can't be
+ * reached: tried again at the next checks, without a word, and given up after
+ * the same number of them.
+ *
+ * @returns the same as `applyWeeklyPlan`
+ */
+export async function putOffApply({ store, planId, error, now = () => new Date(), maxDeferrals = MAX_APPLY_DEFERRALS }) {
+  return store.withPlanLock(planId, async () => {
+    const document = store.readPlan(planId);
+    if (document.status !== "applying" && !isPlanDue(document, now())) return { applied: false, reason: "not due", document, summary: null };
+    const message = describeError(error);
+    const reason = (checks) => `It went wrong at ${checks} checks: ${message}`;
+    return { applied: false, reason: "error", ...putOff(document, { store, error: message, reason, trigger: "deadline", now: now(), maxDeferrals }) };
+  });
+}
+
+function putOff(document, { store, error, reason, trigger, now, maxDeferrals }) {
+  const checks = (document.applyDeferrals?.count ?? 0) + 1;
+  if (checks < maxDeferrals) return { deferred: true, document: store.writePlan(recordApplyDeferral(document, { error, now })), summary: null };
+  const ended = store.writePlan(abandonApply(document, { reason: reason(checks), trigger, now }));
+  return { document: ended, summary: summaryOf(ended) };
+}
+
 /** What this run did: a second try for what was missing says nothing about the tasks that were there. */
 const summaryOf = (document) => formatApplySummary(document, { only: document.apply.retried });
 
@@ -307,6 +321,12 @@ export function isTransient(error) {
   if (code && NETWORK_ERROR_CODES.has(code)) return true;
   if (error?.name === "AbortError" || error?.name === "TimeoutError") return true;
   return error?.name === "TypeError" && /fetch failed/i.test(message);
+}
+
+/** What went wrong, in one line, without the path of a file: a new version is written under a new name every time. */
+export function describeError(error) {
+  const message = String(error?.message ?? error);
+  return shorten(error?.syscall ? message.split(`, ${error.syscall}`)[0] : message);
 }
 
 function shorten(message) {

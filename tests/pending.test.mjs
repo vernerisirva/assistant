@@ -126,9 +126,13 @@ describe("pending actions", () => {
     try {
       await proposePlan(state.stateDir);
 
-      const [item] = collectPendingActions({ stateDir: state.stateDir, now: minutesAfter(SATURDAY_0900, 13 * 60) }).items;
-      assert.equal(item.detail, "Its review window ended at 21:00 on Saturday 26 Sep, so the tasks are created at the next apply check unless you cancel it now.");
-      assert.equal(item.requiredAction, "You can still cancel it.");
+      const itemAfter = (hours) => collectPendingActions({ stateDir: state.stateDir, now: minutesAfter(SATURDAY_0900, hours * 60) }).items[0];
+      const minutesLate = itemAfter(12.1);
+      assert.equal(minutesLate.detail, "It is about to be created: your time to look at it ended at 21:00 on Saturday 26 Sep.");
+      assert.equal(minutesLate.requiredAction, "You can still change or cancel it.");
+      const hourLate = itemAfter(13);
+      assert.equal(hourLate.detail, "It should have been created at 21:00 on Saturday 26 Sep, and hasn't been yet.");
+      assert.equal(hourLate.requiredAction, "Reply OK to create it now, or change or cancel it.");
     } finally {
       state.cleanup();
     }
@@ -329,7 +333,11 @@ describe("pending actions", () => {
       );
 
       editPlan(state.stateDir, "wp-2026-W40-abc123", (plan) => ({ ...plan, status: "applying" }));
-      assert.deepEqual(collectPendingActions({ stateDir: state.stateDir, now: SATURDAY_0900 }).notes, ["The weekly plan for 28 Sep–4 Oct is being applied right now."]);
+      const notes = () => collectPendingActions({ stateDir: state.stateDir, now: SATURDAY_0900 }).notes;
+      assert.deepEqual(notes(), ["The weekly plan for 28 Sep–4 Oct was being created when that run stopped. The next check goes on with it."]);
+      await createWeeklyPlanStore({ stateDir: state.stateDir }).withPlanLock("wp-2026-W40-abc123", async () => {
+        assert.deepEqual(notes(), ["The weekly plan for 28 Sep–4 Oct is being applied right now."]);
+      });
 
       editPlan(state.stateDir, "wp-2026-W40-abc123", (plan) => ({ ...plan, status: "applied" }));
       const applied = collectPendingActions({ stateDir: state.stateDir, now: SATURDAY_0900 });

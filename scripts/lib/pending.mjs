@@ -24,7 +24,7 @@ import { localDateInTimeZone } from "./routine-skips.mjs";
 import { formatLocalDateTime, formatWeekLabel, nameTasks } from "./weekly-plan.mjs";
 import { missingTasks, recoverablePlans } from "./weekly-plan-recovery.mjs";
 import { describeOpenReconciliation, openReconciliations } from "./weekly-plan-reconcile.mjs";
-import { createWeeklyPlanStore } from "./weekly-plan-store.mjs";
+import { createWeeklyPlanStore, describeDelay } from "./weekly-plan-store.mjs";
 
 const TYPE_ORDER = Object.freeze(["weekly_plan", "focus_session"]);
 
@@ -94,17 +94,15 @@ export const weeklyPlanPendingProvider = Object.freeze({
           requiredAction: "Reply OK to create it as shown, ask for a change, or cancel it.",
         });
       } else if (plan.status === "pending" && plan.reviewDeadline) {
-        const deadlinePassed = Date.parse(plan.reviewDeadline) <= now.getTime();
+        const delay = describeDelay(plan, now, { timezone });
         items.push({
           type: "weekly_plan",
           source: "weekly-plan",
           summary: `Weekly plan for ${week} (v${plan.currentVersion})`,
-          detail: deadlinePassed
-            ? `Its review window ended at ${formatLocalDateTime(plan.reviewDeadline, timezone)}, so the tasks are created at the next apply check unless you cancel it now.`
-            : `Its tasks are created automatically at ${formatLocalDateTime(plan.reviewDeadline, timezone)} unless you change or cancel it.`,
+          detail: delay ? `It ${delay.text}` : `Its tasks are created automatically at ${formatLocalDateTime(plan.reviewDeadline, timezone)} unless you change or cancel it.`,
           since: plan.displayedAt,
           deadline: plan.reviewDeadline,
-          requiredAction: deadlinePassed ? "You can still cancel it." : "Reply OK to create them now, ask for a change, or cancel it.",
+          requiredAction: delay ? delay.action : "Reply OK to create them now, ask for a change, or cancel it.",
         });
       } else if (plan.status === "awaiting_input") {
         if (plan.awaiting?.askedAt) {
@@ -130,7 +128,11 @@ export const weeklyPlanPendingProvider = Object.freeze({
               : `A weekly plan draft for ${week} was never shown, so it will not apply.`,
         );
       } else if (plan.status === "applying") {
-        notes.push(`The weekly plan for ${week} is being applied right now.`);
+        notes.push(
+          store.isBusy(plan.planId)
+            ? `The weekly plan for ${week} is being applied right now.`
+            : `The weekly plan for ${week} was being created when that run stopped. The next check goes on with it.`,
+        );
       }
     }
 

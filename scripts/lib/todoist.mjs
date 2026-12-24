@@ -1,6 +1,8 @@
 import { redactSensitiveText } from "./redact.mjs";
 
 export const TODOIST_API_BASE_URL = "https://api.todoist.com/api/v1";
+/** Without a limit of its own a request may wait for minutes, and whatever sent it hangs with it. */
+export const TODOIST_TIMEOUT_MS = 30_000;
 /** Tasks per page; the API maximum. */
 export const TODOIST_TASK_PAGE_LIMIT = 200;
 /** A task list longer than this is refused rather than read partially. */
@@ -42,6 +44,7 @@ export function createTodoistClient({
   token = process.env.TODOIST_API_TOKEN,
   fetchImpl = globalThis.fetch,
   baseUrl = TODOIST_API_BASE_URL,
+  timeoutMs = TODOIST_TIMEOUT_MS,
 } = {}) {
   const credential = String(token ?? "").trim();
   if (!credential) {
@@ -68,7 +71,8 @@ export function createTodoistClient({
       Accept: "application/json",
     };
 
-    const options = { method, headers };
+    const signal = AbortSignal.timeout(timeoutMs);
+    const options = { method, headers, signal };
     if (body !== undefined) {
       headers["Content-Type"] = "application/json";
       options.body = JSON.stringify(body);
@@ -81,7 +85,7 @@ export function createTodoistClient({
     } catch (error) {
       // The same error, so a retry still sees its code, but without the token when it repeats the request.
       if (String(error?.message).includes(credential)) error.message = redactSensitiveText(error.message, [credential]);
-      throw error;
+      throw signal.aborted ? noAnswer(method, timeoutMs) : error;
     }
     if (!response.ok) {
       const details = redactSensitiveText(await response.text().catch(() => ""), [credential]);
@@ -91,7 +95,11 @@ export function createTodoistClient({
     }
 
     if (response.status === 204) return true;
-    return response.json();
+    try {
+      return await response.json();
+    } catch (error) {
+      throw signal.aborted ? noAnswer(method, timeoutMs) : error;
+    }
   }
 
   return {
@@ -209,6 +217,11 @@ function requireTaskId(taskId) {
   if (!taskId?.trim()) {
     throw new Error("Todoist task id is required.");
   }
+}
+
+function noAnswer(method, timeoutMs) {
+  const unknown = method === "GET" ? "" : ", so it isn't known whether the change was made";
+  return Object.assign(new Error(`Todoist didn't answer within ${timeoutMs / 1000} seconds${unknown}.`), { name: "TimeoutError" });
 }
 
 function normalizePaginatedResults(response) {

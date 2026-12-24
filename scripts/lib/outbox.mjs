@@ -78,13 +78,19 @@ export function createOutbox({ stateDir }) {
     read,
     change,
     /**
-     * Keeps a text that a job is about to print, or that has to wait. It takes the place of one from the same run.
+     * Keeps a text that a job is about to print, or that has to wait. It takes the place of one from the same run. A job
+     * that says the same again while its first text is still held, as at every check of a night, has it kept once.
      * @returns whether it could be kept
      */
     keep({ from, text, questions = [], status, now, runMs = 0 }) {
       try {
         const isOfThisRun = ofThisRun({ from, now, runMs });
-        change((messages) => [...messages.filter((entry) => !isOfThisRun(entry)), newEntry({ from, text, questions, status, now })]);
+        const added = newEntry({ from, text, questions, status, now });
+        const isHeldAlready = (entry) => status === "held" && entry.status === "held" && entry.from === from && entry.text === added.text;
+        change((messages) => {
+          const others = messages.filter((entry) => !isOfThisRun(entry));
+          return others.some(isHeldAlready) ? others : [...others, added];
+        });
         return true;
       } catch {
         return false;

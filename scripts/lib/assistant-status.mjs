@@ -419,7 +419,7 @@ function lastScheduledRunAt(liveCron) {
 
 /** Answers: is a weekly plan pending, when does it apply, which version, was it applied, does a change to it wait for approval? */
 function buildWeeklyPlanStatus(weeklyPlans, now, isPlanBusy) {
-  const summary = summarizeWeeklyPlans(weeklyPlans, { now, currentWeekStart: nextWeekStart(now) });
+  const summary = summarizeWeeklyPlans(weeklyPlans, { now, currentWeekStart: nextWeekStart(now), isBusy: isPlanBusy });
   const localize = (entry) =>
     entry && {
       ...entry,

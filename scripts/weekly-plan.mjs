@@ -97,7 +97,7 @@ import {
   usualCounts,
   versionEntry,
 } from "./lib/weekly-plan-store.mjs";
-import { applyWeeklyPlan, createWeeklyPlanTodoistGateway, readOpenTasksWithRetry } from "./lib/weekly-plan-apply.mjs";
+import { applyWeeklyPlan, createWeeklyPlanTodoistGateway, describeError, putOffApply, readOpenTasksWithRetry } from "./lib/weekly-plan-apply.mjs";
 import { exactWeek, withSessionNames } from "./lib/weekly-plan-exact.mjs";
 import { asksToCreate, canCreateAsShown, lastFailedChange, missingTasks, namesMissing, planDaysLeft, recoverablePlans } from "./lib/weekly-plan-recovery.mjs";
 import { asksToReplan } from "./lib/weekly-plan-replan.mjs";
@@ -1315,13 +1315,14 @@ async function show(options, context) {
 
 /** Everything the plans' status says, and its text. */
 function readStatus(context) {
-  const { timezone } = context.settings();
+  const { timezone, roundMinutes: checkMinutes } = context.settings();
+  const { isBusy } = context.store;
   const now = context.now();
   const { plans, issues } = context.store.listPlansWithIssues();
   const today = localDateInTimeZone(now, timezone);
-  const summary = summarizeWeeklyPlans(plans, { now, currentWeekStart: nextWeekStart(now, timezone) });
+  const summary = summarizeWeeklyPlans(plans, { now, currentWeekStart: nextWeekStart(now, timezone), isBusy, timezone, checkMinutes });
   const recoverable = recoverablePlans(plans, today);
-  const openChanges = openReconciliations(plans, { today, isBusy: context.store.isBusy });
+  const openChanges = openReconciliations(plans, { today, isBusy });
   return { summary, recoverable, openChanges, issues, today, timezone, text: describeStatus(summary, { timezone, today, recoverable, openChanges }) };
 }
 
@@ -1391,8 +1392,9 @@ function describeStatus(summary, { timezone, today, recoverable, openChanges }) 
             ? `Weekly plan for ${week} is ready (v${plan.currentVersion}). I'll show it in the morning, and nothing is created before you've had your time to look at it.`
             : `Weekly plan for ${week} is a draft (v${plan.currentVersion}); it was not shown yet and will not apply.`,
       );
-    } else if (plan.status === "applying") lines.push(`Weekly plan for ${week} (v${plan.currentVersion}) is being applied now.`);
-    else if (plan.changeOnHold) {
+    } else if (plan.status === "applying") {
+      lines.push(`Weekly plan for ${week} (v${plan.currentVersion}) ${plan.stopped ? "was being created when that run stopped. The next check goes on with it, and creates nothing twice." : "is being applied now."}`);
+    } else if (plan.changeOnHold) {
       lines.push(
         `Weekly plan for ${week} (v${plan.currentVersion}) is on hold: you asked for a change at ${formatLocalDateTime(plan.changeOnHold.requestedAt, timezone)} that isn't finished${plan.changeOnHold.question ? ` (I asked: ${plan.changeOnHold.question.replace(/\s+/g, " ")})` : ""}. Nothing is created on its own until you finish the change, keep the plan as shown, or skip the week.`,
       );
@@ -1400,7 +1402,8 @@ function describeStatus(summary, { timezone, today, recoverable, openChanges }) 
       lines.push(
         `Weekly plan for ${week} (v${plan.currentVersion}) is waiting for your OK: I couldn't read Todoist when I made it, and that week has tasks it didn't account for. Nothing is created until you reply OK, change it or skip it.`,
       );
-    } else lines.push(`Weekly plan for ${week} is pending (v${plan.currentVersion}); I'll create its tasks at ${formatLocalDateTime(plan.reviewDeadline, timezone)} unless you change or cancel it.`);
+    } else if (plan.late) lines.push(`Weekly plan for ${week} (v${plan.currentVersion}) ${plan.late.text} ${plan.late.action}`);
+    else lines.push(`Weekly plan for ${week} is pending (v${plan.currentVersion}); I'll create its tasks at ${formatLocalDateTime(plan.reviewDeadline, timezone)} unless you change or cancel it.`);
   }
   const failed = recoverable.filter((plan) => plan.status === "failed");
   for (const plan of failed) {
@@ -1450,6 +1453,7 @@ async function applyDue(options, context) {
     if (!context.outbox.keep({ from: WEEKLY_PLAN_APPLY_JOB, text, questions, status: "held", now })) unkept.push({ text, questions });
   };
   let failures = 0;
+  const trouble = [];
   // A proposal the scheduled job could not deliver is sent again, though not
   // at night. Only a send that reaches Telegram shows it and starts its
   // 12-hour window; a failed one is recorded on the draft quietly, since
@@ -1460,25 +1464,31 @@ async function applyDue(options, context) {
       noteQuestion(await display(document.planId, { send: true }, context), context);
     } catch (error) {
       if (error.code === "PLAN_LOCKED" || error.deliveryFailed) continue;
+      const what = describeError(error);
+      const text = `Weekly plan ${document.weekId} could not be sent: ${what}`;
       // Anything else pauses like a failed send, and the same error is reported once, not at every check.
       try {
-        await store.mutatePlan(document.planId, async (current) => (current.status === "draft" ? recordDeliveryFailure(current, { error: error.message, now }) : null));
+        await store.mutatePlan(document.planId, async (current) => (current.status === "draft" ? recordDeliveryFailure(current, { error: what, now }) : null));
       } catch {
-        // The next check tries again.
-      }
-      if (document.delivery?.lastError !== deliveryErrorText(error.message)) {
         failures += 1;
-        say(`Weekly plan ${document.weekId} could not be sent: ${error.message}`);
+        trouble.push(text);
+        continue;
+      }
+      if (document.delivery?.lastError !== deliveryErrorText(what)) {
+        failures += 1;
+        say(text);
       }
     }
   }
   // At night too: the plan is created on time, and only its message waits.
   for (const document of store.listPlans()) {
     if (document.status !== "applying" && !isPlanDue(document, now)) continue;
+    const { planId } = document;
+    let result;
     try {
-      const result = await applyWeeklyPlan({
+      result = await applyWeeklyPlan({
         store,
-        planId: document.planId,
+        planId,
         trigger: "deadline",
         todoist: createWeeklyPlanTodoistGateway(context.todoist()),
         now: context.now,
@@ -1486,16 +1496,23 @@ async function applyDue(options, context) {
         ...(context.retryDelaysMs ? { retryDelaysMs: context.retryDelaysMs } : {}),
         timezone,
       });
-      if (result.summary) {
-        const { status, planId, currentVersion: version } = result.document;
-        const { key, does } = planQuestion(planId, version, context);
-        say(result.summary, asksAboutPlan({ status, version }) ? [{ key, does }] : []);
-      }
     } catch (error) {
       if (error.code === "PLAN_LOCKED") continue;
-      failures += 1;
-      say(`Weekly plan ${document.weekId} could not be applied: ${error.message}`);
+      // A plan that is put off holds the error itself. Only one that can't be makes this a failed
+      // run: after a few of those the scheduler comes by once an hour, for every plan and message.
+      try {
+        result = await putOffApply({ store, planId, error, now: context.now });
+      } catch (second) {
+        if (second.code === "PLAN_LOCKED") continue;
+        failures += 1;
+        trouble.push(`Weekly plan ${document.weekId} could not be applied: ${describeError(error)}`);
+        continue;
+      }
     }
+    if (!result.summary) continue;
+    const { status, currentVersion: version } = result.document;
+    const { key, does } = planQuestion(planId, version, context);
+    say(result.summary, asksAboutPlan({ status, version }) ? [{ key, does }] : []);
   }
   // A change the user asked for that was never finished kept a shown plan
   // from applying. That is said once, so silence never looks like a created
@@ -1510,9 +1527,11 @@ async function applyDue(options, context) {
     } catch (error) {
       if (error.code === "PLAN_LOCKED") continue;
       failures += 1;
-      say(`Weekly plan ${document.weekId} is on hold for a change, and that couldn't be recorded: ${error.message}`);
+      trouble.push(`Weekly plan ${document.weekId} is on hold for a change, and that couldn't be recorded: ${describeError(error)}`);
     }
   }
+  // What couldn't even be noted in the plan comes back at every check, but is told once a day.
+  if (trouble.length > 0 && !(await toldOfTrouble(context, now))) for (const text of trouble) say(text);
   const text = await tendOutbox(context.outbox, {
     unkept,
     by: WEEKLY_PLAN_APPLY_JOB,
@@ -1524,6 +1543,15 @@ async function applyDue(options, context) {
     asked: (question) => context.questions.asked({ ...question, now: context.now() }),
   });
   return { text, failures };
+}
+
+/** Whether a check that went wrong has reached the user within a day, as the scheduler's own history shows. */
+async function toldOfTrouble({ jobs }, now) {
+  try {
+    return (await jobs.runsOf(WEEKLY_PLAN_APPLY_JOB)).some((run) => run.status === "error" && run.reached && now.getTime() - run.runAtMs < 24 * 60 * 60_000);
+  } catch {
+    return false;
+  }
 }
 
 /**

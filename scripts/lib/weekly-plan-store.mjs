@@ -38,6 +38,7 @@ import { randomBytes } from "node:crypto";
 import {
   closeSync,
   existsSync,
+  futimesSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -45,7 +46,6 @@ import {
   renameSync,
   rmSync,
   statSync,
-  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -55,6 +55,7 @@ import {
   addDays,
   computeReviewDeadline,
   digestPlan,
+  formatLocalDateTime,
   isoWeekId,
   newerUsual,
 } from "./weekly-plan.mjs";
@@ -64,8 +65,13 @@ export const PLAN_SCHEMA_VERSION = 1;
 export const OPEN_STATUSES = Object.freeze(["awaiting_input", "draft", "pending", "applying"]);
 export const FINAL_STATUSES = Object.freeze(["applied", "applied_with_errors", "failed", "cancelled"]);
 const DONE_OUTCOMES = new Set(["created", "already_exists", "skipped_past_date", "failed"]);
-const LOCK_STALE_MS = 15 * 60_000;
 const LOCK_HEARTBEAT_MS = 60_000;
+/** A run whose process has ended may have sent one last request to Todoist, which arrives within this time or not at all. */
+const LOCK_GONE_MS = 2 * 60_000;
+/** A run that shows no sign of life for this long has stopped, or slept with the computer. */
+const LOCK_STALE_MS = 15 * 60_000;
+/** A run that shows them but is still not done has hung: the scheduler gives a check 5 minutes. */
+const LOCK_MAX_HOLD_MS = 20 * 60_000;
 const LOCK_POLL_MS = 250;
 /** An open change is reported once at the deadline it held up, when it has been open at least this long. */
 const REVISION_HOLD_REPORT_AFTER_MS = 60 * 60_000;
@@ -80,7 +86,6 @@ export function resolveWeeklyPlanDir(stateDir) {
 
 export function createWeeklyPlanStore({
   stateDir,
-  lockStaleMs = LOCK_STALE_MS,
   lockHeartbeatMs = LOCK_HEARTBEAT_MS,
   lockPollMs = LOCK_POLL_MS,
   clock = () => Date.now(),
@@ -94,6 +99,8 @@ export function createWeeklyPlanStore({
 
   const planPath = (planId) => join(plansDir, `${requirePlanId(planId)}.json`);
   const lockPathOf = (planId) => join(locksDir, `${requirePlanId(planId)}.lock`);
+  /** The plans this store holds the lock of, with the lock's token. */
+  const holding = new Map();
 
   function readPlan(planId) {
     const path = planPath(planId);
@@ -105,7 +112,12 @@ export function createWeeklyPlanStore({
     return document;
   }
 
+  /** Within `withPlanLock` only while the lock is still this run's own, so a run that hung and comes back changes nothing. */
   function writePlan(document) {
+    const token = holding.get(document.planId);
+    if (token && readLock(lockPathOf(document.planId))?.token !== token) {
+      throw planLocked(`This took so long that another run has gone on with weekly plan ${document.planId}. Nothing more was changed here; run status to see where the plan stands.`);
+    }
     mkdirSync(plansDir, { recursive: true });
     const path = planPath(document.planId);
     const temporary = `${path}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
@@ -141,11 +153,12 @@ export function createWeeklyPlanStore({
   /**
    * Runs `fn` while holding the plan's lock file. Every mutation goes through
    * here, so an OK in chat and the scheduled check can never apply the same
-   * plan twice at once. The holder refreshes the lock while it works, so a slow
-   * Todoist call never makes a live lock look abandoned. A lock is taken over
-   * only when it is old and its owning process is gone, and a holder removes
-   * the lock only if it still carries its own token. A chat command may wait
-   * up to `waitMs` for the holder (an apply in progress) instead of failing.
+   * plan twice at once. The holder refreshes the lock while it works, and a
+   * lock whose run has ended or hung is taken over (`isLeft`). That is safe
+   * even when the run comes back: whoever holds a lock stores each step before
+   * taking it, and `writePlan` refuses to under a lock that is no longer its
+   * own. A chat command may wait up to `waitMs` for the holder (an apply in
+   * progress) instead of failing.
    */
   async function withPlanLock(planId, fn, { waitMs = 0 } = {}) {
     mkdirSync(locksDir, { recursive: true });
@@ -159,26 +172,30 @@ export function createWeeklyPlanStore({
         if (error.code !== "EEXIST") throw error;
         const held = readLock(lockPath);
         if (!held) continue;
-        if (clock() - held.mtimeMs >= lockStaleMs && !isProcessAlive(held.pid)) {
+        if (isLeft(held)) {
           if (readLock(lockPath)?.token === held.token) rmSync(lockPath, { force: true });
           continue;
         }
-        if (waited >= waitMs) {
-          const busy = new Error(`Weekly plan ${planId} is being updated right now.`);
-          busy.code = "PLAN_LOCKED";
-          throw busy;
-        }
+        if (waited >= waitMs) throw planLocked(`Weekly plan ${planId} is being updated right now.`);
         await sleep(lockPollMs);
         waited += lockPollMs;
       }
     }
-    writeFileSync(descriptor, JSON.stringify({ pid: process.pid, token, at: new Date(clock()).toISOString() }));
+    try {
+      writeFileSync(descriptor, JSON.stringify({ pid: process.pid, token, at: new Date(clock()).toISOString() }));
+    } catch (error) {
+      closeSync(descriptor);
+      rmSync(lockPath, { force: true });
+      throw error;
+    }
+    holding.set(planId, token);
+    // Through the descriptor, so that it never refreshes the lock of a run that has taken over.
     const heartbeat = setInterval(() => {
       try {
         const now = new Date();
-        utimesSync(lockPath, now, now);
+        futimesSync(descriptor, now, now);
       } catch {
-        // A missing lock is handled when the holder releases it.
+        // Then the lock only looks older than it is.
       }
     }, lockHeartbeatMs);
     heartbeat.unref();
@@ -187,14 +204,25 @@ export function createWeeklyPlanStore({
     } finally {
       clearInterval(heartbeat);
       closeSync(descriptor);
+      holding.delete(planId);
       if (readLock(lockPath)?.token === token) rmSync(lockPath, { force: true });
     }
+  }
+
+  /**
+   * Whether the run that took a lock works on the plan no more. That its
+   * process number is in use says little: another program may have it by now.
+   * A time in the future comes from a clock that was wrong, and counts as well.
+   */
+  function isLeft({ pid, takenMs, seenMs }) {
+    const since = (ms) => Math.abs(clock() - ms);
+    return since(takenMs) >= LOCK_MAX_HOLD_MS || since(seenMs) >= LOCK_STALE_MS || (since(seenMs) >= LOCK_GONE_MS && !isProcessAlive(pid));
   }
 
   /** Whether something is changing this plan right now. Only looks: takes no lock and waits for none. */
   function isBusy(planId) {
     const held = readLock(lockPathOf(planId));
-    return Boolean(held) && isProcessAlive(held.pid);
+    return Boolean(held) && !isLeft(held) && isProcessAlive(held.pid);
   }
 
   async function mutatePlan(planId, mutate, lockOptions) {
@@ -211,20 +239,25 @@ export function createWeeklyPlanStore({
   return { root, plansDir, readPlan, writePlan, listPlans, listPlansWithIssues, withPlanLock, isBusy, mutatePlan };
 }
 
-/** `{ pid, token, mtimeMs }` of a lock file, or null when it is gone. Unreadable content counts as ownerless. */
+function planLocked(message) {
+  return Object.assign(new Error(message), { code: "PLAN_LOCKED" });
+}
+
+/** A lock file's `{ pid, token, takenMs, seenMs }` (when it was last refreshed), or null when it is gone. Unreadable content counts as ownerless. */
 function readLock(lockPath) {
-  let mtimeMs;
+  let seenMs;
   try {
-    mtimeMs = statSync(lockPath).mtimeMs;
+    seenMs = statSync(lockPath).mtimeMs;
   } catch (error) {
     if (error.code === "ENOENT") return null;
     throw error;
   }
   try {
-    const content = JSON.parse(readFileSync(lockPath, "utf8"));
-    return { pid: Number(content.pid), token: content.token ?? null, mtimeMs };
+    const { pid, token = null, at } = JSON.parse(readFileSync(lockPath, "utf8"));
+    const takenMs = Date.parse(at);
+    return { pid: Number(pid), token, takenMs: Number.isFinite(takenMs) ? takenMs : seenMs, seenMs };
   } catch {
-    return { pid: NaN, token: null, mtimeMs };
+    return { pid: NaN, token: null, takenMs: seenMs, seenMs };
   }
 }
 
@@ -620,6 +653,22 @@ export function isPlanDue(document, now) {
   );
 }
 
+/**
+ * A plan whose time to look at it is over but whose tasks don't exist yet:
+ * how the tries so far went, in words that follow its name, and what the user
+ * can do. Null for any other plan.
+ */
+export function describeDelay(document, now, { timezone, checkMinutes = DEFAULT_APPLY_CHECK_MINUTES } = {}) {
+  if (!isPlanDue(document, now)) return null;
+  const deadline = formatLocalDateTime(document.reviewDeadline, timezone);
+  const { count: tries = 0, lastError } = document.applyDeferrals ?? {};
+  if (tries === 0 && toMs(now) - Date.parse(document.reviewDeadline) < 2 * checkMinutes * 60_000) {
+    return { tries, text: `is about to be created: your time to look at it ended at ${deadline}.`, action: "You can still change or cancel it." };
+  }
+  const outcome = tries > 0 ? `, and that hasn't worked yet (${tries} ${tries === 1 ? "try" : "tries"}; last error: ${String(lastError).replace(/\.$/, "")}). It's tried again every ${checkMinutes} minutes.` : ", and hasn't been yet.";
+  return { tries, text: `should have been created at ${deadline}${outcome}`, action: "Reply OK to create it now, or change or cancel it." };
+}
+
 export function beginApply(document, { trigger, now }) {
   const at = toIso(now);
   if (document.status === "applying") {
@@ -807,8 +856,12 @@ export function usualCounts(plans) {
   return { targets: Object.fromEntries(Object.entries(last.plan.targets).map(([activity, count]) => [activity, count - (oneOffs[activity] ?? 0)])), since: null };
 }
 
-/** Read-only summary for status questions: pending? when? which version? applied? */
-export function summarizeWeeklyPlans(documents, { now = new Date(), currentWeekStart = null } = {}) {
+/**
+ * Read-only summary for status questions: pending? when? which version? applied?
+ *
+ * @param isBusy whether a run is working on a plan right now (createWeeklyPlanStore)
+ */
+export function summarizeWeeklyPlans(documents, { now = new Date(), currentWeekStart = null, isBusy = () => true, timezone, checkMinutes } = {}) {
   const describe = (document) => ({
     planId: document.planId,
     weekId: document.weekId,
@@ -823,6 +876,9 @@ export function summarizeWeeklyPlans(documents, { now = new Date(), currentWeekS
     counts: countOutcomes(document),
     failureReason: document.failureReason ?? null,
     deferredChecks: document.applyDeferrals?.count ?? 0,
+    ...(isPlanDue(document, now) ? { late: describeDelay(document, now, { timezone, checkMinutes }) } : {}),
+    // Its run was killed or has hung; the next check goes on with it.
+    ...(document.status === "applying" && !isBusy(document.planId) ? { stopped: true } : {}),
     ...(document.delivery?.attempts > 0
       ? { deliveryAttempts: document.delivery.attempts, deliveryError: document.delivery.lastError, nextDeliveryAt: document.delivery.nextAttemptAt }
       : document.delivery
