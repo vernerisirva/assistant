@@ -108,6 +108,17 @@ describe("weekly plan golf week", () => {
     rmSync(stateDir, { recursive: true, force: true });
   });
 
+  it("says so when the normal golf week can't be read, instead of that none is saved", async () => {
+    await run(["propose", "--send"]);
+    const answer = { golf: { replyText: "Use my normal golf week", from: "normal-week", addRounds: [{ day: "wednesday", holes: 18 }] } };
+    assert.match((await revise(1, answer)).telegramText, /I don't have your normal golf week saved\./);
+    writeFileSync(memoryPath, "{");
+    assert.match((await revise(1, answer)).telegramText, /I can't read what I've saved about your golf right now\./);
+    rmSync(join(stateDir, "weekly-plan"), { recursive: true });
+    const inChat = ["propose", "--reply", "--input-json", JSON.stringify(answer)];
+    assert.match((await run(inChat)).telegramText, /I can't read what I've saved about your golf right now\./);
+  });
+
   it("runs Saturday's week end to end: complete default plan, answers as revisions, deterministic apply, no duplicates", async () => {
     const memoryBefore = memoryHash();
 

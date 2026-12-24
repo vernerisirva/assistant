@@ -10,13 +10,18 @@
  * Once that has passed only memory management lists it, and no write changes it.
  *
  * One about food names in `avoid` what no dish may contain (food-limits.mjs).
+ *
+ * What an entry is called is its category and key, however they are written (memory-names.mjs).
  */
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { basename } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { mustNameFoods, readAvoid } from "./food-limits.mjs";
-import { isAbout, isSameKey, neverStoredReason, sensitiveReason } from "./memory-guard.mjs";
+import { isAbout, neverStoredReason, sensitiveReason } from "./memory-guard.mjs";
+import { isSameName, nameOf } from "./memory-names.mjs";
 import { isOver, lastDay, memoryDay, readsAsTemporary, readUntil } from "./memory-time.mjs";
+import { RECIPE_LANGUAGE_HELP, parseRecipeLanguage } from "./recipes.mjs";
 import { checkConsent } from "./shown-proposal.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
 
@@ -52,16 +57,17 @@ export const isOrdinary = (entry) => entry?.sensitivity === "low";
  *   doesn't count; `{ status: "not_approved" }`; or `{ status, undated, foodUnsaid, holdsUntil }` when the writer has more to
  *   say: how private it is (`unclassified`), when `undated` is set until when it holds, and when `foodUnsaid` is set which
  *   foods to avoid; `status` names the first of these
- * @throws for what is never stored, and for a last day that has passed
+ * @throws for what is never stored, for a last day that has passed, and for a language no recipe can be written in
  */
 export function saveMemory(memoryPath, input, { replyText, proposal, questions, mustClassify = false, dryRun = false, now = new Date().toISOString(), idGenerator = randomUUID } = {}) {
   const entryInput = normalizeMemoryInput(input);
   const never = neverStoredReason(entryInput);
   if (never) throw new Error(never);
+  if (isRecipeLanguage(entryInput) && !parseRecipeLanguage(entryInput.value)) throw new Error(RECIPE_LANGUAGE_HELP);
   const today = memoryDay(now);
   const until = readUntil(input.until, today);
   const said = readAvoid(input.avoid);
-  const run = dryRun ? (work) => work() : (work) => withFileLockSync(memoryPath, work);
+  const run = dryRun ? (work) => work() : (work) => withMemoryLock(memoryPath, work);
   return run(() => {
     const document = readMemoryDocument(memoryPath);
     const { index, existing, beside, reason } = decide(document.entries, { ...entryInput, until }, today);
@@ -75,7 +81,7 @@ export function saveMemory(memoryPath, input, { replyText, proposal, questions, 
     const isRoutine = !reason && Boolean(existing?.playbook) && !entryInput.playbook;
     if (isSame && !foodUnsaid && (!isOrdinary(existing) || isRoutine)) return { status: "saved", unchanged: true, entry: asRead(existing, today) };
     if (isRoutine) {
-      throw new Error(`${existing.category}/${existing.key} is a saved routine, and a plain memory would replace its steps. Change it with npm run --silent playbook -- update, or replace it with save --replace: they check what the user asked for.`);
+      throw new Error(`${entryInput.category}/${entryInput.key} is a saved routine, and a plain memory would replace its steps. Change it with npm run --silent playbook -- update, or replace it with save --replace: they check what the user asked for.`);
     }
     if (mustClassify) {
       const undated = until === undefined && !entryInput.playbook && Boolean(last || readsAsTemporary(entryInput.value));
@@ -94,7 +100,7 @@ export function saveMemory(memoryPath, input, { replyText, proposal, questions, 
     const entry = {
       id: existing ? existing.id : idGenerator(),
       category: entryInput.category,
-      key: existing ? existing.key : entryInput.key,
+      key: entryInput.key,
       value: entryInput.value,
       sensitivity: reason ? "sensitive" : "low",
       source: entryInput.source,
@@ -129,7 +135,7 @@ export function rememberMemoryEntry(memoryPath, input, options = {}) {
  * @throws when it would replace, or sit next to, a sensitive memory it is about
  */
 export function memoryBehindPlaybook(memoryPath, input, { now } = {}) {
-  const { existing, reason } = decide(readMemoryDocument(memoryPath).entries, { ...input, sensitivity: "low", playbook: {} }, memoryDay(now));
+  const { existing, reason } = decide(readMemoryDocument(memoryPath).entries, { ...input, ...nameOf(input), sensitivity: "low", playbook: {} }, memoryDay(now));
   if (reason) throw sensitiveMemoryError(input);
   return existing;
 }
@@ -140,11 +146,11 @@ export function memoryBehindPlaybook(memoryPath, input, { now } = {}) {
  */
 export function unprotectMemory(memoryPath, id, { replyText, proposal, questions, now = new Date().toISOString() } = {}) {
   if (!String(id ?? "").trim()) throw new Error("Memory id is required.");
-  return withFileLockSync(memoryPath, () => {
+  return withMemoryLock(memoryPath, () => {
     const document = readMemoryDocument(memoryPath);
     const index = document.entries.findIndex((entry) => entry.id === id);
     if (index < 0) throw new Error(`Memory not found: ${id}`);
-    const existing = document.entries[index];
+    const existing = named(document.entries[index]);
     const today = memoryDay(now);
     if (isOrdinary(existing)) return { status: "saved", unchanged: true, entry: asRead(existing, today) };
     const { category, key, value } = existing;
@@ -164,25 +170,32 @@ export function unprotectMemory(memoryPath, id, { replyText, proposal, questions
  * does replace what held for a while, unless a lasting entry has the key too, or it is a routine.
  */
 function decide(entries, input, today) {
-  const current = entries.filter((entry) => entry.category === input.category && !isOver(entry, today));
-  const exact = current.filter((entry) => entry.key === input.key);
-  const same = exact.length > 0 ? exact : current.filter((entry) => !isOrdinary(entry) && isSameKey(entry.key, input.key));
+  const same = entries.filter((entry) => isSameName(nameOf(entry), input) && !isOver(entry, today)).toSorted(newestFirst);
   const lasting = same.find((entry) => !lastDay(entry));
   const temporary = same.find((entry) => lastDay(entry));
   const existing = (input.until ? temporary : lasting ?? (input.playbook ? null : temporary)) ?? null;
   const beside = [lasting, temporary].find((entry) => entry && entry !== existing) ?? null;
   const index = existing ? entries.indexOf(existing) : -1;
-  const isProtected = (existing && !isOrdinary(existing)) || entries.some((entry) => !isOrdinary(entry) && isAbout(entry, input));
+  const isProtected = (existing && !isOrdinary(existing)) || entries.some((entry) => !isOrdinary(entry) && isAbout(named(entry), input));
   const found = input.playbook ? null : sensitiveReason(input);
   const reason = found ?? (isProtected ? "protected" : input.sensitivity !== "low" ? "asked" : null);
   return { index, existing, beside, reason };
+}
+
+export const isRecipeLanguage = ({ category, key }) => category === "food" && key === "recipe-language";
+const newestFirst = (left, right) => String(right.updatedAt ?? "").localeCompare(String(left.updatedAt ?? ""));
+
+/** An entry under the name it has today. One without a letter or digit in its key keeps that. */
+function named(entry) {
+  const name = nameOf(entry);
+  return name.key ? { ...entry, ...name } : entry;
 }
 
 /** An entry as the store hands it out: one whose class is missing or unknown is sensitive, and `until` is there when it has a last day. */
 function asRead({ until, ...entry }, day) {
   const last = lastDay({ until, ...entry });
   return {
-    ...entry,
+    ...named(entry),
     sensitivity: isOrdinary(entry) ? "low" : "sensitive",
     ...(last ? { until: last } : {}),
     ...(isOver({ until, ...entry }, day) ? { over: true } : {}),
@@ -196,19 +209,27 @@ function sensitiveMemoryError({ category, key }) {
 }
 
 /**
- * The entries that hold, sorted; of two with the same key the temporary one is first, as it is the one that counts.
+ * The entries that hold, sorted. Of those with the same name the one that counts is first: a temporary one, then the newest.
  * @param day the day they have to hold on; today when not given
  * @param includeOver also those whose last day has passed, marked `over`: for memory management only
  */
 export function listMemoryEntries(memoryPath, { category, now, day = memoryDay(now), includeOver = false } = {}) {
   const requestedCategory = category ? normalizeCategory(category) : null;
   return readMemoryDocument(memoryPath).entries
-    .filter((entry) => !requestedCategory || entry.category === requestedCategory)
     .map((entry) => asRead(entry, day))
-    .filter((entry) => includeOver || !entry.over)
+    .filter((entry) => (!requestedCategory || entry.category === requestedCategory) && (includeOver || !entry.over))
     .toSorted((left, right) =>
-      `${left.category}/${left.key}`.localeCompare(`${right.category}/${right.key}`) || (left.until ?? "9999").localeCompare(right.until ?? "9999"),
+      `${left.category}/${left.key}`.localeCompare(`${right.category}/${right.key}`) || (left.until ?? "9999").localeCompare(right.until ?? "9999") || newestFirst(left, right),
     );
+}
+
+/**
+ * The saved language of recipes that counts on a day, "sv" or "fi", or null.
+ * @throws when the memory file can't be read
+ */
+export function savedRecipeLanguage(memoryPath, { day } = {}) {
+  const saved = listMemoryEntries(memoryPath, { day }).filter((entry) => isRecipeLanguage(entry) && isOrdinary(entry));
+  return saved.map(({ value }) => parseRecipeLanguage(value)).find(Boolean) ?? null;
 }
 
 export function forgetMemoryEntry(memoryPath, id) {
@@ -216,7 +237,7 @@ export function forgetMemoryEntry(memoryPath, id) {
     throw new Error("Memory id is required.");
   }
 
-  return withFileLockSync(memoryPath, () => {
+  return withMemoryLock(memoryPath, () => {
     const document = readMemoryDocument(memoryPath);
     const index = document.entries.findIndex((entry) => entry.id === id);
     if (index < 0) {
@@ -225,7 +246,7 @@ export function forgetMemoryEntry(memoryPath, id) {
 
     const [entry] = document.entries.splice(index, 1);
     writeMemoryDocument(memoryPath, document);
-    return { forgotten: true, entry };
+    return { forgotten: true, entry: named(entry) };
   });
 }
 
@@ -263,30 +284,63 @@ export function buildMemoryApprovalPrompt(input = {}, { replaces = null, unprote
   };
 }
 
+/**
+ * What the memory file holds.
+ * @throws with code `MEMORY_UNREADABLE` when it is damaged or this code doesn't know its format. Then nothing is changed in
+ *   it either: a write would lose what may still be saved from it
+ */
 export function readMemoryDocument(memoryPath) {
-  if (!existsSync(memoryPath)) {
-    return { version: 1, entries: [] };
+  const unreadable = (why) => {
+    const error = new Error(`The memory file (${basename(memoryPath)}) can't be read: ${why}. Nothing in it was changed. Tell the user: it has to be repaired or put back from a backup by hand, and until then nothing can be remembered, listed or forgotten.`);
+    error.code = "MEMORY_UNREADABLE";
+    return error;
+  };
+  let text;
+  try {
+    text = readFileSync(memoryPath, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return { version: 1, entries: [] };
+    throw unreadable(`it can't be opened (${error.code})`);
   }
-
-  const document = JSON.parse(readFileSync(memoryPath, "utf8"));
-  if (document.version !== 1 || !Array.isArray(document.entries)) {
-    throw new Error("Unsupported memory file format.");
+  let document;
+  try {
+    document = JSON.parse(text);
+  } catch {
+    throw unreadable(text.trim() === "" ? "it is empty" : "it is damaged or cut off");
   }
+  if (document?.version !== 1 || !Array.isArray(document.entries)) throw unreadable("this is not a format it is known to have");
+  const damaged = document.entries.findIndex((entry) => !["id", "category", "key", "value"].every((field) => typeof entry?.[field] === "string"));
+  if (damaged >= 0) throw unreadable(`entry ${damaged + 1} of ${document.entries.length} is damaged`);
   return document;
+}
+
+const locked = new Set();
+
+/** Runs `work` while holding the store's lock. What it calls may hold it too: a change that reads first, checks and then saves is one. */
+export function withMemoryLock(memoryPath, work) {
+  if (locked.has(memoryPath)) return work();
+  return withFileLockSync(memoryPath, () => {
+    locked.add(memoryPath);
+    try {
+      return work();
+    } finally {
+      locked.delete(memoryPath);
+    }
+  });
 }
 
 /**
  * Replaces the memory file atomically, readable only by its owner: a write that
  * fails part-way leaves the previous memories intact. Callers that read, change
- * and write hold the store's lock (withFileLockSync).
+ * and write hold the store's lock (withMemoryLock).
  */
 export function writeMemoryDocument(memoryPath, document) {
   writeFileAtomicSync(memoryPath, `${JSON.stringify(document, null, 2)}\n`);
 }
 
 function normalizeMemoryInput(input = {}) {
-  const category = normalizeCategory(input.category);
-  const key = normalizeText(input.key, "Memory key is required.").toLowerCase();
+  const { category, key } = nameOf({ category: normalizeCategory(input.category), key: normalizeText(input.key, "Memory key is required.") });
+  if (!key) throw new Error("A memory key needs a letter or a digit.");
   const value = normalizeText(input.value, "Memory value is required.");
   const sensitivity = normalizeSensitivity(input.sensitivity ?? "low");
   const source = normalizeOptionalText(input.source) ?? "manual";

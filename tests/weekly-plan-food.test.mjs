@@ -460,6 +460,14 @@ describe("weekly plan food through the CLI", () => {
     assert.match(sent[0], /\n• Recipes in Finnish\n/);
   });
 
+  for (const [category, key, value] of [["food", "recipe_language", "recipes in Finnish"], ["general", "Receptspråk", "finska, tack"], ["food", "reseptien-kieli", "suomeksi kiitos"]]) {
+    it(`uses it as an older version saved it, too: ${key} is "${value}"`, async () => {
+      remember([{ category, key, value }]);
+      await run(["propose", "--send"]);
+      assert.equal(versionEntry(plan(), 1).plan.food.language, "fi");
+    });
+  }
+
   it("doesn't take a recipe language that holds only until the plan's week begins", async () => {
     remember([{ category: "food", key: "recipe-language", value: "finska", until: "2026-10-11" }]);
     await run(["propose", "--send"]);

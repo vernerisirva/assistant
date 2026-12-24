@@ -226,6 +226,12 @@ describe("golf week input readiness", () => {
       formatGolfClarification(missing),
       "I don't have your normal golf week saved. Which days are you playing next week, and roughly 9 or 18 holes?",
     );
+    // Saved or not: nobody can tell while the memories can't be read.
+    const unread = applyGolfChanges(emptyGolfInputs(config), answer, { weekStart: WEEK, unreadable: true }).problems;
+    assert.equal(
+      formatGolfClarification(unread),
+      "I can't read what I've saved about your golf right now. Which days are you playing next week, and roughly 9 or 18 holes?",
+    );
   });
 
   it("plans golf every day when the named rounds and lessons cover all seven days", () => {

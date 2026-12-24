@@ -22,6 +22,7 @@ import {
   buildMemoryApprovalPrompt,
   forgetMemoryEntry,
   isOrdinary,
+  isRecipeLanguage,
   listMemoryEntries,
   memoryCategories,
   saveMemory,
@@ -31,6 +32,7 @@ import { projectPath } from "./lib/config.mjs";
 import { AVOID_HELP, describeAvoid, hasOther } from "./lib/food-limits.mjs";
 import { longDay, memoryDay } from "./lib/memory-time.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
+import { isAboutRecipeLanguage } from "./lib/recipes.mjs";
 import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
 import { reportCliError } from "./lib/redact.mjs";
 
@@ -172,7 +174,7 @@ export async function runMemoryCli(
       };
     }
     if (asked) return { remembered: false, ...asked };
-    const note = [noteOnTime(result), result.unchanged ? null : noteOnMeals(result.entry)].filter(Boolean).join(" ");
+    const note = [noteOnTime(result), result.unchanged ? null : noteOnMeals(result.entry), noteOnRecipes(result.entry)].filter(Boolean).join(" ");
     return { remembered: true, ...(result.unchanged ? { unchanged: true } : {}), entry: result.entry, ...(note ? { note } : {}) };
   }
 
@@ -230,6 +232,12 @@ function noteOnMeals(entry) {
     ? [onMeals(entry.avoid).join(" "), "\"excludeIngredients\""]
     : ["Meal plans go by it from now on, and never say which food it is.", "{}, which picks its dishes again without writing the food into the plan"];
   return `${effect} Say so in the reply. A weekly plan that is already made keeps its dishes: offer to change one that is still open (revise with ${how}).`;
+}
+
+/** The language of recipes counts under one name only, so a wish for it that was saved as anything else would do nothing. */
+function noteOnRecipes(entry) {
+  if (isRecipeLanguage(entry) || !isAboutRecipeLanguage(`${entry.key.replaceAll("-", " ")}: ${entry.value}`)) return null;
+  return "Meal plans take the language of their recipes only from food/recipe-language. If this says which language the user wants recipes in, save that there too.";
 }
 
 /** What meal plans make of the foods a memory names, for the user to read. */

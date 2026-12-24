@@ -344,7 +344,6 @@ describe("a weekly plan that can't check what the user has saved about food", ()
     "because an old note about food names none it knows": (memory) => memory.write([{ category: "food", key: "dislikes", value: "never okra" }]),
     "because an old note elsewhere is about a diet": (memory) => memory.write([{ category: "general", key: "me", value: "vegetarian" }]),
     "because it names foods in a way nobody knows": (memory) => memory.write([{ category: "food", key: "dislikes", value: "no okra", avoid: ["okra"] }]),
-    "because the memories can't be read": (memory, path) => writeFileSync(path, "{"),
   };
   for (const [why, save] of Object.entries(cases)) {
     weekTest(`says so, ${why}`, async ({ week, memory, memoryPath, dishes }) => {
@@ -356,6 +355,14 @@ describe("a weekly plan that can't check what the user has saved about food", ()
       assert.ok(dishes().length > 0);
     });
   }
+
+  weekTest("says that it goes by no memory at all when they can't be read", async ({ week, memoryPath, dishes }) => {
+    writeFileSync(memoryPath, "{");
+    const { telegramText } = await week.ask({});
+    assert.match(telegramText, /Note: I couldn't read what you've asked me to remember, so this plan doesn't go by it, nor by the foods you've asked me to leave out: look at the ingredients before you cook\./);
+    assert.doesNotMatch(telegramText, UNCHECKED);
+    assert.ok(dishes().length > 0);
+  });
 
   weekTest("doesn't say so when nothing saved is about food", async ({ week, memory }) => {
     memory.write([

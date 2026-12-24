@@ -14,6 +14,8 @@
  * reads as English or uses imperial units.
  */
 
+import { clausesOf, saysNo, word } from "./plan-words.mjs";
+
 export const RECIPE_LANGUAGES = Object.freeze(["sv", "fi"]);
 export const DEFAULT_RECIPE_LANGUAGE = "sv";
 export const MAX_RECIPE_INGREDIENTS = 25;
@@ -31,16 +33,27 @@ export class RecipeInputError extends Error {
   }
 }
 
-/** "fi", "finska", "suomi", "Finnish" → "fi"; the same for Swedish; anything else → null. */
+const LANGUAGES_NAMED = Object.entries({
+  fi: "fi|fi[-_]fi|finnish|finska|finsk(?:språkig\\p{L}*)?|suom(?:i|en|ea|eksi)|suomenkieli\\p{L}*",
+  sv: "sv|sv[-_]se|swe|swedish|svenska|svensk(?:språkig\\p{L}*)?|ruots(?:i|in|ia|iksi)|ruotsinkieli\\p{L}*",
+  other: "(?:english|engelsk|englan(?:ti|ni)|norwegian|norsk|norja|danish|dansk|tanska|german|tysk|saksa|french|fransk|ranska|spanish|spansk|espanja|italian|italiensk|italia|estonian|estnisk|viro)\\p{L}*",
+}).map(([language, names]) => [language, word(names)]);
+
+/** "fi", "Finnish.", "recept på finska", "suomeksi kiitos" → "fi"; the same for Swedish. Another language, more than one or a "not" → null. */
 export function parseRecipeLanguage(value) {
-  const text = String(value ?? "")
-    .toLowerCase()
-    .replace(/^(på|in)\s+/, "")
-    .trim();
-  if (["fi", "fin", "finnish", "finska", "suomi", "suomeksi", "suomea"].includes(text)) return "fi";
-  if (["sv", "swe", "swedish", "svenska", "ruotsi", "ruotsiksi", "ruotsia"].includes(text)) return "sv";
-  return null;
+  const text = String(value ?? "").normalize("NFC").trim();
+  if (/^fin\.?$/i.test(text)) return "fi";
+  const named = LANGUAGES_NAMED.filter(([, names]) => names.test(text)).map(([language]) => language);
+  return named.length === 1 && named[0] !== "other" && !clausesOf(text).some((clause) => saysNo(clause)) ? named[0] : null;
 }
+
+const RECIPES = word("recipes?|(?:mat)?recept\\p{L}*|(?:ruoka)?resept\\p{L}*|ruokaohje\\p{L}*");
+/** Whether a text says something about recipes and a language: "recipes in Finnish please". */
+export const isAboutRecipeLanguage = (text) => RECIPES.test(text) && LANGUAGES_NAMED.some(([, names]) => names.test(text));
+
+/** What the assistant is told when a language to remember is none of these. */
+export const RECIPE_LANGUAGE_HELP =
+  'Plans write recipes in Swedish or Finnish, all of them in one language, so that is what food/recipe-language says: run it again with "value": "Swedish" or "Finnish". If the user wants another language, or both, tell them this and ask which of the two it should be.';
 
 // ---------------------------------------------------------------------------
 // Units.
