@@ -878,6 +878,12 @@ describe("assistant status weekly plan", () => {
       assert.equal(status.weeklyPlan.pending[0].reviewDeadlineLocal, "21:00 on Saturday 26 Sep");
       assert.equal(status.weeklyPlan.upcomingWeek.status, "pending");
       assert.match(formatAssistantStatus(status), /Weekly plan: 2026-W40 pending \(v1\), applies at 21:00 on Saturday 26 Sep\./);
+
+      const textAt = (time) => formatAssistantStatus(buildAssistantStatus({ ...loadAssistantStatusInputs({ env: {}, projectRoot: directory, stateDir }), now: new Date(time) }));
+      assert.match(textAt("2026-09-26T21:00:00.000Z"), /Weekly plan: 2026-W40 \(v1\) should have been created at 21:00 on Saturday 26 Sep, and hasn't been yet\.\n/);
+      const path = join(stateDir, "weekly-plan/plans/wp-2026-W40-abc123.json");
+      writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), status: "applying" }));
+      assert.match(textAt("2026-09-26T21:00:00.000Z"), /Weekly plan: 2026-W40 \(v1\) was being created when that run stopped\.\n/);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

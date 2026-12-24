@@ -216,12 +216,16 @@ function describePlans(weeklyPlan) {
         plan.status === "pending"
           ? plan.waitingForOk
             ? `${plan.weekId} pending (v${plan.currentVersion}), waiting for your OK`
-            : `${plan.weekId} pending (v${plan.currentVersion}), applies at ${plan.reviewDeadlineLocal}`
+            : plan.late
+              ? `${plan.weekId} (v${plan.currentVersion}) ${plan.late.text.replace(/\.$/, "")}`
+              : `${plan.weekId} pending (v${plan.currentVersion}), applies at ${plan.reviewDeadlineLocal}`
           : plan.status === "awaiting_input"
             ? `${plan.weekId} waiting for golf answers`
             : plan.status === "draft" && plan.deliveryAttempts
               ? `${plan.weekId} not delivered yet (${plan.deliveryAttempts} ${plan.deliveryAttempts === 1 ? "try" : "tries"}), not applied until shown`
-              : `${plan.weekId} ${plan.status} (v${plan.currentVersion})`,
+              : plan.stopped
+                ? `${plan.weekId} (v${plan.currentVersion}) was being created when that run stopped`
+                : `${plan.weekId} ${plan.status} (v${plan.currentVersion})`,
       )
       .join("; ");
   }

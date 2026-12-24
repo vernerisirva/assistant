@@ -837,12 +837,11 @@ describe("weekly plan workflow", () => {
       utimesSync(lockPath(), old, old);
     };
 
-    it("does not take over an old lock whose owner is still running", async () => {
+    // Whether that owner hangs, sleeps, or has ended and left its process number to another program: weekly-plan-locks.test.mjs.
+    it("takes over an old lock though a process with its owner's number is running", async () => {
       writeOldLock(process.pid);
-      await assert.rejects(
-        createWeeklyPlanStore({ stateDir }).withPlanLock("wp-2026-W40-abc123", async () => "ran"),
-        /being updated right now/,
-      );
+      assert.equal(await createWeeklyPlanStore({ stateDir }).withPlanLock("wp-2026-W40-abc123", async () => "ran"), "ran");
+      assert.equal(existsSync(lockPath()), false);
     });
 
     it("takes over an old lock whose owner is gone", async () => {
