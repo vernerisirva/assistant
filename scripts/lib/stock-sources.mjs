@@ -22,7 +22,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { formatTime } from "./stock-monitor.mjs";
 import { isoDate, parseFeed, parseIcs } from "./stock-feeds.mjs";
-import { cleanExternalText, decodeEntities, detectReport } from "./stock-events.mjs";
+import { cleanExternalText, decodeEntities, detectReport, reportPeriod } from "./stock-events.mjs";
 import { EXCHANGES, commonName, describeSecurity, fullName, isValidIsin, matchListings, nameKey, normalizeCik, normalizeIdentifiers, normalizeTicker } from "./stock-identity.mjs";
 import { ensurePrivateDir, resolveStockWatchDir } from "./stock-watchlist.mjs";
 import { writeFileAtomicSync } from "./state-file.mjs";
@@ -242,7 +242,6 @@ export function parseNasdaqCompanyNews(text, { companyName }) {
     if (entry?.company !== companyName || typeof entry.headline !== "string" || !Number.isInteger(entry.disclosureId)) continue;
     const category = typeof entry.cnsCategory === "string" ? entry.cnsCategory : "";
     const reportKind = CNS_REPORT_CATEGORIES.find(([pattern]) => pattern.test(category))?.[1] ?? null;
-    const titleReport = reportKind ? detectReport(entry.headline) : null;
     const published = typeof entry.published === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(entry.published) ? `${entry.published}Z` : null;
     items.push({
       documentId: String(entry.disclosureId),
@@ -253,7 +252,7 @@ export function parseNasdaqCompanyNews(text, { companyName }) {
       evidence: "official_disclosure",
       category,
       insideInformation: /^inside information/i.test(category),
-      report: reportKind ? { kind: titleReport?.kind === "year_end" ? "year_end" : reportKind, period: titleReport?.period ?? (reportKind === "half_year" ? "H1" : reportKind === "annual" ? "FY" : null), fiscalYear: titleReport?.fiscalYear ?? null } : null,
+      report: reportKind ? taggedReport(entry.headline, { kind: detectReport(entry.headline)?.kind === "year_end" ? "year_end" : reportKind, publishedAt: published }) : null,
       attachments: Array.isArray(entry.attachment) ? entry.attachment.map((attachment) => linkOn(attachment?.attachmentUrl, ["attachment.news.eu.nasdaq.com"])).filter(Boolean).slice(0, 5) : [],
     });
   }
@@ -311,12 +310,13 @@ export function mfnReport(tags, { title = "", publishedAt = null } = {}) {
   const quarter = /^sub:report:interim:q([1-4])$/.exec(tag)?.[1];
   const kind = tag.startsWith("sub:report:annual") ? "annual" : tag.startsWith("sub:report:interim") ? "interim" : null;
   if (!kind) return null;
-  const period = kind === "annual" ? "FY" : quarter ? `Q${quarter}` : null;
-  const titleYear = [...String(title).matchAll(/\b(20\d{2})\b/g)].map((match) => Number(match[1])).sort().at(-1) ?? null;
-  const published = publishedAt ? new Date(publishedAt) : null;
-  // A Q4 or annual report is published in the following year.
-  const fromDate = published ? published.getUTCFullYear() - ((period === "Q4" || period === "FY") && published.getUTCMonth() < 6 ? 1 : 0) : null;
-  return { kind, period, fiscalYear: titleYear ?? fromDate };
+  return taggedReport(title, { kind, quarter: quarter ? Number(quarter) : null, publishedAt });
+}
+
+/** A report a source itself marks as one: its period from the mark, the headline and the time. */
+function taggedReport(title, { kind, quarter = null, publishedAt }) {
+  const { period, fiscalYear } = reportPeriod(title, { kind, quarter, publishedAt });
+  return { kind, period, fiscalYear };
 }
 
 /** Items of one company's MFN feed. Items authored by another company are left out. */
@@ -462,17 +462,13 @@ export function parseMfnCompanyPage(html) {
   return { name: cleanExternalText(decodeEntities(title[1] ?? title[2] ?? ""), { max: 80 }), entityId: entityId && UUID.test(entityId) ? entityId : null, calendar };
 }
 
-/** "Kvartalsrapport 2026-Q3", "Bokslutskommuniké 2026", "Halvårsrapport 2026" → a calendar report, or null. */
+/** "Kvartalsrapport 2026-Q3", "Kvartalsrapport 2025-26-Q3", "Bokslutskommuniké 2026", "Halvårsrapport 2026" → a calendar report, or null. */
 export function mfnCalendarReport(label) {
-  const quarter = /^(?:kvartalsrapport|delårsrapport|interim report|quarterly report)\s+(\d{4})-Q([1-4])$/i.exec(label);
-  if (quarter) return { kind: "interim", fiscalYear: Number(quarter[1]), period: `Q${quarter[2]}` };
-  const yearEnd = /^(?:bokslutskommunik[ée]|year[- ]end report)\s+(\d{4})$/i.exec(label);
-  if (yearEnd) return { kind: "year_end", fiscalYear: Number(yearEnd[1]), period: "FY" };
-  const half = /^(?:halvårsrapport|half[- ]year report)\s+(\d{4})$/i.exec(label);
-  if (half) return { kind: "half_year", fiscalYear: Number(half[1]), period: "H1" };
-  const annual = /^(?:årsredovisning|annual report)\s+(\d{4})$/i.exec(label);
-  if (annual) return { kind: "annual", fiscalYear: Number(annual[1]), period: "FY" };
-  return null;
+  const found = /^(?:(?<interim>kvartalsrapport|delårsrapport|interim report|quarterly report)|(?<year_end>bokslutskommunik[ée]|year[- ]end report)|(?<half_year>halvårsrapport|half[- ]year report)|(?<annual>årsredovisning|annual report))\s+(?<year>\d{4})(?<split>-\d{2})?(?:-Q(?<quarter>[1-4]))?$/i.exec(label)?.groups;
+  const kind = found && ["interim", "year_end", "half_year", "annual"].find((name) => found[name]);
+  if (!kind || Boolean(found.quarter) !== (kind === "interim")) return null;
+  // A financial year has the number of the year it ends in, "2027" as well as "2026-27".
+  return { kind, fiscalYear: Number(found.year) + (found.split ? 1 : 0), period: { interim: `Q${found.quarter}`, half_year: "H1" }[kind] ?? "FY" };
 }
 
 function mfnCalendarSource() {
@@ -526,18 +522,14 @@ export function eurolandCalendarUrl(companyCode, { language = "en-GB" } = {}) {
 /**
  * Report dates from calendar events. A summary must name a report
  * ("Interim Report January-September", "Financial Statements Bulletin 2026");
- * the fiscal year comes from the summary, else from the date, a Q4 or annual
- * report in the first half of a year belonging to the year before.
+ * the financial year comes from the summary, else from the date.
  */
 export function calendarFromEvents(events, { url = null } = {}) {
   const entries = [];
   for (const event of events) {
-    const report = detectReport(String(event.summary ?? "").replace(/^[^:]{1,80}:\s*/, ""));
+    const report = detectReport(String(event.summary ?? "").replace(/^[^:]{1,80}:\s*/, ""), { publishedAt: event.start.date });
     if (!report || !["interim", "half_year", "year_end", "annual", "business_review"].includes(report.kind)) continue;
-    const year = Number(event.start.date.slice(0, 4));
-    const month = Number(event.start.date.slice(5, 7));
-    const fiscalYear = report.fiscalYear ?? ((report.period === "FY" || report.period === "Q4") && month <= 6 ? year - 1 : year);
-    entries.push({ kind: report.kind, fiscalYear, period: report.period, date: event.start.date, time: event.start.time, timezone: event.start.tzid, status: "confirmed", url });
+    entries.push({ kind: report.kind, fiscalYear: report.fiscalYear, period: report.period, date: event.start.date, time: event.start.time, timezone: event.start.tzid, status: "confirmed", url });
   }
   return entries;
 }
@@ -1042,6 +1034,7 @@ export const TYPE_TEXT = {
   rights_issue: "rights issue",
   guidance_upgrade: "guidance raised",
   guidance_change: "guidance change",
+  preliminary_results: "preliminary figures",
   share_issue: "share issue",
   acquisition: "acquisition",
   divestment: "divestment",

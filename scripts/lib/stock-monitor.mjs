@@ -32,7 +32,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { localDate } from "./contract-dates.mjs";
-import { detectReport, mergeEvents, noticeDate, normalizeItem, reportIdentity } from "./stock-events.mjs";
+import { detectReport, mergeEvents, noticeDate, normalizeItem, periodName, reportIdentity } from "./stock-events.mjs";
 import { retryAfterMs } from "./stock-http.mjs";
 import { describeSecurity } from "./stock-identity.mjs";
 import { WATCH_ID_PATTERN, assertPlainDir, ensurePrivateDir, isLink, resolveStockWatchDir, sourcesSetByUser } from "./stock-watchlist.mjs";
@@ -457,10 +457,9 @@ export function recordCheck(state, { record, source, result, now, settings, inte
     .filter((event) => event.type === "report_notice" && (event.evidence === "official_disclosure" || event.evidence === "company_release"))
     .map((event) => {
       const date = noticeDate(event.title, { publishedAt: event.publishedAt });
-      const report = detectReport(event.title, { notice: true });
+      const report = detectReport(event.title, { notice: true, publishedAt: date });
       if (!date || !report || date < today) return null;
-      const fiscalYear = report.fiscalYear ?? Number(date.slice(0, 4)) - ((report.period === "FY" || report.period === "Q4") && Number(date.slice(5, 7)) <= 6 ? 1 : 0);
-      return { kind: report.kind, fiscalYear, period: report.period, date, time: null, status: "confirmed", url: event.sources[0]?.url ?? null };
+      return { kind: report.kind, fiscalYear: report.fiscalYear, period: report.period, date, time: null, status: "confirmed", url: event.sources[0]?.url ?? null };
     })
     .filter(Boolean);
   let events = merged.events;
@@ -471,7 +470,7 @@ export function recordCheck(state, { record, source, result, now, settings, inte
     // A moved date is worth knowing: it becomes an event of its own, once per new date.
     const moves = state.calendar.entries
       .filter((entry) => before.has(entry.key) && before.get(entry.key) !== entry.date)
-      .map((entry) => ({ sourceKey: source.key, sourceName: source.name, evidence: "official_disclosure", calendarChange: true, documentId: `calendar:${entry.key}:${entry.date}`, title: `Report date moved: ${entry.kind.replace("_", "-")} report${entry.period ? ` ${entry.period}` : ""}${entry.fiscalYear ? ` ${entry.fiscalYear}` : ""} from ${before.get(entry.key)} to ${entry.date}`, publishedAt: now.toISOString() }))
+      .map((entry) => ({ sourceKey: source.key, sourceName: source.name, evidence: "official_disclosure", calendarChange: true, documentId: `calendar:${entry.key}:${entry.date}`, title: `Report date moved: ${entry.kind.replace("_", "-")} report${entry.period ? ` ${periodName(entry, entry.date)}` : ""} from ${before.get(entry.key)} to ${entry.date}`, publishedAt: now.toISOString() }))
       .map((item) => normalizeItem(item, { watchId: record.id, security: record.security, now }));
     if (moves.length > 0) {
       const movedEvents = mergeEvents(events, moves, { watchId: record.id, baseline: false, now });

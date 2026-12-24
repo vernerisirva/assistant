@@ -80,6 +80,7 @@ import {
   stockMonitorJobMismatches,
   stockMonitorSettings,
 } from "./lib/stock-monitor.mjs";
+import { periodName } from "./lib/stock-events.mjs";
 import { createListingCache, createStockSources, describeEvent, edgarUserAgent, findCompanySources, resolveSecurity, sourceCoverage } from "./lib/stock-sources.mjs";
 import {
   STOCK_ACTIONS,
@@ -468,7 +469,7 @@ function describeCalendarEntry(entry, context) {
   const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${entry.date}T12:00:00Z`));
   const sure = entry.status === "confirmed" ? `confirmed by ${entry.source?.name ?? "the company"}` : `estimated by ${entry.source?.name ?? "a third party"}, not confirmed`;
   const changed = entry.previousDate ? `; moved from ${entry.previousDate}` : "";
-  return `${label}${entry.period ? ` (${entry.period}${entry.fiscalYear ? ` ${entry.fiscalYear}` : ""})` : ""} on ${date}${entry.time ? ` at ${entry.time}` : ""}, ${sure}${changed}`;
+  return `${label}${entry.period ? ` (${periodName(entry, entry.date)})` : ""} on ${date}${entry.time ? ` at ${entry.time}` : ""}, ${sure}${changed}`;
 }
 
 function calendar(options, context) {

@@ -30,7 +30,7 @@
  * Nothing here calls a model or trades. Reading pages is the caller's job.
  */
 import { CURRENCIES } from "./stock-identity.mjs";
-import { canonicalUrl, decodeEntities, monthRange } from "./stock-events.mjs";
+import { canonicalUrl, decodeEntities, monthRange, periodName } from "./stock-events.mjs";
 import { cleanLine, comparableText, readsLikeInstructions } from "./text-safety.mjs";
 
 export const IMPORTANCE_LEVELS = Object.freeze(["critical", "important", "informational", "noise"]);
@@ -384,7 +384,7 @@ export function normalizeMetric(raw, { allowedUrls, readUrls, report = null }) {
   if (!needsScale && raw.scale !== undefined && raw.scale !== null) return { problem: "scale: only amounts and counts have a scale" };
   const current = checkPoint(raw.current, "current");
   if (current.problem) return current;
-  if (!periodMatchesReport(current.value.period, report)) return { problem: `current.period: must be the report's own period (${report.period} ${report.fiscalYear}, or the year to date ending with it)` };
+  if (!periodMatchesReport(current.value.period, report)) return { problem: `current.period: must be the report's own period (${report.name ?? periodName(report)}, or the year to date ending with it)` };
   const prior = raw.prior === undefined || raw.prior === null ? { value: null } : checkPoint(raw.prior, "prior");
   if (prior.problem) return prior;
   if (raw.unit === "percent" || raw.unit === "ratio") {
@@ -502,7 +502,7 @@ export function validateAnalysis(input, { event, record, sources, pages = new Ma
     }
   }
   const readUrls = sourcesRead.filter((entry) => entry.read).map((entry) => sourceKey(entry.url));
-  const report = event.type === "report" ? event.report : null;
+  const report = event.type === "report" && event.report ? { ...event.report, name: periodName(event.report, event.publishedAt) } : null;
 
   const metrics = [];
   if (input.metrics !== undefined) {
