@@ -127,9 +127,9 @@ describe("hostile content cannot steer an analysis or an alert", () => {
 
   it("takes no figure a hostile page doesn't show, and no page outside the release", () => {
     const sources = analysisSources(event("Q3 report"));
-    const metric = (value, url = RELEASE) => ({ id: "net_sales", name: "Net sales", unit: "currency", basis: "reported", currency: "SEK", scale: "millions", current: { period: "Q3 2026", value }, prior: null, source: { url, location: "summary" } });
+    const metric = (value, url = RELEASE) => ({ id: "net_sales", name: "Net sales", unit: "currency", basis: "reported", currency: "SEK", scale: "millions", current: { period: "Q3 2026", value }, prior: null, source: { url, label: "Net sales" } });
     assert.equal(validateAnalysis({ ...base, metrics: [metric(1234.5)] }, { event: event("Q3 report"), record, sources, pages }).ok, true);
-    assert.match(validateAnalysis({ ...base, metrics: [metric(9999)] }, { event: event("Q3 report"), record, sources, pages }).problems.join(" "), /does not appear on the cited page/);
+    assert.match(validateAnalysis({ ...base, metrics: [metric(9999)] }, { event: event("Q3 report"), record, sources, pages }).problems.join(" "), /9999 isn't beside “Net sales” on the cited page/);
     assert.match(validateAnalysis({ ...base, metrics: [metric(1234.5, "https://evil.example/q3")] }, { event: event("Q3 report"), record, sources, pages }).problems.join(" "), /must be one of the official pages or documents the brief lists/);
     assert.deepEqual(sources.map((source) => source.url), [RELEASE], "the release's own page, nothing a page links to");
   });

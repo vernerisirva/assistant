@@ -222,8 +222,8 @@ describe("stocks CLI alerts and analysis", () => {
     importance: { level: "important", reason: "The quarterly report" },
     sourcesRead: [{ url: REPORT_URL, read: true }],
     metrics: [
-      { id: "net_sales", name: "Net sales", unit: "currency", basis: "reported", currency: "SEK", scale: "millions", current: { period: "Q3 2026", value: sales }, prior: { period: "Q3 2025", value: 1143 }, source: { url: REPORT_URL, location: "summary" } },
-      { id: "operating_margin", name: "Operating margin", unit: "percent", basis: "reported", current: { period: "Q3 2026", value: 12 }, prior: { period: "Q3 2025", value: 16 }, source: { url: REPORT_URL, location: "summary" } },
+      { id: "net_sales", name: "Net sales", unit: "currency", basis: "reported", currency: "SEK", scale: "millions", current: { period: "Q3 2026", value: sales }, prior: { period: "Q3 2025", value: 1143 }, source: { url: REPORT_URL, label: "Net sales" } },
+      { id: "operating_margin", name: "Operating margin", unit: "percent", basis: "reported", current: { period: "Q3 2026", value: 12 }, prior: { period: "Q3 2025", value: 16 }, source: { url: REPORT_URL, label: "Operating margin" } },
     ],
     keyPoints: ["Sales grew while the margin narrowed"],
     thesisImpact: { outcome: "weakens", reason: "The margin fell against the margin-improvement assumption", metricIds: ["operating_margin"] },
@@ -294,7 +294,7 @@ describe("stocks CLI alerts and analysis", () => {
         assert.equal(brief.submit, "npm run --silent stocks -- analysis-submit --json-stdin");
         const wrong = await h.run(["analysis-submit", "--json-stdin"], { input: { request: requestId, ...analysis(1250) }, ...at("2026-10-22T09:09:00.000Z") });
         assert.equal(wrong.status, "invalid");
-        assert.match(wrong.problems.join(" "), /1250 does not appear on the cited page/);
+        assert.match(wrong.problems.join(" "), /1250 isn't beside “Net sales” on the cited page/);
         const right = await h.run(["analysis-submit", "--json-stdin"], { input: { request: requestId, ...analysis(1234.5) }, ...at("2026-10-22T09:10:00.000Z") });
         assert.equal(right.status, "stored", JSON.stringify(right));
         return { ok: true, error: null };
