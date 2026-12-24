@@ -21,6 +21,10 @@
  * source's list no longer reaches back to the last check, the time it doesn't
  * show is kept as `unseen`.
  *
+ * Where a company publishes its own releases is looked up by the run itself
+ * while that isn't known, and again now and then, as companies move. What it
+ * finds stays in its own notes (`found`), see withFound.
+ *
  * The monitor writes only its own state (`<stateDir>/stock-watch/monitor/`)
  * and caches, never a watchlist record. It never trades, places orders,
  * signs in anywhere or contacts anyone.
@@ -31,7 +35,7 @@ import { localDate } from "./contract-dates.mjs";
 import { detectReport, mergeEvents, noticeDate, normalizeItem, reportIdentity } from "./stock-events.mjs";
 import { retryAfterMs } from "./stock-http.mjs";
 import { describeSecurity } from "./stock-identity.mjs";
-import { WATCH_ID_PATTERN, assertPlainDir, ensurePrivateDir, isLink, resolveStockWatchDir } from "./stock-watchlist.mjs";
+import { WATCH_ID_PATTERN, assertPlainDir, ensurePrivateDir, isLink, resolveStockWatchDir, sourcesSetByUser } from "./stock-watchlist.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
 
 export const STOCK_MONITOR_JOB = "Assistant stocks: watch monitor";
@@ -49,6 +53,8 @@ const UNSEEN_KEPT = 20;
 const OFFICIAL_KEPT_DAYS = 730;
 const TALK_KEPT_DAYS = 90;
 const ERROR_MAX = 160;
+const LOOKS_PER_RUN = 2;
+const LOOK_AGAIN_DAYS = { unanswered: 1, unknown: 7, known: 30 };
 
 export const DEFAULT_MONITOR_SETTINGS = Object.freeze({
   minute: 7,
@@ -232,6 +238,83 @@ function monitorStateProblem(document, watchId) {
   return null;
 }
 
+// --- Where a company publishes ----------------------------------------------------------------
+
+/**
+ * A followed stock with what the monitor has found out about where the company publishes, and its name there. That is
+ * newer than what was known when the user began to follow it; what they have set themselves since goes first.
+ */
+export function withFound(record, state) {
+  const found = state?.found;
+  if (!found) return record;
+  const { security } = record;
+  const byUser = sourcesSetByUser(record);
+  const identifiers = { ...security.identifiers, ...Object.fromEntries(Object.entries(found.identifiers).filter(([key]) => !byUser.has(key))) };
+  return { ...record, security: { ...security, ticker: security.ticker ?? found.ticker, knownAs: found.name, identifiers } };
+}
+
+/** The company's address at a source, such as its newsroom, or null for one that lists many companies. */
+const placeOf = ({ identifier }, { security }) => (identifier ? security.identifiers?.[identifier] ?? null : null);
+
+/** The notes on a source, or null when they are about another address there: then all it has is still to be read. */
+export function notesOn(source, record, state) {
+  const notes = state?.sources?.[source.key] ?? null;
+  return notes?.place === undefined || notes.place === placeOf(source, record) ? notes : null;
+}
+
+const coverageOf = (source, { security }) => source.coverage(security).status;
+
+/** The sources of the company's own releases and nothing else, such as its page at a distributor. */
+const ownSources = (record, sources) => sources.filter((source) => source.releasesOf === "company" && source.enabledFor(record.monitoring));
+
+/** Whether one of them can be read. */
+export const hasOwnReleases = (record, sources) => ownSources(record, sources).some((source) => coverageOf(source, record) === "available");
+
+/** Whether a list of many companies' releases has had one about this company. */
+export const hasAppearedIn = (state, { key }) => (state?.events ?? []).some((event) => event.sources.some((source) => source.key === key));
+
+/** Whether the company's own releases would go unseen, as nothing says where it publishes them. */
+function lacksOwnReleases(record, state, sources) {
+  const own = ownSources(record, sources);
+  const isUnknown = own.length > 0 && own.every((source) => ["unsupported", "not_applicable"].includes(coverageOf(source, record)));
+  return isUnknown && !sources.some((source) => source.releasesOf === "country" && hasAppearedIn(state, source));
+}
+
+/** Whether it is time to look up where the company publishes: at once while that isn't known and weekly from then on, else monthly. */
+function isLookDue(record, state, sources, { now }) {
+  if (ownSources(record, sources).length === 0) return false;
+  const isKnown = hasOwnReleases(record, sources);
+  const last = state.look?.at ?? (isKnown ? record.addedAt : null);
+  const days = LOOK_AGAIN_DAYS[state.look?.complete === false ? "unanswered" : isKnown ? "known" : "unknown"];
+  return !last || now.getTime() - Date.parse(last) >= days * DAY_MS - SLACK_MS;
+}
+
+/**
+ * Looks up where the companies publish for which that is due, a few per run.
+ * @param findSources `(security, { fetcher, now })`, as findCompanySources in stock-sources.mjs
+ * @returns how many were looked up
+ */
+async function lookUpSources(followed, states, { monitorStore, sources, findSources, fetcher, now, isTimeUp }) {
+  let looks = 0;
+  for (const saved of followed) {
+    if (looks === LOOKS_PER_RUN || isTimeUp()) break;
+    const record = withFound(saved, states.get(saved.id));
+    if (!isLookDue(record, states.get(saved.id), sources, { now })) continue;
+    const result = await findSources(record.security, { fetcher, now }).catch((error) => ({ identifiers: {}, problems: [error.message] }));
+    if (!result || result.outOfBudget) continue;
+    looks += 1;
+    const complete = result.problems.length === 0;
+    // What couldn't be looked up now stays as it was.
+    const save = ({ found, ...state }) => ({
+      ...state,
+      look: { at: now.toISOString(), complete, problem: complete ? null : sanitizeError(result.problems[0]) },
+      found: { identifiers: { ...found?.identifiers, ...result.identifiers }, name: result.name ?? found?.name ?? null, ticker: result.ticker ?? found?.ticker ?? null },
+    });
+    states.set(saved.id, monitorStore.mutate(saved.id, save));
+  }
+  return looks;
+}
+
 // --- What is due -------------------------------------------------------------------------
 
 /**
@@ -248,7 +331,7 @@ export function dueChecks(records, states, sources, { now, settings, force = fal
     for (const source of sources) {
       if (!source.enabledFor(record.monitoring)) continue;
       if (source.coverage(record.security).status !== "available") continue;
-      const notes = state.sources[source.key] ?? null;
+      const notes = notesOn(source, record, state);
       const interval = settings.checkEveryMinutes[source.kind] * 60_000;
       // A check the user asked for skips the interval, but never a source's request to slow down.
       const nextAt = force ? (notes?.retryAfter ? Date.parse(notes.retryAfter) : 0) : nextCheckAt(notes, interval);
@@ -341,7 +424,7 @@ export function sanitizeError(text) {
  * than the catch-up window.
  */
 export function recordCheck(state, { record, source, result, now, settings, interval }) {
-  const notes = state.sources[source.key] ?? null;
+  const notes = notesOn(source, record, state);
   const first = !notes?.baselineDone;
   const completeAt = lastCompleteAt(notes);
   const catchUp = !first && completeAt !== null && now.getTime() - Date.parse(completeAt) > 2 * interval;
@@ -365,7 +448,7 @@ export function recordCheck(state, { record, source, result, now, settings, inte
     if (!catchUp && Number.isFinite(publishedMs) && lastSuccessMs !== null && publishedMs < lastSuccessMs - 7 * DAY_MS) event.missed = true;
   }
   const latestItemAt = candidates.map((candidate) => candidate.publishedAt).filter(Boolean).sort().at(-1) ?? null;
-  state.sources[source.key] = successNotes(notes, result, { now, latestItemAt: latestItemAt && (!notes?.latestItemAt || latestItemAt > notes.latestItemAt) ? latestItemAt : notes?.latestItemAt ?? null });
+  state.sources[source.key] = { ...successNotes(notes, result, { now, latestItemAt: latestItemAt && (!notes?.latestItemAt || latestItemAt > notes.latestItemAt) ? latestItemAt : notes?.latestItemAt ?? null }), place: placeOf(source, record) };
 
   // Report dates: from a calendar source, and from the company's own date notices ("publishes its interim report on 28 October").
   const today = localDate(now, settings.timezone);
@@ -471,14 +554,15 @@ export function nextReportDate(calendar, { today, events = [] }) {
  * The checking phase of one scheduled run. Returns NO_REPLY and a report in
  * counts and outcomes: this phase only records, and the alert phase
  * (stock-alerts.mjs) decides what to send. `sources` are the adapters (see
- * stock-sources.mjs); `fetcher` comes from createSourceFetcher.
+ * stock-sources.mjs), and `findSources` looks up which of them a company uses
+ * (findCompanySources there); `fetcher` comes from createSourceFetcher.
  * `reserveSeconds` keeps that much of the job's time for the alert phase.
  */
-export async function runStockMonitor({ watchlistStore, monitorStore, settings, policy, sources, fetcher, now = new Date(), scheduled = true, only = null, force = false, clock = Date.now, reserveSeconds = 0 }) {
+export async function runStockMonitor({ watchlistStore, monitorStore, settings, policy, sources, findSources = null, fetcher, now = new Date(), scheduled = true, only = null, force = false, clock = Date.now, reserveSeconds = 0 }) {
   // Checks stop starting two minutes (plus the reserve) before the job's own timeout; what is left is deferred to the next run.
   const deadline = clock() + (settings.jobTimeoutSeconds - 120 - reserveSeconds) * 1000;
   const today = localDate(now, settings.timezone);
-  const report = { today, scheduled, authorized: true, followed: 0, due: 0, checked: 0, deferred: 0, added: 0, merged: 0, baseline: 0, catchUp: 0, missed: 0, failures: [], requests: 0, issues: [] };
+  const report = { today, scheduled, authorized: true, followed: 0, lookedUp: 0, due: 0, checked: 0, deferred: 0, added: 0, merged: 0, baseline: 0, catchUp: 0, missed: 0, failures: [], requests: 0, issues: [] };
   const authorization = monitorAuthorization(policy, { today });
   if (!authorization.authorized && scheduled) {
     report.authorized = false;
@@ -488,17 +572,20 @@ export async function runStockMonitor({ watchlistStore, monitorStore, settings, 
 
   const { records, issues } = watchlistStore.listWithIssues();
   for (const issue of issues) report.issues.push(issue.message);
-  const followed = records.filter((record) => record.status === "watching" && (!only || only.includes(record.id))).slice(0, settings.limits.maxSecurities);
-  report.followed = followed.length;
+  const saved = records.filter((record) => record.status === "watching" && (!only || only.includes(record.id))).slice(0, settings.limits.maxSecurities);
+  report.followed = saved.length;
   const states = new Map();
-  for (const record of followed) {
+  for (const record of saved) {
     try {
       states.set(record.id, monitorStore.read(record.id) ?? emptyMonitorState(record.id));
     } catch (error) {
       report.issues.push(error.message);
     }
   }
-  const due = dueChecks(followed.filter((record) => states.has(record.id)), states, sources, { now, settings, force });
+  const readable = saved.filter((record) => states.has(record.id));
+  if (findSources) report.lookedUp = await lookUpSources(readable, states, { monitorStore, sources, findSources, fetcher, now, isTimeUp: () => clock() > deadline });
+  const followed = readable.map((record) => withFound(record, states.get(record.id)));
+  const due = dueChecks(followed, states, sources, { now, settings, force });
   report.due = due.length;
   const work = due.slice(0, settings.limits.maxSourceChecksPerRun);
   report.deferred = due.length - work.length;
@@ -523,7 +610,7 @@ export async function runStockMonitor({ watchlistStore, monitorStore, settings, 
     const ok = result.status === "ok" || result.status === "not_modified";
     const outcome = monitorStore.mutate(record.id, (state) => {
       if (!ok) {
-        state.sources[source.key] = failureNotes(state.sources[source.key], result, { now, interval });
+        state.sources[source.key] = { ...failureNotes(notesOn(source, record, state), result, { now, interval }), place: placeOf(source, record) };
         return state;
       }
       item.outcome = recordCheck(state, { record, source, result: result.status === "not_modified" ? { ...result, items: [] } : result, now, settings, interval });
@@ -609,6 +696,7 @@ async function confirmReportDocuments({ followed, monitorStore, sources, fetcher
 
 // --- Views ---------------------------------------------------------------------------------------
 
+const NO_OWN_RELEASES = Object.freeze({ label: "The company's own releases", problem: "I haven't found where it publishes them" });
 const HEALTH_TEXT = { partial: "checked only in part", degraded: "failing", failing: "failing", blocked: "refused" };
 
 /** "failing since 14 Dec, 10:07" */
@@ -635,17 +723,19 @@ function unseenText(notes, { afterMs, timezone }) {
  * failed and since when, and what couldn't be seen in the last week. "Never
  * checked" is never shown as "nothing new".
  */
-export function sourceHealthLines(record, state, sources, { timezone = DEFAULT_TIMEZONE } = {}) {
-  const lines = [];
+export function sourceHealthLines(saved, state, sources, { timezone = DEFAULT_TIMEZONE } = {}) {
+  const record = withFound(saved, state);
+  const lines = lacksOwnReleases(record, state, sources) ? [`${NO_OWN_RELEASES.label}: ${NO_OWN_RELEASES.problem}, so I could miss its reports and news.`] : [];
   for (const source of sources) {
     if (!source.enabledFor(record.monitoring)) continue;
     const coverage = source.coverage(record.security);
-    if (coverage.status === "not_applicable") continue;
+    // A company publishes through one distributor or two; that it isn't at the others is no gap.
+    if (coverage.status === "not_applicable" || (coverage.status === "unsupported" && source.releasesOf === "company")) continue;
     if (coverage.status !== "available") {
       lines.push(`${source.label}: ${coverage.note}.`);
       continue;
     }
-    const notes = state?.sources?.[source.key];
+    const notes = notesOn(source, record, state);
     if (!notes?.lastAttemptAt) {
       lines.push(`${source.label}: not checked yet.`);
       continue;
@@ -661,13 +751,15 @@ export function sourceHealthLines(record, state, sources, { timezone = DEFAULT_T
  * The followed sources that are not fully checked for a security: never
  * checked yet, failing, refused, or checked only in part. Whatever they would
  * have found is unknown, so a view of "what's new" must say so, also about
- * what a list was too short to show since `unseenAfterMs`.
+ * what a list was too short to show since `unseenAfterMs`. So is what a
+ * company publishes where I haven't found it.
  */
-export function sourceGaps(record, state, sources, { timezone = DEFAULT_TIMEZONE, unseenAfterMs = Infinity } = {}) {
-  const gaps = [];
+export function sourceGaps(saved, state, sources, { timezone = DEFAULT_TIMEZONE, unseenAfterMs = Infinity } = {}) {
+  const record = withFound(saved, state);
+  const gaps = lacksOwnReleases(record, state, sources) ? [{ key: "own-releases", ...NO_OWN_RELEASES }] : [];
   for (const source of sources) {
     if (!source.enabledFor(record.monitoring) || source.coverage(record.security).status !== "available") continue;
-    const notes = state?.sources?.[source.key];
+    const notes = notesOn(source, record, state);
     const gap = (problem) => gaps.push({ key: source.key, label: source.label, problem });
     if (!notes?.lastAttemptAt) {
       gap("not checked yet");
@@ -699,19 +791,20 @@ export function monitorStatusView({ watchlistStore, monitorStore, jobs, sources,
   } catch {
     view.unreadableNotes += 1;
   }
-  for (const record of records) {
-    if (record.status !== "watching") {
+  for (const saved of records) {
+    if (saved.status !== "watching") {
       view.paused += 1;
       continue;
     }
     view.followed += 1;
     let state;
     try {
-      state = monitorStore.read(record.id);
+      state = monitorStore.read(saved.id);
     } catch {
       view.unreadableNotes += 1;
       continue;
     }
+    const record = withFound(saved, state);
     for (const source of sources) {
       if (!source.enabledFor(record.monitoring)) continue;
       const coverage = source.coverage(record.security).status;
@@ -721,7 +814,7 @@ export function monitorStatusView({ watchlistStore, monitorStore, jobs, sources,
         tally.unavailable += 1;
         continue;
       }
-      const notes = state?.sources?.[source.key];
+      const notes = notesOn(source, record, state);
       if (!notes?.lastAttemptAt) tally.notChecked += 1;
       else if (notes.health === "ok") tally.ok += 1;
       else if (notes.health === "partial") tally.partial = (tally.partial ?? 0) + 1;

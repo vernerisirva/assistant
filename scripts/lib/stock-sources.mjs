@@ -6,7 +6,8 @@
  * calendar, news, forums), which monitoring setting switches it on, which
  * securities it can cover, and `check(security, context)`, which fetches
  * through the shared polite fetcher (stock-http.mjs) and returns plain items,
- * with `listStartsAt` when its list only holds the latest ones. A source of
+ * with `listStartsAt` when its list only holds the latest ones. One that has
+ * a page or feed per company names the `identifier` that leads to it. A source of
  * disclosures also says what could be missed without it (`atRisk`), where a
  * person can look instead (`pageFor`), and whose releases it carries, if any:
  * one `company`'s own, or those of a `country`'s companies that use it.
@@ -22,7 +23,7 @@ import { join } from "node:path";
 import { formatTime } from "./stock-monitor.mjs";
 import { isoDate, parseFeed, parseIcs } from "./stock-feeds.mjs";
 import { cleanExternalText, decodeEntities, detectReport } from "./stock-events.mjs";
-import { EXCHANGES, commonName, describeSecurity, fullName, isValidIsin, matchListings, nameKey, normalizeCik, normalizeTicker } from "./stock-identity.mjs";
+import { EXCHANGES, commonName, describeSecurity, fullName, isValidIsin, matchListings, nameKey, normalizeCik, normalizeIdentifiers, normalizeTicker } from "./stock-identity.mjs";
 import { ensurePrivateDir, resolveStockWatchDir } from "./stock-watchlist.mjs";
 import { writeFileAtomicSync } from "./state-file.mjs";
 
@@ -80,9 +81,10 @@ function afterMentions(text, name) {
   return [...text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, "giu"))].map((match) => text.slice(match.index + match[0].length));
 }
 
-/** Whether a headline names the company. */
+/** Whether a headline names the company: by the name the user gave, or else its listed one or the one MFN has for it. */
 export function namesCompany(title, security) {
-  return afterMentions(String(title ?? ""), headlineName(security)).length > 0;
+  const names = security.identifiers?.newsName ? [security.identifiers.newsName] : [headlineName(security), security.knownAs];
+  return names.filter(Boolean).some((name) => afterMentions(String(title ?? ""), name).length > 0);
 }
 
 const FORM = String.raw`(?:AB|A[Bb][Pp]|O[Yy][Jj]?|ASA|A\/S|PLC|plc|Aktiebolag(?:et)?)(?![\p{L}\p{N}])`;
@@ -261,6 +263,7 @@ export function parseNasdaqCompanyNews(text, { companyName }) {
 function nasdaqCompanyNewsSource() {
   return {
     key: "nasdaq-company-news",
+    identifier: "nasdaqCompany",
     kind: "disclosures",
     name: "Nasdaq company news",
     label: "Nasdaq Nordic company announcements",
@@ -355,21 +358,27 @@ export function parseMfnFeed(text, { entityId }) {
   return items;
 }
 
-/** The company an MFN feed belongs to, as its own releases there describe it, or null when the feed has none. Others' releases about it can be in the feed too. */
-export function mfnCompany(text, { entityId }) {
+/** The company's own releases in an MFN feed, newest first. Others' releases about it can be in the feed too. */
+function ownReleases(text, { entityId }) {
   try {
-    const author = JSON.parse(text)?.items?.find((entry) => entry?.author?.entity_id === entityId)?.author;
-    return author ? mfnEntity(author) : null;
+    return (JSON.parse(text).items ?? []).filter((entry) => entry?.author?.entity_id === entityId);
   } catch {
-    return null;
+    return [];
   }
 }
 
+/** The company an MFN feed belongs to, as its own releases there describe it, or null when the feed has none. */
+export function mfnCompany(text, { entityId }) {
+  const [latest] = ownReleases(text, { entityId });
+  return latest ? mfnEntity(latest.author) : null;
+}
+
 /** One company as MFN describes it. The ISINs and "MIC:ticker" pairs are those of all its shares, in no common order. */
-function mfnEntity({ entity_id: entityId, name, isins, leis, tickers }) {
+function mfnEntity({ entity_id: entityId, slug, name, isins, leis, tickers }) {
   const texts = (list) => (Array.isArray(list) ? list : []).filter((entry) => typeof entry === "string");
   return {
     entityId,
+    slug,
     name: cleanExternalText(name ?? "", { max: 80 }),
     isins: texts(isins).filter(isValidIsin),
     leis: texts(leis),
@@ -399,6 +408,7 @@ export function tickerOf(tickers, { exchange, shareClass }) {
 function mfnSource() {
   return {
     key: "mfn",
+    identifier: "mfnEntityId",
     kind: "disclosures",
     name: "MFN",
     label: "Company releases via MFN",
@@ -468,12 +478,13 @@ export function mfnCalendarReport(label) {
 function mfnCalendarSource() {
   return {
     key: "mfn-calendar",
+    identifier: "mfnSlug",
     kind: "calendar",
     name: "MFN's financial calendar",
     label: "Report dates from MFN's calendar (estimated)",
     evidence: "news",
     enabledFor: (monitoring) => monitoring.reports,
-    coverage: (security) => (NORDIC_EXCHANGES.has(security.exchange) && security.identifiers?.mfnSlug ? available : unsupported("the company's MFN page isn't known")),
+    coverage: (security) => (security.identifiers?.mfnSlug ? available : unsupported("the company's MFN page isn't known")),
     async check(security, { fetcher, now }) {
       const url = mfnCompanyPageUrl(security.identifiers.mfnSlug);
       const page = await fetcher.get(url, { hosts: ["mfn.se"], accept: "text/html", maxResponseBytes: 2_000_000 });
@@ -482,7 +493,7 @@ function mfnCalendarSource() {
       if (!parsed) return { status: "error", reason: "MFN's company page could not be read." };
       // MFN answers any address with a page; one without a company has no name.
       if (!parsed.name) return { status: "blocked", reason: "MFN has no company page by that name; check the MFN page name." };
-      if (![security.companyName, security.identifiers.newsName].filter(Boolean).some((name) => nameKey(name) === nameKey(parsed.name))) {
+      if (![security.companyName, security.identifiers.newsName, security.knownAs].filter(Boolean).some((name) => nameKey(name) === nameKey(parsed.name))) {
         return { status: "blocked", reason: "That MFN page belongs to another company; check the MFN page name." };
       }
       const today = now.toISOString().slice(0, 10);
@@ -534,6 +545,7 @@ export function calendarFromEvents(events, { url = null } = {}) {
 function eurolandSource() {
   return {
     key: "euroland-calendar",
+    identifier: "eurolandCode",
     kind: "calendar",
     name: "the company's financial calendar (Euroland)",
     label: "Report dates from the company's own calendar",
@@ -650,10 +662,10 @@ export function parseCisionFeed(text, { regulatory = false } = {}) {
     }));
 }
 
-/** Newsroom slugs in a Cision search result, with how many of their items name the company. */
-export function cisionNewsrooms(text, { security }) {
+/** Newsroom slugs in a Cision search result, with how many of their items name the company: at least `naming`, most first. */
+export function cisionNewsrooms(text, { security, naming = 1 }) {
   const counts = new Map();
-  for (const item of parseFeed(text) ?? []) {
+  for (const item of parseFeed(text ?? "") ?? []) {
     const slug = /^https:\/\/news\.cision\.com\/(?:(?:se|fi|dk|no)\/)?([a-z0-9][a-z0-9-]{0,79})\/r\//.exec(item.link ?? "")?.[1];
     if (!slug) continue;
     const entry = counts.get(slug) ?? { slug, items: 0, naming: 0 };
@@ -661,18 +673,21 @@ export function cisionNewsrooms(text, { security }) {
     if (namesCompany(item.title, security)) entry.naming += 1;
     counts.set(slug, entry);
   }
-  return [...counts.values()].filter((entry) => entry.naming > 0).sort((left, right) => right.naming - left.naming || right.items - left.items);
+  return [...counts.values()].filter((entry) => entry.naming >= naming).sort((left, right) => right.naming - left.naming || right.items - left.items);
 }
 
-/** The company a Cision newsroom page is for: its page title, such as "Investor" or "KONE Oyj". */
-export function cisionNewsroomName(html) {
-  const title = /<title>\s*([^<]{1,100}?)\s*<\/title>/i.exec(String(html ?? ""))?.[1];
-  return title ? cleanExternalText(decodeEntities(title), { max: 100 }) : null;
+/** The company a Cision newsroom page is for, which is its title ("KONE Oyj"), and when its latest release came out. */
+export function parseCisionNewsroom(html) {
+  const text = String(html ?? "");
+  const title = /<title>\s*([^<]{1,100}?)\s*<\/title>/i.exec(text)?.[1];
+  const times = [...text.matchAll(/<time\b[^<>]*\bdatetime="(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})Z"/g)].map(([, date, time]) => `${date}T${time}.000Z`);
+  return title ? { name: cleanExternalText(decodeEntities(title), { max: 100 }), latestAt: times.sort().at(-1) ?? null } : null;
 }
 
 function cisionSource() {
   return {
     key: "cision",
+    identifier: "cisionSlug",
     kind: "disclosures",
     name: "Cision",
     label: "Company releases via Cision",
@@ -696,6 +711,7 @@ function cisionSource() {
       const items = [...official, ...(others ?? []).filter((item) => !officialIds.has(item.documentId))];
       // The regulatory releases are kept; the source is only partly checked until the full feed reads again.
       if (!others) return { status: "ok", items, partial: `the full feed could not be read (${all.status === "ok" ? "not a feed" : whyUnread(all)}), so only regulatory releases were checked` };
+      if (items.length === 0) return { status: "error", reason: "That Cision newsroom has no releases; check its name." };
       return { status: "ok", items };
     },
   };
@@ -818,6 +834,7 @@ function edgarSource({ env }) {
   const userAgent = edgarUserAgent(env);
   return {
     key: "sec-edgar",
+    identifier: "secCik",
     kind: "disclosures",
     name: "SEC EDGAR",
     label: "SEC filings (EDGAR)",
@@ -951,6 +968,7 @@ export function parseInderesTopic(text, { topicId }) {
 function inderesForumSource() {
   return {
     key: "inderes-forum",
+    identifier: "inderesTopic",
     kind: "forums",
     name: "Inderes forum",
     label: "Investor discussion (Inderes forum)",
@@ -1006,7 +1024,7 @@ export function sourceCoverage(security, monitoring, sources) {
     .filter((source) => source.enabledFor(monitoring))
     .map((source) => {
       const coverage = source.coverage(security);
-      return { key: source.key, label: source.label, kind: source.kind, status: coverage.status, note: coverage.note ?? null };
+      return { key: source.key, label: source.label, kind: source.kind, releasesOf: source.releasesOf ?? null, status: coverage.status, note: coverage.note ?? null };
     });
 }
 
@@ -1198,10 +1216,9 @@ export function parseFirds(text, { now = new Date() } = {}) {
  * Which listed security the user's words mean, from official registers:
  * ESMA's FIRDS for Nordic shares and SEC's ticker list for US ones (which
  * needs SEC_EDGAR_USER_AGENT). Then, for a single Nordic match, where its
- * releases and calendar can be read: its MFN page and id, and its Cision
- * newsroom. Returns { status: resolved | ambiguous | none, candidates,
- * ended, listingsChecked, problems }. Only public company names, tickers and
- * ISINs are sent.
+ * releases and calendar can be read (findCompanySources). Returns
+ * { status: resolved | ambiguous | none, candidates, ended, listingsChecked,
+ * problems }. Only public company names, tickers and ISINs are sent.
  */
 export async function resolveSecurity(query, { exchange = null, fetcher, cache, now = new Date(), env = {} } = {}) {
   const listingsChecked = [];
@@ -1239,60 +1256,113 @@ export async function resolveSecurity(query, { exchange = null, fetcher, cache, 
 
   const match = matchListings(listings, query, { exchange });
   const candidates = match.candidates.slice(0, 8);
-  if (match.status === "resolved" && NORDIC_EXCHANGES.has(candidates[0].exchange) && fetcher) {
-    candidates[0] = await discoverNordicSources(candidates[0], { fetcher, problems });
+  if (match.status === "resolved" && fetcher) {
+    const [listing] = candidates;
+    const found = await findCompanySources(listing, { fetcher, now });
+    if (found) {
+      candidates[0] = { ...listing, ticker: listing.ticker ?? found.ticker, identifiers: { ...listing.identifiers, ...normalizeIdentifiers(found.identifiers, []) } };
+      problems.push(...found.problems);
+    }
   }
   // A company whose only listing has ended is said, never followed as if listed.
   const endedMatch = match.status === "none" ? matchListings(ended, query, { exchange }) : { candidates: [] };
   return { status: match.status, match: match.match, note: match.note ?? null, candidates, ended: endedMatch.candidates.slice(0, 4), listingsChecked, problems };
 }
 
-/** Where a Nordic company's releases and calendar can be read: MFN and Cision, found by its name. */
-async function discoverNordicSources(listing, { fetcher, problems }) {
-  const identifiers = { ...listing.identifiers };
-  let ticker = listing.ticker;
-  const slugGuess = nameKey(listing.companyName).replace(/\s+/g, "-");
-  if (slugGuess) {
-    const page = await fetcher.get(mfnCompanyPageUrl(slugGuess), { hosts: ["mfn.se"], accept: "text/html", maxResponseBytes: 2_000_000 });
-    const parsed = page.status === "ok" ? parseMfnCompanyPage(page.body) : null;
-    if (parsed && nameKey(parsed.name).split(" ")[0] === slugGuess.split("-")[0]) {
-      identifiers.mfnSlug = slugGuess;
-      if (parsed.entityId) {
-        identifiers.mfnEntityId = parsed.entityId;
-        const feed = await fetcher.get(`${MFN_FEED}${parsed.entityId}?limit=1`, { hosts: ["feed.mfn.se"], accept: "application/json" });
-        const company = feed.status === "ok" ? mfnCompany(feed.body, { entityId: parsed.entityId }) : null;
-        // Another company's page: neither its releases nor its calendar are this one's.
-        if (company && !isIssuer(company, listing)) {
-          delete identifiers.mfnEntityId;
-          delete identifiers.mfnSlug;
-        } else if (company) ticker ??= tickerOf(company.tickers, listing);
-      }
-    } else if (page.status !== "ok" && page.status !== "not_found") problems.push(`MFN could not be checked: ${page.reason ?? page.status}`);
-  }
-  // Cision: a search names the newsroom when the company's own releases use its name; a common
-  // word such as "investor" matches everyone's releases, so the likely newsroom names are tried next.
-  const search = await fetcher.get(`https://news.cision.com/ListItems?q=${encodeURIComponent(headlineName(listing))}&format=rss`, { hosts: ["news.cision.com"], accept: "application/rss+xml, application/xml" });
-  const candidates = [];
-  if (search.status === "ok") {
-    const [best] = cisionNewsrooms(search.body, { security: listing });
-    if (best && best.naming >= 2) candidates.push(best.slug);
-  } else problems.push(`Cision could not be checked: ${search.reason ?? search.status}`);
-  if (slugGuess) {
-    const suffix = { SE: "ab", FI: "oyj", DK: "a-s", NO: "asa" }[listing.country];
-    for (const guess of [slugGuess, suffix ? `${slugGuess}-${suffix}` : null]) if (guess && !candidates.includes(guess)) candidates.push(guess);
-  }
-  // A newsroom counts only when its own page is the company's: another company's releases can name it too.
-  {
-    for (const candidate of candidates.slice(0, 3)) {
-      const page = await fetcher.get(`https://news.cision.com/${candidate}`, { hosts: ["news.cision.com"], accept: "text/html", maxResponseBytes: 1_000_000 });
-      const name = page.status === "ok" ? cisionNewsroomName(page.body) : null;
-      if (name && nameKey(name).split(" ")[0] === nameKey(listing.companyName).split(" ")[0]) {
-        identifiers.cisionSlug = candidate;
-        break;
-      }
+// A listed company reports at least twice a year: a page with nothing newer than this isn't where it publishes now.
+const STILL_USED_DAYS = 240;
+const NEWSROOMS_TRIED = 5;
+const MFN_SEARCH = "https://mfn.se/search/companies?limit=5&query=";
+const CISION_SEARCH = "https://news.cision.com/ListItems?format=rss&q=";
+
+/**
+ * Where a Nordic company publishes its own releases and has its report dates, found by the share's ISIN, and what MFN
+ * calls it. A company that moves leaves its old page behind, so a page counts only while it is in use.
+ * @param security with the `identifiers` known so far
+ * @returns `{ identifiers, name, ticker, problems, outOfBudget }`, or null for a share that isn't Nordic. An identifier
+ *   is null when the company has no such page in use, and missing when that couldn't be looked up; `problems` says why,
+ *   and `outOfBudget` whether the run had no requests left for it.
+ */
+export async function findCompanySources(security, { fetcher, now }) {
+  if (!["SE", "FI", "DK", "NO"].includes(EXCHANGES[security.exchange]?.country)) return null;
+  const known = security.identifiers ?? {};
+  const problems = new Map();
+  let outOfBudget = false;
+  const read = async (url, site, options) => {
+    // A site that didn't answer isn't asked again today.
+    if (problems.has(site)) return null;
+    const page = await fetcher.get(url, options);
+    if (page.status === "ok") return page.body;
+    outOfBudget ||= page.status === "budget";
+    // MFN answers 400 for a company that doesn't publish through it.
+    if (page.status !== "not_found" && page.httpStatus !== 400) problems.set(site, `${site} could not be checked: ${page.reason ?? page.status}`);
+    return null;
+  };
+  const isRecent = (iso) => now.getTime() - Date.parse(iso) < STILL_USED_DAYS * 86_400_000;
+  const identifiers = {};
+
+  const answer = await read(`${MFN_SEARCH}${encodeURIComponent(security.isin ?? commonName(security.companyName))}`, "MFN", { hosts: ["mfn.se"], accept: "application/json" });
+  const companies = answer === null ? [] : parseMfnSearch(answer);
+  if (!companies) problems.set("MFN", "MFN could not be checked: its answer is not a list of companies.");
+  const company = companies?.find((entry) => isIssuer(entry, security)) ?? null;
+  if (company) identifiers.mfnSlug = company.slug;
+  const entityId = company?.entityId ?? known.mfnEntityId;
+  const feed = entityId ? await read(`${MFN_FEED}${entityId}?limit=${MFN_FEED_SIZE}`, "MFN", { hosts: ["feed.mfn.se"], accept: "application/json" }) : null;
+  const usesMfn = ownReleases(feed, { entityId }).some(({ content }) => isRecent(content?.publish_date));
+  if (!problems.has("MFN")) identifiers.mfnEntityId = usesMfn ? entityId : null;
+
+  // Cision's search finds releases by a word in them. Whose newsroom they are from, only its own page says.
+  const newsroomsWith = async (words, naming) => {
+    const found = await read(`${CISION_SEARCH}${encodeURIComponent(words)}`, "Cision", { hosts: ["news.cision.com"], accept: "application/rss+xml, application/xml" });
+    return cisionNewsrooms(found, { security: { ...security, knownAs: company?.name }, naming }).slice(0, 2).map(({ slug }) => slug);
+  };
+  const withIsin = security.isin ? await newsroomsWith(security.isin, 0) : [];
+  const names = [security.companyName, company?.name].filter(Boolean).map((name) => nameKey(name).split(" "));
+  const isTheirs = (slug, name) => {
+    const words = nameKey(name).split(" ");
+    // Where the releases carry the share's ISIN, the name may have more to it: "H & M Hennes & Mauritz AB" for "Hennes & Mauritz AB".
+    return names.some((own) => own.every((word) => words.includes(word)) && (withIsin.includes(slug) || own.length === words.length));
+  };
+  const tried = new Set();
+  const inUse = async (slugs) => {
+    for (const slug of slugs) {
+      if (!slug || tried.has(slug) || tried.size === NEWSROOMS_TRIED) continue;
+      tried.add(slug);
+      const newsroom = parseCisionNewsroom(await read(`https://news.cision.com/${slug}`, "Cision", { hosts: ["news.cision.com"], accept: "text/html", maxResponseBytes: 1_000_000 }));
+      if (newsroom && isTheirs(slug, newsroom.name) && isRecent(newsroom.latestAt)) return slug;
     }
+    return null;
+  };
+  const byName = async () => {
+    const form = { SE: "AB", FI: "Oyj", DK: "A/S", NO: "ASA" }[EXCHANGES[security.exchange].country];
+    const likely = [fullName(security.companyName), company?.name, `${company?.name ?? commonName(security.companyName)} ${form}`].filter(Boolean).map(cisionSlugOf);
+    // A single release that names the company can be anybody's.
+    return [...(await newsroomsWith(company?.name ?? headlineName(security), 2)), ...likely];
+  };
+  const newsroom = (await inUse([...withIsin, known.cisionSlug])) ?? (await inUse(await byName()));
+  if (newsroom || !problems.has("Cision")) identifiers.cisionSlug = newsroom;
+
+  const wellFormed = normalizeIdentifiers(identifiers, []);
+  return {
+    identifiers: Object.fromEntries(Object.keys(identifiers).map((key) => [key, wellFormed[key] ?? null])),
+    name: company ? commonName(company.name) || null : null,
+    ticker: company ? tickerOf(company.tickers, security) : null,
+    problems: [...problems.values()],
+    outOfBudget,
+  };
+}
+
+/** A name as Cision writes it in a newsroom's address: "h---m-hennes---mauritz-ab" for "H & M Hennes & Mauritz AB". */
+const cisionSlugOf = (name) => name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]/g, "-").replace(/^-+/, "");
+
+/** MFN's companies for a search, or null when the answer isn't its list. */
+function parseMfnSearch(text) {
+  try {
+    const list = JSON.parse(text);
+    return Array.isArray(list) ? list.filter((entry) => UUID.test(entry?.entity_id)).map(mfnEntity) : null;
+  } catch {
+    return null;
   }
-  return { ...listing, ticker, identifiers };
 }
 
 export { describeSecurity };

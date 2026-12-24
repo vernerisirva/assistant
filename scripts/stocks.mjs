@@ -80,7 +80,7 @@ import {
   stockMonitorJobMismatches,
   stockMonitorSettings,
 } from "./lib/stock-monitor.mjs";
-import { createListingCache, createStockSources, describeEvent, edgarUserAgent, resolveSecurity, sourceCoverage } from "./lib/stock-sources.mjs";
+import { createListingCache, createStockSources, describeEvent, edgarUserAgent, findCompanySources, resolveSecurity, sourceCoverage } from "./lib/stock-sources.mjs";
 import {
   STOCK_ACTIONS,
   WATCH_ID_PATTERN,
@@ -387,7 +387,7 @@ async function resolveCommand(input, context) {
   if (extra.length > 0 || typeof input.query !== "string" || !input.query.trim() || input.query.length > 80) {
     throw new Error('resolve takes {"query": "the user\'s words, a ticker or an ISIN", "exchange": "optional MIC such as XSTO"}.');
   }
-  const result = await resolveSecurity(input.query, { exchange: input.exchange ?? null, fetcher: context.fetcher({ maxRequests: 12 }), cache: context.cache, now: context.now, env: context.env });
+  const result = await resolveSecurity(input.query, { exchange: input.exchange ?? null, fetcher: context.fetcher({ maxRequests: 16 }), cache: context.cache, now: context.now, env: context.env });
   return { ...result, guidance: resolveGuidance(result) };
 }
 
@@ -495,6 +495,7 @@ async function check(options, context) {
     settings: context.settings(),
     policy: context.policy(),
     sources: context.sources(),
+    findSources: findCompanySources,
     fetcher: context.fetcher(),
     now: context.now,
     scheduled: false,
@@ -526,6 +527,7 @@ async function monitor(options, context) {
     settings,
     policy: context.policy(),
     sources: context.sources(),
+    findSources: findCompanySources,
     fetcher: context.fetcher(),
     now: context.now,
     scheduled: true,

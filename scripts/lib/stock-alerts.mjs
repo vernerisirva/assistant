@@ -52,7 +52,7 @@ import { inQuietHours } from "./quiet-hours.mjs";
 import { GUIDANCE_TEXT, IMPORTANCE_LEVELS, THESIS_TEXT, analysisSources, metricLine, pageNumbers, pageText, refineLevel, sourceKey, validateAnalysis } from "./stock-analysis.mjs";
 import { reportIdentity } from "./stock-events.mjs";
 import { describeSecurity, isSameCompany } from "./stock-identity.mjs";
-import { formatTime, monitorAuthorization, nextReportDate, sourceGaps } from "./stock-monitor.mjs";
+import { formatTime, monitorAuthorization, nextReportDate, sourceGaps, withFound } from "./stock-monitor.mjs";
 import { outageNews, outageRefs, outagesStand, renderOutages } from "./stock-outages.mjs";
 import { EVIDENCE_TEXT, TYPE_TEXT } from "./stock-sources.mjs";
 import { WATCH_ID_PATTERN, assertPlainDir, checkStockText, ensurePrivateDir, isLink, resolveStockWatchDir, resolveWatched } from "./stock-watchlist.mjs";
@@ -631,7 +631,7 @@ export function renderMissedSection(items, { timezone = DEFAULT_TIMEZONE } = {})
   const sorted = [...items].sort((left, right) => eventTime(right.event) - eventTime(left.event));
   const lines = [
     "**Found late**",
-    "These came out days before I found them, usually because checks weren't running, so I haven't analysed them:",
+    "These came out days before I found them, as checks weren't running or I had yet to find where the company publishes. I haven't analysed them:",
     ...sorted.slice(0, ALSO_MAX_LINES).map(({ record, event }) => itemLine(record, event, { timezone })),
   ];
   if (sorted.length > ALSO_MAX_LINES) lines.push(`(${sorted.length - ALSO_MAX_LINES} more; ask what's new to see them.)`);
@@ -1107,18 +1107,19 @@ export async function runStockAlerts({
   const items = [];
   const groups = [];
   let unreadableNotes = 0;
-  for (const record of records) {
+  for (const saved of records) {
     let monitorState;
     let alertState;
     try {
-      monitorState = monitorStore.read(record.id);
-      alertState = alertStore.read(record.id) ?? emptyAlertState(record.id);
+      monitorState = monitorStore.read(saved.id);
+      alertState = alertStore.read(saved.id) ?? emptyAlertState(saved.id);
     } catch (error) {
       report.issues.push(error.message);
       unreadableNotes += 1;
       continue;
     }
     if (!monitorState) continue;
+    const record = withFound(saved, monitorState);
     const known = new Set(monitorState.events.map((event) => event.id));
     const fresh = {};
     for (const event of monitorState.events) {
