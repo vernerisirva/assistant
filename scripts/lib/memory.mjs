@@ -182,7 +182,7 @@ function decide(entries, input, today) {
   return { index, existing, beside, reason };
 }
 
-const isRecipeLanguage = ({ category, key }) => category === "food" && key === "recipe-language";
+export const isRecipeLanguage = ({ category, key }) => category === "food" && key === "recipe-language";
 const newestFirst = (left, right) => String(right.updatedAt ?? "").localeCompare(String(left.updatedAt ?? ""));
 
 /** An entry under the name it has today. One without a letter or digit in its key keeps that. */

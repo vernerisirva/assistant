@@ -79,17 +79,20 @@ describe("a memory's name", () => {
 
   it("is one for each preference that code reads, whatever it is called", () => {
     const names = {
-      "food/recipe-language": ["food Recipe Language", "food recipe_language", "food recipes-language", "food receptspråk", "food reseptien-kieli", "food reseptikieli", "general recipe-language", "tone language of recipes", "general språk på recept"],
-      "golf/normal-week": ["golf normal-golf-week", "golf Normal week", "golf usual_week", "golf vanlig vecka", "golf normaali golfviikko", "schedule normal golf week", "schedule vanlig golfvecka"],
+      "food/recipe-language": ["food Recipe Language", "food recipe_language", "food recipes-language", "food receptspråk", "food reseptien-kieli", "food reseptikieli", "general recipe-language", "tone language of recipes", "general språk på recept", "food receptens språk", "food språk", "food ruokaohjeiden kieli"],
+      "golf/normal-week": ["golf normal-golf-week", "golf Normal week", "golf usual_week", "golf vanlig vecka", "golf normaali golfviikko", "golf vanlig golfvecka", "golf min_vanliga_golfvecka", "golf tavallinen-golfviikko", "schedule my normal golf week", "schedule vanlig golfvecka"],
       "golf/cue-word": ["golf cue word", "golf Cue_Word", "golf swing-cue", "golf golf-cue-word", "general golf-cue-word"],
-      "work/deep-work-block": ["work deep work block", "work deepwork_block"],
-      "sleep/target-wake-time": ["sleep wake-up-time", "sleep Target wake time", "sleep väckningstid", "sleep heräämisaika"],
+      "work/deep-work-block": ["work deep work block", "work deepwork_block", "work djup arbetsblock", "work djuparbetsblock", "work djupt-arbete-pass", "work syvätyöjakso", "work syvän_työn_jakso", "work syva tyo blokki"],
+      "sleep/target-wake-time": ["sleep wake-up-time", "sleep Target wake time", "sleep väckningstid", "sleep mål väckningstid", "sleep heräämisaika", "sleep tavoiteherätysaika"],
       // Something else, or not surely the same.
       "food/recipe-ideas": ["food recipe ideas"],
       "general/language": ["general language"],
       "golf/cue-card": ["golf cue card"],
       "schedule/normal-week": ["schedule normal-week"],
       "schedule/wake-up-time": ["schedule wake-up time"],
+      "sleep/usual-wake-up-time": ["sleep usual wake-up time"],
+      "work/deep-work-time": ["work deep work time"],
+      "golf/next-week": ["golf next week"],
       "general/mothers-birthday": ["general Mother's birthday", "general mother’s_birthday", "general mothers birthday"],
       "work/cue-word": ["work cue-word"],
     };
@@ -151,6 +154,16 @@ describe("the language of recipes", () => {
     }
     assert.equal(memory.text(), before);
     assert.equal(savedRecipeLanguage(memory.path), "fi");
+  });
+
+  memoryTest("counts under its own name, and the assistant hears so when it is saved as something else", async (memory) => {
+    for (const [category, key, value] of [["food", "cooking", "wants recipes in Finnish"], ["general", "matlagning", "recepten på finska"], ["food", "ruoanlaitto", "reseptit suomeksi"], ["food", "cooking", "recipes in English are fine"]]) {
+      const { remembered, note } = await memory.remember({ category, key, value });
+      assert.deepEqual([remembered, /^Meal plans take the language of their recipes only from food\/recipe-language\./.test(note)], [true, true], value);
+    }
+    for (const [key, value] of [["recipe-language", "Finnish"], ["cookbook", "likes the Finnish one"], ["recipes", "prefers quick recipes"]]) {
+      assert.equal((await memory.remember({ category: "food", key, value })).note, undefined, value);
+    }
   });
 
   memoryTest("counts on the days it holds, and isn't taken from a sensitive memory", async (memory) => {

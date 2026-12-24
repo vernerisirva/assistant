@@ -10,22 +10,24 @@
 import { isSameKey } from "./memory-guard.mjs";
 import { cleanLine, comparableText } from "./text-safety.mjs";
 
-const NORMAL = "(?:normal|usual|regular|typical|vanlig|ordinarie|normaali|tavallinen)";
+const NORMAL = "(?:normal|usual|regular|typical|vanliga?|ordinarie|normala?|normaali|tavallinen)";
 // The preferences that code reads, and what else they are called: "<category> <key>" in plain letters. One filed in another
 // category counts only when its key says enough by itself.
 const SETTINGS = [
-  ["food", "recipe-language", "\\w+ (?:(?:food )?recipes? lang(?:uage)?s?|languages? (?:of|for|in) (?:my |the |all )?recipes?|recept(?:s|en|ens)? ?sprak(?:et)?|sprak(?:et)? (?:pa|for|i) (?:mina )?recept(?:en)?|resep\\w+ kieli|reseptikieli)"],
+  ["food", "recipe-language", "\\w+ (?:(?:food )?recipes? lang(?:uage)?s?|languages? (?:of|for|in) (?:all )?recipes?|(?:mat ?)?recept(?:s|en|ens)? ?sprak(?:et)?|sprak(?:et)? (?:pa|for|i) (?:mat)?recept(?:en)?|(?:resep|ruokaohje)\\w+ kieli|reseptikieli)|food (?:language|sprak|kieli)"],
   ["golf", "normal-week", `(?:golf (?:golf )?${NORMAL}|\\w+ ${NORMAL} golf) ?(?:golf ?)?(?:week|vecka|viikko)`],
   ["golf", "cue-word", "(?:golf|\\w+ golf) (?:swing )?(?:cue(?: ?word)?|cue ?ord|nyckelord|avainsana)"],
-  ["work", "deep-work-block", "work deep ?work blocks?"],
-  ["sleep", "target-wake-time", "sleep (?:target )?(?:wake ?(?:up )?time|vackningstid|heraamisaika|heratysaika)"],
-].map(([category, key, called]) => ({ name: { category, key }, called: new RegExp(`^${called}$`) }));
+  ["work", "deep-work-block", "work (?:deep ?work blocks?|djupt? ?arbet(?:e|s)? ?(?:block|pass)|syvan? ?tyon? ?(?:jakso|blokki))"],
+  ["sleep", "target-wake-time", "sleep (?:(?:target|goal|mal|tavoite) ?)?(?:wake ?(?:up )?time|(?:upp)?vac?kningstid|heraamisaika|heratysaika)"],
+].map(([category, key, called]) => ({ name: { category, key }, called: new RegExp(`^(?:${called})$`) }));
+// "My normal golf week" is the normal golf week.
+const MINE = new Set(["my", "the", "min", "mitt", "mina", "minun", "oma", "omat"]);
 
 /** A memory's category and key as they are stored, shown and compared; the key is empty when it has no letter or digit. */
 export function nameOf({ category, key }) {
   const text = cleanLine(key, { markup: true }).toLowerCase().replace(/['’]/g, "");
   const words = (text.startsWith(`${category}/`) ? text.slice(category.length + 1) : text).match(/[\p{L}\p{N}]+/gu) ?? [];
-  const called = comparableText([category, ...words].join(" "));
+  const called = comparableText([category, ...words.filter((word) => !MINE.has(word))].join(" "));
   return SETTINGS.find((setting) => setting.called.test(called))?.name ?? { category, key: words.join("-") };
 }
 

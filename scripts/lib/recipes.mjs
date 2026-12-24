@@ -47,6 +47,10 @@ export function parseRecipeLanguage(value) {
   return named.length === 1 && named[0] !== "other" && !clausesOf(text).some((clause) => saysNo(clause)) ? named[0] : null;
 }
 
+const RECIPES = word("recipes?|(?:mat)?recept\\p{L}*|(?:ruoka)?resept\\p{L}*|ruokaohje\\p{L}*");
+/** Whether a text says something about recipes and a language: "recipes in Finnish please". */
+export const isAboutRecipeLanguage = (text) => RECIPES.test(text) && LANGUAGES_NAMED.some(([, names]) => names.test(text));
+
 /** What the assistant is told when a language to remember is none of these. */
 export const RECIPE_LANGUAGE_HELP =
   'Plans write recipes in Swedish or Finnish, all of them in one language, so that is what food/recipe-language says: run it again with "value": "Swedish" or "Finnish". If the user wants another language, or both, tell them this and ask which of the two it should be.';
