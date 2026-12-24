@@ -129,6 +129,7 @@ import { shortWeekday, weekDates } from "./lib/weekly-plan-dates.mjs";
 import { foodLimits } from "./lib/food-limits.mjs";
 import { memoriesOn, savedRecipeLanguage } from "./lib/memory.mjs";
 import { DEFAULT_RECIPE_LANGUAGE, RecipeInputError, formatRecipeClarification, localizedMealName } from "./lib/recipes.mjs";
+import { withOutcome } from "./lib/approval-log.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
 import { reportCliError } from "./lib/redact.mjs";
 import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
@@ -231,14 +232,16 @@ export async function runWeeklyPlanCli(argv, overrides = {}) {
     else parsed.options.replyText = await reply;
   }
 
-  const result = await runCommand(parsed, context);
+  const result = await withOutcome(context.questions, () => runCommand(parsed, context));
   noteQuestion(result, context);
   return result;
 }
 
 /** What an OK to a shown plan, or to a shown change of an applied one, is an answer to (open-questions.mjs). */
-const planQuestion = (planId, version, { now }) => ({ key: `plan ${planId} v${version}`, does: "create", now: now() });
-const changeQuestion = (planId, record, { now }) => ({ key: `change to ${planId}: ${record.digest}`, does: "change", now: now() });
+const planQuestion = (planId, version, { now }) => ({ key: `plan ${planId} v${version}`, does: "create", now: now(), action: "weekly-plan.create", proposal: `${planId}:v${version}` });
+const changeQuestion = (planId, record, { now }) => ({ key: `change to ${planId}: ${record.digest}`, does: "change", now: now(), action: "weekly-plan.change", proposal: `${planId}:${record.id}` });
+/** What the log of decisions calls the end of a plan or of a change to one (approval-log.mjs). Any other status changed nothing. */
+const OUTCOMES = { applied: "done", applied_with_errors: "partly", failed: "failed" };
 /** Whether a plan is shown for an OK, or says that not all of it could be created and an OK tries again. */
 const asksAboutPlan = ({ status, version }) => ["pending", "failed", "applied_with_errors"].includes(status) && Boolean(version);
 
@@ -1112,6 +1115,7 @@ async function accept(options, context) {
   const isYes = yes !== null || asksToCreate(options.replyText);
   const problem = yes && context.questions.problemWith({ ...question, yes });
   if (problem) {
+    context.questions.uncounted?.(question, problem);
     const isSeen = problem !== "unseen";
     if (isSeen) context.questions.asked(question);
     return {
@@ -1154,6 +1158,7 @@ async function applyNow(planId, { trigger, expectedVersion }, context) {
     timezone: context.settings().timezone,
     lockWaitMs: context.lockWaitMs,
   });
+  context.questions.finished?.(OUTCOMES[result.document.status] ?? "not_done");
   const week = formatWeekLabel(result.document.weekStart);
   if (result.reason === "change-open") {
     const hold = result.document.revisionHold;
@@ -1510,9 +1515,12 @@ async function applyDue(options, context) {
         continue;
       }
     }
+    const { status, currentVersion: version, apply } = result.document;
+    const question = planQuestion(planId, version, context);
+    // It may be one the user had said OK to, in a run that was cut off.
+    if (OUTCOMES[status]) context.questions.settled?.(question, apply?.trigger === "deadline" ? "no_objection" : "yes", OUTCOMES[status]);
     if (!result.summary) continue;
-    const { status, currentVersion: version } = result.document;
-    const { key, does } = planQuestion(planId, version, context);
+    const { key, does } = question;
     say(result.summary, asksAboutPlan({ status, version }) ? [{ key, does }] : []);
   }
   // A change the user asked for that was never finished kept a shown plan
@@ -1720,6 +1728,7 @@ async function reconcileApply(options, context) {
   const yes = record && readYes(options.replyText, YES_TO.change);
   const problem = yes && context.questions.problemWith({ ...question, askedAt: record.createdAt, yes });
   if (problem) {
+    context.questions.uncounted?.(question, problem);
     return {
       status: "proposed",
       planId,
@@ -1746,6 +1755,7 @@ async function reconcileApply(options, context) {
     timezone: context.settings().timezone,
     lockWaitMs: context.lockWaitMs,
   });
+  context.questions.finished?.(OUTCOMES[result.status] ?? "not_done");
   if (result.status === "not_approved") {
     return {
       status: "not_approved",

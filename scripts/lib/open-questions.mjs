@@ -18,6 +18,7 @@
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { createApprovalLog, withDecisions } from "./approval-log.mjs";
 import { resolveOpenClawStateDir } from "./commands.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
 
@@ -30,14 +31,19 @@ const LONGEST_TURN_MS = 10 * 60_000;
 /** For a caller that keeps no log. */
 export const NO_LOG = Object.freeze({ asked() {}, agreed() {}, refused() {}, problemWith: ({ yes }) => (yes.count > 1 ? "which" : null) });
 
-/** The log of this checkout, for the commands the agents run. A memory kept elsewhere, as in a test, has its own. */
+/** The log of this checkout, for the commands the agents run, together with what was decided (approval-log.mjs). */
 export function liveQuestions({ root, env = process.env, stateDir }) {
   let turn;
+  const questions = createQuestionLog({ file: () => fileOf("questions.json", { root, env, stateDir }), turn: () => (turn ??= { id: currentTurn({ root, env }) }).id });
+  return withDecisions(questions, liveDecisions({ root, env, stateDir }));
+}
+
+export const liveDecisions = (place) => createApprovalLog({ file: () => fileOf("decisions.jsonl", place) });
+
+/** A memory kept elsewhere, as in a test, has its own logs. */
+function fileOf(name, { root, env = process.env, stateDir }) {
   const { ASSISTANT_MEMORY_PATH: elsewhere } = env;
-  return createQuestionLog({
-    file: () => (elsewhere ? join(dirname(elsewhere), "questions.json") : join(stateDir ?? resolveOpenClawStateDir(env, root), "approvals/questions.json")),
-    turn: () => (turn ??= { id: currentTurn({ root, env }) }).id,
-  });
+  return elsewhere ? join(dirname(elsewhere), name) : join(stateDir ?? resolveOpenClawStateDir(env, root), "approvals", name);
 }
 
 /**

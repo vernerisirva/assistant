@@ -485,17 +485,23 @@
     "acceptedExamples": ["approve", "ok", "okay", "that's ok", "yes do it", "yes, looks good", "ja, det ser bra ut", "joo, näyttää hyvältä", "go ahead", "proceed", "sounds good", "looks good", "sure"],
     "rejectedExamples": ["no", "do not approve", "stop", "cancel", "is that ok?", "maybe ok", "yes, but move gym to friday"]
   },
-  "auditLogFields": [
-    "timestamp",
-    "agent",
-    "action",
-    "target",
-    "expectedEffect",
-    "risk",
-    "approvalOptions",
-    "decision",
-    "result"
-  ],
+  "approvalLog": {
+    "about": "What the user agreed to and declined, kept by scripts/lib/approval-log.mjs. An entry holds these fields and nothing else.",
+    "fields": [
+      "at",
+      "action",
+      "proposal",
+      "decision",
+      "reason",
+      "outcome"
+    ],
+    "neverIncludes": [
+      "titles-names-or-values",
+      "what-the-user-wrote",
+      "credentials"
+    ],
+    "keptDays": 90
+  },
   "trustLadder": [
     {
       "mode": "confirm-before-action",

@@ -28,6 +28,7 @@ import {
   savePlaybook,
   updatePlaybook,
 } from "./lib/playbooks.mjs";
+import { withOutcome } from "./lib/approval-log.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
 import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
 import { reportCliError } from "./lib/redact.mjs";
@@ -76,7 +77,9 @@ export function parsePlaybookArgs(argv) {
   return { command, options };
 }
 
-export async function runPlaybookCli(
+export const runPlaybookCli = (argv, options = {}) => withOutcome(options.questions, () => runCommand(argv, options));
+
+async function runCommand(
   argv,
   {
     root = projectRoot,

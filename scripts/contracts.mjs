@@ -73,6 +73,7 @@ import {
 } from "./lib/contracts.mjs";
 import { mergedEnv } from "./lib/env.mjs";
 import { changedJobs, createGatewayCron, createProjectOpenClawRunner, publicCronJob } from "./lib/live-cron.mjs";
+import { withOutcome } from "./lib/approval-log.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
 import { reportCliError } from "./lib/redact.mjs";
 
@@ -210,7 +211,8 @@ export async function runContractsCli(argv, overrides = {}) {
     case "ack":
       return acknowledgeAlert({ store, watchStore: context.watchStore, input: await readJsonInput(context.stdin), today });
     default: {
-      const result = runContractAction(command, await readJsonInput(context.stdin), { store, now, today, watchRunning: context.watchRunning(), questions: context.questions });
+      const input = await readJsonInput(context.stdin);
+      const result = await withOutcome(context.questions, () => runContractAction(command, input, { store, now, today, watchRunning: context.watchRunning(), questions: context.questions }));
       // An ended or deleted contract's watch notes (alerts, research) go with it.
       const goneId = (command === "remove" && result.status === "removed" && result.contractId) || (command === "end" && result.status === "saved" && result.contract?.id);
       if (goneId) context.watchStore.remove(goneId);
