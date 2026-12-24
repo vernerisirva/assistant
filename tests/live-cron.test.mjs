@@ -58,6 +58,7 @@ describe("live cron adapter: reading the Gateway", () => {
       lastRunAt: new Date(1790350200024).toISOString(),
       lastStatus: "error",
       lastErrorReason: "auth",
+      failuresInARow: 0,
       warnings: [],
     });
   });
@@ -351,10 +352,11 @@ describe("live cron adapter: changes", () => {
 
   it("finds definition changes but ignores run state", () => {
     const before = normalizeCronJob(sampleRawJobs()[1]);
-    const ran = normalizeCronJob({ ...sampleRawJobs()[1], updatedAtMs: 1, state: { lastRunAtMs: 2, lastRunStatus: "ok" }, lastRunStatus: "ok" });
+    const ran = normalizeCronJob({ ...sampleRawJobs()[1], updatedAtMs: 1, state: { lastRunAtMs: 2, lastRunStatus: "error", consecutiveErrors: 3 }, lastRunStatus: "error" });
     const edited = normalizeCronJob({ ...sampleRawJobs()[1], payload: { kind: "agentTurn", message: "new", timeoutSeconds: 180 } });
 
     assert.deepEqual(changedJobs([before], [ran]), []);
+    assert.deepEqual(changedJobs([{ ...before }], [{ ...ran }]), []);
     assert.deepEqual(changedJobs([before], [edited]), [
       { id: "routine-workout", name: "Assistant routine: workout-window", change: "changed", fields: ["payload.message"] },
     ]);

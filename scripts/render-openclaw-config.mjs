@@ -8,6 +8,7 @@ import { mergedEnv, requiredEnvReport, REQUIRED_ENV_KEYS } from "./lib/env.mjs";
 import { codexHomeFiles } from "./lib/codex-home.mjs";
 import { loadCommandPolicy } from "./lib/command-policy.mjs";
 import { readJson, projectPath, safeGeneratedPath, safeOpenClawPath } from "./lib/config.mjs";
+import { RETRY_AFTER_MINUTES } from "./lib/live-cron.mjs";
 import { reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
@@ -97,6 +98,12 @@ export function buildOpenClawConfig(env, root = projectRoot) {
   return {
     gateway: {
       mode: "local",
+    },
+    cron: {
+      retry: {
+        maxAttempts: RETRY_AFTER_MINUTES.length,
+        backoffMs: RETRY_AFTER_MINUTES.map((minutes) => minutes * 60_000),
+      },
     },
     plugins: {
       ...(codexPluginPath

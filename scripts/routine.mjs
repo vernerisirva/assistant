@@ -119,9 +119,10 @@ export async function runRoutineCli(
   const routineId = parsed.command;
   if (parsed.options.findingsJsonStdin) {
     const findings = await readFindings(stdin);
-    const context = { timezone, now: at, sent: log.sentBefore({ routineId, now: at, timezone }), owed: owed({ now: at, timezone }) };
-    const submitted = Array.isArray(findings?.items) ? findings.items.length : 0;
     const run = { from: routineJobName(routineId), now: at, runMs: ONE_RUN_MS };
+    const waiting = outbox.read().filter(({ from }) => from === run.from).map((message) => message.at);
+    const context = { timezone, now: at, sent: log.sentBefore({ routineId, now: at, timezone, waiting }), owed: owed({ now: at, timezone }) };
+    const submitted = Array.isArray(findings?.items) ? findings.items.length : 0;
     const keep = (status, { text }) => (text === "NO_REPLY" ? outbox.forget(run) : outbox.keep({ ...run, text, status }));
     let notice = buildRoutineNotice(routineId, findings, { ...context, final: log.isCorrection({ routineId, now: at }) });
     if (notice.problems.length > 0) {
@@ -129,13 +130,13 @@ export async function runRoutineCli(
       notice = buildRoutineNotice(routineId, findings, { ...context, final: true });
       // It goes back only when it is kept as it is, should the turn end without a correction, and the log remembers that
       // it asked. The next try would otherwise be refused too.
-      if (keep("returned", notice) && log.note({ routineId, notice, submitted, status: "returned", now: at })) {
+      if (keep("returned", notice) && log.note({ routineId, notice, submitted, status: "returned", kept: true, waiting, now: at })) {
         throw new Error(["Nothing was sent yet. Correct this, or leave out what you can't correct, and run the same command once more with all your findings:", ...problems.map((line) => `- ${line}`)].join("\n"));
       }
     }
-    log.note({ routineId, notice, submitted, status: "printed", now: at });
     const waits = notice.included > 0 && (await waitsForMorning(at, { quietHours, timezone, cronOf: () => jobs.cronOf(run.from) }));
     const isKept = keep(waits ? "held" : "printed", notice);
+    log.note({ routineId, notice, submitted, status: "printed", kept: isKept, waiting, now: at });
     return { routineId, text: waits && isKept ? "NO_REPLY" : notice.text, included: notice.included, dropped: notice.dropped.map(({ index, problems }) => ({ index, problems })) };
   }
 

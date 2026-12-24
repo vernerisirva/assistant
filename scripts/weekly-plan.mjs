@@ -123,6 +123,8 @@ import {
 } from "./lib/weekly-plan-reconcile.mjs";
 import { WEEKLY_PLAN_APPLY_JOB, WEEKLY_PLAN_PROPOSE_JOB, buildWeeklyPlanCronCommands, buildWeeklyPlanCronJobs, weeklyPlanJobStatus } from "./lib/weekly-plan-cron.mjs";
 import { NO_JOBS, createGatewayCron, createJobLookup, createProjectOpenClawRunner } from "./lib/live-cron.mjs";
+import { untoldFailures } from "./lib/failed-turns.mjs";
+import { NO_ROUTINE_LOG, createRoutineLog } from "./lib/routine-log.mjs";
 import { NO_OUTBOX, createOutbox, tendOutbox } from "./lib/outbox.mjs";
 import { inQuietHours, waitsForMorning } from "./lib/quiet-hours.mjs";
 import { localDateInTimeZone } from "./lib/routine-skips.mjs";
@@ -320,6 +322,7 @@ function createContext({
   nodePath = process.execPath,
   outbox = NO_OUTBOX,
   jobs = NO_JOBS,
+  log = NO_ROUTINE_LOG,
 } = {}) {
   const resolvedStateDir = stateDir ?? resolveOpenClawStateDir(env, root);
   const loadedSchedules = () => schedules ?? readJson(projectPath(root, "config/schedules.json"));
@@ -400,6 +403,7 @@ function createContext({
     openclawCommand,
     outbox,
     jobs,
+    log,
   };
 }
 
@@ -1451,7 +1455,7 @@ function describeStatus(summary, { timezone, today, recoverable, openChanges }) 
 async function applyDue(options, context) {
   const store = context.store;
   const now = context.now();
-  const { timezone, quietHours } = context.settings();
+  const { timezone, quietHours, roundMinutes } = context.settings();
   const today = localDateInTimeZone(now, timezone);
   const quiet = inQuietHours(now, { quietHours, timezone });
   const unkept = [];
@@ -1540,7 +1544,18 @@ async function applyDue(options, context) {
       trouble.push(`Weekly plan ${document.weekId} is on hold for a change, and that couldn't be recorded: ${describeError(error)}`);
     }
   }
-  // What couldn't even be noted in the plan comes back at every check, but is told once a day.
+  // The scheduled turns that failed. Once an hour is often enough, and at night nobody would be told.
+  if (!quiet && now.getUTCMinutes() < roundMinutes) {
+    for (const { text, failure } of await failedTurns(context, { now, timezone })) {
+      if (context.log.noteFailure({ failure, now })) {
+        say(text);
+        continue;
+      }
+      failures += 1;
+      trouble.push(text);
+    }
+  }
+  // What couldn't even be noted comes back at every check, but is told once a day.
   if (trouble.length > 0 && !(await toldOfTrouble(context, now))) for (const text of trouble) say(text);
   const text = await tendOutbox(context.outbox, {
     unkept,
@@ -1553,6 +1568,16 @@ async function applyDue(options, context) {
     asked: (question) => context.questions.asked({ ...question, now: context.now() }),
   });
   return { text, failures };
+}
+
+/** The scheduled turns the user doesn't know have failed (failed-turns.mjs). While the scheduler doesn't answer, there are none to tell. */
+async function failedTurns({ jobs, log, store }, { now, timezone }) {
+  try {
+    const weeks = new Set(store.listPlans().map(({ weekStart }) => weekStart));
+    return await untoldFailures({ jobs, log, hasPlan: (weekStart) => weeks.has(weekStart), now, timezone });
+  } catch {
+    return [];
+  }
 }
 
 /** Whether a check that went wrong has reached the user within a day, as the scheduler's own history shows. */
@@ -1996,12 +2021,14 @@ function parseJsonOutput(stdout) {
   }
 }
 
-/** The messages and the scheduled jobs of this checkout. Only the command itself uses them, so a test can't touch them. */
+/** The messages, the scheduled jobs and the routines' log of this checkout. Only the command itself uses them, so a test can't touch them. */
 function live() {
   const env = mergedEnv(projectPath(projectRoot, ".env"));
+  const stateDir = resolveOpenClawStateDir(env, projectRoot);
   return {
-    outbox: createOutbox({ stateDir: resolveOpenClawStateDir(env, projectRoot) }),
+    outbox: createOutbox({ stateDir }),
     jobs: createJobLookup(createGatewayCron({ root: projectRoot, env })),
+    log: createRoutineLog({ stateDir }),
   };
 }
 

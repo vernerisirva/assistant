@@ -29,6 +29,13 @@ export const LIVE_CRON_SOURCE = "openclaw-gateway";
  */
 export const LIVE_CRON_RESTART_REQUIRED = false;
 
+/**
+ * A scheduled turn that fails for a reason that may pass is tried again after these pauses, a good hour in all: `cron.retry`
+ * in the rendered config. By itself the scheduler gives up after three times, which are six minutes. What it gives up is told
+ * (failed-turns.mjs).
+ */
+export const RETRY_AFTER_MINUTES = Object.freeze([0.5, 1, 5, 15, 60]);
+
 const JOB_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const KNOWN_SCHEDULE_KINDS = new Set(["cron", "at", "every"]);
 // Read-view fields that change on every run; they are not part of what a job is.
@@ -145,18 +152,20 @@ export function createLiveCron({ run, redact = (text) => text }) {
   };
 }
 
-/** What a command that runs in a job may ask about the jobs, by name: their recent runs, newest first, and their own time. */
+/** What a command that runs in a job may ask about the jobs: all of them, and by name their recent runs, newest first, and their own time. */
 export function createJobLookup(cron) {
   let listed;
-  const named = async (name) => (await (listed ??= cron.list())).filter((job) => job.name === name);
+  const list = () => (listed ??= cron.list());
+  const named = async (name) => (await list()).filter((job) => job.name === name);
   return {
+    list,
     runsOf: async (name) => (await Promise.all((await named(name)).map(({ id }) => cron.runs(id, { limit: 200 })))).flat(),
     cronOf: async (name) => (await named(name))[0]?.schedule.expr ?? null,
   };
 }
 
 /** For a caller without a scheduler, such as a test of one command. */
-export const NO_JOBS = Object.freeze({ runsOf: async () => [], cronOf: async () => null });
+export const NO_JOBS = Object.freeze({ list: async () => [], runsOf: async () => [], cronOf: async () => null });
 
 /**
  * A read-only snapshot for status views. A failed job list makes the snapshot
@@ -311,6 +320,7 @@ export function normalizeCronJob(raw) {
     lastRunAt: timestamp("lastRunAtMs"),
     lastStatus: stringOrNull(state.lastStatus) ?? stringOrNull(state.lastRunStatus) ?? stringOrNull(source.lastRunStatus),
     lastErrorReason: stringOrNull(state.lastErrorReason),
+    failuresInARow: Number.isInteger(state.consecutiveErrors) ? state.consecutiveErrors : 0,
     warnings,
   };
   rawDefinitions.set(job, rawJobDefinition(source));
@@ -571,7 +581,7 @@ function rawJobDefinition(raw) {
 // A copied job has lost its raw definition; its normalized fields still compare.
 function definitionOf(job) {
   if (rawDefinitions.has(job)) return rawDefinitions.get(job);
-  const { status, nextRunAt, lastRunAt, lastStatus, lastErrorReason, warnings, ...definition } = job ?? {};
+  const { status, nextRunAt, lastRunAt, lastStatus, lastErrorReason, failuresInARow, warnings, ...definition } = job ?? {};
   return definition;
 }
 

@@ -374,7 +374,7 @@ describe("a scheduled run", () => {
     });
     const result = await submit([{ ...wrong, deadline: "2026-11-05" }], later(1));
     assert.match(result.text, /\nDeadline: Thu 5 Nov 2026\n/);
-    assert.deepEqual(stored().notices, [{ at: later(1).toISOString(), routineId: "weekly-review", findings: [{ kind: "decision", whatChanged: decision.whatChanged, deadline: "2026-11-05" }] }]);
+    assert.deepEqual(stored().notices, [{ at: later(1).toISOString(), routineId: "weekly-review", kept: true, findings: [{ kind: "decision", whatChanged: decision.whatChanged, deadline: "2026-11-05" }] }]);
     assert.deepEqual(stored().checks.map(({ status, sent }) => [status, sent]), [["returned", 1], ["printed", 1]]);
   });
 
@@ -473,7 +473,7 @@ describe("a scheduled run", () => {
     mkdirSync(join(stateDir, "routines"), { recursive: true });
     const at = later(-7 * 24 * 60).toISOString();
     const odd = [{ at }, { at, routineId: "weekly-review" }, { at, routineId: "weekly-review", findings: [null] }, { at, routineId: "weekly-review", findings: [{ kind: "change" }] }, null, 5];
-    writeFileSync(file(), JSON.stringify({ version: 1, notices: odd, checks: [...odd, { at, routineId: "weekly-review", status: "printed", leftOut: [{}], changed: [] }] }));
+    writeFileSync(file(), JSON.stringify({ version: 1, notices: odd, checks: [...odd, { at, routineId: "weekly-review", status: "printed", leftOut: [{}], changed: [] }], failures: [...odd, { at, ranAt: at }, { at, job: "job-1", what: "weekly plan" }] }));
     assert.equal((await submit([decision])).included, 1);
     assert.match((await runRoutineCli(["weekly-review", "--scheduled"], { schedules, food, memoryEntries: [], log, now: now.toISOString() })).telegramPrompt, /Scheduled rules/);
     assert.equal((await runRoutineCli(["notices"], { schedules, food, log, now: now.toISOString() })).telegramText, "2026-10-25, weekly-review: 1 found, 1 sent.");
