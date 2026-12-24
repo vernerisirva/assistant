@@ -20,6 +20,7 @@
  * writes Todoist: the result is a proposal like any other, and changes nothing
  * before the user approves it.
  */
+import { isTheirs } from "./todoist-own.mjs";
 import { clausesOf, saysNo, word } from "./plan-words.mjs";
 import { PLACEMENT_ORDER, classifyExistingTask, golfWeekOf, keepsOff, placementCost } from "./weekly-plan.mjs";
 import { weekDates } from "./weekly-plan-dates.mjs";
@@ -135,7 +136,7 @@ export function placeAgain({ base, changes, changed, golf, canChange, openTasks,
     }
     // No day gets a second session, whoever made the first.
     const mine = new Set(free.map(taskOf).filter(Boolean));
-    const others = openTasks.filter((task) => !mine.has(task) && classifyExistingTask(task.content) === activity).map(dueOf);
+    const others = openTasks.filter((task) => !mine.has(task) && isTheirs(task) && classifyExistingTask(task.content) === activity).map(dueOf);
     const full = new Set([...standing, ...fixed.map((pin) => pin.date), ...others]);
     const days = dates.filter((date) => usable(activity, date) && !full.has(date));
     return { activity, own: own.length, fixed, free, standing, days, counted, need: given ? 0 : Math.max(0, wanted - fixed.length) };

@@ -10,6 +10,7 @@
  * is attempted again, and each create carries a deterministic request id.
  */
 import { findTodoistDuplicates } from "./todoist-duplicates.mjs";
+import { getTasksWithOwner, isTheirs } from "./todoist-own.mjs";
 import { localDateInTimeZone } from "./routine-skips.mjs";
 import {
   WEEKLY_PLAN_TIMEZONE,
@@ -46,12 +47,12 @@ export const MAX_APPLY_DEFERRALS = 8;
 
 /**
  * The only Todoist capabilities the weekly-plan authorization covers: reading
- * open tasks for the duplicate check and creating a task. There is no update,
+ * open tasks, and whose they are, and creating a task. There is no update,
  * complete, reopen, move, comment or delete here to call by mistake.
  */
 export function createWeeklyPlanTodoistGateway(client) {
   return Object.freeze({
-    getTasks: () => client.getTasks({}),
+    getTasks: () => getTasksWithOwner(client),
     addTask: (payload, options) => client.addTask(payload, options),
   });
 }
@@ -259,10 +260,11 @@ const summaryOf = (document) => formatApplySummary(document, { only: document.ap
  * Reuses the shared duplicate guard. An exact title match with the same due
  * text or the same due date is this task; a recurring task with the same
  * title is treated as already covering it. The same title on another date
- * (last week's session) is a different task.
+ * (last week's session) is a different task, and so is one that others have to
+ * do.
  */
 export function evaluateExisting(operation, tasks) {
-  const result = findTodoistDuplicates(operation.payload, tasks);
+  const result = findTodoistDuplicates(operation.payload, tasks.filter((task) => isTheirs(task, operation.payload.project_id)));
   if (result.status === "none") return { kind: "none" };
   if (result.status === "duplicate") return { kind: "exists", taskId: result.matches[0]?.id ?? null };
   if (result.matches.length === 0) return { kind: "unreadable" };

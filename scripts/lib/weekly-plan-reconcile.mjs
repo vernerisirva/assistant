@@ -42,6 +42,7 @@
 import { createHash } from "node:crypto";
 import { YES_TO, readYes } from "./approval-language.mjs";
 import { findTodoistDuplicates } from "./todoist-duplicates.mjs";
+import { getTasksWithOwner, isTheirs } from "./todoist-own.mjs";
 import { localDateInTimeZone } from "./routine-skips.mjs";
 import { GOLF_ROLES_WITH_TASKS } from "./golf-week.mjs";
 import { readOpenTasksWithRetry } from "./weekly-plan-apply.mjs";
@@ -61,7 +62,7 @@ const ACTION_ORDER = Object.freeze(["create", "update", "delete"]);
 export function createReconciliationTodoistGateway(client) {
   const has = (name) => typeof client?.[name] === "function";
   return Object.freeze({
-    getTasks: () => client.getTasks({}),
+    getTasks: () => getTasksWithOwner(client),
     getTask: (taskId) => client.getTask(taskId),
     ...(has("addTask") ? { addTask: (payload, options) => client.addTask(payload, options) } : {}),
     ...(has("updateTask") ? { updateTask: (taskId, fields, options) => client.updateTask(taskId, fields, options) } : {}),
@@ -349,10 +350,10 @@ export function planReconciliation({ expected, target, openTasks, closed = new M
  * `covering` the activity that day, or `unreadable` when part of the list
  * can't rule out either; null when the day is free. A task in `leaving`
  * doesn't stand in the way, and one that is `claimed` covers only its own
- * operation.
+ * operation. What others have to do that day never does.
  */
 function standingOn(operation, open, { leaving = new Set(), claimed = new Set() }) {
-  const others = without(open, leaving);
+  const others = without(theirsAmong(open, operation), leaving);
   const duplicate = findTodoistDuplicates(operation.payload, [...others.values()]);
   const same = duplicate.matches.find((match) => String(match.dueDate ?? "").slice(0, 10) === operation.date || match.recurring);
   if (same) return { same };
@@ -375,9 +376,9 @@ function sameDayOf(change, open) {
   return change.activity === "shopping" && sameDay.length > 0 ? { sameDay } : {};
 }
 
-/** Open tasks for the change's activity on its day, other than the task it changes. */
+/** The user's open tasks for the change's activity on its day, other than the task it changes. */
 function sameActivityOn(change, open) {
-  return [...open.values()].filter((task) => dueDate(task) === change.date && classifyExistingTask(task.content) === change.activity && String(task.id) !== change.taskId);
+  return [...theirsAmong(open, change).values()].filter((task) => dueDate(task) === change.date && classifyExistingTask(task.content) === change.activity && String(task.id) !== change.taskId);
 }
 
 function update(operation, taskId, task, fromOpId = null) {
@@ -787,7 +788,7 @@ export function staleReasons(record, open, todayDate, changes = record.changes) 
       continue;
     }
     if (change.action === "create") {
-      const duplicate = findTodoistDuplicates(change.payload, [...without(open, new Set(change.sameDay)).values()]);
+      const duplicate = findTodoistDuplicates(change.payload, [...without(theirsAmong(open, change), new Set(change.sameDay)).values()]);
       const same = duplicate.matches.find((match) => String(match.dueDate ?? "").slice(0, 10) === change.date || match.recurring);
       const covering = newcomerOn(change, open, own);
       if (same || covering) reasons.push(`${day}: ${(covering ?? same).content} is in Todoist now.`);
@@ -826,7 +827,7 @@ function newcomerOn(change, open, own) {
  */
 async function alreadyDone(change, open, todoist) {
   if (change.action === "create") {
-    const match = findTodoistDuplicates(change.payload, [...without(open, new Set(change.sameDay)).values()]).matches.find((task) => String(task.dueDate ?? "").slice(0, 10) === change.date);
+    const match = findTodoistDuplicates(change.payload, [...without(theirsAmong(open, change), new Set(change.sameDay)).values()]).matches.find((task) => String(task.dueDate ?? "").slice(0, 10) === change.date);
     return match ? { status: "done", recovered: true, taskId: String(match.id) } : null;
   }
   if (change.action === "update") {
@@ -1047,6 +1048,9 @@ function dueDate(task) {
 function splitOpId(opId) {
   return opId.split(":").slice(0, 2);
 }
+
+/** The open tasks that can be the user's or the plan's own, not what others have to do. */
+const theirsAmong = (open, { payload }) => new Map([...open].filter(([, task]) => isTheirs(task, payload?.project_id)));
 
 function without(open, ids) {
   return ids.size === 0 ? open : new Map([...open].filter(([id]) => !ids.has(id)));

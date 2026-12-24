@@ -4,6 +4,8 @@ export function fakeTodoist() {
   const completed = new Map();
   const calls = { addTask: [], updateTask: [], deleteTask: [], forbidden: [] };
   const failing = new Set();
+  // The user is "me". A test shares a project by adding one with `is_shared`.
+  const projects = [{ id: "inbox", name: "Inbox", is_shared: false }];
   // Adds that reach Todoist but whose answer is lost on the way back.
   const landsThenFails = new Set();
   let nextId = 9000;
@@ -17,8 +19,15 @@ export function fakeTodoist() {
     calls,
     failing,
     landsThenFails,
+    projects,
     async getTasks() {
       return tasks.map((task) => structuredClone(task));
+    },
+    async getProjects() {
+      return structuredClone(projects);
+    },
+    async getUser() {
+      return { id: "me" };
     },
     async getTask(id) {
       if (find(id)) return structuredClone(find(id));
@@ -28,7 +37,7 @@ export function fakeTodoist() {
     async addTask(payload) {
       calls.addTask.push(structuredClone(payload));
       if (failing.has(payload.content)) throw new Error("Todoist API request failed: 500 Internal error");
-      const task = { id: String(nextId++), content: payload.content, description: payload.description ?? "", due: { date: payload.due_string, string: payload.due_string } };
+      const task = { id: String(nextId++), content: payload.content, description: payload.description ?? "", project_id: payload.project_id ?? "inbox", responsible_uid: null, due: { date: payload.due_string, string: payload.due_string } };
       tasks.push(task);
       if (landsThenFails.has(payload.content)) throw new Error("Todoist API request failed: 503 Service unavailable");
       return structuredClone(task);
@@ -66,8 +75,9 @@ export function fakeTodoist() {
     remove(id) {
       tasks.splice(tasks.indexOf(find(id)), 1);
     },
-    addOwn(content, date) {
-      const task = { id: String(nextId++), content, description: "", due: { date, string: date } };
+    /** `more`: another project, or `responsible_uid`, whom it is assigned to. */
+    addOwn(content, date, more = {}) {
+      const task = { id: String(nextId++), content, description: "", project_id: "inbox", responsible_uid: null, due: { date, string: date }, ...more };
       tasks.push(task);
       return task;
     },
