@@ -381,7 +381,7 @@ describe("capability boundaries", () => {
     assert.ok(policy.lowRiskTodoistTaskChanges.approvalStillRequiredWhen.includes("delete-reopen-or-move-task"));
     assert.ok(policy.approvalRequired.find((rule) => rule.domain === "memory").actions.includes("remember-sensitive-preference"));
     assert.ok(policy.approvalRequired.find((rule) => rule.domain === "min-golf").actions.includes("book-tee-time"));
-    assert.match(personalPrompt, /Actions requiring explicit Telegram approval: routine skip\/unskip, quiet-ops mutations/);
+    assert.match(personalPrompt, /Actions requiring explicit Telegram approval: the hard stop points, skipping a routine, changing a scheduled job/);
 
     for (const [id, action] of [
       ["todoist.create", "create-explicit-complete-todoist-task"],

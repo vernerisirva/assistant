@@ -483,6 +483,16 @@ describe("assistant status CLI", () => {
 
     const broken = await assistantStatusGuide({ loadInputs: () => { throw new Error("no such file"); } });
     assert.match(broken, /^Current status:\nIt couldn't be read: no such file\n\n# Status And Automatic Messages\n/);
+
+    // The command itself, in a home without OpenClaw.
+    const home = mkdtempSync(join(tmpdir(), "assistant-status-guide-"));
+    try {
+      const printed = execFileSync(process.execPath, ["scripts/assistant-status.mjs", "guide"], { encoding: "utf8", env: { PATH: dirname(process.execPath), HOME: home } });
+      assert.match(printed, /^Current status:\n/);
+      assert.ok(printed.trimEnd().endsWith(readFileSync(AUTOMATIC_MESSAGES_GUIDE_PATH, "utf8").trim()));
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it("rejects invalid recent-hours values", () => {
