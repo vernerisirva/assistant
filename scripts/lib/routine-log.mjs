@@ -1,0 +1,148 @@
+/**
+ * What the scheduled routines found and sent (`.openclaw/state/routines/notices.json`).
+ *
+ * It is kept so that nothing is told twice, so that a routine that hands in a
+ * finding with a mistake gets one chance to correct it, and so that "why
+ * didn't you tell me?" has an answer. Two lists:
+ *
+ * - `notices`: what the user was sent, the first line of each finding and its
+ *   deadline. Kept for five weeks.
+ * - `checks`: for each time findings were handed in, how many there were, and
+ *   for one that was left out or had to be changed its kind and a reason code.
+ *   Never a text. Kept for 60 days.
+ *
+ * A log that can't be read or written stops no notice: the finding matters
+ * more than the note about it.
+ */
+import { readFileSync, renameSync } from "node:fs";
+import { join } from "node:path";
+import { localDay } from "./notice-deadline.mjs";
+import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
+
+const DAY_MS = 86_400_000;
+const NOTICES_KEPT_MS = 35 * DAY_MS;
+const CHECKS_KEPT_MS = 60 * DAY_MS;
+// A run takes a few minutes. What one routine hands in within this time belongs to the same run.
+const ONE_RUN_MS = 30 * 60_000;
+
+/** For a caller that keeps no log, such as a test of the notice alone. */
+export const NO_ROUTINE_LOG = Object.freeze({ sentBefore: () => [], isCorrection: () => false, note: () => false, read: () => empty() });
+
+export function createRoutineLog({ stateDir }) {
+  const file = join(stateDir, "routines/notices.json");
+
+  const read = () => {
+    try {
+      const { notices, checks } = JSON.parse(readFileSync(file, "utf8"));
+      return { version: 1, notices: notices.filter(isNotice), checks: checks.filter(isCheck) };
+    } catch {
+      return empty();
+    }
+  };
+  const isDamaged = () => {
+    try {
+      const { notices, checks } = JSON.parse(readFileSync(file, "utf8"));
+      return !Array.isArray(notices) || !Array.isArray(checks);
+    } catch (error) {
+      return error.code !== "ENOENT";
+    }
+  };
+  /** Changes the log under its lock. One that can't be read is put aside first, not overwritten. */
+  const change = (edit) =>
+    withFileLockSync(file, () => {
+      if (isDamaged()) renameSync(file, `${file}.damaged`);
+      const state = read();
+      edit(state);
+      writeFileAtomicSync(file, `${JSON.stringify(state, null, 2)}\n`);
+    });
+  const ofThisRun = (routineId, now) => (entry) => entry.routineId === routineId && now.getTime() - Date.parse(entry.at) < ONE_RUN_MS;
+  const keptFor = (ms, now) => (entry) => now.getTime() - Date.parse(entry.at) < ms;
+
+  return {
+    file,
+    read,
+    /** What the user was sent before this run: `{ day, whatChanged, deadline }`, the oldest first. */
+    sentBefore({ routineId, now, timezone }) {
+      const isOfThisRun = ofThisRun(routineId, now);
+      return read()
+        .notices.filter((entry) => !isOfThisRun(entry) && keptFor(NOTICES_KEPT_MS, now)(entry))
+        .flatMap((entry) => entry.findings.map(({ whatChanged, deadline }) => ({ day: localDay(Date.parse(entry.at), timezone), whatChanged, deadline })));
+    },
+    /** Whether a correction was asked for in this run already, which happens once. */
+    isCorrection: ({ routineId, now }) => read().checks.filter(ofThisRun(routineId, now)).some(({ status }) => status === "returned"),
+    /**
+     * Notes what a routine handed in and what came of it. When a run prints its notice more than once, the last counts.
+     * @param status `"returned"` when a correction was asked for, `"printed"` when the text went to the job as its answer
+     * @returns whether it could be noted
+     */
+    note({ routineId, notice, submitted, status, now }) {
+      const at = now.toISOString();
+      const printed = status === "printed";
+      try {
+        change((state) => {
+          const isOfThisRun = ofThisRun(routineId, now);
+          state.notices = state.notices.filter((entry) => !(printed && isOfThisRun(entry)) && keptFor(NOTICES_KEPT_MS, now)(entry));
+          state.checks = state.checks.filter(keptFor(CHECKS_KEPT_MS, now));
+          if (printed && notice.findings.length > 0) {
+            state.notices.push({ at, routineId, findings: notice.findings.map(({ kind, whatChanged, deadline }) => ({ kind, whatChanged, deadline })) });
+          }
+          state.checks.push({
+            at,
+            routineId,
+            status,
+            submitted,
+            sent: printed ? notice.included : 0,
+            leftOut: notice.dropped.map(({ kind, reasons }) => ({ kind: knownWord(kind), reasons })),
+            changed: notice.findings.filter(({ reasons }) => reasons.length > 0).map(({ kind, reasons }) => ({ kind: knownWord(kind), reasons })),
+          });
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
+const empty = () => ({ version: 1, notices: [], checks: [] });
+// An entry in another shape, from a hand edit or another version, is passed over: it must not stop the notice.
+const isEntry = (entry) => Boolean(entry) && typeof entry === "object" && !Number.isNaN(Date.parse(entry.at)) && typeof entry.routineId === "string";
+const isNotice = (entry) => isEntry(entry) && Array.isArray(entry.findings) && entry.findings.every((finding) => typeof finding?.whatChanged === "string");
+const isCheck = (entry) => isEntry(entry) && [entry.leftOut, entry.changed].every((list) => Array.isArray(list) && list.every((item) => Array.isArray(item?.reasons)));
+// A kind the assistant made up is its own text, so only a plain short word is kept.
+const knownWord = (kind) => (/^[a-z][a-z -]{0,23}$/.test(kind ?? "") ? kind : null);
+
+const REASONS = {
+  shape: "it was not in the expected form",
+  kind: "its kind is no reason to write",
+  planned: "it is planned in Todoist or the weekly plan already",
+  "nothing-needed": "it asked nothing of you",
+  "added-here": "Hilla adds what it waits for itself",
+  "own-messages": "it only asked about Hilla's own messages",
+  exercises: "it was an exercise list",
+  passed: "its deadline had passed",
+  repeat: "you were sent it before",
+  what: "it didn't say what changed",
+  why: "why it matters was missing",
+  decision: "the decision was missing",
+  source: "no source was named",
+  deadline: "its date couldn't be read",
+  length: "it was too long",
+};
+
+/** The last weeks of the log in plain words, for "why didn't you tell me?". */
+export function describeRoutineLog(state, { now, timezone, days = 30 }) {
+  const since = now.getTime() - days * DAY_MS;
+  const checks = state.checks.filter((entry) => Date.parse(entry.at) >= since && entry.status !== "returned").reverse();
+  if (checks.length === 0) return `No scheduled routine has handed in findings in the last ${days} days.`;
+  const reasonsOf = (entries) => entries.map(({ kind, reasons }) => `${kind ? `${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind}` : "one finding"}: ${reasons.map((code) => REASONS[code] ?? code).join(", ")}`);
+  return checks
+    .map((entry) => {
+      const day = localDay(Date.parse(entry.at), timezone);
+      const lines = [`${day}, ${entry.routineId}: ${entry.submitted === 0 && entry.sent === 0 ? "nothing to tell" : `${entry.submitted} found, ${entry.sent} sent`}.`];
+      for (const line of reasonsOf(entry.leftOut)) lines.push(`- Left out ${line}.`);
+      for (const line of reasonsOf(entry.changed)) lines.push(`- Sent, but not complete, ${line}.`);
+      return lines.join("\n");
+    })
+    .join("\n");
+}

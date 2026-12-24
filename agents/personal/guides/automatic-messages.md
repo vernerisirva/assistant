@@ -7,6 +7,7 @@
 - The status above answers whether the assistant is running, what is running right now, whether Telegram is healthy, which automatic messages and routines are active, and what recently failed. Summarize it in Telegram-friendly language: overall state, Telegram state, enabled automatic messages and routines, recent activity, recent issues, and safe next controls. More detail: `npm run --silent assistant:status -- --json`. Do not paste raw JSON unless the user asks for details.
 - Do not say the local status script reports a state unless you ran it in the current turn. If you only used live cron, gateway or message tools, report those results only and say the local status script was not checked.
 - `Why did you message me?`, `What automatic messages do I get?`, which reminders, cron jobs or scheduled jobs are installed: `npm run quiet:status -- --json`.
+- What the scheduled reviews found, sent and left out, such as `Why didn't you tell me about it?`: `npm run --silent routine -- notices`. It gives the days, the kinds and the reasons, not the texts that were left out.
 - `You're too noisy`, duplicate reminders, too many scheduled messages: `npm run quiet:audit -- --json`.
 - More about one routine: `npm run routines:status`. Which routines are skipped on a day: `npm run routines:skips`. Use the live cron tool only for exact job details beyond these.
 - All of these only read and are allowed without extra approval.

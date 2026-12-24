@@ -11,6 +11,7 @@ import {
   collectPendingActions,
   comparePendingItems,
   formatPendingActions,
+  owedApprovals,
   redactPendingText,
 } from "../scripts/lib/pending.mjs";
 import { createAwaitingDocument, createWeeklyPlanStore, recordApplyHold, recordGolfQuestion } from "../scripts/lib/weekly-plan-store.mjs";
@@ -265,6 +266,34 @@ describe("pending actions", () => {
         ["Weekly plan for 28 Sep–4 Oct (v1)", null, "Reply OK to create it as shown, ask for a change, or cancel it."],
       ]);
       assert.match(held.items[0].detail, /I couldn't read Todoist when I made it/);
+    } finally {
+      state.cleanup();
+    }
+  });
+
+  it("tells the scheduled review only what waits for the user and won't happen by itself, until its week is over", async () => {
+    const state = withState();
+    const owed = (now) => owedApprovals({ stateDir: state.stateDir, now, timezone: "Europe/Stockholm" });
+    try {
+      assert.deepEqual(owed(SATURDAY_0900), []);
+      await proposePlan(state.stateDir);
+      assert.deepEqual(owed(minutesAfter(SATURDAY_0900, 60)), [], "a plan in its review window applies by itself");
+
+      const { currentVersion } = createWeeklyPlanStore({ stateDir: state.stateDir }).readPlan("wp-2026-W40-abc123");
+      editPlan(state.stateDir, "wp-2026-W40-abc123", (plan) => recordApplyHold(plan, { unaccounted: [{ activity: "gym", date: "2026-09-29" }], now: minutesAfter(SATURDAY_0900, 720) }));
+      const expected = [
+        {
+          whatChanged: `Weekly plan for 28 Sep–4 Oct (v${currentVersion}) still waits for you.`,
+          whyItMatters: "It waits for your OK: I couldn't read Todoist when I made it, and that week has tasks it didn't account for, so nothing is created automatically.",
+          decision: "Reply OK to create it as shown, ask for a change, or cancel it.",
+        },
+      ];
+      assert.deepEqual(owed(new Date("2026-09-27T17:00:00.000Z")), expected, "the evening before its week");
+      assert.deepEqual(owed(new Date("2026-10-03T17:00:00.000Z")), expected, "the day before its last");
+      assert.deepEqual(owed(new Date("2026-10-04T17:00:00.000Z")), [], "the evening its week ends there is nothing left to create");
+
+      writeFileSync(join(state.stateDir, "weekly-plan", "plans", "wp-2026-W41-bad000.json"), "garbage");
+      assert.equal(owed(SATURDAY_0900), null, "a plan that can't be read may be one that waits");
     } finally {
       state.cleanup();
     }

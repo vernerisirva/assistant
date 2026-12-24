@@ -51,7 +51,7 @@ export const weeklyPlanPendingProvider = Object.freeze({
     const today = localDateInTimeZone(now, timezone);
     for (const change of openReconciliations(plans, { today, isBusy: store.isBusy })) {
       const { summary, detail, action } = describeOpenReconciliation(change, { timezone });
-      if (action) items.push({ type: "weekly_plan", source: "weekly-plan", summary, detail, since: change.record.approvedAt ?? change.record.createdAt, deadline: null, requiredAction: action });
+      if (action) items.push({ type: "weekly_plan", source: "weekly-plan", summary, detail, since: change.record.approvedAt ?? change.record.createdAt, deadline: null, lastDay: change.document.weekEnd, requiredAction: action });
       else notes.push(`${summary}. ${detail}`);
     }
     for (const plan of recoverablePlans(plans, today)) {
@@ -65,6 +65,7 @@ export const weeklyPlanPendingProvider = Object.freeze({
           : `Some of its tasks couldn't be created: ${nameTasks(missingTasks(plan, today))}.`,
         since: plan.apply.finishedAt,
         deadline: null,
+        lastDay: plan.weekEnd,
         requiredAction: nothing ? "Reply OK to create it now, ask for a change, or cancel it." : "Say “create the missing ones” to get them.",
       });
     }
@@ -78,6 +79,7 @@ export const weeklyPlanPendingProvider = Object.freeze({
           detail: `You asked for a change at ${formatLocalDateTime(plan.revisionHold.requestedAt, timezone)} that isn't finished${plan.revisionHold.question ? ` (I asked: ${String(plan.revisionHold.question).replace(/\s+/g, " ")})` : ""}, so nothing is created automatically.`,
           since: plan.revisionHold.requestedAt,
           deadline: null,
+          lastDay: plan.weekEnd,
           requiredAction: "Finish the change, say Keep the plan to keep it as shown, or skip the week.",
         });
       } else if (plan.status === "pending" && plan.applyHold?.version === plan.currentVersion) {
@@ -88,6 +90,7 @@ export const weeklyPlanPendingProvider = Object.freeze({
           detail: "It waits for your OK: I couldn't read Todoist when I made it, and that week has tasks it didn't account for, so nothing is created automatically.",
           since: plan.applyHold.at,
           deadline: null,
+          lastDay: plan.weekEnd,
           requiredAction: "Reply OK to create it as shown, ask for a change, or cancel it.",
         });
       } else if (plan.status === "pending" && plan.reviewDeadline) {
@@ -112,6 +115,7 @@ export const weeklyPlanPendingProvider = Object.freeze({
             detail: "The plan is built after your answers; nothing is created before you've seen it.",
             since: plan.awaiting.askedAt,
             deadline: null,
+            lastDay: plan.weekEnd,
             requiredAction: "Say which days you're playing and what to focus on, or ask for the plan and I'll use defaults, or “Skip this week”.",
           });
         } else {
@@ -201,6 +205,21 @@ export function collectPendingActions({ stateDir, now = new Date(), timezone = "
 
   items.sort(comparePendingItems);
   return { items, notes, checked, unavailable };
+}
+
+/**
+ * What Hilla waits for and won't do by itself, for the scheduled review: a plan held for an OK or an unfinished change, one
+ * that couldn't be created, a change to an applied one, each until the last day of its week. A plan in its review window
+ * isn't among them: it applies by itself.
+ * @returns `{ whatChanged, whyItMatters, decision }` for each, or null when the plans couldn't be read
+ */
+export function owedApprovals({ now = new Date(), timezone = "Europe/Stockholm", ...options }) {
+  const { items, unavailable } = collectPendingActions({ ...options, now, timezone, providers: [weeklyPlanPendingProvider] });
+  if (unavailable.length > 0) return null;
+  const today = localDateInTimeZone(now, timezone);
+  return items
+    .filter((item) => !item.deadline && item.lastDay > today)
+    .map((item) => ({ whatChanged: `${item.summary} still waits for you.`, whyItMatters: item.detail, decision: item.requiredAction }));
 }
 
 export function comparePendingItems(left, right) {

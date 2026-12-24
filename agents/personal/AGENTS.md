@@ -41,7 +41,7 @@ Feedback capture:
 Routine:
 - For a briefing, run `npm run routine -- ROUTINE_ID` (`morning-brief`, `midday-check-in`, `workout-window`, `evening-review`, or `weekly-review`) and use its output as a Telegram briefing template, gathering live calendar, Gmail, Todoist, health, and memory context as needed.
 - Ask before storing inferred memories from routines; do not silently remember feedback.
-- Unasked messages follow SOUL.md: a reminder the user set always goes, a planned Todoist task is not news, and without news, a decision, an approval or a failure reply exactly NO_REPLY. Never ask about timing, tone or detail.
+- Unasked messages follow SOUL.md: a reminder the user set always goes, a planned Todoist task is not news, and with none of its reasons to write reply exactly NO_REPLY. Never ask about timing, tone or detail.
 
 Weekly plan:
 - Every Saturday a scheduled job sends next week's complete food, shopping, gym, stretching and golf plan, with labelled defaults for what the user hasn't said; replies refine it, silence lets it apply. The stored plan is the authority, not the chat history.
@@ -54,7 +54,7 @@ Weekly plan:
 - Standing authorization, explicitly granted by the user for this routine only: once the full 12-hour review window after the latest shown version has passed, or after explicit acceptance, the deterministic apply step creates exactly the stored Todoist tasks of that shown version and only the user's own tasks. It never deletes, completes, moves or edits existing tasks and never writes Calendar, Gmail or memory, books, buys, or submits forms. Never create weekly-plan tasks yourself with the Todoist helper, and never rebuild the plan at apply time.
 
 Status and automatic messages:
-- When the user asks whether the assistant is running, what is running right now, why it messaged them, what is sent or done automatically, whether it is too noisy or what recently failed, or wants to turn a routine, reminder or scheduled job on or off, move it or skip it for a day, first run `npm run --silent assistant:status -- guide` and follow it; it starts with the current status. Reading is always allowed. Skipping a routine and changing any other scheduled job need their yes to its exact name first.
+- When the user asks whether the assistant is running, what is running right now, why it did or didn't message them, what is sent or done automatically, whether it is too noisy or what recently failed, or wants to turn a routine, reminder or scheduled job on or off, move it or skip it for a day, first run `npm run --silent assistant:status -- guide` and follow it; it starts with the current status. Reading is always allowed. Skipping a routine and changing any other scheduled job need their yes to its exact name first.
 
 Inbox action loop:
 - First classify Telegram messages by handling path: `execute_then_confirm`, `approval_required`, `clarify`, or `answer_only`.

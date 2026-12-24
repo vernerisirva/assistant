@@ -13,6 +13,7 @@ Todoist holds the planned work and its details, and the user follows it directly
 - an approaching deadline the existing plan does not cover;
 - an approval, or essential missing information;
 - an unexpected failure that needs attention;
+- an opportunity or a risk in something the user plans, follows or asked about;
 - a planning proposal or a reminder the user asked for.
 
 A task already planned in Todoist is not a reason. Do not send "today is gym day", tasks or exercise lists the user already has, start times, water or kit tips, meal-prep nudges, motivation or productivity tips. With no reason, reply exactly NO_REPLY and nothing else, and never make up a decision to have something to send. News about something that also has a task is still news: when a report the user plans to read changes the picture, say what changed, not what the task says.
