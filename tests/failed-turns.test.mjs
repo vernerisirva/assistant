@@ -152,9 +152,9 @@ describe("another scheduled turn failed", () => {
     world.at("2026-12-20T18:00:00.000Z");
     await world.run(REVIEW_JOB, () => world.handIn([]));
     world.at(SUNDAY_19);
-    await world.turnFails(REVIEW_JOB, "model_not_found");
+    await world.turnFails(REVIEW_JOB, "context_overflow");
     await world.checksUntil("2026-12-28T12:00:00.000Z");
-    assert.deepEqual(world.chat, ["The weekly review didn't happen: it failed at 19:00 on Sunday 27 Dec.\nAsk for the weekly review and I'll do it now."]);
+    assert.deepEqual(world.chat, ["The weekly review didn't happen: it failed at 19:00 on Sunday 27 Dec, for a technical reason (context_overflow).\nAsk for the weekly review and I'll do it now."]);
 
     const other = createWorld();
     try {
@@ -213,7 +213,17 @@ describe("another scheduled turn failed", () => {
     world.at("2026-12-29T07:00:00.000Z");
     await world.turnFails("Water the plants", "format");
     await world.checksUntil("2026-12-29T12:00:00.000Z");
-    assert.deepEqual(world.chat, ["“Water the plants” didn't come: it failed at 08:00 on Tuesday 29 Dec."]);
+    assert.deepEqual(world.chat, ["“Water the plants” didn't come: it failed at 08:00 on Tuesday 29 Dec, for a technical reason (format)."]);
+  });
+
+  worldTest("without a reason that can be told: says that it isn't known", async (world) => {
+    world.oneTime.push("Renew the parking permit");
+    world.at("2026-12-29T07:00:00.000Z");
+    await world.turnFails("Renew the parking permit", "");
+    await world.turnFails(REVIEW_JOB, "unclassified");
+    await world.checksUntil("2026-12-29T12:00:00.000Z");
+    assert.match(world.chat[0], /The weekly review didn't happen: it failed at 08:00 on Tuesday 29 Dec, for an unknown reason\./);
+    assert.match(world.chat[0], /“Renew the parking permit” was due at 08:00 on Tuesday 29 Dec and didn't come, for an unknown reason\. It isn't tried again\./);
   });
 
   worldTest("a daily one that keeps failing: told once a week, and again once it has worked in between", async (world) => {
@@ -223,7 +233,7 @@ describe("another scheduled turn failed", () => {
       await world.turnFails("Water the plants", "format");
       await world.checksUntil(`2027-01-0${day}T12:00:00.000Z`);
     }
-    assert.deepEqual(world.chat.map((text) => /at 08:00 on (.+)\.$/.exec(text)[1]), ["Friday 1 Jan", "Thursday 7 Jan"]);
+    assert.deepEqual(world.chat.map((text) => /at 08:00 on (.+?),/.exec(text)[1]), ["Friday 1 Jan", "Thursday 7 Jan"]);
     world.at("2027-01-09T07:00:00.000Z");
     await world.run("Water the plants", async () => "The plants need water.");
     world.at("2027-01-10T07:00:00.000Z");
@@ -335,7 +345,7 @@ describe("telling it", () => {
     assert.equal(world.chat.length, 1);
     const log = createRoutineLog({ stateDir: world.stateDir });
     const { telegramText } = await runRoutineCli(["notices"], { now: world.now().toISOString(), log, outbox: world.outbox });
-    assert.equal(telegramText, "2026-12-26, weekly-review: it failed, and you were told.\n2026-12-26, one-time reminder: it failed (model overloaded), and you were told.\n2026-12-26, weekly plan: it failed (sign-in), and you were told.");
+    assert.equal(telegramText, "2026-12-26, weekly-review: it failed (other), and you were told.\n2026-12-26, one-time reminder: it failed (model overloaded), and you were told.\n2026-12-26, weekly plan: it failed (sign-in), and you were told.");
     assert.doesNotMatch(readFileSync(log.file, "utf8"), /parking|private/);
 
     // Two months later only what happened since is still there.

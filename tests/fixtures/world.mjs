@@ -83,7 +83,7 @@ export function createWorld() {
       const text = await turn();
       clock = new Date(Math.max(clock.getTime(), runAtMs + minutes * MINUTE));
       // What an agent said in a turn that fails goes nowhere.
-      const reached = !fails && text !== "NO_REPLY" && world.telegram;
+      const reached = fails === null && text !== "NO_REPLY" && world.telegram;
       if (reached) world.chat.push(text);
       const failed = fails !== null || exitCode() !== 0;
       reasons.set(name, fails);
@@ -93,7 +93,7 @@ export function createWorld() {
         status: failed ? "error" : "ok",
         delivered: reached && !failed,
         deliveryStatus: reached && !failed ? "delivered" : "not-delivered",
-        ...(failed && !fails ? { failureNotificationDelivery: { delivered: reached, status: reached ? "delivered" : "not-delivered" } } : {}),
+        ...(failed && fails === null ? { failureNotificationDelivery: { delivered: reached, status: reached ? "delivered" : "not-delivered" } } : {}),
       };
       history.set(name, [normalizeCronRun(raw), ...(history.get(name) ?? [])]);
     },

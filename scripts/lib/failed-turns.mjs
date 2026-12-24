@@ -28,7 +28,7 @@ const ONE_TIME_MS = 3 * HOUR_MS;
 const STILL_FAILING_MS = 6 * DAY_MS;
 
 const SIGN_IN = { because: "Hilla's sign-in to its model no longer works", short: "sign-in", fix: signIn };
-// The scheduler's reasons that say something to the user, in the message and in short for the log. The others are technical.
+// The scheduler's reasons that say something to the user, in the message and in short for the log.
 const REASONS = {
   auth: SIGN_IN,
   auth_permanent: SIGN_IN,
@@ -40,15 +40,24 @@ const REASONS = {
   timeout: { because: "it took too long", short: "took too long" },
   "no-plan": { short: "it made no plan" },
 };
+// Its codes for a reason it doesn't know. Any other code is technical, and given as it is.
+const NOT_KNOWN = new Set([null, "other", "unknown", "unclassified", "no_error_details"]);
 
 /** OpenClaw's own command, with the settings of this project: without them it knows none of the agents. */
 function signIn(job) {
   return ` On the computer, run: \`~/${GATEWAY_WRAPPER_PATH} models auth --agent ${job.agentId ?? "personal"} login --provider openai\``;
 }
 
+/** Why a turn failed, to go on with after a sentence's last word. */
+function why(reason) {
+  const { because } = REASONS[reason] ?? {};
+  if (because) return `, because ${because}`;
+  return NOT_KNOWN.has(reason) ? ", for an unknown reason" : `, for a technical reason (${reason})`;
+}
+
 /** A failure as the log has it (routine-log.mjs), in a few words. */
 export function describeFailure({ what, reason }) {
-  const short = REASONS[reason]?.short;
+  const short = REASONS[reason]?.short ?? reason;
   return `${what}: it failed${short ? ` (${short})` : ""}, and you were told.`;
 }
 
@@ -88,7 +97,8 @@ function isOver(job, now) {
   const { payload, schedule, status, enabled, lastRunAt, nextRunAt, lastStatus } = job;
   if (payload.kind !== "agentTurn" || !lastRunAt || status === "running") return false;
   if (now.getTime() - Date.parse(lastRunAt) > NEWS_MS) return false;
-  // The scheduler switches a one-time job off when it gives up. Any other that is off was switched off by the user.
+  // The scheduler switches a one-time job off when it gives up. One the user switches off between two tries looks the same:
+  // then a message too many is better than a reminder that is lost. Any other job that is off was switched off by the user.
   if (schedule.kind === "at") return lastStatus === "error" && !enabled && nextRunAt === null;
   if (!enabled) return false;
   if (lastStatus !== "error") return lastStatus === "ok";
@@ -101,7 +111,6 @@ function lossOf(job, { checks, hasPlan, now, timezone }) {
   const at = formatLocalDateTime(job.lastRunAt, timezone);
   const failed = job.lastStatus === "error";
   const reason = failed ? safeReasonCode(job.lastErrorReason) : null;
-  const because = REASONS[reason] ? `, because ${REASONS[reason].because}` : "";
 
   if (job.name === WEEKLY_PLAN_PROPOSE_JOB) {
     const weekStart = nextWeekStart(ranAt, timezone);
@@ -109,7 +118,7 @@ function lossOf(job, { checks, hasPlan, now, timezone }) {
     return {
       what: "weekly plan",
       reason: failed ? reason : "no-plan",
-      text: `Your weekly plan for ${formatWeekLabel(weekStart)} didn't come: the turn that makes it ${failed ? `failed at ${at}${because}` : `ended at ${at} without one`}. Nothing was planned or created.`,
+      text: `Your weekly plan for ${formatWeekLabel(weekStart)} didn't come: the turn that makes it ${failed ? `failed at ${at}${why(reason)}` : `ended at ${at} without one`}. Nothing was planned or created.`,
       ask: localDateInTimeZone(now, timezone) < weekStart ? "say “plan my next week” and I'll make it" : null,
     };
   }
@@ -119,11 +128,11 @@ function lossOf(job, { checks, hasPlan, now, timezone }) {
     // What it handed in is kept until it arrives (outbox.mjs), so nothing is lost with the turn.
     if (checks.some((check) => check.routineId === routineId && Date.parse(check.at) > ranAt.getTime() - ONE_TIME_MS)) return null;
     const name = routineId.replaceAll("-", " ");
-    return { what: routineId, reason, text: `The ${name} didn't happen: it failed at ${at}${because}.`, ask: `ask for the ${name} and I'll do it` };
+    return { what: routineId, reason, text: `The ${name} didn't happen: it failed at ${at}${why(reason)}.`, ask: `ask for the ${name} and I'll do it` };
   }
   if (job.schedule.kind === "at") {
     const due = formatLocalDateTime(job.schedule.at, timezone);
-    return { what: "one-time reminder", reason, text: `“${job.name}” was due at ${due} and didn't come${because}. It isn't tried again.` };
+    return { what: "one-time reminder", reason, text: `“${job.name}” was due at ${due} and didn't come${why(reason)}. It isn't tried again.` };
   }
-  return { what: "scheduled message", reason, text: `“${job.name}” didn't come: it failed at ${at}${because}.` };
+  return { what: "scheduled message", reason, text: `“${job.name}” didn't come: it failed at ${at}${why(reason)}.` };
 }
