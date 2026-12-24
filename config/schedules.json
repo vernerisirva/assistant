@@ -1,5 +1,9 @@
 {
   "timezone": "Europe/Stockholm",
+  "quietHours": {
+    "start": "22:00",
+    "end": "07:00"
+  },
   "daily": [
     {
       "id": "morning-brief",

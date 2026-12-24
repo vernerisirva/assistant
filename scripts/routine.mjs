@@ -8,22 +8,28 @@
  * attention, and the job sends what `--scheduled --findings-json-stdin` prints
  * for its findings, which is NO_REPLY when nothing qualifies. Findings with a
  * mistake the assistant can correct make that command fail once, with what to
- * correct; the second time it prints what can be sent.
+ * correct; the second time it prints what can be sent. The text is kept until
+ * it has arrived (outbox.mjs), so it isn't lost when Telegram is out of reach
+ * or the turn ends early, and one that is ready at night waits for the morning.
  *
  * `npm run routine -- notices` says what the scheduled routines found, sent
- * and left out in the last weeks, and why.
+ * and left out in the last weeks, and why, and which messages still wait.
  */
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildRoutineBrief, routineIds } from "./lib/routine.mjs";
 import { buildRoutineNotice } from "./lib/routine-notice.mjs";
-import { NO_ROUTINE_LOG, createRoutineLog, describeRoutineLog } from "./lib/routine-log.mjs";
+import { NO_ROUTINE_LOG, ONE_RUN_MS, createRoutineLog, describeRoutineLog } from "./lib/routine-log.mjs";
 import { resolveOpenClawStateDir } from "./lib/commands.mjs";
 import { projectPath, readJson } from "./lib/config.mjs";
 import { mergedEnv } from "./lib/env.mjs";
 import { listMemoryEntries } from "./lib/memory.mjs";
+import { NO_JOBS, createGatewayCron, createJobLookup } from "./lib/live-cron.mjs";
+import { NO_OUTBOX, createOutbox, describeWaiting } from "./lib/outbox.mjs";
 import { owedApprovals } from "./lib/pending.mjs";
+import { waitsForMorning } from "./lib/quiet-hours.mjs";
 import { privateValues, reportCliError } from "./lib/redact.mjs";
+import { routineJobName } from "./lib/routine-cron.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -74,6 +80,8 @@ export async function runRoutineCli(
     now,
     stdin = process.stdin,
     log = NO_ROUTINE_LOG,
+    outbox = NO_OUTBOX,
+    jobs = NO_JOBS,
     owed = () => null,
   } = {},
 ) {
@@ -99,11 +107,12 @@ export async function runRoutineCli(
     : now;
 
   const at = new Date(routineNow ?? Date.now());
-  const { timezone } = schedules;
+  const { timezone, quietHours } = schedules;
 
   if (parsed.command === "notices") {
     const state = log.read();
-    return { ...state, telegramText: describeRoutineLog(state, { now: at, timezone }) };
+    const waiting = describeWaiting(outbox.read(), { timezone });
+    return { ...state, telegramText: [describeRoutineLog(state, { now: at, timezone }), ...waiting].join("\n") };
   }
   if (!ids.includes(parsed.command)) throw new Error(`Unknown routine: ${parsed.command}`);
 
@@ -112,16 +121,22 @@ export async function runRoutineCli(
     const findings = await readFindings(stdin);
     const context = { timezone, now: at, sent: log.sentBefore({ routineId, now: at, timezone }), owed: owed({ now: at, timezone }) };
     const submitted = Array.isArray(findings?.items) ? findings.items.length : 0;
+    const run = { from: routineJobName(routineId), now: at, runMs: ONE_RUN_MS };
+    const keep = (status, { text }) => (text === "NO_REPLY" ? outbox.forget(run) : outbox.keep({ ...run, text, status }));
     let notice = buildRoutineNotice(routineId, findings, { ...context, final: log.isCorrection({ routineId, now: at }) });
     if (notice.problems.length > 0) {
-      // Only when the log remembers that it asked: the next try would otherwise be refused too, and the finding lost.
-      if (log.note({ routineId, notice, submitted, status: "returned", now: at })) {
-        throw new Error(["Nothing was sent yet. Correct this, or leave out what you can't correct, and run the same command once more with all your findings:", ...notice.problems.map((line) => `- ${line}`)].join("\n"));
-      }
+      const { problems } = notice;
       notice = buildRoutineNotice(routineId, findings, { ...context, final: true });
+      // It goes back only when it is kept as it is, should the turn end without a correction, and the log remembers that
+      // it asked. The next try would otherwise be refused too.
+      if (keep("returned", notice) && log.note({ routineId, notice, submitted, status: "returned", now: at })) {
+        throw new Error(["Nothing was sent yet. Correct this, or leave out what you can't correct, and run the same command once more with all your findings:", ...problems.map((line) => `- ${line}`)].join("\n"));
+      }
     }
     log.note({ routineId, notice, submitted, status: "printed", now: at });
-    return { routineId, text: notice.text, included: notice.included, dropped: notice.dropped.map(({ index, problems }) => ({ index, problems })) };
+    const waits = notice.included > 0 && (await waitsForMorning(at, { quietHours, timezone, cronOf: () => jobs.cronOf(run.from) }));
+    const isKept = keep(waits ? "held" : "printed", notice);
+    return { routineId, text: waits && isKept ? "NO_REPLY" : notice.text, included: notice.included, dropped: notice.dropped.map(({ index, problems }) => ({ index, problems })) };
   }
 
   const scheduled = parsed.options.scheduled === true;
@@ -135,12 +150,14 @@ export async function runRoutineCli(
   });
 }
 
-/** The log and the open approvals of this checkout. Only the command itself uses them, so a test can't write there. */
+/** The log, the messages, the jobs and the open approvals of this checkout. Only the command itself uses them, so a test can't touch them. */
 function live() {
   const env = mergedEnv(projectPath(projectRoot, ".env"));
   const stateDir = resolveOpenClawStateDir(env, projectRoot);
   return {
     log: createRoutineLog({ stateDir }),
+    outbox: createOutbox({ stateDir }),
+    jobs: createJobLookup(createGatewayCron({ root: projectRoot, env })),
     owed: ({ now, timezone }) => owedApprovals({ stateDir, now, timezone, secrets: privateValues({ env }) }),
   };
 }

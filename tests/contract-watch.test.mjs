@@ -872,7 +872,7 @@ describe("renewal watch: CLI and scheduler reads", () => {
   });
 
   it("reads the scheduler's run history as timing, outcome and delivery only", async () => {
-    assert.deepEqual(normalizeCronRun({ ts: 5, runAtMs: 1, durationMs: 2, status: "ok", delivered: true, deliveryStatus: "delivered", summary: "the alert text", diagnostics: { summary: "x" } }), { runAtMs: 1, durationMs: 2, status: "ok", delivered: true, deliveryStatus: "delivered" });
+    assert.deepEqual(normalizeCronRun({ ts: 5, runAtMs: 1, durationMs: 2, status: "ok", delivered: true, deliveryStatus: "delivered", summary: "the alert text", diagnostics: { summary: "x" } }), { runAtMs: 1, durationMs: 2, status: "ok", delivered: true, deliveryStatus: "delivered", reached: true });
     const cron = createLiveCron({
       run: async (args) => {
         assert.deepEqual(args, ["cron", "runs", "--id", "job-1", "--limit", "20"]);

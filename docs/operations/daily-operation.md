@@ -266,7 +266,7 @@ The morning brief is a short, read-only daily plan. It covers calendar pressure,
 
 A scheduled job adds `--scheduled` (`npm run --silent routine -- weekly-review --scheduled`): nobody asked for that message, so it looks only for decisions, changes, deadlines that need a choice, approvals, conflicts, connections that need fixing, opportunities and risks, and its final answer is `NO_REPLY` unless one of them needs the user. If its commands keep failing it says so in one line. `docs/setup/routines.md` describes the notice it sends.
 
-What the scheduled routines found, sent and left out in the last weeks, and why (read-only):
+What the scheduled routines found, sent and left out in the last weeks, and why, and which messages haven't arrived yet (read-only):
 
 ```bash
 npm run --silent routine -- notices

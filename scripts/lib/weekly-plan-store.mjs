@@ -418,6 +418,18 @@ export function recordDeliveryFailure(document, { error, now }) {
   };
 }
 
+/** The draft was ready at night. The first check in the morning sends it, and its review window starts then. */
+export function holdDraftForMorning(document, { now }) {
+  if (document.status !== "draft") throw new Error(`Weekly plan ${document.planId} is ${document.status}, not an unshown draft.`);
+  const at = toIso(now);
+  return {
+    ...document,
+    updatedAt: at,
+    delivery: { attempts: 0, ...document.delivery, nextAttemptAt: at },
+    history: [...document.history, { at, event: "held-for-morning", version: document.currentVersion }],
+  };
+}
+
 /** A failed send's error as it is stored, so the same error can be recognised next time. */
 export function deliveryErrorText(error) {
   return String(error ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
@@ -425,12 +437,13 @@ export function deliveryErrorText(error) {
 
 /**
  * Whether the apply check should send this draft now: a send already failed
- * and its pause is over, or the scheduled proposal stored it and no send ever
- * touched it (the job stopped in between). Never after the plan's week.
+ * and its pause is over, it was ready at night, or the scheduled proposal
+ * stored it and no send ever touched it (the job stopped in between). Never
+ * after the plan's week, and not at night (`display` in scripts/weekly-plan.mjs).
  */
 export function isDeliveryRetryDue(document, now, { today }) {
   if (document.status !== "draft" || document.weekEnd < today) return false;
-  if (document.delivery?.attempts > 0) return Date.parse(document.delivery.nextAttemptAt) <= toMs(now);
+  if (document.delivery) return Date.parse(document.delivery.nextAttemptAt) <= toMs(now);
   const scheduled = document.versions.find((entry) => entry.version === document.currentVersion)?.source === "scheduled";
   return scheduled && toMs(now) - Date.parse(document.createdAt) >= UNSENT_DRAFT_GRACE_MS;
 }
@@ -812,7 +825,9 @@ export function summarizeWeeklyPlans(documents, { now = new Date(), currentWeekS
     deferredChecks: document.applyDeferrals?.count ?? 0,
     ...(document.delivery?.attempts > 0
       ? { deliveryAttempts: document.delivery.attempts, deliveryError: document.delivery.lastError, nextDeliveryAt: document.delivery.nextAttemptAt }
-      : {}),
+      : document.delivery
+        ? { heldForMorning: true }
+        : {}),
     ...(document.applyHold && document.applyHold.version === document.currentVersion && document.status === "pending"
       ? { waitingForOk: true, unaccountedTasks: document.applyHold.unaccounted }
       : {}),

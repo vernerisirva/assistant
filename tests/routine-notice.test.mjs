@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { ATTENTION_KINDS, buildRoutineNotice } from "../scripts/lib/routine-notice.mjs";
+import { createOutbox } from "../scripts/lib/outbox.mjs";
 import { createRoutineLog, describeRoutineLog } from "../scripts/lib/routine-log.mjs";
 import { runRoutineCli } from "../scripts/routine.mjs";
 
@@ -352,14 +353,16 @@ describe("what Hilla itself waits for", () => {
 describe("a scheduled run", () => {
   let stateDir;
   let log;
+  let outbox;
   beforeEach(() => {
     stateDir = mkdtempSync(join(tmpdir(), "hilla-notices-"));
     log = createRoutineLog({ stateDir });
+    outbox = createOutbox({ stateDir });
   });
   afterEach(() => rmSync(stateDir, { recursive: true, force: true }));
 
   const submit = (items, at = now, options = {}) =>
-    runRoutineCli(["weekly-review", "--scheduled", "--findings-json-stdin"], { schedules, food, memoryEntries: [], log, now: at.toISOString(), stdin: Readable.from([typeof items === "string" ? items : JSON.stringify({ items })]), ...options });
+    runRoutineCli(["weekly-review", "--scheduled", "--findings-json-stdin"], { schedules, food, memoryEntries: [], log, outbox, now: at.toISOString(), stdin: Readable.from([typeof items === "string" ? items : JSON.stringify({ items })]), ...options });
   const later = (minutes, at = now) => new Date(at.getTime() + minutes * 60_000);
   const file = () => join(stateDir, "routines/notices.json");
   const stored = () => JSON.parse(readFileSync(file(), "utf8"));
@@ -372,7 +375,24 @@ describe("a scheduled run", () => {
     const result = await submit([{ ...wrong, deadline: "2026-11-05" }], later(1));
     assert.match(result.text, /\nDeadline: Thu 5 Nov 2026\n/);
     assert.deepEqual(stored().notices, [{ at: later(1).toISOString(), routineId: "weekly-review", findings: [{ kind: "decision", whatChanged: decision.whatChanged, deadline: "2026-11-05" }] }]);
-    assert.deepEqual(stored().checks.map(({ status, sent }) => [status, sent]), [["returned", 0], ["printed", 1]]);
+    assert.deepEqual(stored().checks.map(({ status, sent }) => [status, sent]), [["returned", 1], ["printed", 1]]);
+  });
+
+  it("counts a finding that went back and never came again as told, since it is sent as it is", async () => {
+    const wrong = { ...decision, deadline: "5/11/2026" };
+    await assert.rejects(submit([wrong]), /Nothing was sent yet/);
+    assert.equal(outbox.read()[0].status, "returned");
+    assert.match(outbox.read()[0].text, /Two offers for the November golf trip arrived/);
+    const { telegramText } = await runRoutineCli(["notices"], { schedules, food, log, outbox, now: later(60).toISOString() });
+    assert.equal(telegramText, "2026-10-25, weekly-review: 1 found, 1 sent.\n- Sent, but not complete, a decision: its date couldn't be read.");
+    const nextWeek = later(7 * 24 * 60);
+    await assert.rejects(submit([wrong], nextWeek), /Nothing was sent yet/);
+    assert.equal((await submit([wrong], later(1, nextWeek))).text, "NO_REPLY");
+  });
+
+  it("doesn't go back when it couldn't be kept meanwhile", async () => {
+    writeFileSync(join(stateDir, "outbox"), "a file where the folder should be");
+    assert.match((await submit([{ ...decision, deadline: "5/11/2026" }])).text, /\nDeadline: “5\/11\/2026” as it was written, so check the date\n/);
   });
 
   it("sends what it has when the correction doesn't help, and never asks twice", async () => {

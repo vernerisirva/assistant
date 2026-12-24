@@ -145,6 +145,19 @@ export function createLiveCron({ run, redact = (text) => text }) {
   };
 }
 
+/** What a command that runs in a job may ask about the jobs, by name: their recent runs, newest first, and their own time. */
+export function createJobLookup(cron) {
+  let listed;
+  const named = async (name) => (await (listed ??= cron.list())).filter((job) => job.name === name);
+  return {
+    runsOf: async (name) => (await Promise.all((await named(name)).map(({ id }) => cron.runs(id, { limit: 200 })))).flat(),
+    cronOf: async (name) => (await named(name))[0]?.schedule.expr ?? null,
+  };
+}
+
+/** For a caller without a scheduler, such as a test of one command. */
+export const NO_JOBS = Object.freeze({ runsOf: async () => [], cronOf: async () => null });
+
 /**
  * A read-only snapshot for status views. A failed job list makes the snapshot
  * unavailable; a failed scheduler-state read is reported next to a live job
@@ -308,12 +321,15 @@ export function normalizeCronJob(raw) {
 export function normalizeCronRun(raw) {
   const source = raw && typeof raw === "object" ? raw : {};
   const number = (value) => (Number.isFinite(value) ? value : null);
+  const arrived = (delivery) => delivery?.delivered === true || [delivery?.deliveryStatus, delivery?.status].includes("delivered");
   return {
     runAtMs: number(source.runAtMs) ?? number(source.ts),
     durationMs: number(source.durationMs),
     status: stringOrNull(source.status),
     delivered: typeof source.delivered === "boolean" ? source.delivered : null,
     deliveryStatus: stringOrNull(source.deliveryStatus),
+    // The text of a run that failed counts as its failure message: "not-delivered", although the user has it.
+    reached: arrived({ delivered: source.delivered, deliveryStatus: source.deliveryStatus }) || arrived(source.failureNotificationDelivery),
   };
 }
 
