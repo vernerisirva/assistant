@@ -468,6 +468,9 @@ export function deliveryErrorText(error) {
   return String(error ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
 }
 
+/** An error to tell in the middle of a sentence. Some are whole sentences with a full stop of their own. */
+export const errorInSentence = (error) => String(error ?? "").trimEnd().replace(/\.$/, "");
+
 /**
  * Whether the apply check should send this draft now: a send already failed
  * and its pause is over, it was ready at night, or the scheduled proposal
@@ -665,7 +668,7 @@ export function describeDelay(document, now, { timezone, checkMinutes = DEFAULT_
   if (tries === 0 && toMs(now) - Date.parse(document.reviewDeadline) < 2 * checkMinutes * 60_000) {
     return { tries, text: `is about to be created: your time to look at it ended at ${deadline}.`, action: "You can still change or cancel it." };
   }
-  const outcome = tries > 0 ? `, and that hasn't worked yet (${tries} ${tries === 1 ? "try" : "tries"}; last error: ${String(lastError).replace(/\.$/, "")}). It's tried again every ${checkMinutes} minutes.` : ", and hasn't been yet.";
+  const outcome = tries > 0 ? `, and that hasn't worked yet (${tries} ${tries === 1 ? "try" : "tries"}; last error: ${errorInSentence(lastError)}). It's tried again every ${checkMinutes} minutes.` : ", and hasn't been yet.";
   return { tries, text: `should have been created at ${deadline}${outcome}`, action: "Reply OK to create it now, or change or cancel it." };
 }
 

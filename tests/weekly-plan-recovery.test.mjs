@@ -813,3 +813,40 @@ describe("what counts as asking for the tasks", () => {
     it(`"${reply}" doesn't`, () => assert.equal(asksToCreate(reply), false));
   }
 });
+
+describe("an error in the middle of a sentence", () => {
+  // Some of them are whole sentences with a full stop of their own.
+  const ERROR = "Todoist didn't answer within 30 seconds.";
+  const assertReadsWell = (text) => {
+    assert.match(text, /didn't answer within 30 seconds/);
+    assert.doesNotMatch(text, /\.\.|\.[),;]/);
+  };
+
+  it("a plan that couldn't be sent", async () => {
+    week.at("2026-10-24T07:01:00.000Z");
+    const sending = (error) => week.run(["propose", "--send"], { sendMessage: () => Promise.reject(new Error(error)) }).catch((failure) => failure);
+    assertReadsWell((await sending(ERROR)).message);
+    assertReadsWell((await week.status()).telegramText);
+    // Only the full stop goes: a long error stays whole.
+    const long = `${"x".repeat(300)}\nand its last line`;
+    for (const end of [".", ". ", ".\n", ""]) assert.ok((await sending(long + end)).message.includes(`: ${long}. It stays`), JSON.stringify(end));
+  });
+
+  it("a plan that can't be created yet, or still not", async () => {
+    await week.ask({});
+    week.at("2026-10-24T19:15:30.000Z").down(ERROR);
+    await week.applyDue();
+    assertReadsWell((await week.status()).telegramText);
+  });
+
+  it("missing tasks and a change that can't be looked up", async () => {
+    await week.fail({ error: ERROR });
+    week.down(ERROR);
+    assertReadsWell((await week.accept("Create the missing ones", 1)).telegramText);
+    week.up();
+    await week.accept("Create the missing ones", 1);
+    week.down(ERROR);
+    const failure = await week.reconcile({ moves: [{ activity: "gym", from: "thursday", to: "saturday" }] }).catch((error) => error);
+    assertReadsWell(failure.message);
+  });
+});

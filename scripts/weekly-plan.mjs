@@ -77,6 +77,7 @@ import {
   createPlanDocument,
   createWeeklyPlanStore,
   deliveryErrorText,
+  errorInSentence,
   hasFailedAcceptance,
   holdDraftForMorning,
   holdForRevision,
@@ -770,7 +771,7 @@ async function display(planId, options, context) {
       } catch (error) {
         if (document.status === "draft") context.store.writePlan(recordDeliveryFailure(document, { error: error.message, now }));
         const failure = new Error(
-          `Could not send the weekly plan to Telegram: ${error.message}. It stays a draft and will not apply until it has been shown; the apply check sends it again.`,
+          `Could not send the weekly plan to Telegram: ${errorInSentence(error.message)}. It stays a draft and will not apply until it has been shown; the apply check sends it again.`,
         );
         failure.planId = planId;
         failure.deliveryFailed = true;
@@ -1221,7 +1222,7 @@ async function createMissing(document, options, context) {
     return nothingDone(`Nothing is missing from the plan for ${week}, so nothing new was created.\n\n${formatApplySummary(document, { offer: false })}`);
   }
   const { tasks, error } = await readTodoistTasks(context);
-  if (error) return nothingDone(`I still can't read Todoist (${deliveryErrorText(error.message)}), so nothing was created and the plan for ${week} stays as it is. Say “try again” when it works.`);
+  if (error) return nothingDone(`I still can't read Todoist (${errorInSentence(deliveryErrorText(error.message))}), so nothing was created and the plan for ${week} stays as it is. Say “try again” when it works.`);
   if (status === "failed") {
     const { asShown } = await planAgain(document, tasks, context);
     if (!asShown) return { ...(await display(planId, { reply: true, tasks }, context)), applied: false };
@@ -1393,7 +1394,7 @@ function describeStatus(summary, { timezone, today, recoverable, openChanges }) 
     } else if (plan.status === "draft") {
       lines.push(
         plan.deliveryAttempts
-          ? `Weekly plan for ${week} (v${plan.currentVersion}) couldn't be delivered yet (${plan.deliveryAttempts} ${plan.deliveryAttempts === 1 ? "try" : "tries"}; last error: ${plan.deliveryError}). It won't apply until you've seen it; the next try is at ${formatLocalDateTime(plan.nextDeliveryAt, timezone)}.`
+          ? `Weekly plan for ${week} (v${plan.currentVersion}) couldn't be delivered yet (${plan.deliveryAttempts} ${plan.deliveryAttempts === 1 ? "try" : "tries"}; last error: ${errorInSentence(plan.deliveryError)}). It won't apply until you've seen it; the next try is at ${formatLocalDateTime(plan.nextDeliveryAt, timezone)}.`
           : plan.heldForMorning
             ? `Weekly plan for ${week} is ready (v${plan.currentVersion}). I'll show it in the morning, and nothing is created before you've had your time to look at it.`
             : `Weekly plan for ${week} is a draft (v${plan.currentVersion}); it was not shown yet and will not apply.`,
@@ -1676,7 +1677,7 @@ async function proposeChanges({ planId, changes, replan = false, retry = false, 
     ...(context.sleep ? { sleep: context.sleep } : {}),
     ...(context.retryDelaysMs ? { retryDelaysMs: context.retryDelaysMs } : {}),
   });
-  if (read.error) throw new Error(`I couldn't read Todoist, so I can't compare the plan's tasks: ${read.error.message}. Nothing was changed.`);
+  if (read.error) throw new Error(`I couldn't read Todoist, so I can't compare the plan's tasks: ${errorInSentence(read.error.message)}. Nothing was changed.`);
   const openTasks = withPlansOwn(read.tasks, base);
   const open = new Set(openTasks.map((task) => String(task.id)));
   const closed = await closedTaskStates(todoist, Object.values(base.expected).map((entry) => entry.taskId).filter((taskId) => !open.has(taskId)));

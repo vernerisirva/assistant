@@ -467,14 +467,14 @@ describe("What have I approved?", () => {
       assert.equal(
         result.telegramText,
         [
-          "What you agreed to or declined in the last 90 days, the newest first:",
+          "What you agreed to or declined, the newest first:",
           "• 28 Oct 12:30, changing a weekly plan's tasks: you said yes. Only part of it was done.",
           "• 27 Oct 09:00, deleting a Todoist task: your yes didn't count, because the question was more than a day old.",
           "• 26 Oct 11:00, saving a sensitive memory: you said no.",
           "• 26 Oct 10:00, saving a routine: you asked for exactly this. Done.",
           "• 24 Oct 21:15, creating a weekly plan's tasks: the review time ended without a change from you. Done.",
           "",
-          "I only keep what kind of action it was, not which task or memory.",
+          "I keep this for 90 days, and only what kind of action it was, not which task or memory.",
         ].join("\n"),
       );
       assert.equal(result.decisions.length, 5);
@@ -493,7 +493,8 @@ describe("What have I approved?", () => {
 
   it("tells an empty log from one that can't be read", async () => {
     await withLog(async ({ dir, file }) => {
-      assert.match((await answered(dir)).telegramText, /^There is nothing you agreed to or declined in the last 90 days\.$/);
+      // Nor does it claim that nothing was decided: the log may only just have begun.
+      assert.equal((await answered(dir)).telegramText, "I have no note of anything you agreed to or declined. I keep such notes for 90 days.");
       mkdirSync(file, { recursive: true });
       const unread = await answered(dir);
       assert.equal(unread.telegramText, "I can't read the log of what you agreed to and declined, so I don't know what is in it.");
