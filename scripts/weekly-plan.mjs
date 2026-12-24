@@ -126,8 +126,8 @@ import { inQuietHours, waitsForMorning } from "./lib/quiet-hours.mjs";
 import { localDateInTimeZone } from "./lib/routine-skips.mjs";
 import { shortWeekday } from "./lib/weekly-plan-dates.mjs";
 import { foodLimits } from "./lib/food-limits.mjs";
-import { listMemoryEntries } from "./lib/memory.mjs";
-import { DEFAULT_RECIPE_LANGUAGE, RecipeInputError, formatRecipeClarification, localizedMealName, parseRecipeLanguage } from "./lib/recipes.mjs";
+import { listMemoryEntries, savedRecipeLanguage } from "./lib/memory.mjs";
+import { DEFAULT_RECIPE_LANGUAGE, RecipeInputError, formatRecipeClarification, localizedMealName } from "./lib/recipes.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
 import { reportCliError } from "./lib/redact.mjs";
 import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
@@ -473,7 +473,7 @@ async function propose(options, context) {
         food,
         weekStart,
         usual: usualCounts(plans),
-        language: savedRecipeLanguage(context.memoryPath, weekStart),
+        language: recipeLanguageOf(context.memoryPath, weekStart),
         asked: Boolean(options.reply),
       },
     );
@@ -498,6 +498,7 @@ async function propose(options, context) {
         today,
         previousWeek: previousGolfWeek(plans, weekStart),
         normalWeekText: routines.normalWeek,
+        unreadable: routines.unreadable,
         daysOff: Object.keys(inputs.days).filter((date) => inputs.days[date].load === "unavailable"),
       });
       if (result.problems.length > 0) return clarification(null, result.problems);
@@ -571,7 +572,7 @@ async function completeAwaiting(planId, payload, options, context) {
     const now = context.now();
     const today = localDateInTimeZone(now, timezone);
     const routines = chat ? readSavedGolfRoutines(context.memoryPath, { day: document.weekStart }) : { saved: null, normalWeek: null };
-    const golfContext = { today, previousWeek: previousGolfWeek(store.listPlans(), document.weekStart), normalWeekText: routines.normalWeek };
+    const golfContext = { today, previousWeek: previousGolfWeek(store.listPlans(), document.weekStart), normalWeekText: routines.normalWeek, unreadable: routines.unreadable };
     let golf = document.awaiting.golf;
     if (payload.golf) {
       const result = applyGolfChanges(golf, payload.golf, { ...golfContext, weekStart: document.weekStart });
@@ -589,7 +590,7 @@ async function completeAwaiting(planId, payload, options, context) {
     const base = structuredClone(document.awaiting.baseInputs);
     // Stored before the scheduled run lost its food additions, or before recipes had a language.
     if (document.awaiting.source === "scheduled") base.food = { ...base.food, addedMeals: [], customMeals: [], extraShopping: [], portions: {} };
-    base.food.language ??= savedRecipeLanguage(context.memoryPath, document.weekStart) ?? food.weeklyMealPlan?.defaultLanguage ?? DEFAULT_RECIPE_LANGUAGE;
+    base.food.language ??= recipeLanguageOf(context.memoryPath, document.weekStart) ?? food.weeklyMealPlan?.defaultLanguage ?? DEFAULT_RECIPE_LANGUAGE;
     countTodoistTasks(base, (await readTodoistTasks(context)).tasks);
     let inputs = { ...base, golf: { ...golf, saved: routines.saved } };
     let plan = buildWeeklyPlan(inputs, { config, food, today });
@@ -643,14 +644,12 @@ function withoutAdditions(food) {
   return rest;
 }
 
-/** A saved recipe-language preference (`food/recipe-language` in memory) that holds in the plan's week, read only. */
-function savedRecipeLanguage(memoryPath, weekStart) {
+/** The saved language of recipes that counts in the plan's week, or null. */
+function recipeLanguageOf(memoryPath, weekStart) {
   try {
-    const entry = listMemoryEntries(memoryPath, { category: "food", day: weekStart }).find(
-      (candidate) => candidate.key === "recipe-language" && candidate.sensitivity === "low",
-    );
-    return parseRecipeLanguage(entry?.value);
+    return savedRecipeLanguage(memoryPath, { day: weekStart });
   } catch {
+    // The plan says that the memories couldn't be read (savedFoodLimits).
     return null;
   }
 }
@@ -897,6 +896,7 @@ async function revise(options, context) {
             today,
             previousWeek: previousGolfWeek(store.listPlans(), current.weekStart),
             normalWeekText: routines.normalWeek,
+            unreadable: routines.unreadable,
             saved: routines.saved,
             question: hold?.question ?? null,
           }
@@ -1651,7 +1651,7 @@ async function proposeChanges({ planId, changes, replan = false, retry = false, 
   base.plan = withSessionNames(base.plan, [...versionEntry(document, document.apply.version).plan.operations, ...base.operations], config);
   const routines = changes.golf ? readSavedGolfRoutines(context.memoryPath, { day: document.weekStart }) : null;
   const golfContext = routines
-    ? { today, previousWeek: previousGolfWeek(store.listPlans(), document.weekStart), normalWeekText: routines.normalWeek, saved: routines.saved }
+    ? { today, previousWeek: previousGolfWeek(store.listPlans(), document.weekStart), normalWeekText: routines.normalWeek, unreadable: routines.unreadable, saved: routines.saved }
     : { today };
   let changed;
   try {

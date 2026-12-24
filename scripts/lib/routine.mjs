@@ -60,6 +60,7 @@ export function routineIds(schedules) {
   ];
 }
 
+/** @param memoryEntries the memories that hold; null when they can't be read */
 export function buildRoutineBrief(
   routineId,
   {
@@ -78,7 +79,7 @@ export function buildRoutineBrief(
   const sections = sectionsForRoutine(routineId, { scheduled });
   const title = titleByRoutine[routineId];
   const agent = agentByRoutine[routineId];
-  const memoryContext = formatMemoryContext(memoryEntries);
+  const memoryContext = formatMemoryContext(memoryEntries, { scheduled });
 
   return {
     routineId,
@@ -199,7 +200,10 @@ function section(id, instruction) {
 const MAX_MEMORY_LINE = 1_000;
 
 /** One line for each memory: a line break in one, from a copied text, would let the rest of it read like an instruction of its own. */
-function formatMemoryContext(memoryEntries) {
+function formatMemoryContext(memoryEntries, { scheduled }) {
+  if (memoryEntries === null) {
+    return [`What the user asked Hilla to remember can't be read right now, so nothing here goes by it. ${scheduled ? "That is a failure to report: the memory file has to be repaired, and only the user can do that." : "Tell them: the memory file has to be repaired."}`];
+  }
   const usableEntries = memoryEntries.filter(isOrdinary);
 
   if (usableEntries.length === 0) {

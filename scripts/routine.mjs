@@ -143,11 +143,21 @@ export async function runRoutineCli(
   return buildRoutineBrief(routineId, {
     schedules,
     food,
-    memoryEntries: memoryEntries ?? listMemoryEntries(memoryPath, { now: routineNow }),
+    memoryEntries: memoryEntries ?? savedMemories(memoryPath, routineNow),
     now: routineNow ?? new Date().toISOString(),
     scheduled,
     sent: scheduled ? log.sentBefore({ routineId, now: at, timezone }) : [],
   });
+}
+
+/** The memories that hold, or null when they can't be read: the routine goes on without them, and says so. */
+function savedMemories(memoryPath, now) {
+  try {
+    return listMemoryEntries(memoryPath, { now });
+  } catch (error) {
+    if (error.code !== "MEMORY_UNREADABLE") throw error;
+    return null;
+  }
 }
 
 /** The log, the messages, the jobs and the open approvals of this checkout. Only the command itself uses them, so a test can't touch them. */

@@ -237,7 +237,7 @@ export function applyGolfChanges(previous, rawChanges, context) {
   const changes = requireObject(rawChanges, "golf");
   rejectUnknownKeys(changes, GOLF_CHANGE_KEYS, "golf");
   const replyText = requireReplyText(changes.replyText);
-  const { weekStart, today = null, previousWeek = null, normalWeekText = null, plan = null, saved, question = null, daysOff = [] } = context;
+  const { weekStart, today = null, previousWeek = null, normalWeekText = null, unreadable = false, plan = null, saved, question = null, daysOff = [] } = context;
   const golf = structuredClone(previous);
   const before = { roundsKnown: golf.roundsKnown, focusMode: golf.focus?.mode ?? null };
   if (plan) keepCurrentWeek(golf, plan);
@@ -268,7 +268,8 @@ export function applyGolfChanges(previous, rawChanges, context) {
     if (!says(said, NORMAL)) {
       flag("from", "The user did not refer to their normal golf week.", GOLF_QUESTIONS.rounds, { key: "from" });
     } else if (!normalWeekText) {
-      flag("from", "No normal golf week is saved.", `I don't have your normal golf week saved. ${GOLF_QUESTIONS.rounds}`, { key: "from" });
+      const [reason, question] = unreadable ? ["The saved memories can't be read.", "I can't read what I've saved about your golf right now."] : ["No normal golf week is saved.", "I don't have your normal golf week saved."];
+      flag("from", reason, `${question} ${GOLF_QUESTIONS.rounds}`, { key: "from" });
     } else {
       sources.push(normalWeekText);
     }
@@ -1473,7 +1474,7 @@ export function readSavedGolfRoutines(memoryPath, { day } = {}) {
   try {
     const entries = listMemoryEntries(memoryPath, { category: "golf", day }).filter((entry) => entry.sensitivity === "low");
     saved.cueWord = clip(entries.find((entry) => entry.key === "cue-word")?.value, 40);
-    const normalWeek = clip(entries.find((entry) => /^normal-(golf-)?week$/.test(entry.key))?.value, 300);
+    const normalWeek = clip(entries.find((entry) => entry.key === "normal-week")?.value, 300);
     for (const playbook of listPlaybooks(memoryPath, { domain: "golf" })) {
       const label = clip(playbook.name ?? String(playbook.key).replace(/-/g, " "), 60);
       const text = `${playbook.key} ${label}`.toLowerCase();

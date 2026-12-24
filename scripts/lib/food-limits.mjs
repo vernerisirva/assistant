@@ -93,6 +93,8 @@ export const mustNameFoods = (entry) => !isSetting(entry) && (["food", "health"]
 /** Whether this was saved before memories named foods, and may say what not to eat. */
 const mayHideFood = (entry) => entry.avoid === undefined && !isSetting(entry) && (entry.category === "food" || (entry.category === "health" ? isAboutFood(entry) : DIET.test(textOf(entry))));
 
+const UNREADABLE = "I couldn't read what you've asked me to remember, so this plan doesn't go by it, nor by the foods you've asked me to leave out: look at the ingredients before you cook.";
+
 /**
  * What the user's memories mean for the dishes of a week.
  * @param entries the memories that hold then, sensitive ones too; null when they couldn't be read
@@ -101,12 +103,13 @@ const mayHideFood = (entry) => entry.avoid === undefined && !isSetting(entry) &&
  *   `note`: what the user should know about how far that goes, or null
  */
 export function foodLimits(entries) {
-  const known = (entries ?? []).map((entry) => ({ entry, avoid: readStored(entry.avoid) }));
+  if (entries === null) return { avoided: [], unfitAmong: () => [], note: UNREADABLE };
+  const known = entries.map((entry) => ({ entry, avoid: readStored(entry.avoid) }));
   const names = (isWanted) => [...new Set(known.filter(({ entry }) => isWanted(entry)).flatMap(({ avoid }) => namedIn(avoid).flatMap(namesOf)))];
   const isOrdinary = (entry) => entry.sensitivity === "low";
   const unsaid = names((entry) => !isOrdinary(entry));
   const has = (meal, name) => isFood(name, namesOfMeal(meal)) || (meal.ingredients ?? []).some((ingredient) => isFood(name, namesOfIngredient(ingredient)));
-  const isUnchecked = entries === null || known.some(({ entry, avoid }) => hasOther(avoid) || mayHideFood(entry));
+  const isUnchecked = known.some(({ entry, avoid }) => hasOther(avoid) || mayHideFood(entry));
   return {
     avoided: names(isOrdinary),
     unfitAmong: (meals) => meals.filter((meal) => unsaid.some((name) => has(meal, name))).map((meal) => meal.id),

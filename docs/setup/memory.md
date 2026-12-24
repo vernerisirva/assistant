@@ -32,6 +32,18 @@ Forget a memory:
 npm run memory -- forget --id MEMORY_ID
 ```
 
+## Names
+
+A memory is called by its category and its key, such as `food/breakfast`. The assistant makes the key up, so a key is no more than its words: `Gym Days`, `gym_days` and `gym-days` are one memory, and so are `äter-frukost` and `ater frukost` (`scripts/lib/memory-names.mjs`). What the user says now changes the memory that has the name, and never adds a second one.
+
+Each preference that code reads has one name. Other names for it, in English, Swedish and Finnish, lead there:
+
+- `food/recipe-language`, the language of the recipes in weekly plans. It is remembered in the user's own words (`recept på finska, tack`). Plans write Swedish or Finnish, so for anything else nothing is stored, and the assistant is told to say so and ask.
+- `golf/normal-week` and `golf/cue-word`, for the weekly plan's golf.
+- `golf/cue-word`, `work/deep-work-block` and `sleep/target-wake-time`, for [coaching](#coaching-playbook).
+
+Memories from before this keep their spelling in the file until they change, and are read under these names. Where one thing was saved twice then, the newest counts.
+
 ## Temporary Memories
 
 Some things hold only for a while: `away for work until 9 January`, `ingen mjölk den här veckan`. Such a memory carries `until`, its last day in the user's time zone:
@@ -49,6 +61,10 @@ After its last day nothing uses the memory any more: not lists, not routines, no
 A temporary memory never replaces a lasting one with the same key. This week's `food/breakfast` stands beside the usual one, counts while it holds, and then the usual one counts again. No write changes a memory that is over. For a sensitive memory the user's yes covers the last day too.
 
 Memories saved before they could have a last day are read as they are, and never rewritten for it. One whose text names a date later than the day it was saved (`dentist, 2026-06-03`) ends after that date, unless it says that something starts or comes back then. One that sounds temporary without such a date still holds, and routines see the day it was saved next to it, so an old `this week` can't pass for the current one.
+
+## A File That Can't Be Read
+
+If the file is cut off, empty or damaged, or in a format this version doesn't know, nothing in it is changed: every memory and playbook command says what is wrong. Routines and the weekly plan go on without it and tell the user. Repair the JSON by hand, or put the file back from a backup.
 
 ## Sensitive Memories
 

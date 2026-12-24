@@ -472,7 +472,7 @@ describe("a memory in a routine's prompt", () => {
     }
     const { memoryContext, telegramPrompt } = promptWith(memory);
     assert.equal(memoryContext.length, 2 * breaks.length);
-    const lines = telegramPrompt.split(/[\n\r\u2028\u2029\u0085\v\f]/).filter((line) => line.includes("admin/"));
+    const lines = telegramPrompt.split(/[\n\r\u2028\u2029\u0085\v\f]/).filter((line) => /admin[/-]/.test(line));
     assert.equal(lines.length, 2 * breaks.length);
     assert.deepEqual(lines.filter((line) => !line.startsWith("- general/note-")), []);
   });

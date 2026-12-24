@@ -116,6 +116,8 @@ describe("recipe units", () => {
     assert.equal(parseRecipeLanguage("svenska"), "sv");
     assert.equal(parseRecipeLanguage("sv"), "sv");
     assert.equal(parseRecipeLanguage("German"), null);
+    assert.equal(parseRecipeLanguage("fin"), "fi");
+    assert.equal(parseRecipeLanguage("en fin gammal hylla"), null);
     assert.deepEqual(RECIPE_LANGUAGES, ["sv", "fi"]);
   });
 });

@@ -23,7 +23,7 @@
 import { isPlainNo, readYes } from "./approval-language.mjs";
 import { asksForRoutine, asksToReplace } from "./consent-words.mjs";
 import { isPersonalStateText } from "./focus.mjs";
-import { isOrdinary, listMemoryEntries, memoryBehindPlaybook, rememberMemoryEntry } from "./memory.mjs";
+import { isOrdinary, listMemoryEntries, memoryBehindPlaybook, rememberMemoryEntry, withMemoryLock } from "./memory.mjs";
 import { checkConsent } from "./shown-proposal.mjs";
 import { judgesPerson, namesHealth } from "./text-safety.mjs";
 
@@ -116,13 +116,16 @@ export function findPlaybook(memoryPath, { name, domain } = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Writing. Every write goes through rememberMemoryEntry.
+// Writing. Every write goes through rememberMemoryEntry, under the lock that what it changes was read under: of two at the same
+// time, the second one sees what the first one saved.
 
 /**
  * Saves one playbook. Without `replyText` it only returns the proposal to show
  * (`proposed`), whose id a plain yes has to come back with.
  */
-export function savePlaybook(memoryPath, input, { replyText, proposal, questions, replace = false, now, idGenerator } = {}) {
+export const savePlaybook = (memoryPath, input, options = {}) => withMemoryLock(memoryPath, () => saveOne(memoryPath, input, options));
+
+function saveOne(memoryPath, input, { replyText, proposal, questions, replace = false, now, idGenerator }) {
   const texts = [input?.name, input?.trigger, input?.cue, ...(Array.isArray(input?.steps) ? input.steps : [])];
   if (isGiven(replyText) && !isPlainNo(replyText) && !isExplicitPlaybookConsent(replyText, texts)) {
     return notSaved("The reply is not an explicit request to save this routine. Offer once and save only after a clear yes.");
@@ -171,7 +174,9 @@ export function savePlaybook(memoryPath, input, { replyText, proposal, questions
  * returns `clarify` and writes nothing, and so does a change nobody has agreed
  * to yet (`proposed`, as in `savePlaybook`).
  */
-export function updatePlaybook(memoryPath, target, change, { replyText, proposal, questions, now } = {}) {
+export const updatePlaybook = (memoryPath, target, change, options = {}) => withMemoryLock(memoryPath, () => updateOne(memoryPath, target, change, options));
+
+function updateOne(memoryPath, target, change, { replyText, proposal, questions, now }) {
   const texts = [target?.name, ...Object.values(change ?? {}).flatMap((value) => (value && typeof value === "object" ? Object.values(value) : [value]))];
   if (isGiven(replyText) && !isPlainNo(replyText) && !isExplicitPlaybookConsent(replyText, texts)) {
     return notSaved("The reply is not an explicit request to change this routine. Ask what they want changed.");
