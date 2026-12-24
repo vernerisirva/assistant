@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { approvalLanguagePolicy, isPlainYes } from "../scripts/lib/approval-language.mjs";
+import { MINUTES_TO_ANSWER } from "../scripts/lib/command-check.mjs";
 import { FOCUS_STATE_FIELDS } from "../scripts/lib/focus.mjs";
 import { PLAYBOOK_DOMAINS } from "../scripts/lib/playbooks.mjs";
 
@@ -84,6 +85,22 @@ describe("approval policy", () => {
     }
     // A focus session is not a trusted routine and gains no standing authorization.
     assert.deepEqual(policy.trustedRoutines.map((routine) => routine.id), ["weekly-plan"]);
+  });
+
+  it("lets only listed commands run without a question once that is enforced, and asks nobody in a turn the user didn't start", () => {
+    const { commands } = policy;
+    const list = JSON.parse(readFileSync(commands.runWithoutAsking, "utf8"));
+    assert.ok(list.helpers.names.includes("todoist"));
+    assert.ok(commands.stage.startsWith(commands.runWithoutAsking) && list.stage.now);
+    assert.match(commands.anythingElse, /^asks in the chat, .* once$/);
+    assert.match(commands.inATurnTheUserDidNotStart, /^refused/);
+    assert.equal(commands.minutesToAnswer, MINUTES_TO_ANSWER);
+    assert.ok(actionsForDomain("shell").includes("run-state-changing-commands"));
+    // Hilla is told the same in every turn.
+    assert.match(
+      readFileSync("agents/personal/SOUL.md", "utf8"),
+      /\n## Which commands run\n[^]*can come back as "Not run" with a hint\.[^]*run it once more unchanged\. They see it in the chat with two buttons\. That is the question, so don't also ask in words, and keep waiting until it is answered\. After a no, or no answer, say that nothing was done and don't try another way\. In a scheduled run nobody can be asked: leave it out, and say so in your answer if something is missing/,
+    );
   });
 
   it("keeps sensitive memories sensitive, and stores them only after a yes to what was shown", () => {

@@ -5,6 +5,8 @@ import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { mergedEnv, requiredEnvReport, REQUIRED_ENV_KEYS } from "./lib/env.mjs";
+import { codexHomeFiles } from "./lib/codex-home.mjs";
+import { loadCommandPolicy } from "./lib/command-policy.mjs";
 import { readJson, projectPath, safeGeneratedPath, safeOpenClawPath } from "./lib/config.mjs";
 import { reportCliError } from "./lib/redact.mjs";
 
@@ -37,6 +39,22 @@ const CODEX_APP_SERVER = {
   ],
   clearEnv: ["HILLA_TELEGRAM_BOT_TOKEN", "OPENROUTER_API_KEY", "TODOIST_API_TOKEN"],
 };
+
+/**
+ * With the check of commands on, Codex asks about each one ("untrusted") and
+ * scripts/command-check.mjs answers. Codex's own words to the agent on that are
+ * left out: they say that the user has to agree to most commands.
+ */
+export function codexAppServer(root = projectRoot) {
+  if (loadCommandPolicy(root).stage.now === "off") return CODEX_APP_SERVER;
+  return {
+    ...CODEX_APP_SERVER,
+    args: [...CODEX_APP_SERVER.args, "-c", "include_permissions_instructions=false"],
+    approvalPolicy: "untrusted",
+    approvalsReviewer: "user",
+    sandbox: "danger-full-access",
+  };
+}
 
 function agentThinkingDefault(agent) {
   if (agent.thinkingDefault === undefined) return {};
@@ -89,7 +107,7 @@ export function buildOpenClawConfig(env, root = projectRoot) {
         codex: {
           enabled: true,
           config: {
-            appServer: CODEX_APP_SERVER,
+            appServer: codexAppServer(root),
           },
         },
         openai: {
@@ -169,7 +187,7 @@ export function buildOpenClawConfig(env, root = projectRoot) {
   };
 }
 
-export function prepareAgentWorkspaces(root = projectRoot) {
+export function prepareAgentWorkspaces(root, stateDir) {
   const agents = readJson(projectPath(root, "config/agents.json"));
 
   for (const agent of agents) {
@@ -188,6 +206,15 @@ export function prepareAgentWorkspaces(root = projectRoot) {
     }
 
     copyAgentSkills(projectPath(promptDir, "skills"), projectPath(workspace, "skills"));
+
+    for (const { path, text } of codexHomeFiles({ root, stateDir, agent })) {
+      if (text === null) {
+        rmSync(path, { force: true });
+        continue;
+      }
+      mkdirSync(dirname(path), { recursive: true });
+      writeTextFile(path, text);
+    }
   }
 }
 
@@ -227,10 +254,10 @@ export function writeOpenClawConfig(env, root = projectRoot) {
   }
 
   const outputPath = safeGeneratedPath(root, configEnv.OPENCLAW_CONFIG_PATH || ".openclaw/openclaw.json");
-  safeOpenClawPath(root, configEnv.OPENCLAW_STATE_DIR || ".openclaw/state", "OPENCLAW_STATE_DIR");
+  const stateDir = safeOpenClawPath(root, configEnv.OPENCLAW_STATE_DIR || ".openclaw/state", "OPENCLAW_STATE_DIR");
   const config = buildOpenClawConfig(configEnv, root);
   preserveGatewayCredentials(config, outputPath);
-  prepareAgentWorkspaces(root);
+  prepareAgentWorkspaces(root, stateDir);
   mkdirSync(dirname(outputPath), { recursive: true });
   writeTextFile(outputPath, `${JSON.stringify(config, null, 2)}\n`);
   return outputPath;

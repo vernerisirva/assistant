@@ -152,6 +152,20 @@ npm run --silent capabilities -- guide               # the help guide the agent 
 
 It checks which integrations are configured in `.env` and, only for views that show a scheduled capability, lists the live scheduler's jobs to say which are on. Configured is not the same as working: use `assistant:status` or a read-only Todoist query for that. If the scheduler cannot be read, scheduled entries say so instead of claiming on or off.
 
+## Commands That Ask
+
+`config/command-policy.json` lists the commands that Hilla runs without asking, and its `stage` says what happens to any other: nothing is checked (`off`), it runs and is noted (`watch`), or it asks (`enforce`). `docs/security/approval-model.md` has the rules. `npm run doctor` shows the stage, how many commands ran in the last 7 days, and which programs weren't on the list.
+
+When Hilla asks, the chat shows the whole command with *Allow Once* and *Deny*. Nothing has happened yet. A yes runs it once; after a no, or five minutes without an answer, Hilla goes on without it.
+
+- **To change the stage:** change that word, run `npm run render:config`, and restart the Gateway right after it with `~/.openclaw/bin/openclaw gateway restart`. A turn that starts between the two reads only half of the change, and Codex may refuse it plain commands.
+- **To stop refusals at once:** change `enforce` to `watch`. The next command runs, without the other two steps. `off` also removes what the check has put into the agents' folders, once it is rendered and the Gateway restarted.
+- **To let a command run without asking:** add it to the list; it counts from the next command on. A new script in `package.json` belongs in one of the two lists there, and `npm test` fails until it is.
+
+If `npm run doctor` or `npm run assistant:status` says that a scheduled run was refused something, add that program to the list, or have the job use a helper. If one says that the check failed, `npm run doctor` tries it and shows the error.
+
+If Hilla suddenly asks about everyday commands, run `npm run doctor`. A `command-check` warning means that `npm run render:config` has to be run again. Without a warning, run `npm test`: it also tries the Codex that OpenClaw has installed, so do that after every update of OpenClaw.
+
 ## Contracts
 
 The contract register lives at `.openclaw/state/contracts/`, one owner-only file per contract. Reading it is safe; every write is a preview until the user's yes comes back with the preview's digest (see `docs/setup/contracts.md`).

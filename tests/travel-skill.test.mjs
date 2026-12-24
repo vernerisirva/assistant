@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { copyAgentSkills, prepareAgentWorkspaces } from "../scripts/render-openclaw-config.mjs";
@@ -220,6 +220,7 @@ describe("skill deployment", () => {
         },
       ]),
     );
+    copyFileSync("config/command-policy.json", join(root, "config/command-policy.json"));
     mkdirSync(join(root, "agents/personal/skills/travel-deals"), { recursive: true });
     writeFileSync(join(root, "agents/personal/AGENTS.md"), "# Personal\n");
     writeFileSync(join(root, "agents/personal/skills/travel-deals/SKILL.md"), skill);
@@ -228,7 +229,7 @@ describe("skill deployment", () => {
     mkdirSync(join(root, ".openclaw/workspace-personal/skills/installed"), { recursive: true });
     writeFileSync(join(root, ".openclaw/workspace-personal/skills/installed/SKILL.md"), "---\nname: installed\n---\n");
 
-    prepareAgentWorkspaces(root);
+    prepareAgentWorkspaces(root, join(root, ".openclaw/state"));
 
     const deployed = join(root, ".openclaw/workspace-personal/skills/travel-deals/SKILL.md");
     assert.equal(readFileSync(deployed, "utf8"), skill);

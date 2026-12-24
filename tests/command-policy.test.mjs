@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { checkCommand, loadCommandPolicy, readCommand } from "../scripts/lib/command-policy.mjs";
@@ -147,6 +147,17 @@ describe("commands that ask", () => {
 });
 
 describe("the list", () => {
+  it("says what happens to any other command, in one of three words", (t) => {
+    assert.ok(["off", "watch", "enforce"].includes(policy.stage.now));
+    const folder = mkdtempSync(join(tmpdir(), "command-stage-"));
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    mkdirSync(join(folder, "config"));
+    for (const stage of [undefined, {}, { now: "Enforce" }, "watch"]) {
+      writeFileSync(join(folder, "config/command-policy.json"), JSON.stringify({ ...policy, stage }));
+      assert.throws(() => loadCommandPolicy(folder), /"stage" has to be "off", "watch" or "enforce"/);
+    }
+  });
+
   it("has every script of package.json in one of its two lists", () => {
     const scripts = Object.keys(readJson(join(root, "package.json")).scripts);
     assert.deepEqual([...policy.helpers.names, ...policy.notHelpers.names].sort(), scripts.sort());

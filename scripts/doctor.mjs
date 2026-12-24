@@ -1,18 +1,25 @@
 #!/usr/bin/env node
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import {
   commandExists,
   requestedOpenClawConfigPath,
   requestedOpenClawStateDir,
+  resolveOpenClawConfigPath,
   resolveOpenClawRuntime,
   resolveOpenClawStateDir,
 } from "./lib/commands.mjs";
+import { codexHomeFiles } from "./lib/codex-home.mjs";
+import { commandLog, namesOf, troubleIn } from "./lib/command-log.mjs";
+import { loadCommandPolicy } from "./lib/command-policy.mjs";
 import { projectPath, readJson, safeGeneratedPath } from "./lib/config.mjs";
 import { mergedEnv, requiredEnvReport, REQUIRED_ENV_KEYS } from "./lib/env.mjs";
 import { namedCredentials } from "./lib/redact.mjs";
 import { todoistTokenStatus } from "./lib/todoist.mjs";
+import { codexAppServer } from "./render-openclaw-config.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -54,6 +61,14 @@ try {
   savedShellsCheck = ["saved-shells", false, error.message];
 }
 
+let commandsCheck;
+try {
+  const problem = commandCheckProblem();
+  commandsCheck = ["command-check", !problem, problem || recentCommands()];
+} catch (error) {
+  commandsCheck = ["command-check", false, error.message];
+}
+
 const checks = [
   ["node", commandExists("node")],
   ["npm", commandExists("npm") || commandExists("/opt/homebrew/bin/npm")],
@@ -66,6 +81,7 @@ const checks = [
     ? ["todoist-token", true, "set (never shown)"]
     : ["todoist-token", false, "TODOIST_API_TOKEN is not set, so Todoist can't be used"],
   savedShellsCheck,
+  commandsCheck,
 ];
 
 for (const [name, ok, detail] of checks) {
@@ -74,6 +90,34 @@ for (const [name, ok, detail] of checks) {
 
 if (report.missing.length > 0) {
   console.log(`Missing environment keys: ${report.missing.join(", ")}`);
+}
+
+/** Is everything in place that makes an agent's commands follow config/command-policy.json, and does it work? */
+function commandCheckProblem() {
+  if (loadCommandPolicy(projectRoot).stage.now === "off") return setupProblem();
+  // As Codex starts it, with a command that does nothing.
+  const { status, stderr, error } = spawnSync("node", [projectPath(projectRoot, "scripts/command-check.mjs"), "personal"], { input: '{"tool_name":"Bash","tool_input":{"command":"true"}}', encoding: "utf8", timeout: 20_000 });
+  if (status !== 0) return `the check of commands doesn't work: ${(stderr || error?.message || "no answer").trim().split("\n").find((line) => /Error|failed/.test(line)) ?? "no answer"}`;
+  return setupProblem() || troubleIn(commandLog(resolveOpenClawStateDir(env, projectRoot)).last(7))?.message;
+}
+
+function setupProblem() {
+  const appServer = readJson(resolveOpenClawConfigPath(env, projectRoot)).plugins?.entries?.codex?.config?.appServer;
+  const agents = readJson(projectPath(projectRoot, "config/agents.json"));
+  const missing = agents.filter((agent) => codexHomeFiles({ root: projectRoot, stateDir: resolveOpenClawStateDir(env, projectRoot), agent }).some(({ path, text }) => (existsSync(path) ? readFileSync(path, "utf8") : null) !== text));
+  if (!isDeepStrictEqual(appServer, codexAppServer(projectRoot)) || missing.length > 0) {
+    return `the rules for commands are missing or changed${missing.length > 0 ? ` (${missing.map((agent) => agent.id).join(", ")})` : ""}. Run npm run render:config`;
+  }
+  const always = agents.map((agent) => projectPath(projectRoot, join(agent.agentDir, "codex-home/rules/default.rules"))).filter((path) => existsSync(path) && /"allow"/.test(readFileSync(path, "utf8")));
+  return always.length > 0 && `"Allow Always" has let commands run without a question. Look at ${always.join(" and ")}, and delete the lines you don't want`;
+}
+
+function recentCommands() {
+  const { stage } = loadCommandPolicy(projectRoot);
+  if (stage.now === "off") return "off";
+  const commands = commandLog(resolveOpenClawStateDir(env, projectRoot)).last(7);
+  const others = commands.filter((command) => command.reason);
+  return `${stage.now === "watch" ? "only watching" : "on"}. Commands in the last 7 days: ${commands.length}, not on the list: ${others.length}${others.length > 0 ? ` (${namesOf(others)})` : ""}`;
 }
 
 /**
