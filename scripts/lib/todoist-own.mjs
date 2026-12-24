@@ -11,24 +11,33 @@ const NOBODYS = "It is in a project others share, and nobody has it.";
 /**
  * Open tasks as Todoist has them, and in `notTheirs` why one isn't the user's to do.
  * @param options which tasks, as the client's `getTasks` takes them
- * @throws also when Todoist doesn't say which projects are shared, or who the user is: then it isn't known whose they are
+ * @throws also when Todoist doesn't say who the user is, or whether others share a project: then it isn't known whose they are
  */
 export async function getTasksWithOwner(client, options = {}) {
   const tasks = await client.getTasks(options);
   if (!Array.isArray(tasks) || tasks.length === 0) return tasks;
   const projects = await client.getProjects();
   if (!Array.isArray(projects)) throw new Error("Todoist did not return a list of projects, so it isn't known whose the tasks are.");
-  const shared = new Set(projects.filter((project) => project?.is_shared === true).map(({ id }) => String(id)));
+  const shared = new Map(projects.map((project) => [String(project?.id), project?.is_shared]));
   const user = tasks.some((task) => task?.responsible_uid) ? await client.getUser() : null;
-  const reason = (task) => {
+  const reasonFor = (task) => {
     if (task?.responsible_uid) return String(task.responsible_uid) === String(user.id) ? null : SOMEONE_ELSES;
-    return shared.has(String(task?.project_id)) ? NOBODYS : null;
+    const isShared = shared.get(String(task?.project_id));
+    if (typeof isShared !== "boolean") throw new Error("Todoist doesn't say whether others share the project of one of the tasks, so it isn't known whose it is.");
+    return isShared ? NOBODYS : null;
   };
-  return tasks.map((task) => (reason(task) ? { ...task, notTheirs: reason(task) } : task));
+  return tasks.map((task) => {
+    const notTheirs = reasonFor(task);
+    return notTheirs ? { ...task, notTheirs } : task;
+  });
 }
 
+export const isTheirs = (task) => !task?.notTheirs;
+export const isSomeoneElses = (task) => task?.notTheirs === SOMEONE_ELSES;
+
 /**
- * Whether a task can be one the user already has: it is theirs, or it is in the project the plan puts its tasks in, where
- * nobody is given them.
+ * Whether a task can be the one `payload` makes, when making it was cut off before its id was known: one of the user's, or
+ * one nobody has in the project it goes to.
  */
-export const isTheirs = (task, planProject) => !task?.notTheirs || (Boolean(planProject) && String(task.project_id) === String(planProject));
+export const canComeFrom = (payload, task) =>
+  isTheirs(task) || (!isSomeoneElses(task) && Boolean(payload?.project_id) && String(task.project_id) === String(payload.project_id));

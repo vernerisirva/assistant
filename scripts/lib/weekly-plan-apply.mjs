@@ -10,7 +10,7 @@
  * is attempted again, and each create carries a deterministic request id.
  */
 import { findTodoistDuplicates } from "./todoist-duplicates.mjs";
-import { getTasksWithOwner, isTheirs } from "./todoist-own.mjs";
+import { canComeFrom, getTasksWithOwner } from "./todoist-own.mjs";
 import { localDateInTimeZone } from "./routine-skips.mjs";
 import {
   WEEKLY_PLAN_TIMEZONE,
@@ -264,7 +264,7 @@ const summaryOf = (document) => formatApplySummary(document, { only: document.ap
  * do.
  */
 export function evaluateExisting(operation, tasks) {
-  const result = findTodoistDuplicates(operation.payload, tasks.filter((task) => isTheirs(task, operation.payload.project_id)));
+  const result = findTodoistDuplicates(operation.payload, tasks.filter((task) => canComeFrom(operation.payload, task)));
   if (result.status === "none") return { kind: "none" };
   if (result.status === "duplicate") return { kind: "exists", taskId: result.matches[0]?.id ?? null };
   if (result.matches.length === 0) return { kind: "unreadable" };

@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { getTasksWithOwner } from "../scripts/lib/todoist-own.mjs";
 import { evaluateExisting } from "../scripts/lib/weekly-plan-apply.mjs";
 import { runTodoistCli } from "../scripts/todoist.mjs";
 import { createWeek } from "./fixtures/applied-week.mjs";
@@ -102,6 +103,20 @@ describe("a weekly plan and projects others share", () => {
     }
   });
 
+  it("never assumes a project is only theirs when Todoist doesn't say so", async () => {
+    const readBy = (task, project) => getTasksWithOwner({ getTasks: async () => [task], getProjects: async () => (project ? [project] : []), getUser: async () => ({ id: "me" }) });
+    const nobodys = { id: "1", content: "Gym", project_id: "home", responsible_uid: null };
+    for (const project of [null, { id: "home" }, { id: "home", is_shared: null }, { id: "home", is_shared: "false" }]) {
+      await assert.rejects(readBy(nobodys, project), /doesn't say whether others share the project/, JSON.stringify(project));
+      // Who has a task settles it, whatever its project is.
+      assert.equal((await readBy({ ...nobodys, responsible_uid: "me" }, project))[0].notTheirs, undefined);
+      assert.equal((await readBy({ ...nobodys, responsible_uid: "sam" }, project))[0].notTheirs, "It is assigned to someone else.");
+    }
+    week.todoist.projects.find(({ id }) => id === "home").is_shared = undefined;
+    week.todoist.addOwn("Gym", TUESDAY, HOME);
+    assert.match((await week.ask({})).telegramText, /I couldn't retrieve your Todoist tasks, so I can't safely rule out duplicates/);
+  });
+
   it("asks who the user is only when a task is assigned to somebody", async () => {
     let asked = 0;
     const { getUser } = week.todoist;
@@ -172,6 +187,34 @@ describe("a weekly plan and projects others share", () => {
       assert.match(proposal.telegramText, /neighbours/);
     });
 
+    it("a session of the plan's own that the user moves to another day still counts there, also in a shared project", async () => {
+      await made();
+      const taken = new Set(gym().map(({ date }) => date));
+      const free = week.dates().find((date) => !taken.has(date));
+      const { taskId } = week.plan().apply.outcomes[gym()[0].opId];
+      week.todoist.edit(taskId, { ...HOME, due: { date: free, string: free } });
+      const proposal = await week.reconcile({ add: [{ activity: "gym", day: weekday(free) }] });
+      assert.equal(proposal.status, "unchanged", "no second session that day");
+      // Given to someone else, it is theirs, and the day is free.
+      week.todoist.edit(taskId, SAMS);
+      await week.reconcile({ add: [{ activity: "gym", day: weekday(free) }] });
+      assert.deepEqual(changes().map(({ action, date }) => [action, date]), [["create", free]]);
+    });
+
+    it("and stops a yes when the user moves it to the new session's day first", async () => {
+      await made();
+      const taken = new Set(gym().map(({ date }) => date));
+      const free = week.dates().find((date) => !taken.has(date));
+      const { taskId } = week.plan().apply.outcomes[gym()[0].opId];
+      week.todoist.edit(taskId, HOME);
+      const proposal = await week.reconcile({ add: [{ activity: "gym", day: weekday(free) }] });
+      assert.deepEqual(changes().map(({ action, date }) => [action, date]), [["create", free]]);
+      week.todoist.edit(taskId, { due: { date: free, string: free } });
+      const { status, telegramText } = await week.approve(proposal);
+      assert.equal(status, "stale");
+      assert.match(telegramText, /is in Todoist now\./);
+    });
+
     it("a task the user puts into a shared project stays the plan's", async () => {
       await made();
       const [{ opId, date }] = gym();
@@ -179,6 +222,24 @@ describe("a weekly plan and projects others share", () => {
       week.todoist.edit(taskId, HOME);
       await week.reconcile({ skip: [{ activity: "gym", day: weekday(date) }] });
       assert.deepEqual(changes().map((change) => [change.action, change.taskId]), [["delete", taskId]]);
+    });
+
+    it("a task of the plan that the user gives to someone else is theirs to keep, and one the user takes stays the plan's", async () => {
+      await made();
+      const [{ opId, date }] = gym();
+      const { taskId } = week.plan().apply.outcomes[opId];
+      const skipIt = () => week.reconcile({ skip: [{ activity: "gym", day: weekday(date) }] });
+      week.todoist.edit(taskId, { ...HOME, responsible_uid: "me" });
+      const proposal = await skipIt();
+      assert.deepEqual(changes().map((change) => [change.action, change.taskId]), [["delete", taskId]]);
+      // Sam takes it before the yes.
+      week.todoist.edit(taskId, SAMS);
+      const stale = await week.approve(proposal);
+      assert.match(stale.telegramText, /nothing was changed:\n• .+ was changed\./);
+      const again = await skipIt();
+      assert.equal(again.status, "unchanged");
+      assert.match(again.telegramText, /changed in Todoist since the plan made it/);
+      assert.ok(week.todoist.tasks.some(({ id }) => id === taskId), "it is still there");
     });
   });
 });
@@ -191,6 +252,7 @@ describe("a plan that puts its tasks into a project others share", () => {
     assert.deepEqual(evaluateExisting(operation, [there]), { kind: "exists", taskId: "1" });
     assert.equal(evaluateExisting(operation, [{ ...there, project_id: "work" }]).kind, "none");
     assert.equal(evaluateExisting({ ...operation, payload: { ...operation.payload, project_id: undefined } }, [there]).kind, "none");
+    assert.equal(evaluateExisting(operation, [{ ...there, notTheirs: "It is assigned to someone else." }]).kind, "none", "someone else's there is still theirs");
   });
 });
 
