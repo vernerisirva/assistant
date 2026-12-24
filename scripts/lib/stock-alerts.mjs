@@ -46,7 +46,8 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { addDays, localDate } from "./contract-dates.mjs";
-import { reconcileOutbox } from "./contract-watch.mjs";
+import { isUndelivered, reconcileOutbox } from "./contract-watch.mjs";
+import { lateText } from "./outbox.mjs";
 import { inQuietHours } from "./quiet-hours.mjs";
 import { GUIDANCE_TEXT, IMPORTANCE_LEVELS, THESIS_TEXT, analysisSources, metricLine, pageNumbers, pageText, refineLevel, sourceKey, validateAnalysis } from "./stock-analysis.mjs";
 import { reportIdentity } from "./stock-events.mjs";
@@ -67,7 +68,7 @@ export const ROUTES = Object.freeze(["alert", "digest", "also", "missed", "none"
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const DEFAULT_TIMEZONE = "Europe/Stockholm";
 const OUTBOX_LIMIT = 60;
-const LIFECYCLE_KEEP_DAYS = 120;
+const OUTBOX_KEPT_MS = 90 * 24 * 3_600_000;
 const ALSO_MAX_LINES = 10;
 
 export const DEFAULT_ALERT_SETTINGS = Object.freeze({
@@ -75,7 +76,7 @@ export const DEFAULT_ALERT_SETTINGS = Object.freeze({
     quietHours: { start: "22:00", end: "07:00" },
     maxAlertsPerRun: 3,
     digest: { time: "18:00", weeklyDay: "Friday", maxItemsPerSecurity: 5, maxSecurities: 10 },
-    delivery: { maxAttempts: 3 },
+    delivery: { maxAttempts: 12 },
   },
   analysis: { maxTurnsPerRun: 1, maxTurnsPerDay: 6, maxAttemptsPerEvent: 2, agentTimeoutSeconds: 600, maxEventAgeHours: 72, maxWaitHours: 6, pageChecksPerSubmit: 4 },
 });
@@ -107,7 +108,7 @@ export function stockAlertSettings(schedules = {}) {
   whole("alerts.maxAlertsPerRun", settings.maxAlertsPerRun, 1, 10);
   whole("alerts.digest.maxItemsPerSecurity", settings.digest.maxItemsPerSecurity, 1, 20);
   whole("alerts.digest.maxSecurities", settings.digest.maxSecurities, 1, 50);
-  whole("alerts.delivery.maxAttempts", settings.delivery.maxAttempts, 1, 5);
+  whole("alerts.delivery.maxAttempts", settings.delivery.maxAttempts, 1, 20);
   const { analysis } = settings;
   for (const [key, min, max] of [["maxTurnsPerRun", 0, 3], ["maxTurnsPerDay", 0, 24], ["maxAttemptsPerEvent", 1, 3], ["agentTimeoutSeconds", 120, 1200], ["maxEventAgeHours", 6, 168], ["maxWaitHours", 1, 24], ["pageChecksPerSubmit", 0, 8]]) {
     whole(`analysis.${key}`, analysis[key], min, max);
@@ -1044,24 +1045,25 @@ export async function runStockAlerts({
   if (scheduled && !global.startedAt) global = alertStore.mutateGlobal((current) => ({ ...current, startedAt: current.startedAt ?? now.toISOString() }));
   const startedAt = global.startedAt ?? now.toISOString();
 
-  // Deliveries of earlier runs, read only when something is waiting for confirmation.
-  const resends = [];
-  if (scheduled && readRuns && global.outbox.some((entry) => entry.status === "printed")) {
+  // Deliveries of earlier runs, read only when something is waiting for confirmation, and what is to be sent again.
+  let resends = [];
+  const isPrinted = ({ status }) => status === "printed";
+  if (scheduled && readRuns && global.outbox.some((entry) => isPrinted(entry) || isUndelivered(entry))) {
     let runs = null;
-    try {
-      runs = await readRuns();
-      report.deliveryCheck = "checked";
-    } catch (error) {
-      report.deliveryCheck = "unavailable";
-      report.issues.push(`delivery history unavailable: ${error.message}`);
+    if (global.outbox.some(isPrinted)) {
+      try {
+        runs = await readRuns();
+        report.deliveryCheck = "checked";
+      } catch (error) {
+        report.deliveryCheck = "unavailable";
+        report.issues.push(`delivery history unavailable: ${error.message}`);
+      }
     }
-    if (runs) {
-      global = alertStore.mutateGlobal((current) => {
-        const outcome = reconcileOutbox(current, runs, { now, maxAttempts: settings.delivery.maxAttempts });
-        resends.push(...outcome.resend.map((entry) => entry.id));
-        return outcome.changed ? current : null;
-      });
-    }
+    global = alertStore.mutateGlobal((current) => {
+      const outcome = reconcileOutbox(current, runs, { now, maxAttempts: settings.delivery.maxAttempts });
+      resends = outcome.resend.map((entry) => entry.id);
+      return outcome.changed ? current : null;
+    });
   }
 
   // Preferences: unreadable means the user's wishes are unknown, so nothing but a notice is sent.
@@ -1103,7 +1105,8 @@ export async function runStockAlerts({
       report.triaged += 1;
       report.levels[fresh[event.id].level] += 1;
     }
-    const stale = Object.keys(alertState.events).filter((id) => !known.has(id) || now.getTime() - Date.parse(alertState.events[id].firstSeenAt) > LIFECYCLE_KEEP_DAYS * 86_400_000);
+    // As long as an event is kept, so is what was done about it: without that it would be a new one.
+    const stale = Object.keys(alertState.events).filter((id) => !known.has(id));
     if (scheduled && (Object.keys(fresh).length > 0 || stale.length > 0)) {
       alertState = alertStore.mutate(record.id, (state) => {
         for (const [id, lifecycle] of Object.entries(fresh)) state.events[id] ??= lifecycle;
@@ -1243,14 +1246,16 @@ export async function runStockAlerts({
     }
   }
 
-  // Failed deliveries, printed again as they were, unless the user already answered them.
+  // Failed deliveries, printed again as they were. Dropped is what the user has answered or paused meanwhile, and an
+  // outage that is over. At night only what is time-sensitive goes out.
   const resendSections = [];
+  const dropped = new Set();
   for (const entryId of resends) {
     const entry = global.outbox.find((candidate) => candidate.id === entryId);
-    if (!entry) continue;
+    if (!entry || preferencesProblem) continue;
     const answered = entry.eventIds.length > 0 && entry.eventIds.every((eventId) => items.some((item) => item.event.id === eventId && item.lifecycle.ack));
-    if (answered || paused || (entry.outages && !outagesStand(entry.outages, groups))) continue;
-    resendSections.push(entry);
+    if (answered || paused || (entry.outages && !outagesStand(entry.outages, groups))) dropped.add(entry.id);
+    else if (!quiet || entry.critical) resendSections.push(entry);
   }
 
   // Unreadable notes: said once per count, again only after it was fixed and broke again.
@@ -1268,7 +1273,9 @@ export async function runStockAlerts({
     kind: section.kind,
     watchIds: [...new Set(section.watchIds ?? section.items.map((item) => item.record.id))],
     eventIds: section.items.map((item) => item.event.id),
+    critical: section.items.some((item) => item.lifecycle.level === "critical"),
     ...section.refs,
+    at: printedAt,
     printedAt,
     attempts: 1,
     status: "printed",
@@ -1301,6 +1308,7 @@ export async function runStockAlerts({
   const lastRun = { at: printedAt, triaged: report.triaged, analysis: report.analysis.map(({ ok }) => ({ ok })), alerts: report.alerts, fallbacks: report.fallbacks, held: report.held, waiting: report.waiting, suppressed: report.suppressed, digest: report.digest, resent: report.resent, deliveryCheck: report.deliveryCheck, issues: report.issues.length };
   alertStore.mutateGlobal((current) => {
     for (const entry of current.outbox) {
+      if (dropped.has(entry.id)) entry.final = true;
       if (!resendSections.some((resend) => resend.id === entry.id)) continue;
       entry.attempts += 1;
       entry.printedAt = printedAt;
@@ -1308,14 +1316,14 @@ export async function runStockAlerts({
     }
     return {
       ...current,
-      outbox: [...current.outbox, ...outboxEntries].slice(-OUTBOX_LIMIT),
+      outbox: [...current.outbox, ...outboxEntries].slice(-OUTBOX_LIMIT).filter((entry) => now.getTime() - Date.parse(entry.printedAt) < OUTBOX_KEPT_MS),
       digest: digestKey ? { lastKey: digestKey, lastSentAt: report.digest === "sent" ? printedAt : current.digest.lastSentAt } : current.digest,
       notices: { ...current.notices, unreadable: unreadable > 0 ? unreadable : null },
       lastRunAt: printedAt,
       lastRun,
     };
   });
-  const texts = [...sections.map((section) => section.text), ...resendSections.map((entry) => entry.text), ...(notice ? [notice] : [])];
+  const texts = [...sections.map((section) => section.text), ...resendSections.map(({ at, printedAt: before, text }) => lateText({ at: at ?? before, text }, { now, timezone })), ...(notice ? [notice] : [])];
   return { text: texts.length > 0 ? texts.join("\n\n") : "NO_REPLY", report };
 }
 

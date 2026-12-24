@@ -55,7 +55,11 @@ export const MILESTONE_KINDS = Object.freeze(["prepare", "research", "remind", "
 export const ACK_DECISIONS = Object.freeze(["keep", "renewed", "dismiss", "snooze", "recheck"]);
 export const REQUEST_ID_PATTERN = /^rq-[0-9a-f]{8}$/;
 const OUTBOX_LIMIT = 20;
-const UNCONFIRMED_AFTER_MS = 26 * 3_600_000;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+const UNCONFIRMED_AFTER_MS = 26 * HOUR_MS;
+// The job starts some milliseconds early or late, and what is due in an hour must not wait for two.
+const SLACK_MS = 2 * 60_000;
 
 export const DEFAULT_WATCH_SETTINGS = Object.freeze({
   time: "09:30",
@@ -609,14 +613,18 @@ export function submitResearch({ store, watchStore, input, now, today }) {
 /**
  * Matches each printed alert with the scheduler run that printed it: the
  * latest run that started before it was printed and whose duration covers the
- * moment it was printed. A run of unknown duration proves nothing. Failed ones
- * still under `maxAttempts` come back to be printed again. An alert whose run
- * can't be found for a day stays unconfirmed, never resent.
+ * moment it was printed. A run of unknown duration proves nothing. An alert
+ * whose run can't be found for a day stays unconfirmed, never resent.
+ *
+ * `resend` are the failed ones to print again now. The pause before each of
+ * the `maxAttempts` tries doubles, from an hour to a day: an alert comes about
+ * as late as Telegram was out of reach, and one that it won't take is not in
+ * the way of the next.
+ * @param runs the scheduler's runs, newest first, or null when they aren't known
  */
 export function reconcileOutbox(state, runs, { now, maxAttempts }) {
-  const resend = [];
   let changed = false;
-  for (const entry of state.outbox) {
+  for (const entry of runs ? state.outbox : []) {
     if (entry.status !== "printed") continue;
     const printedMs = Date.parse(entry.printedAt);
     const latest = runs.find((candidate) => candidate.runAtMs !== null && candidate.runAtMs <= printedMs);
@@ -628,19 +636,20 @@ export function reconcileOutbox(state, runs, { now, maxAttempts }) {
       }
       continue;
     }
-    if (run.delivered === true || run.deliveryStatus === "delivered") {
+    if (run.reached) {
       entry.status = "delivered";
-    } else if (entry.attempts < maxAttempts) {
-      entry.status = "failed";
-      resend.push(entry);
     } else {
       entry.status = "failed";
-      entry.final = true;
+      if (entry.attempts >= maxAttempts) entry.final = true;
+      else entry.nextAttemptAt = new Date(printedMs + Math.min(HOUR_MS * 2 ** (entry.attempts - 1), DAY_MS) - SLACK_MS).toISOString();
     }
     changed = true;
   }
-  return { changed, resend };
+  return { changed, resend: state.outbox.filter((entry) => isUndelivered(entry) && Date.parse(entry.nextAttemptAt) <= now.getTime()) };
 }
+
+/** Whether an alert didn't arrive and is still to be sent. */
+export const isUndelivered = ({ status, final }) => status === "failed" && !final;
 
 // --- The run -------------------------------------------------------------------------
 
@@ -745,12 +754,19 @@ export async function runContractWatch({ store, watchStore, settings, policy, no
     if (scheduled) markHandled(watchStore, plan, { status: "sent", today, printedAt, text, random });
   }
 
-  // Failed deliveries, printed again as they were.
+  // Failed deliveries, printed again as they were, unless the user has settled the matter meanwhile.
   for (const { contractId, entryId } of resends) {
     if (!known.has(contractId)) continue;
+    const record = records.find(({ id }) => id === contractId);
     watchStore.mutate(contractId, (state) => {
       const entry = state.outbox.find((candidate) => candidate.id === entryId);
       if (!entry) return null;
+      // That a deadline has passed stays true; anything else is about one that is still ahead and open.
+      const isSettled = entry.type !== "lapse" && state.cycle && (state.cycle.key !== entry.cycleKey || state.cycle.resolution);
+      if (isSettled || (record && !isWatched(record, { today }))) {
+        entry.final = true;
+        return state;
+      }
       sections.push(entry.text);
       entry.attempts += 1;
       entry.printedAt = printedAt;

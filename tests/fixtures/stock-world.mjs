@@ -53,6 +53,15 @@ const companyPage = (calendar, { name = "Example", entityId = ENTITY } = {}) =>
 
 const cisionFeed = (releases, now) => rss(releases.filter(({ at }) => Date.parse(at) <= now.getTime()).map(({ id, title, at }) => `<item><title>${xml(title)}</title><link>https://news.cision.com/other-ab/r/x,c${id}</link><guid>c${id}</guid><pubDate>${new Date(at).toUTCString()}</pubDate></item>`));
 
+/** Bing's latest 12 articles for a search. */
+const newsFeed = (news, now) =>
+  rss(
+    news
+      .filter(({ at }) => Date.parse(at) <= now.getTime())
+      .slice(-12)
+      .map(({ id, title, at }) => `<item><title>${xml(title)}</title><link>https://www.bing.com/news/apiclick.aspx?url=${encodeURIComponent(`https://news.example/${id}`)}</link><pubDate>${new Date(at).toUTCString()}</pubDate></item>`),
+  );
+
 /** The sites, as the real sources read them. */
 const NOTICES = "api.news.eu.nasdaq.com";
 const COUNTRY_LIST = "rss.globenewswire.com";
@@ -75,11 +84,14 @@ export function createStockWorld({ start = "2026-12-14T08:07:00.100Z", policy = 
     policy,
     /** What the user has received: `{ at, text }`. */
     chat: [],
+    /** Whether a message arrives: yes or no, or by its text. */
     telegram: true,
     notices: { main: [], firstNorth: [] },
     /** How often others' notices come: the list holds 20. */
     noticeEveryMs: HOUR,
     releases: { mfn: [], cision: [] },
+    /** The oldest first. */
+    news: [],
     calendar: [["2027-02-12", "08:00", "Bokslutskommuniké 2026"]],
     /** What a site answers instead, by host: a status, "timeout", or `(url) => status | "timeout" | { status, headers } | null`. */
     broken: new Map(),
@@ -127,7 +139,7 @@ export function createStockWorld({ start = "2026-12-14T08:07:00.100Z", policy = 
         failed = true;
         text = error.message;
       }
-      const reached = text !== "NO_REPLY" && world.telegram;
+      const reached = text !== "NO_REPLY" && (typeof world.telegram === "function" ? world.telegram(text) : world.telegram);
       if (reached) world.chat.push({ at: clock.toISOString(), text });
       history.unshift({ runAtMs, durationMs: 20_000, status: failed ? "error" : "ok", delivered: reached && !failed, deliveryStatus: reached && !failed ? "delivered" : text === "NO_REPLY" ? "not-requested" : "not-delivered", reached });
       return text;
@@ -164,6 +176,9 @@ export const outageMessages = (world) => world.chat.filter(({ text }) => /^\*\*S
 
 export const hoursBetween = (from, to) => (Date.parse(to) - Date.parse(from)) / HOUR;
 
+/** The hour on the user's clock. */
+export const localHour = (iso) => Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Stockholm", hour: "2-digit", hourCycle: "h23" }).format(new Date(iso)));
+
 function answer(world, url) {
   const now = world.now();
   world.requests.push({ at: now.toISOString(), url: url.toString() });
@@ -182,6 +197,7 @@ function page(world, url, now) {
   if (url.host === SITES.mfn) return companyFeed(world.releases.mfn, { now });
   if (url.host === SITES.cision) return url.pathname.endsWith("/ListItems") ? cisionFeed(world.releases.cision, now) : null;
   if (url.host === SITES.mfnPages) return url.pathname === "/all/a/example" ? companyPage(world.calendar) : null;
-  if (url.host === COUNTRY_LIST || url.host === SITES.news) return rss([]);
+  if (url.host === SITES.news) return newsFeed(world.news, now);
+  if (url.host === COUNTRY_LIST) return rss([]);
   return null;
 }

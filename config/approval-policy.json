@@ -329,7 +329,7 @@
     "digest": "opt-in-daily-or-weekly-never-empty",
     "quietHours": "22:00-07:00-all-but-critical-held",
     "deliveryConfirmedBy": "scheduler-run-history",
-    "deliveryAttempts": 3,
+    "deliveryAttempts": 12,
     "repliesAre": "alert-notes-only-on-request",
     "writes": "the-monitors-own-notes-alert-notes-and-public-caches-only",
     "pause": ["status-paused-for-one-stock", "notification-level-off-for-one-stock", "all-alerts-paused-on-request", "job-disabled-through-quiet-ops", "enabled-false-here"],

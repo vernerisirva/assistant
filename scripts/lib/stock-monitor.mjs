@@ -46,6 +46,8 @@ const SLACK_MS = 120_000;
 // However often it failed, a source is tried again at least this often, or at its own interval when that is longer.
 const LONGEST_PAUSE_MS = { refused: DAY_MS, failed: 6 * HOUR_MS };
 const UNSEEN_KEPT = 20;
+const OFFICIAL_KEPT_DAYS = 730;
+const TALK_KEPT_DAYS = 90;
 const ERROR_MAX = 160;
 
 export const DEFAULT_MONITOR_SETTINGS = Object.freeze({
@@ -393,17 +395,30 @@ export function recordCheck(state, { record, source, result, now, settings, inte
       added.push(...movedEvents.added);
     }
   }
-  state.events = pruneEvents(events, settings.limits.eventsKeptPerSecurity);
-  return { added, merged: merged.merged };
+  state.events = pruneEvents(events, { room: settings.limits.eventsKeptPerSecurity, now });
+  const kept = new Set(state.events.map(({ id }) => id));
+  return { added: added.filter(({ id }) => kept.has(id)), merged: merged.merged };
 }
 
-/** The newest events stay; history found on a first check goes first when space runs out. */
-function pruneEvents(events, keep) {
-  if (events.length <= keep) return events;
-  const order = (event) => Date.parse(event.publishedAt ?? event.discoveredAt) || 0;
-  const sorted = [...events].sort((left, right) => Number(left.baseline) - Number(right.baseline) || order(right) - order(left));
-  const kept = new Set(sorted.slice(0, keep).map((event) => event.id));
-  return events.filter((event) => kept.has(event.id));
+/**
+ * The events that stay in a stock's notes: the latest official ones of two
+ * years, for comparisons with earlier reports, and the latest news and forum
+ * talk of three months, in a third of the room, as there can be dozens of
+ * articles a day. What goes is always the oldest of its kind. A source that
+ * still lists it brings it back at every check, but never past this point: so
+ * it isn't new again.
+ */
+function pruneEvents(events, { room, now }) {
+  const at = (event) => Date.parse(event.publishedAt ?? event.discoveredAt) || 0;
+  const latest = (kind, count, days) =>
+    events
+      .filter((event) => kind(event) && now.getTime() - at(event) < days * DAY_MS)
+      .sort((left, right) => at(right) - at(left))
+      .slice(0, count);
+  const isTalk = ({ evidence }) => evidence === "news" || evidence === "forum";
+  const forTalk = Math.floor(room / 3);
+  const kept = new Set([...latest((event) => !isTalk(event), room - forTalk, OFFICIAL_KEPT_DAYS), ...latest(isTalk, forTalk, TALK_KEPT_DAYS)]);
+  return events.filter((event) => kept.has(event));
 }
 
 // --- Report calendar -------------------------------------------------------------------------

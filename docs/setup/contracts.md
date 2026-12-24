@@ -87,7 +87,7 @@ Why this design: OpenClaw 2026.7 also has cron event triggers (`--trigger-script
 
 ### Delivery
 
-Alerts are the run's stdout. The Gateway's cron announces it to the allowlisted Telegram user (`--announce --channel telegram`, not best-effort, so a failed delivery fails the run), and `NO_REPLY` posts nothing. No contract text ever enters a command line. An alert is recorded as `printed`; the next run reads the job's run history (`openclaw cron runs`, through `live-cron.mjs`'s `runs()`, which returns timing and delivery outcome only) and marks it `delivered`, or `failed` and prints it again, at most three times. An alert whose run never shows up in the history becomes `unconfirmed` after a day and is never resent, so it is never counted as sent without proof.
+Alerts are the run's stdout. The Gateway's cron announces it to the allowlisted Telegram user (`--announce --channel telegram`, not best-effort, so a failed delivery fails the run), and `NO_REPLY` posts nothing. No contract text ever enters a command line. An alert is recorded as `printed`; the next run reads the job's run history (`openclaw cron runs`, through `live-cron.mjs`'s `runs()`, which returns timing and delivery outcome only) and marks it `delivered`, or `failed` and prints it again, at most three times, unless the user has answered it, renewed or ended the contract meanwhile. An alert whose run never shows up in the history becomes `unconfirmed` after a day and is never resent, so it is never counted as sent without proof.
 
 The scheduled check doesn't put its alerts into the chat session, so the skill has the agent read `contracts -- alerts` before answering a reply such as "I've renewed it".
 

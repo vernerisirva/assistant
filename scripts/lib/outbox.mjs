@@ -242,7 +242,8 @@ export function describeWaiting(messages, { timezone }) {
     });
 }
 
-function lateText({ at, text }, { now, timezone }) {
+/** A text that was ready at `at`, as it is to be sent now. */
+export function lateText({ at, text }, { now, timezone }) {
   if (now.getTime() - Date.parse(at) < LATE_AFTER_MS) return text;
   return `Sent late: this was ready at ${formatLocalDateTime(at, timezone)}.\n\n${text}`;
 }

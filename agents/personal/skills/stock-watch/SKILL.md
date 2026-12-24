@@ -74,7 +74,7 @@ The hourly monitor messages the user on its own; you never send stock alerts you
 - "Give me a weekly stock summary": `{"digest": "weekly"}` (`"daily"`, or `"off"` to stop). The summary holds the ordinary news, labelled as company news, a news claim or forum talk, and is never sent empty. `{}` shows the current choice. Send `telegramText`.
 - "What would my summary say now?": `npm run --silent stocks -- digest`, a preview that sends nothing.
 - A reply to an alert ("seen", "thanks", "not interested"): run `npm run --silent stocks -- alerts`, match the reply to the message it answers by stock and time (ask if more than one fits), then `ack` with `{"alert": "al-1a2b3c4d", "decision": "seen"}`, or `"dismiss"` to also keep its news out of later summaries. `{"target": "Investor", "decision": "seen"}` answers that stock's latest alert. Never ack what the user didn't answer.
-- "Did you send me anything about Fortnox?": `alerts`. `delivery` `delivered` is confirmed by the scheduler; `printed` is not confirmed yet; `failed` didn't arrive and is retried at most three times. Never say an alert arrived unless it is `delivered`.
+- "Did you send me anything about Fortnox?": `alerts`. `delivery` `delivered` is confirmed by the scheduler; `printed` is not confirmed yet; `failed` didn't arrive and is sent again for about a week, after growing pauses. Never say an alert arrived unless it is `delivered`.
 
 ## 6. Report and release analysis
 

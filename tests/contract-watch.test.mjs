@@ -106,7 +106,7 @@ function harness({ policy = POLICY, settings = SETTINGS } = {}) {
   };
   const watchAt = async (date, extra = {}) => {
     clock = typeof date === "string" ? morning(date) : date;
-    const result = await runContractWatch({ store, watchStore, settings, policy, now: clock, runAgent, readRuns: async () => runs, random, ...extra });
+    const result = await runContractWatch({ store, watchStore, settings, policy, now: clock, runAgent, readRuns: async () => runs.map(normalizeCronRun), random, ...extra });
     return result;
   };
   /** The scheduler's record of the run that printed at `iso`. */
@@ -500,8 +500,8 @@ describe("renewal watch: failures and bounds", () => {
 
   it("matches an alert only with the run whose time span covers it, never an older or open-ended run", () => {
     const printed = () => ({ outbox: [{ id: "al-1", printedAt: "2026-12-02T08:30:00.000Z", attempts: 1, status: "printed", text: "x" }] });
-    const older = { runAtMs: Date.parse("2026-12-01T08:30:00Z"), durationMs: 4000, status: "ok", delivered: true, deliveryStatus: "delivered" };
-    const unknownLength = { runAtMs: Date.parse("2026-12-02T08:29:00Z"), durationMs: null, status: "ok", delivered: true, deliveryStatus: "delivered" };
+    const older = normalizeCronRun({ runAtMs: Date.parse("2026-12-01T08:30:00Z"), durationMs: 4000, status: "ok", delivered: true, deliveryStatus: "delivered" });
+    const unknownLength = normalizeCronRun({ runAtMs: Date.parse("2026-12-02T08:29:00Z"), status: "ok", delivered: true, deliveryStatus: "delivered" });
     for (const runs of [[older], [unknownLength, older]]) {
       const state = printed();
       reconcileOutbox(state, runs, { now: new Date("2026-12-02T12:00:00Z"), maxAttempts: 3 });
@@ -510,6 +510,37 @@ describe("renewal watch: failures and bounds", () => {
     const matching = printed();
     reconcileOutbox(matching, [{ ...unknownLength, durationMs: 90_000 }, older], { now: new Date("2026-12-02T12:00:00Z"), maxAttempts: 3 });
     assert.equal(matching.outbox[0].status, "delivered");
+  });
+
+  it("counts an alert as delivered when it arrived with a run that failed", () => {
+    // The Gateway sends the output of a failed run as its failure message.
+    const failed = (delivered) => normalizeCronRun({ runAtMs: Date.parse("2026-12-02T08:29:00Z"), durationMs: 90_000, status: "error", delivered: false, deliveryStatus: "not-delivered", failureNotificationDelivery: { delivered } });
+    for (const [arrived, status, resent] of [[true, "delivered", 0], [false, "failed", 1]]) {
+      const state = { outbox: [{ id: "al-1", printedAt: "2026-12-02T08:30:00.000Z", attempts: 1, status: "printed", text: "x" }] };
+      const { resend } = reconcileOutbox(state, [failed(arrived)], { now: new Date("2026-12-02T12:00:00Z"), maxAttempts: 3 });
+      assert.deepEqual([state.outbox[0].status, resend.length], [status, resent]);
+    }
+  });
+
+  it("no longer sends an alert that didn't arrive once the user has settled the matter", async () => {
+    const settle = {
+      answered: (h, id) => h.ack({ id, decision: "renewed", replyText: "I've renewed the car insurance" }, "2026-12-01"),
+      renewed: (h, id) => h.change("renew", { id, extendBy: { value: 1, unit: "years" }, currentPrice: sek(6300), discountEndDate: "none" }, morning("2026-12-01")),
+      ended: (h, id) => h.change("end", { id, endReason: "switched" }, morning("2026-12-01")),
+    };
+    for (const [name, act] of Object.entries(settle)) {
+      const h = harness();
+      try {
+        const id = h.add(carInsurance, morning("2026-11-01"));
+        assert.notEqual((await h.watchAt("2026-12-01")).text, "NO_REPLY");
+        h.recordRun("2026-12-01", { delivered: false });
+        assert.equal(act(h, id).status, "saved", name);
+        assert.equal((await h.watchAt("2026-12-02")).text, "NO_REPLY", name);
+        assert.equal((await h.watchAt("2026-12-03")).text, "NO_REPLY", name);
+      } finally {
+        h.cleanup();
+      }
+    }
   });
 
   it("keeps checking the other contracts when a record or its watch notes are damaged, and says so once", async () => {
