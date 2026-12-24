@@ -166,7 +166,7 @@ const OUTCOME_WORDS = {
 
 /** The newest decisions for the user, without a model. */
 export function formatDecisions(entries, { timezone }) {
-  if (entries.length === 0) return `There is nothing you agreed to or declined in the last ${KEPT_DAYS} days.`;
+  if (entries.length === 0) return `I have no note of anything you agreed to or declined. I keep such notes for ${KEPT_DAYS} days.`;
   const when = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const lines = entries.slice(-MOST_SHOWN).reverse().map(({ at, action, decision, reason, outcome }) => {
     const said = `${DECISION_WORDS[decision]}${REASON_WORDS[reason] ?? ""}`;
@@ -175,11 +175,11 @@ export function formatDecisions(entries, { timezone }) {
   });
   const earlier = entries.length - lines.length;
   return [
-    `What you agreed to or declined in the last ${KEPT_DAYS} days, the newest first:`,
+    "What you agreed to or declined, the newest first:",
     ...lines,
     ...(earlier > 0 ? [`And ${earlier} earlier ${earlier === 1 ? "one" : "ones"}.`] : []),
     "",
-    "I only keep what kind of action it was, not which task or memory.",
+    `I keep this for ${KEPT_DAYS} days, and only what kind of action it was, not which task or memory.`,
   ].join("\n");
 }
 
