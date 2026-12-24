@@ -1,6 +1,6 @@
 # Focus And Next Action
 
-`npm run --silent focus -- guide` prints this guide with the current focus status. It adds detail to the personal agent's standing orders and never overrides them: the approval, memory, and coaching rules there still apply.
+`npm run --silent focus -- guide` prints this guide with the current focus status. It adds detail to the personal agent's standing orders and never overrides them: the approval, memory, and coaching rules there still apply. The coaching quick reset and debrief it mentions are in the `coaching` skill; read that before using one.
 
 ## Scope
 

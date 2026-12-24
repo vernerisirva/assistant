@@ -59,8 +59,10 @@ describe("agent configuration", () => {
     // root down to the agent workspace and stops at project_doc_max_bytes, 32 KiB
     // in total. This repository guide and each agent prompt share that budget.
     // Anything past it is cut without an error, and the tail of the personal
-    // prompt is Confirm-before-action.
-    const budget = 32 * 1024;
+    // prompt is Confirm-before-action. A fifth stays free, so that a new rule never
+    // has to push out an old one: detail for one kind of request goes to a skill
+    // or a guide that is read when it is needed.
+    const budget = 0.8 * 32 * 1024;
     const repoGuideBytes = readFileSync("AGENTS.md").length;
 
     for (const agent of agents) {
@@ -69,7 +71,7 @@ describe("agent configuration", () => {
 
       assert.ok(
         repoGuideBytes + promptBytes <= budget,
-        `${path} (${promptBytes} bytes) and AGENTS.md (${repoGuideBytes} bytes) exceed the ${budget}-byte Codex project-doc budget`,
+        `${path} (${promptBytes} bytes) and AGENTS.md (${repoGuideBytes} bytes) are over the ${Math.floor(budget)} bytes that leave a fifth of the Codex project-doc budget free`,
       );
     }
   });
@@ -711,7 +713,10 @@ describe("on-demand coaching prompts", () => {
   const personalPrompt = promptFor("personal");
   const healthPrompt = promptFor("health");
   const adminPrompt = promptFor("admin");
-  const coaching = between(personalPrompt, "On-demand coaching:", "Confirm-before-action:");
+  // The method lives in the coaching skill, read when the user asks; the standing
+  // orders keep how to recognize a request, the side effects and what to do in distress.
+  const coaching = readFileSync("agents/personal/skills/coaching/SKILL.md", "utf8");
+  const pointer = between(personalPrompt, "Coaching:\n", "\n\n");
   const healthSleep = between(healthPrompt, "Sleep and recovery coaching:", "Confirm-before-action:");
 
   it("keeps coaching on demand, inside the one visible assistant", () => {
@@ -722,6 +727,24 @@ describe("on-demand coaching prompts", () => {
     assert.match(healthSleep, /Scheduled check-ins keep their existing scope/);
     assert.match(personalPrompt, /keep on-demand golf and work performance coaching here/);
     assert.match(coaching, /Never show mode names, labels, or JSON/);
+  });
+
+  it("finds the way to the skill from the standing orders, which keep the consent and distress rules themselves", () => {
+    assert.match(pointer, /first read the `coaching` skill and follow it\. Only the user starts coaching, never a schedule/);
+    for (const request of ["Coach me", "Reset me", "I'm tilting", "I just made a double bogey", "Pre-round coach", "I can't focus", "Debrief my round", "Sleep coach", "Help me wind down tonight"]) {
+      assert.ok(pointer.includes(`\`${request}\``), request);
+    }
+    assert.match(pointer, /A question about swing technique is not coaching: answer it as general guidance, say their golf coach is the right person for mechanics, and don't recast it as a purely mental problem/);
+    assert.match(pointer, /nothing becomes a task, event, reminder or memory without the user's clear yes/);
+    assert.match(pointer, /Significant distress, such as hopelessness, not coping, persistent anxiety or low mood, panic attacks, or thoughts of self-harm, is never a coaching topic\. Answer it at once, without reading anything first/);
+    assert.match(pointer, /their doctor or 1177, and for any self-harm risk point to urgent help first: 112 in Sweden, or the local emergency number\. Do not steer it back to golf or work/);
+    assert.match(pointer, /Never diagnose, and never infer or silently store traits, feelings or judgements about the user/);
+    assert.match(coaching, /^This adds detail to your standing orders and never overrides them/m);
+
+    // One place for the method, so the two can't drift apart.
+    for (const agent of agents) {
+      assert.doesNotMatch(promptFor(agent.id), /Pre-performance setup|one reset action|`Keep:`, `Adjust:`/, agent.id);
+    }
   });
 
   it("recognizes coaching requests but answers factual questions as questions", () => {
@@ -775,7 +798,7 @@ describe("on-demand coaching prompts", () => {
   });
 
   it("keeps sleep coaching about habits and never diagnostic, in personal and health alike", () => {
-    assert.match(coaching, /Sleep and recovery coaching is health's domain\. Whoever answers it follows the Sleep coaching rules below/);
+    assert.match(coaching, /Sleep and recovery coaching is health's domain\. Whoever answers it follows the rules under Sleep below/);
     for (const text of [coaching, healthSleep]) {
       assert.match(text, /Coach controllable behaviour and schedule: a consistent wake time, bedtime, wind-down, light and device use, caffeine timing, evening work/);
       assert.match(text, /Ask up to three questions/);
@@ -831,7 +854,7 @@ describe("on-demand coaching prompts", () => {
   });
 
   it("cannot weaken an approval boundary from inside the coaching sections", () => {
-    for (const text of [coaching, healthSleep]) {
+    for (const text of [coaching, pointer, healthSleep]) {
       for (const grant of [
         /without (a second |extra |further |any )?approval/i,
         /no (extra |further )?approval (is )?(needed|required)/i,
@@ -856,8 +879,8 @@ describe("on-demand coaching prompts", () => {
     }
     assert.doesNotMatch(healthSleep, /npm run/);
 
-    // The general approval rules still follow the coaching sections.
-    assert.ok(personalPrompt.indexOf("On-demand coaching:") < personalPrompt.indexOf("\nConfirm-before-action:\n"));
+    // The general approval rules still follow the pointer to coaching.
+    assert.ok(personalPrompt.indexOf("Coaching:\n") < personalPrompt.indexOf("\nConfirm-before-action:\n"));
     assert.ok(personalPrompt.indexOf("\nConfirm-before-action:\n") < personalPrompt.indexOf("\nTone:\n"));
   });
 });
@@ -874,7 +897,7 @@ describe("focus and next-action prompts", () => {
   // The standing orders carry a compact pointer and the hard boundaries; the
   // detail lives in a guide that `npm run --silent focus -- guide` serves, so
   // the prompt stays inside the Codex project-doc budget.
-  const pointer = between(personalPrompt, "Focus and next action:", "On-demand coaching:");
+  const pointer = between(personalPrompt, "Focus and next action:", "Coaching:\n");
   const guide = readFileSync("agents/personal/guides/focus.md", "utf8");
 
   it("keeps focus inside the one visible assistant, with a compact pointer", () => {
@@ -939,6 +962,7 @@ describe("focus and next-action prompts", () => {
     assert.match(guide, /the setup below replaces the generic pre-performance plan/);
     assert.match(guide, /a saved `work\/deep-work-block` answers the time/);
     assert.match(guide, /if they want one, use the coaching debrief/);
+    assert.match(guide, /The coaching quick reset and debrief it mentions are in the `coaching` skill; read that before using one/);
   });
 
   it("keeps the session's project out of memory unless the user asks", () => {
@@ -989,8 +1013,7 @@ describe("playbook and debrief prompts", () => {
     assert.match(pointer, /To show, save, or change one, or to debrief, run `npm run --silent playbook -- guide`/);
     assert.match(pointer, /Save or change only on the user's explicit request or yes; never store traits, feelings, or judgements/);
     assert.ok(Buffer.byteLength(pointer) < 500, `playbook pointer is ${Buffer.byteLength(pointer)} bytes`);
-    // Outside the coaching sections, whose commands stay limited to the memory helper.
-    assert.ok(personalPrompt.indexOf("Playbooks and debriefs:") < personalPrompt.indexOf("On-demand coaching:"));
+    assert.match(guide, /How to coach is in the `coaching` skill; read that before coaching with a playbook/);
     for (const id of ["admin", "health", "research"]) {
       assert.doesNotMatch(promptFor(id), /npm run --silent playbook/, id);
     }

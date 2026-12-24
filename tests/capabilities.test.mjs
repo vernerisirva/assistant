@@ -31,6 +31,7 @@ const policy = JSON.parse(readFileSync("config/approval-policy.json", "utf8"));
 const schedules = JSON.parse(readFileSync("config/schedules.json", "utf8"));
 const packageScripts = JSON.parse(readFileSync("package.json", "utf8")).scripts;
 const personalPrompt = readFileSync("agents/personal/AGENTS.md", "utf8");
+const coachingSkill = readFileSync("agents/personal/skills/coaching/SKILL.md", "utf8");
 const focusGuide = readFileSync("agents/personal/guides/focus.md", "utf8");
 
 const categoryIds = CAPABILITY_CATEGORIES.map((category) => category.id);
@@ -217,9 +218,9 @@ describe("capability registry", () => {
       "planning.next-action": () => focusGuide.includes("## What Should I Do Now"),
       "planning.project-focus": () => focusGuide.includes("## Session Context"),
       "planning.decision": () => focusGuide.includes("## Thinking Through A Decision"),
-      "coaching.performance": () => personalPrompt.includes("Golf and work coaching:"),
-      "coaching.sleep": () => personalPrompt.includes("Sleep coaching:"),
-      "coaching.debrief": () => personalPrompt.includes("- Debrief, after a round"),
+      "coaching.performance": () => coachingSkill.includes("## Golf and work"),
+      "coaching.sleep": () => coachingSkill.includes("## Sleep"),
+      "coaching.debrief": () => coachingSkill.includes("- Debrief, after a round"),
       "email.summary": () => readFileSync("docs/setup/google.md", "utf8").includes("The assistant may summarize Gmail and draft responses."),
       "health.food": () => readFileSync("agents/health/AGENTS.md", "utf8").includes("Grocery behavior:"),
       "health.training": () => readFileSync("agents/health/AGENTS.md", "utf8").includes("Encourage workouts and movement"),

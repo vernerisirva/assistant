@@ -113,7 +113,7 @@ describe("stock-watch SKILL.md", () => {
   it("is copied into the personal workspace by render:config", () => {
     const root = mkdtempSync(join(tmpdir(), "hilla-stock-skill-"));
     try {
-      assert.deepEqual(copyAgentSkills("agents/personal/skills", join(root, "deployed")).sort(), ["contract-renewals", "stock-watch", "travel-deals"]);
+      assert.deepEqual(copyAgentSkills("agents/personal/skills", join(root, "deployed")).sort(), ["coaching", "contract-renewals", "stock-watch", "travel-deals"]);
       assert.equal(readFileSync(join(root, "deployed/stock-watch/SKILL.md"), "utf8"), skill);
     } finally {
       rmSync(root, { recursive: true, force: true });

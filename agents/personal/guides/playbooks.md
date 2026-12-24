@@ -1,6 +1,6 @@
 # Playbooks And Debriefs
 
-`npm run --silent playbook -- guide` prints this guide with the saved playbooks. It adds detail to the personal agent's standing orders and never overrides them: the approval, memory, and coaching rules there still apply.
+`npm run --silent playbook -- guide` prints this guide with the saved playbooks. It adds detail to the personal agent's standing orders and never overrides them: the approval, memory, and coaching rules there still apply. How to coach is in the `coaching` skill; read that before coaching with a playbook.
 
 ## What A Playbook Is
 

@@ -1,9 +1,9 @@
 /**
  * On-demand coaching recognition.
  *
- * Coaching is conversation only. This helper mirrors "Coaching routing
- * examples" in agents/personal/AGENTS.md so `npm run inbox:debug` and the tests
- * can show which mode and context a message gets. Nothing executes on its
+ * Coaching is conversation only. This helper mirrors "What each request
+ * gets" in agents/personal/skills/coaching/SKILL.md so `npm run inbox:debug` and
+ * the tests can show which mode and context a message gets. Nothing executes on its
  * result: it cannot create tasks, events, reminders, routines, or memory.
  */
 
@@ -31,7 +31,7 @@ export const coachingContexts = Object.freeze({
   general: "general",
 });
 
-// Mirrors "Coaching modes" in agents/personal/AGENTS.md. Questions are ones the
+// Mirrors "Modes" in agents/personal/skills/coaching/SKILL.md. Questions are ones the
 // user has to answer; a self-talk cue such as "What does this shot require?"
 // does not count.
 export const coachingModeContracts = Object.freeze({

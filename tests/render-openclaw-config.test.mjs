@@ -138,7 +138,7 @@ describe("buildOpenClawConfig", () => {
     assert.deepEqual(
       list.map(({ id, skills }) => [id, skills]),
       [
-        ["personal", ["contract-renewals", "stock-watch", "travel-deals", ...shared]],
+        ["personal", ["coaching", "contract-renewals", "stock-watch", "travel-deals", ...shared]],
         ["admin", shared],
         ["health", shared],
         ["research", shared],
