@@ -12,8 +12,9 @@
  * word list does, and the store checks (scripts/lib/memory.mjs). A sensitive
  * write first returns what to show the user, and is carried out only when it
  * comes back with their plain yes and the proposal's id. In the same way it says
- * until when a memory holds, and is asked when one sounds temporary. The user's
- * words arrive as JSON through a quoted heredoc, so the shell never reads them.
+ * until when a memory holds, and is asked when one sounds temporary, and which
+ * foods one about food rules out, for the meal plans. The user's words arrive as
+ * JSON through a quoted heredoc, so the shell never reads them.
  */
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,6 +28,7 @@ import {
   unprotectMemory,
 } from "./lib/memory.mjs";
 import { projectPath } from "./lib/config.mjs";
+import { AVOID_HELP, describeAvoid, hasOther } from "./lib/food-limits.mjs";
 import { longDay, memoryDay } from "./lib/memory-time.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
 import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
@@ -36,7 +38,7 @@ const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
 const defaultMemoryPath = projectPath(projectRoot, ".openclaw/state/memory/preferences.json");
 const JSON_FIELDS = Object.freeze({
-  remember: ["category", "key", "value", "sensitivity", "until", "source", "replyText", "proposal"],
+  remember: ["category", "key", "value", "sensitivity", "until", "avoid", "source", "replyText", "proposal"],
   unprotect: ["id", "replyText", "proposal"],
 });
 
@@ -90,6 +92,10 @@ export function parseMemoryArgs(argv) {
       case "--until":
         options.until = value;
         break;
+      // Kinds of food only; a single food needs its names, which come as JSON.
+      case "--avoid":
+        options.avoid = value === "none" ? value : value.split(",");
+        break;
       case "--source":
         options.source = value;
         break;
@@ -125,8 +131,9 @@ export async function runMemoryCli(
     return {
       commands: ["list", "remember", "forget", "unprotect"],
       examples: [
-        "npm run memory -- remember --json-stdin <<'JSON'\n{\"category\":\"food\",\"key\":\"breakfast\",\"value\":\"likes Greek yogurt\",\"sensitivity\":\"low\"}\nJSON",
+        "npm run memory -- remember --json-stdin <<'JSON'\n{\"category\":\"food\",\"key\":\"breakfast\",\"value\":\"likes Greek yogurt\",\"avoid\":\"none\",\"sensitivity\":\"low\"}\nJSON",
         "npm run memory -- remember --json-stdin <<'JSON'\n{\"category\":\"schedule\",\"key\":\"away\",\"value\":\"away for work\",\"until\":\"YYYY-MM-DD\",\"sensitivity\":\"low\"}\nJSON",
+        "npm run memory -- remember --json-stdin <<'JSON'\n{\"category\":\"food\",\"key\":\"dislikes\",\"value\":\"no pork\",\"avoid\":[\"pork\"],\"sensitivity\":\"low\"}\nJSON",
         "npm run memory -- list",
         "npm run memory -- list --all",
         "npm run memory -- forget --id MEMORY_ID",
@@ -134,7 +141,7 @@ export async function runMemoryCli(
       ],
       categories: [...memoryCategories],
       safety:
-        "Ordinary preferences (\"sensitivity\": \"low\") are saved when the user explicitly asks. Health, money, account numbers, feelings and whatever is already sensitive need the user's yes to exactly what they were shown, and stay sensitive. Passwords, codes and judgements of the user are never stored. What holds only for a while has its last day in \"until\"; after it nothing uses the memory, and list --all still shows it until it is forgotten.",
+        "Ordinary preferences (\"sensitivity\": \"low\") are saved when the user explicitly asks. Health, money, account numbers, feelings and whatever is already sensitive need the user's yes to exactly what they were shown, and stay sensitive. Passwords, codes and judgements of the user are never stored. What holds only for a while has its last day in \"until\"; after it nothing uses the memory, and list --all still shows it until it is forgotten. What no dish in a meal plan may contain is in \"avoid\": the planner leaves those dishes out, and never says what a sensitive memory names.",
     };
   }
 
@@ -145,7 +152,7 @@ export async function runMemoryCli(
   if (parsed.command === "remember") {
     const { replyText, proposal, ...input } = parsed.jsonStdin ? { source: "telegram", ...(await readJson(stdin, "remember")) } : parsed.options;
     const result = saveMemory(memoryPath, input, { replyText, proposal, questions, mustClassify: true, dryRun: parsed.dryRun, now, idGenerator });
-    if (["unclassified", "undated"].includes(result.status)) return { remembered: false, status: result.status, guidance: askTheWriter(result, memoryDay(now)) };
+    if (["unclassified", "undated", "food_unsaid"].includes(result.status)) return { remembered: false, status: result.status, guidance: askTheWriter(result, memoryDay(now)) };
     const asked = result.status === "saved" ? null : askFor(result, buildMemoryApprovalPrompt(input, { replaces: result.replaces, now }), "remember");
     if (parsed.dryRun) {
       return {
@@ -165,7 +172,7 @@ export async function runMemoryCli(
       };
     }
     if (asked) return { remembered: false, ...asked };
-    const note = noteOnTime(result);
+    const note = [noteOnTime(result), result.unchanged ? null : noteOnMeals(result.entry)].filter(Boolean).join(" ");
     return { remembered: true, ...(result.unchanged ? { unchanged: true } : {}), entry: result.entry, ...(note ? { note } : {}) };
   }
 
@@ -174,7 +181,7 @@ export async function runMemoryCli(
       return { dryRun: true, action: "forget", target: parsed.options.id };
     }
     const { forgotten, entry } = forgetMemoryEntry(memoryPath, parsed.options.id);
-    const { value, ...rest } = entry;
+    const { value, avoid, ...rest } = entry;
     return { forgotten, entry: isOrdinary(entry) ? entry : rest };
   }
 
@@ -192,8 +199,8 @@ const NOTHING_YET = "Nothing is stored yet.";
 const CLASSIFY =
   "Run it again with \"sensitivity\": \"sensitive\" if it says or only hints at health, treatment, pregnancy, addiction, disability, money, feelings, character or another private matter, of the user or anyone else, and \"low\" if it is a plain preference or routine. When unsure, sensitive.";
 
-/** What the assistant still has to say about a memory: until when it holds, how private it is, or both. */
-function askTheWriter({ status, undated, holdsUntil }, today) {
+/** What the assistant still has to say about a memory: until when it holds, what no dish may contain, how private it is. */
+function askTheWriter({ status, undated, foodUnsaid, holdsUntil }, today) {
   return [
     NOTHING_YET,
     ...(undated
@@ -202,6 +209,7 @@ function askTheWriter({ status, undated, holdsUntil }, today) {
           `Run it again with "until": its last day as YYYY-MM-DD (today is ${longDay(today)}, ${today}), or "until": "none" if the user means it to last. If they didn't say until when, ask them.`,
         ]
       : []),
+    ...(foodUnsaid ? [`Meal plans go by what a memory says to avoid, so run it again with "avoid" too. ${AVOID_HELP} If you can't tell what they mean, ask them.`] : []),
     ...(status === "unclassified" ? [CLASSIFY] : []),
   ].join(" ");
 }
@@ -213,6 +221,19 @@ function noteOnTime({ entry, beside }) {
     return `It holds until ${longDay(entry.until)}, and nothing uses it after that. Say so in the reply.${beside ? ` What was saved as ${other} before stays, and counts again afterwards.` : ""}`;
   }
   return beside ? `${other} also has an entry that holds until ${longDay(beside.until)} (id ${beside.id}), and until then that one counts. Forget it if this takes its place now.` : null;
+}
+
+/** What to tell the user about meal plans, now that this is saved. */
+function noteOnMeals(entry) {
+  if (!(entry.avoid?.length > 0)) return null;
+  const how = isOrdinary(entry) ? "\"excludeIngredients\"" : "{}, which picks its dishes again without writing the food into the plan";
+  return `${onMeals(entry.avoid).join(" ")} Say so in the reply. A weekly plan that is already made keeps its dishes: offer to change one that is still open (revise with ${how}).`;
+}
+
+/** What meal plans make of the foods a memory names, for the user to read. */
+function onMeals(avoid) {
+  const foods = describeAvoid(avoid);
+  return [...(foods ? [`Meal plans leave out dishes with: ${foods}.`] : []), ...(hasOther(avoid) ? ["Not all of it can be checked against recipes, and plans say so."] : [])];
 }
 
 /** Sensitive entries stay out of a list nobody asked to include them in: a scheduled run reads the same list. */
@@ -235,7 +256,6 @@ const QUESTIONS = {
   remember: ({ replaces }, kind) => (replaces === undefined ? `Remember this as a sensitive memory${kind}?` : `Change this, and keep it as a sensitive memory${kind}?`),
   unprotect: () => "Treat this as an ordinary memory from now on?",
 };
-const ALLERGY = /allerg|intoler|celia|keliak|gluten|lakto|lacto/iu;
 
 /** What to show the user, and what to run after their yes. */
 function askFor(result, prompt, command) {
@@ -246,20 +266,22 @@ function askFor(result, prompt, command) {
       guidance: "The reply isn't a plain yes to what was shown. Leave it as it is, or ask once if the reply was unclear. Store it nowhere else.",
     };
   }
-  const { target, stores, until, replaces, replacesUntil } = prompt;
-  const isFood = command === "remember" && result.reason !== "money" && (target.startsWith("food/") || ALLERGY.test(`${target} ${stores}`));
+  const { target, stores, until, avoid, replaces, replacesUntil, replacesAvoid } = prompt;
+  const foodsNow = describeAvoid(replacesAvoid);
+  const given = ["category", "key", "value", ...(until ? ["until"] : []), ...(avoid ? ["avoid"] : [])];
   return {
     status: "approval_required",
     approvalPrompt: prompt,
     text: [
       QUESTIONS[command](prompt, KINDS[result.reason] ?? ""),
       `${target}: ${stores}${until ? ` (until ${longDay(until)})` : ""}`,
-      ...(replaces === undefined ? [] : [`Now: ${replaces}${replacesUntil ? ` (until ${longDay(replacesUntil)})` : ""}`]),
+      ...(replaces === undefined ? [] : [`Now: ${replaces}${replacesUntil ? ` (until ${longDay(replacesUntil)})` : ""}${foodsNow ? ` (meal plans leave out dishes with: ${foodsNow})` : ""}`]),
       command === "remember" ? "Lists and routines leave it out." : "Lists, routines and plans will then show and use it like any other preference.",
-      ...(isFood ? ["Meal plans don't see it either, so a plan can still include this food."] : []),
+      ...(command === "remember" ? onMeals(avoid) : []),
+      ...(replacesAvoid && !avoid ? ["Meal plans then leave nothing out because of it."] : []),
     ].join("\n"),
     proposal: result.proposal,
-    guidance: `${YES_PROBLEMS[result.problem] ?? ""}${NOTHING_YET} Show the user the text, in their language, and wait. After a plain yes or no, run npm run --silent memory -- ${command} --json-stdin with ${command === "remember" ? `the same category, key${until ? ", value and until" : " and value"}` : "the same id"}, their exact reply as "replyText" and "proposal": "${result.proposal}". Store it nowhere else.`,
+    guidance: `${YES_PROBLEMS[result.problem] ?? ""}${NOTHING_YET} Show the user the text, in their language, and wait. After a plain yes or no, run npm run --silent memory -- ${command} --json-stdin with the same ${command === "remember" ? `${given.slice(0, -1).join(", ")} and ${given.at(-1)}` : "id"}, their exact reply as "replyText" and "proposal": "${result.proposal}". Store it nowhere else.`,
   };
 }
 

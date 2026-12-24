@@ -561,7 +561,7 @@ describe("the turn a command runs in", () => {
         assert.equal(result.status, 0, result.stderr);
         return JSON.parse(result.stdout);
       };
-      const memory = { category: "health", key: "knee", value: "knee pain after running", sensitivity: "sensitive" };
+      const memory = { category: "health", key: "knee", value: "knee pain after running", avoid: "none", sensitivity: "sensitive" };
       const routine = { name: "Bad-shot reset", domain: "golf", trigger: "After a bad shot", steps: ["One slow breath"] };
       const asked = run("memory", ["remember"], memory);
       const offered = run("playbook", ["save"], routine);

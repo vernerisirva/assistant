@@ -121,6 +121,7 @@ import { buildWeeklyPlanCronCommands, buildWeeklyPlanCronJobs, weeklyPlanJobStat
 import { createProjectOpenClawRunner } from "./lib/live-cron.mjs";
 import { localDateInTimeZone } from "./lib/routine-skips.mjs";
 import { shortWeekday } from "./lib/weekly-plan-dates.mjs";
+import { foodLimits } from "./lib/food-limits.mjs";
 import { listMemoryEntries } from "./lib/memory.mjs";
 import { DEFAULT_RECIPE_LANGUAGE, RecipeInputError, formatRecipeClarification, localizedMealName, parseRecipeLanguage } from "./lib/recipes.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
@@ -313,6 +314,13 @@ function createContext({
   const openclawCommand = () => resolveOpenClawCommand(env);
   const execOpenClaw = runOpenClaw ?? ((args) => createProjectOpenClawRunner({ root, env, stateDir: resolvedStateDir })(args));
 
+  const currentTime = () => {
+    const value = now();
+    return value instanceof Date ? value : new Date(value);
+  };
+  // Read-only: the golf week quotes a saved cue word and routine names, and the dishes leave out what a memory says to avoid.
+  const memories = memoryPath ?? (env.ASSISTANT_MEMORY_PATH || projectPath(root, ".openclaw/state/memory/preferences.json"));
+
   const settings = () => {
     const weeklyPlan = loadedSchedules().weeklyPlan ?? {};
     return {
@@ -325,10 +333,7 @@ function createContext({
   return {
     root,
     env,
-    now: () => {
-      const value = now();
-      return value instanceof Date ? value : new Date(value);
-    },
+    now: currentTime,
     stdin,
     random,
     sleep,
@@ -339,16 +344,18 @@ function createContext({
     schedules: loadedSchedules,
     store: store ?? createWeeklyPlanStore({ stateDir: resolvedStateDir }),
     questions: questions ?? liveQuestions({ root, env, stateDir: resolvedStateDir }),
-    // Read-only: the golf week quotes a saved cue word and routine names.
-    memoryPath: memoryPath ?? (env.ASSISTANT_MEMORY_PATH || projectPath(root, ".openclaw/state/memory/preferences.json")),
-    planning: () => {
+    memoryPath: memories,
+    /** The planning settings and recipes; for a week also what its dishes leave out (`food.limits`), which is never stored. */
+    planning: (weekStart = null) => {
       planningCache ??= loadPlanningConfig
         ? loadPlanningConfig()
         : {
             config: readJson(projectPath(root, "config/weekly-plan.json")),
             food: readJson(projectPath(root, "config/food-planning.json")),
           };
-      return planningCache;
+      if (!weekStart) return planningCache;
+      const today = localDateInTimeZone(currentTime(), settings().timezone);
+      return { ...planningCache, food: { ...planningCache.food, limits: savedFoodLimits(memories, today > weekStart ? today : weekStart) } };
     },
     todoist: () => {
       todoistCache ??= todoistClient ?? createTodoistClient({ token: env.TODOIST_API_TOKEN });
@@ -436,7 +443,7 @@ async function propose(options, context) {
     };
   }
 
-  const { config, food } = context.planning();
+  const { config, food } = context.planning(weekStart);
   let existingTasks = planInput.existingTasks;
   let existingUnchecked = false;
   if (existingTasks === undefined) {
@@ -535,12 +542,12 @@ async function answer(options, context) {
  * 12-hour window starts.
  */
 async function completeAwaiting(planId, payload, options, context) {
-  const { config, food } = context.planning();
   const { timezone } = context.settings();
   const store = context.store;
   const chat = !options.send;
   const refused = await store.withPlanLock(planId, async () => {
     let document = store.readPlan(planId);
+    const { config, food } = context.planning(document.weekStart);
     const week = formatWeekLabel(document.weekStart);
     if (document.status !== "awaiting_input") {
       throw new Error(
@@ -634,6 +641,21 @@ function savedRecipeLanguage(memoryPath, weekStart) {
   } catch {
     return null;
   }
+}
+
+/**
+ * What the user's memories mean for the dishes of a week. For this alone the
+ * planner goes through sensitive ones too, and all that comes of those is which
+ * dishes don't fit (food-limits.mjs).
+ */
+function savedFoodLimits(memoryPath, day) {
+  let entries = null;
+  try {
+    entries = listMemoryEntries(memoryPath, { day });
+  } catch {
+    // Then the plan says that it couldn't check.
+  }
+  return foodLimits(entries);
 }
 
 function clarification(planId, problems) {
@@ -768,7 +790,7 @@ async function reopen(document, { tasks }, context) {
 
 /** The plan for the days left (planDaysLeft), and whether it is exactly what the user saw (`asShown`). */
 async function planAgain(document, tasks, context) {
-  const { config, food } = context.planning();
+  const { config, food } = context.planning(document.weekStart);
   const today = localDateInTimeZone(context.now(), context.settings().timezone);
   const plan = async (options) => {
     const again = planDaysLeft(document, { tasks, today, config, food, ...options });
@@ -807,7 +829,6 @@ async function revise(options, context) {
   const asked = ask === undefined ? null : requireQuestion(ask);
   const store = context.store;
   const planId = resolveRevisablePlanId(options.planId, context);
-  const { config, food } = context.planning();
   const { timezone, reviewWindowHours, roundMinutes } = context.settings();
   const lock = { waitMs: context.lockWaitMs };
 
@@ -837,6 +858,7 @@ async function revise(options, context) {
           `The user was looking at v${options.expectVersion}, but the current version is v${current.currentVersion}. Show the current version first.`,
         );
       }
+      const { config, food } = context.planning(current.weekStart);
       const entry = versionEntry(current, current.currentVersion);
       const hold = current.revisionHold ?? null;
       const now = context.now();
@@ -1533,11 +1555,11 @@ function keepUsual(document, usual, { said, now }) {
  */
 async function proposeChanges({ planId, changes, replan = false, retry = false, notes = [] }, context) {
   const store = context.store;
-  const { config, food } = context.planning();
   const { timezone } = context.settings();
   const now = context.now();
   const today = localDateInTimeZone(now, timezone);
   let document = store.readPlan(planId);
+  const { config, food } = context.planning(document.weekStart);
   if (!isReconcilable(document)) {
     throw new Error(
       ["draft", "pending", "failed"].includes(document.status) ? notAppliedYet(document) : `The weekly plan for ${formatWeekLabel(document.weekStart)} is ${document.status}, so its tasks can't be reconciled.`,
@@ -1549,7 +1571,8 @@ async function proposeChanges({ planId, changes, replan = false, retry = false, 
     document = await store.mutatePlan(planId, (current) => (cutOff(current) ? closeInterruptedReconciliations(current, now) : null), { waitMs: context.lockWaitMs });
   }
   const base = reconciliationBase(document);
-  base.plan ??= buildWeeklyPlan(base.inputs, { config, food, today: localDateInTimeZone(new Date(base.plannedAt), timezone) });
+  // As it was made, so without what a memory says since.
+  base.plan ??= buildWeeklyPlan(base.inputs, { config, food: context.planning().food, today: localDateInTimeZone(new Date(base.plannedAt), timezone) });
   // A session that was never created keeps the workout it was shown with.
   base.plan = withSessionNames(base.plan, [...versionEntry(document, document.apply.version).plan.operations, ...base.operations], config);
   const routines = changes.golf ? readSavedGolfRoutines(context.memoryPath, { day: document.weekStart }) : null;

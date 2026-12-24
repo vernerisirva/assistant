@@ -172,7 +172,8 @@ export function formatLocalDateTime(iso, timezone = WEEKLY_PLAN_TIMEZONE) {
  * golfPracticeFocus is not that week's focus, so it is accepted and ignored.
  *
  * @param food the food config, needed to give dishes the user added their
- *   own cooking sessions
+ *   own cooking sessions; the foods in its `limits.avoided`, from the user's
+ *   memories, are left out as if they had said so for this week
  * @param usual the user's usual counts, `{ targets, since }` (usualCounts)
  * @param language the recipe language when the input names none: a saved
  *   preference, else the food config's default
@@ -215,7 +216,7 @@ export function buildInitialPlanInputs(rawInput = {}, { config, food: foodConfig
     preferences: normalizePreferences(input.preferences ?? {}, start, config),
     pins: [],
     existing: normalizeExistingTasks(input.existingTasks ?? [], start),
-    food: normalizeFoodInput(input.food ?? {}, { language: language ?? defaultLanguage(foodConfig) }),
+    food: normalizeFoodInput(input.food ?? {}, { language: language ?? defaultLanguage(foodConfig), avoided: foodConfig?.limits?.avoided }),
     golf: null,
     question: normalizeOptionalText(input.question, "question", 280),
     notes: normalizeTextList(input.notes, "notes", { max: 5 }),
@@ -342,7 +343,7 @@ export function countTodoistTasks(inputs, tasks) {
  * (recipes.mjs refuses anything less, saying what is missing). Shopping items
  * here are the user's own explicit additions.
  */
-function normalizeFoodInput(food, { language }) {
+function normalizeFoodInput(food, { language, avoided = [] }) {
   requireObject(food, "food");
   rejectUnknownKeys(food, ["mealIds", "customMeals", "excludeIngredients", "addMeals", "addShopping", "language", "portions"], "food");
   const recipeLanguage = food.language === undefined || food.language === null ? language : requireRecipeLanguage(food.language);
@@ -350,7 +351,7 @@ function normalizeFoodInput(food, { language }) {
     language: recipeLanguage,
     mealIds: normalizeTextList(food.mealIds, "food.mealIds", { max: 7 }),
     customMeals: (food.customMeals ?? []).map((meal) => normalizeCustomRecipe(meal, { language: recipeLanguage })),
-    excludeIngredients: normalizeTextList(food.excludeIngredients, "food.excludeIngredients", { max: 20 }).map((term) => term.toLowerCase()),
+    excludeIngredients: [...new Set([...normalizeTextList(food.excludeIngredients, "food.excludeIngredients", { max: 20 }).map((term) => term.toLowerCase()), ...avoided])],
     addedMeals: (food.addMeals ?? []).map((ref) => normalizeMealRef(ref, recipeLanguage)),
     removedMealIds: [],
     extraShopping: (food.addShopping ?? []).map((item) => normalizeShoppingItem(item, { language: recipeLanguage })),
@@ -412,6 +413,8 @@ function normalizeShoppingItem(item, { language } = {}) {
  *   their days, passed ones too, and only new ones start from this date
  * @param keepDishes for such a plan, when the change is not about the menu:
  *   every session keeps its dish, also one the menu wouldn't offer now
+ * @param food the food config, with what the user's memories say about food in
+ *   `limits` (food-limits.mjs)
  * @returns the complete plan for one version: targets, the golf week,
  *   day-by-day schedule, food, shopping list and the exact Todoist operations
  *   to create.
@@ -427,7 +430,7 @@ export function buildWeeklyPlan(inputs, { config, food: foodConfig, today = null
   const wantedMealPrep = Math.max(0, inputs.targets.mealPrep - inputs.existing.filter((entry) => entry.activity === "mealPrep").length);
   if (wantedMealPrep > menu.dishes) {
     notes.push(
-      `Only ${menu.dishes} dish${menu.dishes === 1 ? "" : "es"} with a complete recipe ${menu.dishes === 1 ? "is" : "are"} left after your changes, so meal prep is ${menu.dishes} instead of ${wantedMealPrep}. Name a dish or send me a recipe to add one.`,
+      `Only ${menu.dishes} dish${menu.dishes === 1 ? "" : "es"} with a complete recipe ${menu.dishes === 1 ? "is" : "are"} left${menu.unfit.size > 0 ? "" : " after your changes"}, so meal prep is ${menu.dishes} instead of ${wantedMealPrep}. Name a dish or send me a recipe to add one.`,
     );
   }
   const placements = schedulePlacements({ dates, inputs, notes, golfDays, today, newFrom, menu });
@@ -698,6 +701,9 @@ export function shoppingDay({ dates, inputs, cooking, today }) {
  * in order: dishes the user added, then their preferred meals, then the
  * catalog. Dishes the user added that cannot be cooked are reported, never
  * planned without a recipe.
+ *
+ * A dish with a food the user's sensitive memories rule out (`unfit`) is left
+ * out too, unless they want it anyway. The plan never says which food it is.
  */
 function planMenu(inputs, foodConfig, { newFrom = null, keepDishes = false } = {}) {
   const language = inputs.food.language ?? defaultLanguage(foodConfig);
@@ -706,7 +712,12 @@ function planMenu(inputs, foodConfig, { newFrom = null, keepDishes = false } = {
   const byId = new Map(known.map((meal) => [meal.id, meal]));
   const removed = new Set(inputs.food.removedMealIds);
   const issues = [];
-  const usable = (meal) => !removed.has(meal.id) && !exclusionOf(meal, inputs.food) && recipeIssues(meal, language).length === 0;
+  const wantedAnyway = inputs.food.anywayMealIds ?? [];
+  const ruledOut = foodConfig.limits?.unfitAmong(known) ?? [];
+  const unfit = new Set(ruledOut.filter((id) => !wantedAnyway.includes(id)));
+  const nameOf = (id) => localizedMealName(byId.get(id), language);
+  const unfitNote = (id) => `${nameOf(id)} isn't planned: it has a food you've asked me to leave out. Say "Cook ${nameOf(id)} anyway" to have it.`;
+  const isWanted = (id) => !removed.has(id) && !exclusionOf(byId.get(id), inputs.food) && recipeIssues(byId.get(id), language).length === 0;
 
   const added = [];
   for (const ref of inputs.food.addedMeals) {
@@ -724,6 +735,10 @@ function planMenu(inputs, foodConfig, { newFrom = null, keepDishes = false } = {
       issues.push(`${localizedMealName(meal, language)} isn't planned: ${contents}you said no ${exclusion.term}. Say "Allow ${exclusion.term}" to cook it.`);
       continue;
     }
+    if (unfit.has(meal.id)) {
+      issues.push(unfitNote(meal.id));
+      continue;
+    }
     added.push(meal.id);
   }
   const preferred = inputs.food.mealIds.filter((id) => byId.has(id));
@@ -733,18 +748,24 @@ function planMenu(inputs, foodConfig, { newFrom = null, keepDishes = false } = {
       issues.push(`${recipeIssues(meal, language)[0]} Send me the whole recipe to cook it.`);
     }
   }
-  const queue = [...new Set([...added, ...preferred, ...catalog.map((meal) => meal.id)])].filter((id) => usable(byId.get(id)));
+  const queue = [...new Set([...added, ...preferred, ...catalog.map((meal) => meal.id)])].filter((id) => isWanted(id) && !unfit.has(id));
   const eligible = new Set(queue);
-  // What has been cooked was cooked, whatever the menu is now.
-  const keeps = ({ date, mealId }) => Boolean(mealId) && (eligible.has(mealId) || Boolean(newFrom && (keepDishes || date < newFrom) && byId.has(mealId)));
-  const kept = (inputs.pins ?? []).filter((pin) => pin.activity === "mealPrep" && keeps(pin)).map((pin) => pin.mealId);
+  // What has been cooked was cooked, whatever the menu is now, and what a memory says since changes no task by itself.
+  const keeps = ({ date, mealId }) => eligible.has(mealId) || Boolean(newFrom && byId.has(mealId) && (keepDishes || date < newFrom || isWanted(mealId)));
+  const cooking = (inputs.pins ?? []).filter((pin) => pin.activity === "mealPrep");
+  const kept = cooking.filter(keeps).map((pin) => pin.mealId);
+  for (const { mealId } of cooking.filter((pin) => unfit.has(pin.mealId) && isWanted(pin.mealId) && !(newFrom && pin.date < newFrom))) {
+    issues.push(newFrom ? `${nameOf(mealId)} has a food you've asked me to leave out, but its task is already there. Say "Swap ${nameOf(mealId)}" for another dish.` : unfitNote(mealId));
+  }
   return {
     language,
     byId,
     known,
     added,
     queue,
-    eligible,
+    unfit,
+    anyway: ruledOut.filter((id) => !unfit.has(id)),
+    limitsNote: foodConfig.limits?.note ?? null,
     /** Whether a session (`date`, `mealId`) keeps the dish it has. */
     keeps,
     /** How many sessions there are dishes for. */
@@ -800,6 +821,8 @@ function planFood({ placements, menu, notes, target }) {
     }
   }
   notes.push(...menu.issues);
+  for (const { mealId, name } of prep) if (menu.anyway.includes(mealId)) notes.push(`${name} has a food you've asked me to leave out. It's here because you want it anyway.`);
+  if (prep.length > 0 && menu.limitsNote) notes.push(menu.limitsNote);
   return { food: { language: menu.language, prep }, recipes };
 }
 
@@ -815,11 +838,13 @@ function findMealByTerm(meals, term) {
  * What rules a dish out: a food the user excluded, and the ingredient that is
  * it, or null when only the dish is called that. An ingredient they allowed
  * doesn't count ("no meat, but chicken is fine"), nor does what a dish they
- * asked for is called ("the salmon after all").
+ * asked for is called ("the salmon after all"), nor anything in one they want
+ * whatever is in it.
  *
  * @returns `{ term, ingredient }`, or null for a dish that can be cooked
  */
-function exclusionOf(meal, { excludeIngredients, allowIngredients = [], exemptMealIds = [] }) {
+function exclusionOf(meal, { excludeIngredients, allowIngredients = [], exemptMealIds = [], anywayMealIds = [] }) {
+  if (anywayMealIds.includes(meal.id)) return null;
   const isCalled = (term) => isFood(term, namesOfMeal(meal));
   for (const term of excludeIngredients) {
     if (exemptMealIds.includes(meal.id) && isCalled(term)) continue;
@@ -843,6 +868,7 @@ function excludeFood(food, term, meals) {
   setOptional(food, "allowIngredients", (food.allowIngredients ?? []).filter((allowed) => !foodIn(meals, allowed).some((entry) => about.includes(entry))));
   const isRuledOut = (id) => meals.some((meal) => meal.id === id && exclusionOf(meal, { excludeIngredients: [term] }));
   setOptional(food, "exemptMealIds", (food.exemptMealIds ?? []).filter((id) => !isRuledOut(id)));
+  setOptional(food, "anywayMealIds", (food.anywayMealIds ?? []).filter((id) => !isRuledOut(id)));
 }
 
 /**
@@ -1000,6 +1026,7 @@ const CHANGE_KEYS = Object.freeze([
   "excludeIngredients",
   "allowIngredients",
   "addMeals",
+  "cookAnyway",
   "removeMeals",
   "addShopping",
   "removeShopping",
@@ -1032,7 +1059,8 @@ const GOLF_CHANGE_HINT =
  * What the user asks for now beats their preferences and what they said
  * before: a number of sessions uses the days they usually avoid when it must
  * (`askedCounts`), and a dish they name is cooked although they had ruled out
- * what it is called (`exemptMealIds`).
+ * what it is called (`exemptMealIds`). Knowing that it has something they want
+ * left out, they can still want it (`cookAnyway`), for this plan.
  *
  * Three ways to say a session won't be on its day differ. `moves` gives it
  * another day. `skip` takes that one session out of the week and leaves the
@@ -1346,7 +1374,8 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
   }
 
   const newlyAdded = [];
-  for (const ref of changes.addMeals ?? []) {
+  const cookAnyway = normalizeTextList(changes.cookAnyway, "cookAnyway", { max: 10 });
+  for (const ref of [...(changes.addMeals ?? []), ...cookAnyway]) {
     const meal = normalizeMealRef(ref, inputs.food.language);
     let id;
     if (typeof meal === "string") {
@@ -1360,6 +1389,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     }
     inputs.food.removedMealIds = inputs.food.removedMealIds.filter((entry) => entry !== id);
     wantByName(inputs.food, knownMeals().find((entry) => entry.id === id));
+    if (cookAnyway.includes(ref)) inputs.food.anywayMealIds = [...new Set([...(inputs.food.anywayMealIds ?? []), id])];
     newlyAdded.push(id);
     summary.push(`Added ${mealName(id)}`);
   }
@@ -1414,6 +1444,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
   if (waiting.length > 0) {
     pins = makeRoomForAddedMeals(inputs, food, {
       config,
+      newFrom: applied?.today,
       pins,
       onlyIds: waiting,
       explicitTarget: changes.targets?.mealPrep !== undefined,
@@ -1533,13 +1564,14 @@ export function applyClearWeeklyPlanChanges(previousInputs, previousPlan, rawCha
  * sessions give up their automatically chosen dish instead.
  * @param onlyIds the dishes added in this change; all added dishes when null
  * @param settled the sessions on days that are over: none of them is free
+ * @param newFrom for a plan whose tasks exist, as in buildWeeklyPlan
  * @returns the pins, possibly with dishes released
  */
-function makeRoomForAddedMeals(inputs, foodConfig, { config, pins = [], onlyIds = null, explicitTarget = false, settled = [], summary }) {
-  const menu = planMenu(inputs, foodConfig);
+function makeRoomForAddedMeals(inputs, foodConfig, { config, pins = [], onlyIds = null, explicitTarget = false, settled = [], newFrom = null, summary }) {
+  const menu = planMenu(inputs, foodConfig, { newFrom });
   const sessions = Math.max(0, inputs.targets.mealPrep - inputs.existing.filter((entry) => entry.activity === "mealPrep").length - settled.length);
   const mealPins = pins.filter((pin) => pin.activity === "mealPrep");
-  const kept = new Set(mealPins.map((pin) => pin.mealId).filter((id) => id && menu.eligible.has(id)));
+  const kept = new Set(mealPins.filter(menu.keeps).map((pin) => pin.mealId));
   const waiting = menu.added.filter((id) => !kept.has(id) && !settled.some((pin) => pin.mealId === id) && (!onlyIds || onlyIds.includes(id)));
   const missing = waiting.length - (sessions - kept.size);
   if (missing <= 0) return pins;
