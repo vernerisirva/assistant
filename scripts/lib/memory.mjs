@@ -86,7 +86,8 @@ export function saveMemory(memoryPath, input, { replyText, proposal, questions, 
   return run(() => {
     const document = readMemoryDocument(memoryPath);
     const states = statesOn(document.entries, today);
-    const { existing, beside, reason } = decide(states, { ...entryInput, until, from });
+    // With a proposal the user has seen it as a sensitive one, and it is stored as that or not at all.
+    const { existing, beside, reason } = decide(states, { ...entryInput, ...(proposal ? { sensitivity: "sensitive" } : {}), until, from });
     const stored = existing?.stored;
     const last = existing?.last;
     const isAboutFood = mustNameFoods({ ...entryInput, playbook: entryInput.playbook ?? stored?.playbook });

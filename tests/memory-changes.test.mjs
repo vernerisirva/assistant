@@ -381,6 +381,20 @@ describe("a sensitive memory and an ordinary one", () => {
     assert.ok((await memory.all()).includes("food/breakfast: oat porridge | over"));
   });
 
+  memoryTest("a yes to a sensitive one never stores it as an ordinary one", async (memory) => {
+    // Nothing in these words gives it away: only the assistant's judgement made it sensitive.
+    const text = "schedule/thursdays: leaves at three";
+    const shown = await memory.remember(text, DECEMBER, { sensitivity: "sensitive" });
+    assert.match(shown.text, /^Remember this as a sensitive memory\?\n(?:.*\n)*Lists and routines leave it out\.$/);
+    for (const sensitivity of ["low", undefined]) {
+      const saved = await memory.remember(text, DECEMBER, { sensitivity, replyText: "ok", proposal: shown.proposal });
+      assert.equal(saved.entry.sensitivity, "sensitive");
+      assert.deepEqual(await memory.list(), []);
+      memory.write([]);
+      shown.proposal = (await memory.remember(text, DECEMBER, { sensitivity: "sensitive" })).proposal;
+    }
+  });
+
   memoryTest("the yes covers the days it holds", async (memory) => {
     const text = "health/leave: synthetic leave note 7319";
     const days = { sensitivity: "sensitive", from: "2027-02-01", until: "2027-03-31" };
