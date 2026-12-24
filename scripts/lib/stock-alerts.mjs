@@ -50,9 +50,9 @@ import { isUndelivered, reconcileOutbox } from "./contract-watch.mjs";
 import { lateText } from "./outbox.mjs";
 import { inQuietHours } from "./quiet-hours.mjs";
 import { GUIDANCE_TEXT, IMPORTANCE_LEVELS, THESIS_TEXT, analysisSources, metricLine, pageNumbers, pageText, refineLevel, sourceKey, validateAnalysis } from "./stock-analysis.mjs";
-import { periodName, reportIdentity, yearName } from "./stock-events.mjs";
+import { isOfficial, periodName, reportIdentity, reportLabel } from "./stock-events.mjs";
 import { describeSecurity, isSameCompany } from "./stock-identity.mjs";
-import { formatTime, monitorAuthorization, nextReportDate, sourceGaps, withFound } from "./stock-monitor.mjs";
+import { formatTime, missingReport, monitorAuthorization, nextReportDate, sourceGaps, withFound } from "./stock-monitor.mjs";
 import { outageNews, outageRefs, outagesStand, renderOutages } from "./stock-outages.mjs";
 import { EVIDENCE_TEXT, TYPE_TEXT } from "./stock-sources.mjs";
 import { WATCH_ID_PATTERN, assertPlainDir, checkStockText, ensurePrivateDir, isLink, resolveStockWatchDir, resolveWatched } from "./stock-watchlist.mjs";
@@ -384,7 +384,6 @@ function alertStateProblem(document, watchId) {
 
 // --- Importance ---------------------------------------------------------------------------
 
-const isOfficial = (event) => event?.evidence === "official_disclosure" || event?.evidence === "company_release";
 const CRITICAL_TYPES = { trading_suspension: "a trading halt", delisting: "a delisting", insolvency: "insolvency proceedings", profit_warning: "a profit warning", takeover_offer: "a takeover offer, with a deadline to act", rights_issue: "a rights issue, with a subscription deadline" };
 const IMPORTANT_REASONS = {
   guidance_upgrade: "raised guidance",
@@ -433,6 +432,7 @@ export function triageEvent(event, { events = [] } = {}) {
     const moved = /from (\d{4}-\d{2}-\d{2}) to (\d{4}-\d{2}-\d{2})/.exec(event.title);
     return moved && moved[2] > moved[1] ? { level: "important", reason: "a report postponed" } : { level: "informational", reason: "a report date moved" };
   }
+  if (event.type === "report_missing") return { level: "important", reason: "a report that was due and hasn't been found" };
   if (event.type === "management_change") {
     if (!DEPARTURE.test(event.title)) return event.insideInformation ? { level: "important", reason: "a management appointment announced as inside information" } : { level: "informational", reason: "a management appointment" };
     const crisis = earlier(90, (other) => Boolean(CRISIS_TYPES[other.type]))[0];
@@ -464,23 +464,13 @@ export function routeFor(level, record, event = {}) {
   return level === "informational" && record.notificationLevel === "all" ? "also" : "digest";
 }
 
-// A release about a coming report, or the monitor's own note of a moved date, has nothing more to read.
-const NOT_ANALYSED = new Set(["report_date_changed", "report_notice"]);
-const needsAnalysis = (event) => isOfficial(event) && !NOT_ANALYSED.has(event.type);
+// A release about a coming report has nothing more to read.
+const needsAnalysis = (event) => isOfficial(event) && event.type !== "report_notice";
 
 // --- Rendering --------------------------------------------------------------------------------
 
 function shortName(security) {
   return `${security.companyName}${security.ticker ? ` (${security.ticker})` : ""}`;
-}
-
-function reportLabel({ report, publishedAt }) {
-  if (!report) return "report";
-  const named = { year_end: "year-end report", annual: "annual report", half_year: "half-year report", quarterly_filing: "quarterly filing", annual_filing: "annual filing" }[report.kind];
-  const label = named
-    ? `${named}${report.fiscalYear ? ` ${yearName(report, publishedAt)}` : ""}`
-    : `${report.period && report.fiscalYear ? `${periodName(report, publishedAt)} ` : ""}${report.kind === "earnings_release" ? "results" : report.kind === "business_review" ? "business review" : "report"}`;
-  return `${report.correction ? "corrected " : ""}${label}`;
 }
 
 const HEADINGS = {
@@ -612,6 +602,20 @@ export function renderFallbackAlert({ record, event, level, reason = "none", tim
   if (CORPORATE_ACTIONS.has(event.type)) lines.push(ownershipLine(record), "Subscribing, selling rights or accepting an offer is done through your bank or broker; I never act on it for you.");
   lines.push(`Next step: ${suggestion(record, event)}`);
   return lines.join("\n");
+}
+
+/**
+ * What to say of a report that was due and hasn't been found: when it was due and who said so, and where the user can
+ * look, or the release from that day which may be it.
+ */
+function renderMissingReport({ record, event, group }, sources, { timezone }) {
+  const { entry, maybe } = missingReport(event, group.state, { timezone });
+  const by = entry.source.name;
+  const due = entry.status === "confirmed" ? `The company gave ${shortDate(entry.date)} as its date` : `${by[0].toUpperCase()}${by.slice(1)} had it on ${shortDate(entry.date)}`;
+  const heading = `**${shortName(record.security)} — ${reportLabel({ report: entry, publishedAt: entry.date })} not found**`;
+  if (maybe) return `${heading}\n${due}, and I haven't found it. It may be “${maybe.title}”, which the company released on ${shortDate(localDate(new Date(maybe.publishedAt), timezone))}: ${originalSource(maybe).url}`;
+  const page = sources.find((source) => source.releasesOf === "company" && source.coverage(record.security).status === "available")?.pageFor(record.security);
+  return [heading, `${due}, and I haven't found it. It may be late, or out where I don't look. I keep looking, and tell you if I find it.`, ...(page ? [`Where you can look: ${page}`] : [])].join("\n");
 }
 
 function itemLine(record, event, { timezone, withName = true }) {
@@ -1229,6 +1233,11 @@ export async function runStockAlerts({
       continue;
     }
     if (alertCount >= settings.maxAlertsPerRun) continue;
+    if (item.event.type === "report_missing") {
+      alertCount += 1;
+      sections.push({ kind: "missing", items: [item], text: renderMissingReport(item, sources, { timezone }) });
+      continue;
+    }
     const analysed = item.lifecycle.analysis?.status === "completed";
     const reason = plan.action === "analyse" ? (budgetHit.has(item.event.id) ? "budget" : "failed") : plan.reason;
     const text = analysed
@@ -1279,15 +1288,16 @@ export async function runStockAlerts({
     }
   }
 
-  // Failed deliveries, printed again as they were. Dropped is what the user has answered or paused meanwhile, and an
-  // outage that is over. At night only what is time-sensitive goes out.
+  // Failed deliveries, printed again as they were. Dropped is what the user has answered or paused meanwhile, an outage
+  // that is over, and that a report is missing when it has come. At night only what is time-sensitive goes out.
   const resendSections = [];
   const dropped = new Set();
   for (const entryId of resends) {
     const entry = global.outbox.find((candidate) => candidate.id === entryId);
     if (!entry || preferencesProblem) continue;
     const answered = entry.eventIds.length > 0 && entry.eventIds.every((eventId) => items.some((item) => item.event.id === eventId && item.lifecycle.ack));
-    if (answered || paused || (entry.outages && !outagesStand(entry.outages, groups))) dropped.add(entry.id);
+    const isOver = entry.outages ? !outagesStand(entry.outages, groups) : entry.kind === "missing" && !items.some((item) => entry.eventIds.includes(item.event.id));
+    if (answered || paused || isOver) dropped.add(entry.id);
     else if (!quiet || entry.critical) resendSections.push(entry);
   }
 

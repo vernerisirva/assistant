@@ -32,7 +32,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { localDate } from "./contract-dates.mjs";
-import { detectReport, mergeEvents, noticeDate, normalizeItem, periodName, reportIdentity } from "./stock-events.mjs";
+import { detectReport, mergeEvents, noticeDate, normalizeItem, periodName, reportIdentity, reportLabel } from "./stock-events.mjs";
 import { retryAfterMs } from "./stock-http.mjs";
 import { describeSecurity } from "./stock-identity.mjs";
 import { WATCH_ID_PATTERN, assertPlainDir, ensurePrivateDir, isLink, resolveStockWatchDir, sourcesSetByUser } from "./stock-watchlist.mjs";
@@ -470,7 +470,7 @@ export function recordCheck(state, { record, source, result, now, settings, inte
     // A moved date is worth knowing: it becomes an event of its own, once per new date.
     const moves = state.calendar.entries
       .filter((entry) => before.has(entry.key) && before.get(entry.key) !== entry.date)
-      .map((entry) => ({ sourceKey: source.key, sourceName: source.name, evidence: "official_disclosure", calendarChange: true, documentId: `calendar:${entry.key}:${entry.date}`, title: `Report date moved: ${entry.kind.replace("_", "-")} report${entry.period ? ` ${periodName(entry, entry.date)}` : ""} from ${before.get(entry.key)} to ${entry.date}`, publishedAt: now.toISOString() }))
+      .map((entry) => ({ sourceKey: source.key, sourceName: source.name, evidence: "official_disclosure", note: "report_date_changed", documentId: `calendar:${entry.key}:${entry.date}`, title: `Report date moved: ${entry.kind.replace("_", "-")} report${entry.period ? ` ${periodName(entry, entry.date)}` : ""} from ${before.get(entry.key)} to ${entry.date}`, publishedAt: now.toISOString() }))
       .map((item) => normalizeItem(item, { watchId: record.id, security: record.security, now }));
     if (moves.length > 0) {
       const movedEvents = mergeEvents(events, moves, { watchId: record.id, baseline: false, now });
@@ -536,16 +536,82 @@ export function mergeCalendar(calendar, found, { now, source }) {
   return { entries, checkedAt: now.toISOString() };
 }
 
+/** The reports that come out on an announced day; the annual report follows whenever it is printed. */
+const DATED_KINDS = ["interim", "half_year", "year_end", "business_review", "earnings_release"];
+
 /** The next report date on or after today, or null when no source has stated one. */
 export function nextReportDate(calendar, { today, events = [] }) {
   // A report already published is not upcoming, even on its own date.
   const published = new Set(events.filter((event) => event.type === "report" && event.report).map((event) => reportIdentity(event.report)).filter(Boolean));
   return (
     (calendar?.entries ?? [])
-      .filter((entry) => entry.date >= today && ["interim", "half_year", "year_end", "business_review", "earnings_release"].includes(entry.kind))
+      .filter((entry) => entry.date >= today && DATED_KINDS.includes(entry.kind))
       .filter((entry) => !published.has(reportIdentity(entry)))
       .sort((left, right) => left.date.localeCompare(right.date))[0] ?? null
   );
+}
+
+// --- Reports that don't come ---------------------------------------------------------------------
+
+/** How many days late a report is before it is worth a word: a third party's date can be a day off. */
+const MISSING_AFTER_DAYS = { confirmed: 1, estimated: 2 };
+const MISSING_UNTIL_DAYS = 14;
+/** A report can also come before its date, but not this long before: that is the one before it. */
+const EARLY_DAYS = 21;
+const missingReportId = (entry) => `missing:${entry.key}:${entry.date}`;
+const daysAfter = (entry, at, timezone) => (Date.parse(localDate(new Date(at), timezone)) - Date.parse(entry.date)) / DAY_MS;
+
+/**
+ * The reports that were due and haven't been found, although the company's releases have been read since: while they
+ * can't be, the user hears of that instead. A date that had passed when it was first seen is history, and of two dates
+ * for one report the company's own counts.
+ */
+function missingReports(record, state, sources, { now, timezone }) {
+  if (!record.monitoring.reports) return [];
+  const whose = hasOwnReleases(record, sources) ? "company" : "country";
+  const readAt = sources
+    .filter((source) => source.releasesOf === whose && source.enabledFor(record.monitoring) && coverageOf(source, record) === "available")
+    .map((source) => lastCompleteAt(notesOn(source, record, state)))
+    .filter(Boolean);
+  const reports = state.events.filter((event) => event.type === "report" && event.report?.kind !== "annual");
+  const byOwnDateFirst = [...state.calendar.entries].sort((left, right) => CALENDAR_STATUSES.indexOf(left.status) - CALENDAR_STATUSES.indexOf(right.status));
+  const isFirst = (entry) => byOwnDateFirst.find((other) => other.key === entry.key || (reportIdentity(other) && reportIdentity(other) === reportIdentity(entry))) === entry;
+  return byOwnDateFirst.filter(isFirst).filter((entry) => {
+    const days = daysAfter(entry, now, timezone);
+    return (
+      DATED_KINDS.includes(entry.kind) &&
+      days >= MISSING_AFTER_DAYS[entry.status] &&
+      days <= MISSING_UNTIL_DAYS &&
+      daysAfter(entry, entry.firstSeenAt, timezone) <= 0 &&
+      readAt.some((at) => daysAfter(entry, at, timezone) > 0) &&
+      !reports.some((event) => daysAfter(entry, event.publishedAt ?? event.discoveredAt, timezone) >= -EARLY_DAYS)
+    );
+  });
+}
+
+/** Keeps a note among the stock's events of each report that hasn't come, while that is news: how many are new. */
+function noteMissingReports(record, state, sources, { monitorStore, now, timezone }) {
+  const missing = missingReports(record, state, sources, { now, timezone });
+  const isOver = (event) => event.type === "report_missing" && !missing.some((entry) => missingReportId(entry) === event.sources[0].documentId);
+  const isNoted = (entry) => state.events.some((event) => event.type === "report_missing" && event.sources[0].documentId === missingReportId(entry));
+  const notes = missing
+    .filter((entry) => !isNoted(entry))
+    .map((entry) => {
+      const name = reportLabel({ report: entry, publishedAt: entry.date });
+      return { sourceKey: entry.source.key, sourceName: entry.source.name, evidence: "official_disclosure", note: "report_missing", documentId: missingReportId(entry), title: `${name[0].toUpperCase()}${name.slice(1)}, due ${entry.date}`, publishedAt: now.toISOString() };
+    })
+    .map((item) => normalizeItem(item, { watchId: record.id, security: record.security, now }));
+  if (notes.length > 0 || state.events.some(isOver)) {
+    monitorStore.mutate(record.id, (current) => ({ ...current, events: mergeEvents(current.events.filter((event) => !isOver(event)), notes, { watchId: record.id, now }).events }));
+  }
+  return notes.length;
+}
+
+/** What the note of a missing report is about: the report's date, and a release from then whose headline doesn't say what it is. */
+export function missingReport(event, state, { timezone }) {
+  const entry = state.calendar.entries.find((candidate) => missingReportId(candidate) === event.sources[0].documentId);
+  const unnamed = state.events.filter((other) => other.type === "other_disclosure" && other.publishedAt && [0, 1].includes(daysAfter(entry, other.publishedAt, timezone)));
+  return { entry, maybe: unnamed.sort((left, right) => left.publishedAt.localeCompare(right.publishedAt))[0] ?? null };
 }
 
 // --- The run -----------------------------------------------------------------------------------
@@ -630,6 +696,7 @@ export async function runStockMonitor({ watchlistStore, monitorStore, settings, 
     report.catchUp += count("catchUp");
     report.missed += count("missed");
   }
+  for (const record of followed) report.added += noteMissingReports(record, states.get(record.id), sources, { monitorStore, now, timezone: settings.timezone });
   report.documents = await confirmReportDocuments({ followed, monitorStore, sources, fetcher, now, settings, deadline, clock });
   report.requests = fetcher.requestsUsed();
 

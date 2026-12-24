@@ -37,6 +37,10 @@ import { nameKey } from "./stock-identity.mjs";
 import { cleanLine } from "./text-safety.mjs";
 
 export const EVIDENCE_CLASSES = Object.freeze(["official_disclosure", "company_release", "news", "forum"]);
+/** The monitor's own notes among a stock's events; their text is Hilla's, not a source's. */
+export const MONITOR_NOTES = new Set(["report_date_changed", "report_missing"]);
+/** Whether an event is something the company or its exchange released. */
+export const isOfficial = (event) => ["official_disclosure", "company_release"].includes(event?.evidence) && !MONITOR_NOTES.has(event.type);
 export const REPORT_KINDS = Object.freeze(["interim", "half_year", "year_end", "annual", "business_review", "earnings_release", "quarterly_filing", "annual_filing"]);
 export const PREFILTER_LEVELS = Object.freeze(["critical", "important", "informational", "noise"]);
 const TITLE_MAX = 240;
@@ -339,6 +343,16 @@ export function periodName(report, date = null) {
   return [report.period, yearName(report, date)].filter(Boolean).join(" ");
 }
 
+/** "Q3 2026 report", "year-end report 2026", "Q1 2026 business review" */
+export function reportLabel({ report, publishedAt }) {
+  if (!report) return "report";
+  const named = { year_end: "year-end report", annual: "annual report", half_year: "half-year report", quarterly_filing: "quarterly filing", annual_filing: "annual filing" }[report.kind];
+  const label = named
+    ? `${named}${report.fiscalYear ? ` ${yearName(report, publishedAt)}` : ""}`
+    : `${report.period && report.fiscalYear ? `${periodName(report, publishedAt)} ` : ""}${report.kind === "earnings_release" ? "results" : report.kind === "business_review" ? "business review" : "report"}`;
+  return `${report.correction ? "corrected " : ""}${label}`;
+}
+
 export function yearName(report, date = null) {
   if (!report?.fiscalYear) return "";
   const closes = QUARTER_OF[report.period];
@@ -498,8 +512,7 @@ export function normalizeItem(item, { watchId, security, now }) {
   if (official && item.insideInformation === true && !classification.insideInformation) {
     classification = { ...classification, insideInformation: true, prefilter: classification.prefilter === "informational" ? "important" : classification.prefilter };
   }
-  // The monitor's own note that an announced report date moved; its text is Hilla's, not a source's.
-  if (item.calendarChange === true) classification = { type: "report_date_changed", report: null, prefilter: "informational", insideInformation: false };
+  if (MONITOR_NOTES.has(item.note)) classification = { type: item.note, report: null, prefilter: "informational", insideInformation: false };
   const url = canonicalUrl(item.url);
   const publishedMs = Date.parse(item.publishedAt ?? "");
   const published = Number.isFinite(publishedMs) ? new Date(publishedMs).toISOString() : null;

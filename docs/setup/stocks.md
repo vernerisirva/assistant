@@ -117,12 +117,14 @@ One command job, `Assistant stocks: watch monitor`, runs `node scripts/stocks.mj
 
 A report date exists only when a source stated it: the company's own calendar file or its date notice (confirmed), or MFN's calendar table (estimated). Each entry is one upcoming report (kind and period) with its date, time when given, its source, and `status`: `confirmed` (the company or the exchange stated it) or `estimated` (a third party did). A confirmed date is never replaced by an estimate, a moved date keeps the earlier one as `previousDate`, and no date is ever invented: without an entry the date is unknown. A date arriving never marks a report as published; only the publication itself does.
 
+A report that was due and hasn't been found is told once, as the monitor's own note (`report_missing`, important): the morning after a date the company gave, two days after an estimated one, and only when the company's releases have been read since, because an outage is told by itself. The message says when it was due by whose calendar, and links where the company publishes, or a release from that day which may be the report though its headline doesn't say so ("Continued volume growth in a dynamic market"). A report found up to three weeks before its date counts as that report. The note leaves the stock's events when the report is found, or after two weeks.
+
 ## Importance
 
 Each new event gets one of four levels from fixed rules and the company's own recent events (history included), never from a model:
 
 - **critical** (time-sensitive): trading halts, delistings, insolvency, profit warnings, takeover offers and rights issues, and a CEO or CFO leaving within three months of one of these.
-- **important**: reports (a correction too), preliminary figures, guidance changes, share issues, acquisitions and divestments, a management departure, a postponed report, and anything the company announced as inside information.
+- **important**: reports (a correction too), preliminary figures, guidance changes, share issues, acquisitions and divestments, a management departure, a postponed report, a report that was due and hasn't been found, and anything the company announced as inside information.
 - **informational**: other company announcements, a management appointment, the annual report document, an order, legal or regulatory news not announced as inside information, a kind of announcement the company has made three times in six months (routine for it), all news reports and all forum activity.
 - **noise**: history from a source's first check, weekly buyback reports, share-count notices and anything the user switched off.
 
