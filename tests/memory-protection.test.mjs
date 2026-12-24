@@ -29,8 +29,8 @@ function memoryTest(name, run, options = {}) {
         idGenerator: () => `mem-${(id += 1)}`,
         ...(input === undefined ? {} : { stdin: Readable.from([typeof input === "string" ? input : JSON.stringify(input)]) }),
       });
-    // Called ordinary unless a test says otherwise, so what gets caught is caught by the store.
-    const remember = (entry, now) => cli(["remember", "--json-stdin"], { sensitivity: "low", ...entry }, now);
+    // Called ordinary unless a test says otherwise, so what gets caught is caught by the store; until when it holds is for memory-until.test.mjs.
+    const remember = (entry, now) => cli(["remember", "--json-stdin"], { sensitivity: "low", until: "none", ...entry }, now);
     const store = {
       path,
       cli,
@@ -381,7 +381,7 @@ describe("listing memories", () => {
     const listed = await memory.cli(["list"]);
     assert.deepEqual(listed.entries.map((entry) => entry.key), ["breakfast"]);
     assert.deepEqual(listed.sensitiveHidden.byCategory, { food: 1, health: 1 });
-    assert.match(listed.sensitiveHidden.note, /--include-sensitive/);
+    assert.match(listed.sensitiveHidden.note, /--all/);
     assert.match(listed.sensitiveHidden.note, /[Nn]ever in a scheduled run/);
     assert.doesNotMatch(JSON.stringify(listed), /synthetic|allerg|knee/);
     assert.deepEqual((await memory.cli(["list", "--category", "health"])).entries, []);

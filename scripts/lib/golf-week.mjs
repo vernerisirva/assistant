@@ -1465,12 +1465,13 @@ export function classifyGolfTitle(title) {
  * Read-only snapshot of the user's saved golf cue word and routines, and a
  * saved normal golf week. Only names and the cue word are used, and only in
  * the wording of golf tasks; nothing here is ever written.
+ * @param day the day they have to hold on: the first one of the plan
  */
-export function readSavedGolfRoutines(memoryPath) {
+export function readSavedGolfRoutines(memoryPath, { day } = {}) {
   const saved = { cueWord: null, preRoundRoutine: null, badShotReset: null, competitionRoutine: null };
   if (!memoryPath) return { saved, normalWeek: null, unreadable: false };
   try {
-    const entries = listMemoryEntries(memoryPath, { category: "golf" }).filter((entry) => entry.sensitivity === "low");
+    const entries = listMemoryEntries(memoryPath, { category: "golf", day }).filter((entry) => entry.sensitivity === "low");
     saved.cueWord = clip(entries.find((entry) => entry.key === "cue-word")?.value, 40);
     const normalWeek = clip(entries.find((entry) => /^normal-(golf-)?week$/.test(entry.key))?.value, 300);
     for (const playbook of listPlaybooks(memoryPath, { domain: "golf" })) {

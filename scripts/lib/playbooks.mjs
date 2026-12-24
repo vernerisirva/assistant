@@ -23,7 +23,7 @@
 import { isPlainNo, readYes } from "./approval-language.mjs";
 import { asksForRoutine, asksToReplace } from "./consent-words.mjs";
 import { isPersonalStateText } from "./focus.mjs";
-import { isOrdinary, listMemoryEntries, readMemoryDocument, refuseOverSensitiveMemory, rememberMemoryEntry } from "./memory.mjs";
+import { isOrdinary, listMemoryEntries, memoryBehindPlaybook, rememberMemoryEntry } from "./memory.mjs";
 import { checkConsent } from "./shown-proposal.mjs";
 import { judgesPerson, namesHealth } from "./text-safety.mjs";
 
@@ -68,11 +68,11 @@ const REFUSED = "The user said no, so nothing was saved. Leave it at that.";
 // ---------------------------------------------------------------------------
 // Reading.
 
-/** Playbooks in the memory store, structured or plain, sorted by domain and key. */
+/** Playbooks in the memory store, structured or plain, sorted by domain and key. A routine lasts: a memory with a last day is none. */
 export function listPlaybooks(memoryPath, { domain } = {}) {
   const requested = domain ? normalizeDomain(domain) : null;
   return listMemoryEntries(memoryPath)
-    .filter((entry) => PLAYBOOK_DOMAINS.includes(entry.category) && isOrdinary(entry))
+    .filter((entry) => PLAYBOOK_DOMAINS.includes(entry.category) && isOrdinary(entry) && !entry.until)
     .filter((entry) => !requested || entry.category === requested)
     .filter((entry) => entry.playbook || plainRoutineKeyPattern.test(entry.key))
     .map(toView);
@@ -84,7 +84,7 @@ export function listCoachingSettings(memoryPath, { domain } = {}) {
   return listMemoryEntries(memoryPath)
     .filter((entry) => COACHING_SETTING_KEYS.includes(`${entry.category}/${entry.key}`) && isOrdinary(entry))
     .filter((entry) => !requested || entry.category === requested)
-    .map((entry) => ({ key: `${entry.category}/${entry.key}`, value: entry.value }));
+    .map((entry) => ({ key: `${entry.category}/${entry.key}`, value: entry.value, ...(entry.until ? { until: entry.until } : {}) }));
 }
 
 /**
@@ -133,8 +133,7 @@ export function savePlaybook(memoryPath, input, { replyText, proposal, questions
   const key = slugify(playbook.name);
   if (!key) throw new Error("A playbook name needs at least one letter or digit.");
 
-  refuseOverSensitiveMemory(memoryPath, { category: domain, key, value: renderPlaybookValue(playbook) });
-  const existing = readMemoryDocument(memoryPath).entries.find((entry) => entry.category === domain && entry.key === key);
+  const existing = memoryBehindPlaybook(memoryPath, { category: domain, key, value: renderPlaybookValue(playbook) }, { now });
   if (existing && !replace && !isPlainNo(replyText)) {
     const error = new Error(
       `${domain}/${key} is already saved. Change it with update, or replace it only when the user asked to replace it.`,
@@ -265,7 +264,7 @@ export function formatPlaybookList(views, settings = []) {
     ? ["Saved playbooks:", ...views.map((view) => `- ${view.name} (${view.domain}/${view.key}): ${renderPlaybookValue(view)}`)]
     : ["No saved playbooks."];
   if (settings.length > 0) {
-    lines.push(`Coaching settings: ${settings.map((setting) => `${setting.key}: ${setting.value}`).join("; ")}`);
+    lines.push(`Coaching settings: ${settings.map(({ key, value, until }) => `${key}: ${value}${until ? ` (until ${until})` : ""}`).join("; ")}`);
   }
   return lines.join("\n");
 }

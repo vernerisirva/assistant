@@ -460,6 +460,12 @@ describe("weekly plan food through the CLI", () => {
     assert.match(sent[0], /\n• Recipes in Finnish\n/);
   });
 
+  it("doesn't take a recipe language that holds only until the plan's week begins", async () => {
+    remember([{ category: "food", key: "recipe-language", value: "finska", until: "2026-10-11" }]);
+    await run(["propose", "--send"]);
+    assert.equal(versionEntry(plan(), 1).plan.food.language, "sv");
+  });
+
   it('switches a shown plan\'s recipes to Finnish on "Make recipes in Finnish"', async () => {
     await run(["propose", "--send"]);
     const revised = await run(["revise", "--expect-version", "1", "--changes-json", '{"recipeLanguage":"fi"}']);

@@ -344,7 +344,9 @@ describe("agent configuration", () => {
     assert.match(prompt, /"sensitivity":"low\|sensitive"/);
     assert.match(prompt, /Any hint of health, money, feelings or anything private is `sensitive`/);
     assert.match(prompt, /The helper checks too and returns what to show and how to pass on the yes; store it nowhere else/);
-    assert.match(prompt, /`npm run memory -- list --include-sensitive` when the user asks "What do you remember about me\?" or to review memory, else plain `list`/);
+    // A memory that holds only for a while says until when; only a review of memory shows sensitive ones, and those that are over.
+    assert.match(prompt, /Something temporary also gets `"until":"YYYY-MM-DD"`, its last day/);
+    assert.match(prompt, /`npm run memory -- list --all` when the user asks "What do you remember about me\?" or to review memory, else plain `list`/);
     assert.doesNotMatch(prompt, /--approved/);
   });
 

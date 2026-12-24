@@ -2,7 +2,8 @@
 /**
  * Memory CLI: what the user asked Hilla to remember.
  *
- *   list       ordinary memories; sensitive ones only with --include-sensitive
+ *   list       ordinary memories that still hold; with --all every one: also
+ *              sensitive ones, and those whose last day has passed
  *   remember   save or change one memory
  *   forget     delete one memory by id
  *   unprotect  make one sensitive memory an ordinary one
@@ -10,8 +11,9 @@
  * The assistant says how sensitive a memory is, because it understands hints no
  * word list does, and the store checks (scripts/lib/memory.mjs). A sensitive
  * write first returns what to show the user, and is carried out only when it
- * comes back with their plain yes and the proposal's id. The user's words
- * arrive as JSON through a quoted heredoc, so the shell never reads them.
+ * comes back with their plain yes and the proposal's id. In the same way it says
+ * until when a memory holds, and is asked when one sounds temporary. The user's
+ * words arrive as JSON through a quoted heredoc, so the shell never reads them.
  */
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +27,7 @@ import {
   unprotectMemory,
 } from "./lib/memory.mjs";
 import { projectPath } from "./lib/config.mjs";
+import { longDay, memoryDay } from "./lib/memory-time.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
 import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
 import { reportCliError } from "./lib/redact.mjs";
@@ -33,7 +36,7 @@ const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
 const defaultMemoryPath = projectPath(projectRoot, ".openclaw/state/memory/preferences.json");
 const JSON_FIELDS = Object.freeze({
-  remember: ["category", "key", "value", "sensitivity", "source", "replyText", "proposal"],
+  remember: ["category", "key", "value", "sensitivity", "until", "source", "replyText", "proposal"],
   unprotect: ["id", "replyText", "proposal"],
 });
 
@@ -59,8 +62,9 @@ export function parseMemoryArgs(argv) {
       flags.jsonStdin = true;
       continue;
     }
-    if (arg === "--include-sensitive") {
-      flags.includeSensitive = true;
+    // --include-sensitive is the older name.
+    if (arg === "--all" || arg === "--include-sensitive") {
+      flags.all = true;
       continue;
     }
 
@@ -82,6 +86,9 @@ export function parseMemoryArgs(argv) {
         break;
       case "--sensitivity":
         options.sensitivity = value;
+        break;
+      case "--until":
+        options.until = value;
         break;
       case "--source":
         options.source = value;
@@ -119,26 +126,27 @@ export async function runMemoryCli(
       commands: ["list", "remember", "forget", "unprotect"],
       examples: [
         "npm run memory -- remember --json-stdin <<'JSON'\n{\"category\":\"food\",\"key\":\"breakfast\",\"value\":\"likes Greek yogurt\",\"sensitivity\":\"low\"}\nJSON",
+        "npm run memory -- remember --json-stdin <<'JSON'\n{\"category\":\"schedule\",\"key\":\"away\",\"value\":\"away for work\",\"until\":\"YYYY-MM-DD\",\"sensitivity\":\"low\"}\nJSON",
         "npm run memory -- list",
-        "npm run memory -- list --include-sensitive",
+        "npm run memory -- list --all",
         "npm run memory -- forget --id MEMORY_ID",
         "npm run memory -- unprotect --id MEMORY_ID",
       ],
       categories: [...memoryCategories],
       safety:
-        "Ordinary preferences (\"sensitivity\": \"low\") are saved when the user explicitly asks. Health, money, account numbers, feelings and whatever is already sensitive need the user's yes to exactly what they were shown, and stay sensitive. Passwords, codes and judgements of the user are never stored.",
+        "Ordinary preferences (\"sensitivity\": \"low\") are saved when the user explicitly asks. Health, money, account numbers, feelings and whatever is already sensitive need the user's yes to exactly what they were shown, and stay sensitive. Passwords, codes and judgements of the user are never stored. What holds only for a while has its last day in \"until\"; after it nothing uses the memory, and list --all still shows it until it is forgotten.",
     };
   }
 
   if (parsed.command === "list" || parsed.command === "review") {
-    return listForReader(listMemoryEntries(memoryPath, parsed.options), parsed);
+    return listForReader(listMemoryEntries(memoryPath, { ...parsed.options, now, includeOver: parsed.all }), parsed);
   }
 
   if (parsed.command === "remember") {
     const { replyText, proposal, ...input } = parsed.jsonStdin ? { source: "telegram", ...(await readJson(stdin, "remember")) } : parsed.options;
     const result = saveMemory(memoryPath, input, { replyText, proposal, questions, mustClassify: true, dryRun: parsed.dryRun, now, idGenerator });
-    if (result.status === "unclassified") return { remembered: false, status: "unclassified", guidance: CLASSIFY };
-    const asked = result.status === "saved" ? null : askFor(result, buildMemoryApprovalPrompt(input, { replaces: result.replaces }), "remember");
+    if (["unclassified", "undated"].includes(result.status)) return { remembered: false, status: result.status, guidance: askTheWriter(result, memoryDay(now)) };
+    const asked = result.status === "saved" ? null : askFor(result, buildMemoryApprovalPrompt(input, { replaces: result.replaces, now }), "remember");
     if (parsed.dryRun) {
       return {
         dryRun: true,
@@ -152,11 +160,13 @@ export async function runMemoryCli(
           value: input.value,
           sensitivity: asked ? "sensitive" : "low",
           source: input.source ?? "manual",
+          ...(result.entry?.until ? { until: result.entry.until } : {}),
         },
       };
     }
     if (asked) return { remembered: false, ...asked };
-    return { remembered: true, ...(result.unchanged ? { unchanged: true } : {}), entry: result.entry };
+    const note = noteOnTime(result);
+    return { remembered: true, ...(result.unchanged ? { unchanged: true } : {}), entry: result.entry, ...(note ? { note } : {}) };
   }
 
   if (parsed.command === "forget") {
@@ -178,12 +188,36 @@ export async function runMemoryCli(
   throw new Error(`Unknown memory command: ${parsed.command}`);
 }
 
+const NOTHING_YET = "Nothing is stored yet.";
 const CLASSIFY =
-  "Nothing is stored yet. Run it again with \"sensitivity\": \"sensitive\" if it says or only hints at health, treatment, pregnancy, addiction, disability, money, feelings, character or another private matter, of the user or anyone else, and \"low\" if it is a plain preference or routine. When unsure, sensitive.";
+  "Run it again with \"sensitivity\": \"sensitive\" if it says or only hints at health, treatment, pregnancy, addiction, disability, money, feelings, character or another private matter, of the user or anyone else, and \"low\" if it is a plain preference or routine. When unsure, sensitive.";
+
+/** What the assistant still has to say about a memory: until when it holds, how private it is, or both. */
+function askTheWriter({ status, undated, holdsUntil }, today) {
+  return [
+    NOTHING_YET,
+    ...(undated
+      ? [
+          holdsUntil ? `What is saved under this name holds until ${holdsUntil}.` : "This sounds like something that holds only for a while.",
+          `Run it again with "until": its last day as YYYY-MM-DD (today is ${longDay(today)}, ${today}), or "until": "none" if the user means it to last. If they didn't say until when, ask them.`,
+        ]
+      : []),
+    ...(status === "unclassified" ? [CLASSIFY] : []),
+  ].join(" ");
+}
+
+/** What to tell the user about the time of what was just saved, and about the other entry with its name. */
+function noteOnTime({ entry, beside }) {
+  const other = beside && `${beside.category}/${beside.key}`;
+  if (entry.until) {
+    return `It holds until ${longDay(entry.until)}, and nothing uses it after that. Say so in the reply.${beside ? ` What was saved as ${other} before stays, and counts again afterwards.` : ""}`;
+  }
+  return beside ? `${other} also has an entry that holds until ${longDay(beside.until)} (id ${beside.id}), and until then that one counts. Forget it if this takes its place now.` : null;
+}
 
 /** Sensitive entries stay out of a list nobody asked to include them in: a scheduled run reads the same list. */
-function listForReader(entries, { includeSensitive = false }) {
-  const hidden = includeSensitive ? [] : entries.filter((entry) => !isOrdinary(entry));
+function listForReader(entries, { all = false }) {
+  const hidden = all ? [] : entries.filter((entry) => !isOrdinary(entry));
   if (hidden.length === 0) return { entries };
   const byCategory = {};
   for (const { category } of hidden) byCategory[category] = (byCategory[category] ?? 0) + 1;
@@ -191,7 +225,7 @@ function listForReader(entries, { includeSensitive = false }) {
     entries: entries.filter(isOrdinary),
     sensitiveHidden: {
       byCategory,
-      note: "Not shown. When the user asks in chat what is remembered, or about one of these, run the same command with --include-sensitive. Never in a scheduled run.",
+      note: "Not shown. When the user asks in chat what is remembered, or about one of these, run the same command with --all. Never in a scheduled run.",
     },
   };
 }
@@ -212,20 +246,20 @@ function askFor(result, prompt, command) {
       guidance: "The reply isn't a plain yes to what was shown. Leave it as it is, or ask once if the reply was unclear. Store it nowhere else.",
     };
   }
-  const { target, stores, replaces } = prompt;
+  const { target, stores, until, replaces, replacesUntil } = prompt;
   const isFood = command === "remember" && result.reason !== "money" && (target.startsWith("food/") || ALLERGY.test(`${target} ${stores}`));
   return {
     status: "approval_required",
     approvalPrompt: prompt,
     text: [
       QUESTIONS[command](prompt, KINDS[result.reason] ?? ""),
-      `${target}: ${stores}`,
-      ...(replaces === undefined ? [] : [`Now: ${replaces}`]),
+      `${target}: ${stores}${until ? ` (until ${longDay(until)})` : ""}`,
+      ...(replaces === undefined ? [] : [`Now: ${replaces}${replacesUntil ? ` (until ${longDay(replacesUntil)})` : ""}`]),
       command === "remember" ? "Lists and routines leave it out." : "Lists, routines and plans will then show and use it like any other preference.",
       ...(isFood ? ["Meal plans don't see it either, so a plan can still include this food."] : []),
     ].join("\n"),
     proposal: result.proposal,
-    guidance: `${YES_PROBLEMS[result.problem] ?? ""}Nothing is stored yet. Show the user the text, in their language, and wait. After a plain yes or no, run npm run --silent memory -- ${command} --json-stdin with ${command === "remember" ? "the same category, key and value" : "the same id"}, their exact reply as "replyText" and "proposal": "${result.proposal}". Store it nowhere else.`,
+    guidance: `${YES_PROBLEMS[result.problem] ?? ""}${NOTHING_YET} Show the user the text, in their language, and wait. After a plain yes or no, run npm run --silent memory -- ${command} --json-stdin with ${command === "remember" ? `the same category, key${until ? ", value and until" : " and value"}` : "the same id"}, their exact reply as "replyText" and "proposal": "${result.proposal}". Store it nowhere else.`,
   };
 }
 
