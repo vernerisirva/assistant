@@ -79,7 +79,7 @@ describe("a memory about food", () => {
   memoryTest("is saved only once the writer has said which foods it rules out, in any language and category", async (memory) => {
     const about = [
       ["food", "dinner", "prefers fish on Fridays"], ["health", "note", "persimmon makes my throat itch"], ["general", "me", "vegetarian since 2019"],
-      ["general", "note", "tål inte nötter"], ["schedule", "tävling", "ingen mjölk före tävling"], ["general", "muuta", "en syö sieniä"], ["admin", "leirit", "keliaakikko, omat eväät"],
+      ["general", "note", "tål inte nötter"], ["general", "note", "no red meat"], ["general", "note", "ei maitotuotteita"], ["schedule", "tävling", "ingen mjölk före tävling"], ["general", "muuta", "en syö sieniä"], ["admin", "leirit", "keliaakikko, omat eväät"],
     ];
     for (const [category, key, value] of about) {
       const asked = await memory.remember({ category, key, value });
@@ -238,7 +238,7 @@ describe("a weekly plan and a food that a sensitive memory rules out", () => {
 
   weekTest("picks the dishes of an open plan again when asked, and nothing in it tells the food", async ({ week, memory, dishes, files }) => {
     await week.ask(FOUR);
-    assert.match((await memory.approve(COELIAC)).note, /offer to change one that is still open \(revise with \{\}, which picks its dishes again without writing the food into the plan\)\.$/);
+    assert.match((await memory.approve(COELIAC)).note, /^Meal plans go by it from now on, and never say which food it is\. .*still open \(revise with \{\}, which picks its dishes again without writing the food into the plan\)\.$/);
     const again = await week.revise(1, {});
     assert.deepEqual([again.version, dishes()], [2, [CHILI, SALMON]]);
     assert.match(again.telegramText, LABELS);

@@ -223,11 +223,13 @@ function noteOnTime({ entry, beside }) {
   return beside ? `${other} also has an entry that holds until ${longDay(beside.until)} (id ${beside.id}), and until then that one counts. Forget it if this takes its place now.` : null;
 }
 
-/** What to tell the user about meal plans, now that this is saved. */
+/** What to tell the user about meal plans, now that this is saved. The question before a sensitive one named its foods; nothing does after it. */
 function noteOnMeals(entry) {
   if (!(entry.avoid?.length > 0)) return null;
-  const how = isOrdinary(entry) ? "\"excludeIngredients\"" : "{}, which picks its dishes again without writing the food into the plan";
-  return `${onMeals(entry.avoid).join(" ")} Say so in the reply. A weekly plan that is already made keeps its dishes: offer to change one that is still open (revise with ${how}).`;
+  const [effect, how] = isOrdinary(entry)
+    ? [onMeals(entry.avoid).join(" "), "\"excludeIngredients\""]
+    : ["Meal plans go by it from now on, and never say which food it is.", "{}, which picks its dishes again without writing the food into the plan"];
+  return `${effect} Say so in the reply. A weekly plan that is already made keeps its dishes: offer to change one that is still open (revise with ${how}).`;
 }
 
 /** What meal plans make of the foods a memory names, for the user to read. */
