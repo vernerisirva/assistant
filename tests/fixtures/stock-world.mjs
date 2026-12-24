@@ -15,7 +15,7 @@ syncBuiltinESMExports();
 export const HOUR = 3_600_000;
 export const DAY = 24 * HOUR;
 export const TIMES = JSON.parse(readFileSync("config/schedules.json", "utf8"));
-const isin = (first11) => `${first11}${isinCheckDigit(first11)}`;
+export const isin = (first11) => `${first11}${isinCheckDigit(first11)}`;
 export const ENTITY = "1efd4898-350b-439d-b495-9b8fbddcbb24";
 
 /** Two made-up listings: the first publishes through MFN, the second through Cision. */
@@ -37,8 +37,8 @@ export function noticeList(notices, { now, everyMs = HOUR }) {
 }
 
 /** One company's feed at MFN: its latest 30 releases. */
-export function companyFeed(releases, { now, entityId = ENTITY, name = "Example", isins = [EXAMPLE.isin] }) {
-  const author = { entity_id: entityId, name, isins, tickers: ["XSTO:EXAM B"] };
+export function companyFeed(releases, { now, entityId = ENTITY, name = "Example", isins = [EXAMPLE.isin], leis = [] }) {
+  const author = { entity_id: entityId, name, isins, leis, tickers: ["XSTO:EXAM B"] };
   const items = releases
     .filter(({ at }) => Date.parse(at) <= now.getTime())
     .sort((left, right) => right.at.localeCompare(left.at))
@@ -90,6 +90,8 @@ export function createStockWorld({ start = "2026-12-14T08:07:00.100Z", policy = 
     /** How often others' notices come: the list holds 20. */
     noticeEveryMs: HOUR,
     releases: { mfn: [], cision: [] },
+    /** The shares of the company that publishes through MFN. */
+    isins: [EXAMPLE.isin],
     /** The oldest first. */
     news: [],
     calendar: [["2027-02-12", "08:00", "Bokslutskommuniké 2026"]],
@@ -194,7 +196,7 @@ function answer(world, url) {
 function page(world, url, now) {
   if (url.pathname === "/robots.txt") return "User-agent: *\nAllow: /";
   if (url.host === NOTICES) return noticeList(url.pathname.endsWith("firstNorthNotices") ? world.notices.firstNorth : world.notices.main, { now, everyMs: world.noticeEveryMs });
-  if (url.host === SITES.mfn) return companyFeed(world.releases.mfn, { now });
+  if (url.host === SITES.mfn) return companyFeed(world.releases.mfn, { now, isins: world.isins });
   if (url.host === SITES.cision) return url.pathname.endsWith("/ListItems") ? cisionFeed(world.releases.cision, now) : null;
   if (url.host === SITES.mfnPages) return url.pathname === "/all/a/example" ? companyPage(world.calendar) : null;
   if (url.host === SITES.news) return newsFeed(world.news, now);

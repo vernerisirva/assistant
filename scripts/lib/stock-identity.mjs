@@ -205,7 +205,8 @@ export function describeSecurity(security) {
 
 // --- Matching the user's words to official listings ----------------------------------
 
-const NAME_NOISE = new Set(["ab", "abp", "oyj", "oy", "asa", "as", "a/s", "plc", "inc", "inc.", "corp", "corp.", "corporation", "co", "company", "ltd", "limited", "sa", "se", "nv", "ag", "publ", "(publ)", "the", "group", "holding", "holdings"]);
+const LEGAL_FORM = /^(?:(?:investment|telefon)?(?:ab|aktiebolag(?:et)?)\.?|abp|oyj|oy|asa|as|a\/s|plc|inc\.?|corp\.?|corporation|co|company|ltd|limited|sa|se|nv|ag|\(?publ\)?)$/i;
+const GENERIC = /^(?:group|holdings?)$/i;
 const CLASS_WORDS = /\b(?:class|serie|series|sarja|aktie|aktier|share|shares|osake|osakkeet|-?osake)\b/g;
 
 function words(text) {
@@ -217,11 +218,36 @@ function words(text) {
     .filter(Boolean);
 }
 
+// Registers put the legal form after a comma in many names: "Volvo, AB", "Latour, Investmentab.", "Tesla, Inc.".
+const beforeComma = (name) => String(name ?? "").split(",")[0].trim();
+
 /** The words of a company name that tell it apart: no "AB", "Oyj", "Inc" or "(publ)". */
 export function nameKey(name) {
-  return words(name)
-    .filter((word) => !NAME_NOISE.has(word))
+  return words(beforeComma(name))
+    .filter((word) => !LEGAL_FORM.test(word) && !GENERIC.test(word) && word !== "the")
     .join(" ");
+}
+
+/** Whether two listings are shares of one company. */
+export function isSameCompany(left, right) {
+  return left.lei && right.lei ? left.lei === right.lei : nameKey(left.companyName) === nameKey(right.companyName);
+}
+
+/** The name a company goes by: its listed name without the legal form and a closing "Group" or "& Co". */
+export function commonName(companyName) {
+  const rest = beforeComma(companyName).replace(/^investment ab\b/i, "AB").split(/\s+/);
+  while (rest.length > 1 && (LEGAL_FORM.test(rest.at(-1)) || GENERIC.test(rest.at(-1)) || rest.at(-1) === "&")) rest.pop();
+  while (rest.length > 1 && LEGAL_FORM.test(rest[0])) rest.shift();
+  return rest.join(" ");
+}
+
+/** A listed name as others write it in full: "AB Volvo" for "Volvo, AB", "Investment AB Latour" for "Latour, Investmentab.". */
+export function fullName(companyName) {
+  const name = beforeComma(companyName);
+  const rest = companyName.slice(companyName.indexOf(",") + 1).trim();
+  if (rest === companyName || (LEGAL_FORM.test(rest) && !/ab\.?$/i.test(rest))) return companyName;
+  if (/^ab$/i.test(rest)) return `AB ${name}`;
+  return /^investment ?ab\.?$/i.test(rest) ? `Investment AB ${name}` : name;
 }
 
 /**
@@ -234,6 +260,7 @@ export function parseSecurityQuery(query) {
     .toLowerCase()
     // "B-aktie", "B-osake", "B-sarja": the class letter before a hyphenated share word.
     .replace(/(^|\s)([a-d])-(?=aktie|aktier|share|shares|osake|osakkeet|sarja)/g, "$1$2 ")
+    .replace(/(^|\s)ser\.(?=\s)/g, " ")
     .replace(CLASS_WORDS, " ")
     .replace(/\s+/g, " ")
     .trim();

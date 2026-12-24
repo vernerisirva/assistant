@@ -81,7 +81,7 @@ describe("MFN", () => {
   });
 
   it("names the company behind an MFN id, so an id can be checked against the listing", () => {
-    const company = mfnCompany(JSON.stringify({ items: [mfnItem({ id: "a1", title: "x", date: "2026-01-01T00:00:00Z" })] }));
+    const company = mfnCompany(JSON.stringify({ items: [mfnItem({ id: "a1", title: "x", date: "2026-01-01T00:00:00Z" })] }), { entityId: ENTITY });
     assert.equal(company.entityId, ENTITY);
     assert.deepEqual(company.isins, [isin("SE000000002")]);
     assert.deepEqual(company.tickers, ["XSTO:EXAM B"]);
