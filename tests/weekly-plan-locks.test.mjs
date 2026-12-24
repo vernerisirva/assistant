@@ -276,16 +276,20 @@ describe("a check that can't create the plan because of an error", () => {
   });
   afterEach(() => world.cleanup());
 
-  it("tries again quietly, and tells you once, with what you can do, when it gives up", async () => {
+  /** Plans that can't be marked as being created for as long as `isBroken()` says so. */
+  function storeWithError(isBroken) {
     const store = createWeeklyPlanStore({ stateDir: world.stateDir });
-    const broken = {
+    return {
       ...store,
       writePlan(document) {
-        if (document.status === "applying") throw new Error("Something is broken");
+        if (isBroken() && document.status === "applying") throw new Error("Something is broken");
         return store.writePlan(document);
       },
     };
-    await world.checksUntil("2026-12-27T09:00:00.000Z", { store: broken });
+  }
+
+  it("tries again quietly, and tells you once, with what you can do, when it gives up", async () => {
+    await world.checksUntil("2026-12-27T09:00:00.000Z", { store: storeWithError(() => true) });
     assert.equal(world.plan().status, "failed");
     assert.equal(world.chat.length, 1);
     assert.match(world.chat[0], /Weekly plan could not be applied · [^]*Something is broken[^]*Reply OK and I.ll create it now/);
@@ -293,21 +297,24 @@ describe("a check that can't create the plan because of an error", () => {
   });
 
   it("goes on by itself once the error is gone, and you hear only that the plan is created", async () => {
-    const store = createWeeklyPlanStore({ stateDir: world.stateDir });
     let broken = true;
-    const flaky = {
-      ...store,
-      writePlan(document) {
-        if (broken && document.status === "applying") throw new Error("Something is broken");
-        return store.writePlan(document);
-      },
-    };
-    await world.checksUntil("2026-12-26T20:15:00.000Z", { store: flaky });
+    const store = storeWithError(() => broken);
+    await world.checksUntil("2026-12-26T20:15:00.000Z", { store });
     broken = false;
-    await world.checksUntil("2026-12-26T20:45:00.000Z", { store: flaky });
+    await world.checksUntil("2026-12-26T20:45:00.000Z", { store });
     assert.equal(world.plan().status, "applied");
     assert.equal(world.chat.length, 1);
     assert.match(world.chat[0], /^Applied weekly plan · /);
+  });
+
+  it("looks again every quarter of an hour, however long the error lasts", async () => {
+    let broken = true;
+    const store = storeWithError(() => broken);
+    await world.checksUntil("2026-12-26T21:30:00.000Z", { store });
+    assert.equal(world.plan().applyDeferrals.count, 7);
+    broken = false;
+    await world.checksUntil("2026-12-26T21:45:00.000Z", { store });
+    assert.equal(world.plan().status, "applied");
   });
 
   it("tells you once a day, not at every check, when nothing can be written", { skip: process.getuid?.() === 0 && "root can write anywhere" }, async () => {

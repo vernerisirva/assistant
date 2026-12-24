@@ -16,10 +16,22 @@ export const MINUTE = 60_000;
 export const REVIEW_JOB = routineJobName("weekly-review");
 export const TIMES = JSON.parse(readFileSync("config/schedules.json", "utf8"));
 
+// How long the Gateway waits after the first, second ... failed run in a row, in minutes; an hour after the fifth.
+const WAITS_AFTER_FAILURES = [0.5, 1, 5, 15, 60];
+
+/** The moment before which the scheduler starts no new run of a job whose last runs failed. */
+function heldBackUntil(runs) {
+  const succeeded = runs.findIndex((run) => run.status !== "error");
+  const failed = succeeded === -1 ? runs.length : succeeded;
+  if (failed === 0) return 0;
+  return runs[0].runAtMs + runs[0].durationMs + WAITS_AFTER_FAILURES[Math.min(failed, WAITS_AFTER_FAILURES.length) - 1] * MINUTE;
+}
+
 /**
  * The computer, its scheduler and Telegram. Like the Gateway, the scheduler
  * sends what a job prints, tries for half a minute, notes in the job's run
- * history whether that worked, and forgets the text.
+ * history whether that worked, and forgets the text. After failed runs in a
+ * row it starts the job less often.
  */
 export function createWorld() {
   const stateDir = mkdtempSync(join(tmpdir(), "hilla-world-"));
@@ -98,11 +110,14 @@ export function createWorld() {
       };
       await world.run(WEEKLY_PLAN_APPLY_JOB, check, { exitCode: () => (world.lastFailures > 0 ? 1 : 0) });
     },
-    /** Every check from now until `iso`, that one included. */
+    /** Every check the scheduler starts from now until `iso`, that one included. */
     async checksUntil(iso, extra) {
       const end = Date.parse(iso);
       let next = Math.ceil((clock.getTime() + 1) / (15 * MINUTE)) * 15 * MINUTE;
-      for (; next <= end; next += 15 * MINUTE) await world.check(new Date(next).toISOString(), extra);
+      for (; next <= end; next += 15 * MINUTE) {
+        if (next < heldBackUntil(history.get(WEEKLY_PLAN_APPLY_JOB) ?? [])) continue;
+        await world.check(new Date(next).toISOString(), extra);
+      }
     },
     plan: () => createWeeklyPlanStore({ stateDir }).listPlans().at(-1),
     /** What a scheduled review hands in, and what the command prints for it. */

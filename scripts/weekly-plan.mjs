@@ -1498,11 +1498,14 @@ async function applyDue(options, context) {
       });
     } catch (error) {
       if (error.code === "PLAN_LOCKED") continue;
-      failures += 1;
+      // A plan that is put off holds the error itself. Only one that can't be makes this a failed
+      // run: after a few of those the scheduler comes by once an hour, for every plan and message.
       try {
         result = await putOffApply({ store, planId, error, now: context.now });
       } catch (second) {
-        if (second.code !== "PLAN_LOCKED") trouble.push(`Weekly plan ${document.weekId} could not be applied: ${describeError(error)}`);
+        if (second.code === "PLAN_LOCKED") continue;
+        failures += 1;
+        trouble.push(`Weekly plan ${document.weekId} could not be applied: ${describeError(error)}`);
         continue;
       }
     }
