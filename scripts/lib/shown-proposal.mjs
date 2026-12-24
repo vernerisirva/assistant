@@ -31,8 +31,7 @@ import { NO_LOG } from "./open-questions.mjs";
  */
 export function checkConsent({ scope, payload, replyText, proposal, asked = false, does, own = YES_TO[does], now, questions = NO_LOG }) {
   const at = now ?? new Date();
-  // What came as an id may be anything, and only an id is ever noted.
-  const question = { key: hashOf({ scope, payload }), does, now: at, action: scope, proposal: ID.exec(String(proposal ?? "").trim())?.[0] ?? null };
+  const question = { key: hashOf({ scope, payload }), does, now: at, action: scope, proposal };
   const ask = (problem) => {
     questions.asked(question);
     return { status: "ask", proposal: proposalId(scope, payload, at), ...(problem ? { problem } : {}) };

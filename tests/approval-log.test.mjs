@@ -405,6 +405,35 @@ describe("the log", () => {
       });
       assert.equal(result, "saved");
       assert.throws(() => blocked.list({ now: START }), { code: "ENOTDIR" });
+      // Nor does a question that doesn't say what kind of action it is about.
+      const decided = withDecisions(createQuestionLog({ file: () => join(dir, "questions.json") }), log);
+      assert.equal(await withOutcome(decided, () => (decided.agreed({ key: "b", does: "save", now: START }), "saved")), "saved");
+      assert.equal(log.list({ now: START }).length, 2);
+      assert.equal(readFileSync(file, "utf8").trim().split("\n").length, 2);
+    });
+  });
+
+  it("lets nothing in or out that has no place in an entry", async () => {
+    await withLog(({ log, file }) => {
+      log.add({ ...entry({ proposal: "ok-lz3k9-0123456789abcdef" }), title: "Call the clinic", key: "clinic" }, START);
+      const at = new Date(START).toISOString();
+      const lines = [
+        { at, ...entry(), title: "Call the clinic", token: "clinic" },
+        { at, ...entry({ proposal: "Call the clinic", decision: "not_counted", reason: "the clinic", outcome: "clinic" }) },
+        { at, ...entry({ action: "Call the clinic" }) },
+        { at, ...entry({ action: ["clinic.call"], decision: "clinic" }) },
+        { at: "the clinic", ...entry() },
+      ];
+      writeFileSync(file, `${readFileSync(file, "utf8")}${lines.map((line) => `${JSON.stringify(line)}\n`).join("")}`);
+      assert.doesNotMatch(JSON.stringify(log.list({ now: START })), /clinic/i);
+      log.add(entry({ decision: "no" }), START);
+      assert.doesNotMatch(readFileSync(file, "utf8"), /clinic/i);
+      assert.deepEqual(log.list({ now: START }), [
+        { at, ...entry({ proposal: "ok-lz3k9-0123456789abcdef" }) },
+        { at, ...entry() },
+        { at, action: "todoist.delete", proposal: null, decision: "not_counted" },
+        { at, ...entry({ decision: "no" }) },
+      ]);
     });
   });
 

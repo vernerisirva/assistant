@@ -45,10 +45,10 @@ export function createApprovalLog({ file }) {
 
   return {
     list,
-    /** @returns the entry as it is noted */
-    add({ action, proposal = null, decision, reason, outcome }, now) {
-      const entry = { at: new Date(time(now)).toISOString(), action, proposal, decision, ...(reason ? { reason } : {}), ...(outcome ? { outcome } : {}) };
-      change(now, (entries) => [...entries, entry]);
+    /** @returns the entry as it is noted, or null when this isn't one */
+    add(decided, now) {
+      const entry = entryOf({ ...decided, at: new Date(time(now)).toISOString() });
+      if (entry) change(now, (entries) => [...entries, entry]);
       return entry;
     },
     /** Notes how the last decision with all of `fields` turned out. @returns whether one was waiting for that */
@@ -66,14 +66,15 @@ export function createApprovalLog({ file }) {
 
 /**
  * A log of open questions that also keeps what was decided. Its questions carry
- * `action`, the kind of action, and `proposal`, the id of what was shown.
+ * `action`, the kind of action, and `proposal`, the id that came with the
+ * answer.
  */
 export function withDecisions(questions, log) {
   // What was decided in this run and isn't over yet.
   const open = [];
   const decide = (question, decision, reason) => {
-    const entry = log.add({ action: question.action, proposal: question.proposal, decision, reason }, question.now);
-    if (CARRIED_OUT.has(decision)) open.push({ entry, now: question.now });
+    const entry = log.add({ ...question, decision, reason }, question.now);
+    if (entry && CARRIED_OUT.has(decision)) open.push({ entry, now: question.now });
   };
   return {
     ...questions,
@@ -143,16 +144,17 @@ const DECISION_WORDS = {
   no: "you said no",
   own_words: "you asked for exactly this",
   no_objection: "the review time ended without a change from you",
+  not_counted: "your yes didn't count",
 };
 /** Why a yes didn't count, by the keys of `YES_PROBLEMS`. */
 const REASON_WORDS = {
-  missing: "it came without the question it was for",
-  changed: "it was for something else than you were shown",
-  expired: "the question was more than a day old",
-  unseen: "you hadn't seen the question yet",
-  refused: "you had said no before",
-  other: "you had been asked something else since",
-  which: "it wasn't clear which question it was for",
+  missing: ", because it came without the question it was for",
+  changed: ", because it was for something else than you were shown",
+  expired: ", because the question was more than a day old",
+  unseen: ", because you hadn't seen the question yet",
+  refused: ", because you had said no before",
+  other: ", because you had been asked something else since",
+  which: ", because it wasn't clear which question it was for",
 };
 const OUTCOME_WORDS = {
   done: "Done.",
@@ -167,7 +169,7 @@ export function formatDecisions(entries, { timezone }) {
   if (entries.length === 0) return `There is nothing you agreed to or declined in the last ${KEPT_DAYS} days.`;
   const when = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const lines = entries.slice(-MOST_SHOWN).reverse().map(({ at, action, decision, reason, outcome }) => {
-    const said = decision === "not_counted" ? `your yes didn't count, because ${REASON_WORDS[reason]}` : DECISION_WORDS[decision];
+    const said = `${DECISION_WORDS[decision]}${REASON_WORDS[reason] ?? ""}`;
     const ended = !CARRIED_OUT.has(decision) ? "" : ` ${OUTCOME_WORDS[outcome] ?? "How it ended isn't known."}`;
     return `• ${when.format(new Date(at)).replace(",", "")}, ${ACTION_WORDS[action] ?? action}: ${said}.${ended}`;
   });
@@ -193,11 +195,30 @@ function textOf(path) {
 /** An entry, or nothing for a line that isn't one. */
 function readLine(line) {
   try {
-    const entry = JSON.parse(line);
-    return typeof entry?.action === "string" && typeof entry.decision === "string" ? [entry] : [];
+    const entry = entryOf(JSON.parse(line));
+    return entry ? [entry] : [];
   } catch {
     return [];
   }
+}
+
+const ACTION = /^[a-z-]+\.[a-z-]+$/;
+const PROPOSAL = /^(ok-[0-9a-z]+-[0-9a-f]{16}|wp-\d{4}-W\d\d-[0-9a-z]+:[vr]\d+)$/;
+/**
+ * What there is of an entry in this, or null. Everything that goes into the
+ * log or comes out of it passes here: a field or a value that has no place in
+ * an entry, such as a text that came instead of an id, is left out.
+ */
+function entryOf({ at, action, proposal, decision, reason, outcome }) {
+  if (!ACTION.test(action) || !Object.hasOwn(DECISION_WORDS, decision)) return null;
+  return {
+    at,
+    action,
+    proposal: PROPOSAL.exec(String(proposal).trim())?.[0] ?? null,
+    decision,
+    ...(Object.hasOwn(REASON_WORDS, reason) ? { reason } : {}),
+    ...(Object.hasOwn(OUTCOME_WORDS, outcome) ? { outcome } : {}),
+  };
 }
 
 const time = (value) => new Date(value ?? Date.now()).getTime();
