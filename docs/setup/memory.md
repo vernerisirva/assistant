@@ -14,7 +14,7 @@ Remember a preference. The text goes in as JSON through a quoted heredoc, so the
 
 ```bash
 npm run memory -- remember --json-stdin <<'JSON'
-{"category":"food","key":"breakfast","value":"likes Greek yogurt with berries","sensitivity":"low"}
+{"category":"food","key":"breakfast","value":"likes Greek yogurt with berries","avoid":"none","sensitivity":"low"}
 JSON
 ```
 
@@ -73,9 +73,27 @@ A sensitive memory stays sensitive. An update, another spelling of its key, the 
 npm run memory -- unprotect --id MEMORY_ID
 ```
 
-Lists, routines and scheduled runs leave sensitive memories out, and so do meal plans: a plan can still include a food the user told Hilla about in a sensitive memory. An entry whose class is missing or unknown counts as sensitive.
+Lists, routines and scheduled runs leave sensitive memories out. The weekly plan uses the foods they rule out and nothing else of them ([Foods To Leave Out](#foods-to-leave-out)). An entry whose class is missing or unknown counts as sensitive.
 
 Never stored, even after a yes: passwords, codes and keys, and judgements of the user (`I always choke under pressure`), for which Hilla offers a routine instead.
+
+## Foods To Leave Out
+
+The weekly plan's dishes go by memories too. What a memory rules out stands in `avoid`: a kind of food the planner knows (`gluten`, `dairy`, `nuts`, `meat`), a single food by its names in recipes, `other` for what no list of ingredients shows, or `none`:
+
+```bash
+npm run memory -- remember --json-stdin <<'JSON'
+{"category":"food","key":"dislikes","value":"no pork or mushrooms","avoid":["pork",{"en":["mushroom"],"sv":["champinjon","champinjoner","svamp"],"fi":["herkkusieni","herkkusieniä"]}],"sensitivity":"low"}
+JSON
+```
+
+The assistant fills it in, since it knows what someone with coeliac disease can't eat. The store asks for it when a memory is about food, or filed under `health` (`scripts/lib/food-limits.mjs`). It is part of what the user says yes to, and a later change that doesn't mention it never drops it.
+
+- An ordinary dislike works like `No mushrooms` said for that week: the plan can name it, and `Allow mushrooms` lifts it for the week.
+- A food that a sensitive memory names stays private. The planner reads only `avoid`, and only to find the dishes that don't fit. No plan, message or log says which food it is or why. A dish the user asks for that has it isn't planned, and the plan says that much. If they want it anyway, they get it, for that plan.
+- The planner compares names of ingredients, so a plan that leaves something out for a sensitive memory reminds the user to check the labels. When it can't check everything, it says that instead: for `other`, for a memory from before `avoid` that is about food, and when the memories can't be read. Saving such an older memory again asks for its foods.
+
+A plan that is already made keeps its dishes, and Hilla offers to change one that is still open. The next change to such a plan, whatever it is about, also replaces a dish with a food that a sensitive memory rules out.
 
 ## Categories
 

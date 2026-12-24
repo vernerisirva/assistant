@@ -260,6 +260,8 @@ describe("memory CLI", () => {
         "breakfast",
         "--value",
         "likes Greek yogurt",
+        "--avoid",
+        "none",
         "--sensitivity",
         "low",
       ], {
@@ -288,6 +290,8 @@ describe("memory CLI", () => {
         "injury",
         "--value",
         "knee pain",
+        "--avoid",
+        "none",
         "--sensitivity",
         "sensitive",
       ], { memoryPath: memory.path });

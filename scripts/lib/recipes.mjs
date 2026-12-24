@@ -216,8 +216,15 @@ export function ingredientNames(ingredient) {
   return [...new Set([ingredient.id, ...allNames(ingredient.name)].filter(Boolean).map((name) => String(name).toLowerCase()))];
 }
 
-// Compounds that only start like another food: juustokumina is cumin, not cheese, and kananmuna is an egg.
-const OTHER_FOODS = new Map([["juusto", /^juustokumin/u], ["kana", /^kananmun/u]]);
+// Words that only start like another food: juustokumina is cumin, not cheese, kananmuna is an egg, and äggplanta is an aubergine.
+const OTHER_FOODS = new Map([
+  ["juusto", /^juustokumin/u],
+  ["kana", /^kananmun/u],
+  ["kala", /^kalamat/u],
+  ["ägg", /^äggplant/u],
+  ["muna", /^munakoiso/u],
+  ["egg", /^eggplant/u],
+]);
 
 /**
  * Whether the user's term names this thing. A term matches a whole word or the

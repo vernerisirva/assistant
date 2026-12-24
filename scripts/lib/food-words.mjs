@@ -46,15 +46,31 @@ const PORK = "fläsk|gris(?!sin)|bacon|skinka|kassler|blandfärs|sian|sika|possu
 const RED_MEAT = `${BEEF}|${PORK}|${MINCED_MEAT}|lamm|vilt|älg|renskav|korv|lamma|lampa|karits|hirve|poron|makkara`;
 const SALMON = "lax|lohi|lohe";
 const FISH = `${SALMON}|fisk|torsk|sej|kolja|sill|strömming|makrill|röding|öring|gös|abborr|rödspätt|ansjovis|sardin|kala(?!mata)|turska|seiti|silli|silak|siika|kuha|ahven|muik|anjovis`;
-const SHELLFISH = "skaldjur|räk|kräft|krabb|hummer|mussl|äyriäi|rapu|ravu|simpuk";
-const GLUTEN = "pasta|spag|makaron|lasagn|nudl|nuudel|couscous|kuskus|bulgur|vete|vehn|bröd|leip|leipä|korppu|råg|ruis|ohra|dinkel|spelt|tortilla|soja$|sojasås|soijakast";
+const SHELLFISH = "skaldjur|räk|kräft|krabb|hummer|mussl|ostron|scampi|bläckfisk|äyriäi|rapu|ravu|katkara|simpuk|osteri|mustekala";
+const GLUTEN =
+  "(?<!curry|chili|miso|tomat|räk|sesam|vitlöks)pasta|spag|makaron|lasagn|penne|fusilli|tagliatelle|gnocchi|nudl|nuudel|couscous|kuskus|bulgur|(?<!bo)vete|vehn|bröd|leip|korppu|panko|krutong|krutonk|råg|ruis|korngryn|ohra|dinkel|spelt|seitan|mannagryn|mannaryyn|havregryn|kaurahiutale|" +
+  "tortilla|naan|baguette|patonki|croissant|kex|keksi|(?:pizza|smör|filo|paj)deg|taikina|soja$|sojasås|soijakast|(?<!ris|majs|mandel|potatis|kikärts|bovete|kokos|tapioka)mjöl|(?<!riisi|maissi|manteli|peruna|tattari|kookos|kikherne|tapioka)jauho";
+const LEGUMES = "bön|haricot|lins|(?<!hj)ärt|papu|pavut|linss|herne|falafel|hummus|tofu|edamame";
+const SOY = "soja|soija|tofu|tempeh|edamame|miso|tamari|teriyaki|hoisin";
+const DAIRY =
+  "(?<!kokos|havre|soja|mandel|ris)mjölk|(?<!kokos|havre|soja)grädde|gräddfil|gräddost|(?<!jordnöts|nöt|mandel|kakao|cashew)smör|ost(?!ron)|(?<!soja|havre|kokos)yogh?urt|kvarg|kesella|keso|crème|creme|mascarpone|ricotta|parmesan|mozzarella|halloumi|feta|cheddar|laktos|vassle|glass|" +
+  "(?<!kookos|kaura|soija|manteli|riisi)mai(?:to|don)|(?<!kookos|kaura|soija)kerma|(?<!\\p{L})voi(?:ta|n)?(?!\\p{L})|juusto(?!kumi)|jogurt|rahka|piimä|viili|laktoosi|jäätelö";
+const EGGS = "ägg(?!plant)|muna(?!koiso)|muni|keltuais|valkuais|majonn|majonee|aioli|marengs|marenki";
+const NUTS = "(?<!jord)nötter|nötmix|nötkräm|hasselnöt|valnöt|cashew|mandel(?!potatis)|mandlar|pistag|pistaas|pekan|paranöt|macadamia|nougat|marsipan|marsipaani|(?<!maa|muskotti)pähkin|mantel";
+const CITRUS = "citron(?!gräs|meliss|timjan)|citrus|lime|apelsin|grapefrukt|mandarin|clementin|klementin|yuzu|sitruuna(?!ruoho|meliss)|appelsi|greip|klementiini";
+const ALCOHOL = "vin(?!\\p{L})|viiniä?(?!\\p{L})|(?<!\\p{L})öl(?!\\p{L})|olut|cider(?!vin)|siideri(?!viini)|konjak|cognac|whisky|sherry(?!vin)|madeira|marsala|rommi|vodka|brandy|likör|liköör|mirin|sake";
+// "Glutenfri pasta" has no gluten, but "laktosfri grädde" is still made of milk.
+const NOT_FROM_MILK = "(?:mjölk|mejeri)fri|maidot|vega|växtbas|kasvipoh";
+// What a name for them ends in, in the plural or a case: blåmusslor, vehnäjauhoja, katkarapuja, kikherneitä.
+const ENDING = "(?:a|e|i|n|t|ä|en|er|et|ar|or|orna|erna|arna|aa|ää|ta|tä|ja|jä|jen|ia|iä|ita|itä|eita|eitä|ejä|eja|oita|öitä)?";
+// The first word is the name `avoid` uses for a kind (food-limits.mjs).
 const FOOD_KINDS = [
   ["chicken|kyckling|kana|broileri", CHICKEN],
   ["turkey|kalkon|kalkkuna", TURKEY],
   ["poultry|fågel|fjäderfä|siipikarja", POULTRY],
-  ["(?:(?:ground|minced) )?beef|nöt(?:kött)?|oxkött|naudanliha|nau[td]a", BEEF],
+  ["beef|(?:ground|minced) beef|nöt(?:kött)?|oxkött|naudanliha|nau[td]a", BEEF],
   ["pork|fläsk(?:kött)?|gris(?:kött)?|sianliha|possu|porsas", PORK],
-  ["(?:ground|minced) meat|köttfärs", MINCED_MEAT],
+  ["minced meat|ground meat|köttfärs", MINCED_MEAT],
   ["red meat|rött kött|punai\\p{L}+ liha", RED_MEAT],
   ["meat|kött|liha", `${POULTRY}|${RED_MEAT}|kött|liha|(?<!vego|soja|quorn|växt|ärt)färs`],
   ["salmon|lax|lohi", SALMON],
@@ -62,8 +78,29 @@ const FOOD_KINDS = [
   ["seafood", `${FISH}|${SHELLFISH}`],
   ["shellfish|skaldjur|äyriäi\\p{L}+", SHELLFISH],
   // Something in a food, which no dish is called: whoever asks for pasta after "no gluten" may not have thought of it.
-  ["gluten|gluteeni|wheat|vete|vehnä", GLUTEN, "ingredient"],
-].map(([says, means, only]) => ({ says: new RegExp(`^(?:${says})$`, "u"), means: new RegExp(`^(?:${means})|(?:${means})$`, "u"), only }));
+  ["gluten|gluteeni|wheat|vete|vehnä", GLUTEN, "ingredient", "glutenfri|gluteenit"],
+  ["lactose|laktos|laktoosi", DAIRY, "ingredient", `laktosfri|laktoosit|${NOT_FROM_MILK}`],
+  ["dairy|dairy products|mejeri(?:produkter)?|mjölkprodukter|maitotuott(?:eet|eita)", DAIRY, "ingredient", NOT_FROM_MILK],
+  ["eggs|egg|ägg|(?:kanan)?muna", EGGS, "ingredient"],
+  ["nuts|nut|tree nuts?|nötter|pähkin[äö]", NUTS, "ingredient"],
+  ["peanuts|peanut|jordnöt(?:ter)?|maapähkin[äö]", "jordnöt|maapähkin|peanut|satay", "ingredient"],
+  ["soy|soya|soja|soija", SOY, "ingredient"],
+  ["sesame|sesam|seesami", "sesam|seesam|tahin|hummus", "ingredient"],
+  ["legumes|legume|pulses|baljväxter|palkokasv(?:it|eja|i)", LEGUMES, "ingredient"],
+  ["celery|selleri", "selleri|buljong|fond(?!ue)|liemi|liemikuutio|lientä", "ingredient"],
+  ["mustard|senap|sinap(?:pi|in)", "senap|sinap|dijon", "ingredient"],
+  ["citrus|citrus fruits?|citrusfrukt(?:er)?|sitrushedelm\\p{L}+|sitrukset", CITRUS, "ingredient"],
+  ["alcohol|alkohol|alkoholi", ALCOHOL, "ingredient"],
+].map(([says, means, only, free]) => ({
+  name: says.split("|")[0],
+  says: new RegExp(`^(?:${says})$`, "u"),
+  means: new RegExp(`^(?:${means})|(?:${means})${ENDING}$`, "u"),
+  only,
+  isWithout: free ? new RegExp(`(?<!\\p{L})(?:${free})`, "u") : null,
+}));
+
+/** The kinds of food that have a name of their own here: "fish", "gluten". */
+export const FOOD_KIND_NAMES = Object.freeze(FOOD_KINDS.map(({ name }) => name));
 
 /** A meal or an ingredient as the user could name it (isFood). */
 export const namesOfMeal = (meal) => ({ of: "meal", names: mealNames(meal), staple: false });
@@ -75,11 +112,17 @@ export const namesOfIngredient = (ingredient) => ({ of: "ingredient", names: ing
  * "onions") or its kind ("fish", "köttfärs"). A staple needs its own name, or
  * its kind: "peppers" are not the black pepper in every dish.
  */
-export function isFood(term, { of, names, staple }) {
+export function isFood(term, { of, names: all, staple }) {
   const wanted = String(term ?? "").toLowerCase().trim().replace(DISH_WORD, "");
-  if (termMatches(wanted, names)) return true;
   const forms = [wanted, ...plainForms(wanted)];
+  const kinds = FOOD_KINDS.filter(({ says }) => forms.some((form) => says.test(form)));
+  const names = all.filter((name) => !kinds.some(({ isWithout }) => isWithout?.test(name)));
+  if (termMatches(wanted, names)) return true;
   if (!staple && forms.some((form) => termMatches(form, names))) return true;
-  const kinds = FOOD_KINDS.filter(({ says, only }) => (!only || only === of) && forms.some((form) => says.test(form)));
-  return kinds.length > 0 && names.some((name) => name.split(/[^\p{L}\p{N}]+/u).some((word) => kinds.some(({ means }) => means.test(word))));
+  return kinds.some(({ means, only }) => (!only || only === of) && names.some((name) => wordsIn(name).some((word) => means.test(word))));
 }
+
+const wordsIn = (text) => text.split(/[^\p{L}\p{N}]+/u);
+
+/** Whether a text names one of the kinds of food: "no fish", "inget fläsk", "ei kanaa". */
+export const namesFoodKind = (text) => wordsIn(text.toLowerCase()).some((word) => [word, ...plainForms(word)].some((form) => FOOD_KINDS.some(({ says }) => says.test(form))));

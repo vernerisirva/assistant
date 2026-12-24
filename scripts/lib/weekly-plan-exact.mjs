@@ -300,7 +300,7 @@ export function taskIds(plan) {
   ]);
 }
 
-const FOOD_CHANGES = Object.freeze(["excludeIngredients", "allowIngredients", "addMeals", "removeMeals", "addShopping", "removeShopping", "mealPortions", "recipeLanguage"]);
+const FOOD_CHANGES = Object.freeze(["excludeIngredients", "allowIngredients", "addMeals", "cookAnyway", "removeMeals", "addShopping", "removeShopping", "mealPortions", "recipeLanguage"]);
 
 /** Whether a change is about what is cooked or bought, or when. */
 function isAboutFood(changes) {

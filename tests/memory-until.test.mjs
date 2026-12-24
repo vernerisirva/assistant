@@ -25,7 +25,7 @@ function memoryTest(name, run) {
       runMemoryCli(argv, { memoryPath: path, now, idGenerator: () => `mem-${(id += 1)}`, stdin: Readable.from([JSON.stringify(input ?? {})]) });
     const memory = {
       path,
-      remember: (entry, now) => cli(["remember", "--json-stdin"], { sensitivity: "low", ...entry }, now),
+      remember: (entry, now) => cli(["remember", "--json-stdin"], { sensitivity: "low", avoid: "none", ...entry }, now),
       async approve(entry, now) {
         const shown = await memory.remember({ sensitivity: "sensitive", ...entry }, now);
         assert.equal(shown.status, "approval_required", JSON.stringify(shown));

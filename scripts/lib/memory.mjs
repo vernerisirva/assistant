@@ -8,9 +8,13 @@
  *
  * An entry holds until the user says otherwise, or until its last day (memory-time.mjs).
  * Once that has passed only memory management lists it, and no write changes it.
+ *
+ * One about food names in `avoid` what no dish may contain (food-limits.mjs).
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
+import { mustNameFoods, readAvoid } from "./food-limits.mjs";
 import { isAbout, isSameKey, neverStoredReason, sensitiveReason } from "./memory-guard.mjs";
 import { isOver, lastDay, memoryDay, readsAsTemporary, readUntil } from "./memory-time.mjs";
 import { checkConsent } from "./shown-proposal.mjs";
@@ -38,15 +42,16 @@ export const isOrdinary = (entry) => entry?.sensitivity === "low";
  * carried out under one lock, against what the store holds at that moment.
  * @param replyText the user's exact reply to the proposal they were shown, with its id in `proposal`
  * @param questions what else the user was asked (open-questions.mjs)
- * @param mustClassify an ordinary entry is saved only when the writer said it is one, and one that sounds temporary only
- *   when they said until when it holds
+ * @param mustClassify an ordinary entry is saved only when the writer said it is one, one that sounds temporary only when
+ *   they said until when it holds, and one about food only when they said which foods to avoid
  * @param dryRun only decides, and writes nothing
  * @returns `{ status: "saved", entry }`, with `unchanged` when the user already agreed to exactly this, and with `beside`,
  *   the entry under the same key that this one doesn't change: a lasting one next to a temporary one, or the other way;
  *   `{ status: "approval_required", proposal, reason, replaces, problem }`: `reason` is what makes it sensitive (`health`,
  *   `money`, `account`, `feelings`, `protected` by an entry already saved, or `asked` for), `problem` why a yes that came
- *   doesn't count; `{ status: "not_approved" }`; or `{ status, undated, holdsUntil }` when the writer has more to say:
- *   `unclassified` how private it is, and when `undated` is set until when it holds, `undated` only the latter
+ *   doesn't count; `{ status: "not_approved" }`; or `{ status, undated, foodUnsaid, holdsUntil }` when the writer has more to
+ *   say: how private it is (`unclassified`), when `undated` is set until when it holds, and when `foodUnsaid` is set which
+ *   foods to avoid; `status` names the first of these
  * @throws for what is never stored, and for a last day that has passed
  */
 export function saveMemory(memoryPath, input, { replyText, proposal, questions, mustClassify = false, dryRun = false, now = new Date().toISOString(), idGenerator = randomUUID } = {}) {
@@ -55,29 +60,35 @@ export function saveMemory(memoryPath, input, { replyText, proposal, questions, 
   if (never) throw new Error(never);
   const today = memoryDay(now);
   const until = readUntil(input.until, today);
+  const said = readAvoid(input.avoid);
   const run = dryRun ? (work) => work() : (work) => withFileLockSync(memoryPath, work);
   return run(() => {
     const document = readMemoryDocument(memoryPath);
     const { index, existing, beside, reason } = decide(document.entries, { ...entryInput, until }, today);
     const last = existing && lastDay(existing);
-    const isSame = existing?.value === entryInput.value && last === (until ?? null);
+    const isAboutFood = mustNameFoods({ ...entryInput, playbook: entryInput.playbook ?? existing?.playbook });
+    // Never dropped by a write that doesn't mention it. "None" is kept only where it could have been something.
+    const avoid = said?.length === 0 && !isAboutFood ? undefined : said ?? existing?.avoid;
+    const isSame = existing?.value === entryInput.value && last === (until ?? null) && isDeepStrictEqual(avoid, existing.avoid);
+    const foodUnsaid = mustClassify && !said && !(isSame && avoid) && (isAboutFood || avoid?.length > 0);
     if (reason && entryInput.playbook) throw sensitiveMemoryError(entryInput);
     const isRoutine = !reason && Boolean(existing?.playbook) && !entryInput.playbook;
-    if (isSame && (!isOrdinary(existing) || isRoutine)) return { status: "saved", unchanged: true, entry: asRead(existing, today) };
+    if (isSame && !foodUnsaid && (!isOrdinary(existing) || isRoutine)) return { status: "saved", unchanged: true, entry: asRead(existing, today) };
     if (isRoutine) {
       throw new Error(`${existing.category}/${existing.key} is a saved routine, and a plain memory would replace its steps. Change it with npm run --silent playbook -- update, or replace it with save --replace: they check what the user asked for.`);
     }
     if (mustClassify) {
       const undated = until === undefined && !entryInput.playbook && Boolean(last || readsAsTemporary(entryInput.value));
       const unclassified = !reason && (input.sensitivity ?? null) === null;
-      if (undated || unclassified) return { status: unclassified ? "unclassified" : "undated", undated, holdsUntil: last };
+      if (undated || unclassified || foodUnsaid) return { status: unclassified ? "unclassified" : undated ? "undated" : "food_unsaid", undated, foodUnsaid, holdsUntil: last };
     }
     if (reason) {
       const { category, key, value } = entryInput;
-      const replaces = existing ? { id: existing.id, value: existing.value, sensitivity: existing.sensitivity ?? null, ...(last ? { until: last } : {}) } : null;
-      const consent = checkConsent({ scope: "memory.remember", payload: { category, key, value, ...(until ? { until } : {}), replaces }, does: "save", replyText, proposal, now, questions: dryRun ? undefined : questions });
+      const foods = (list) => (list?.length > 0 ? { avoid: list } : {});
+      const replaces = existing ? { id: existing.id, value: existing.value, sensitivity: existing.sensitivity ?? null, ...(last ? { until: last } : {}), ...foods(existing.avoid) } : null;
+      const consent = checkConsent({ scope: "memory.remember", payload: { category, key, value, ...(until ? { until } : {}), ...foods(avoid), replaces }, does: "save", replyText, proposal, now, questions: dryRun ? undefined : questions });
       if (consent.status === "refused") return { status: "not_approved" };
-      if (consent.status === "ask") return { ...consent, status: "approval_required", reason, replaces: existing ? { value: existing.value, until: last } : null };
+      if (consent.status === "ask") return { ...consent, status: "approval_required", reason, replaces: existing ? { value: existing.value, until: last, ...foods(existing.avoid) } : null };
     }
 
     const entry = {
@@ -90,6 +101,7 @@ export function saveMemory(memoryPath, input, { replyText, proposal, questions, 
       createdAt: existing ? existing.createdAt : now,
       updatedAt: now,
       until: until ?? null,
+      ...(avoid ? { avoid } : {}),
       // A personal playbook keeps its structured form next to the readable value;
       // scripts/lib/playbooks.mjs validates it. Plain entries have no such field.
       ...(entryInput.playbook ? { playbook: entryInput.playbook } : {}),
@@ -233,13 +245,15 @@ export function buildMemoryApprovalPrompt(input = {}, { replaces = null, unprote
     };
   }
   const until = readUntil(input.until, memoryDay(now));
+  const avoid = readAvoid(input.avoid) ?? [];
   return {
     agent: "personal",
     action: "remember-sensitive-preference",
     target,
     stores: value,
     ...(until ? { until } : {}),
-    ...(replaces === null ? {} : { replaces: replaces.value, ...(replaces.until ? { replacesUntil: replaces.until } : {}) }),
+    ...(avoid.length > 0 ? { avoid } : {}),
+    ...(replaces === null ? {} : { replaces: replaces.value, ...(replaces.until ? { replacesUntil: replaces.until } : {}), ...(replaces.avoid ? { replacesAvoid: replaces.avoid } : {}) }),
     expectedEffect: "Store this sensitive memory locally for future personalization.",
     risk: "Sensitive personal information may be reused in future assistant responses until forgotten.",
     approvalOptions: [

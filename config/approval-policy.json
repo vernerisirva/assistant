@@ -345,6 +345,7 @@
     "sensitiveStaysSensitive": true,
     "makingOneOrdinaryRequires": "a-plain-yes-to-that-alone",
     "leftOutOf": ["lists-unless-the-user-asks", "routines", "scheduled-runs"],
+    "weeklyPlannerLearns": "only-which-dishes-have-a-food-they-rule-out",
     "neverStored": ["passwords-and-codes", "judgements-of-the-user"]
   },
   "personalPlaybooks": {

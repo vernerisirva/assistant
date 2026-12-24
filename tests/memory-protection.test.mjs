@@ -29,8 +29,9 @@ function memoryTest(name, run, options = {}) {
         idGenerator: () => `mem-${(id += 1)}`,
         ...(input === undefined ? {} : { stdin: Readable.from([typeof input === "string" ? input : JSON.stringify(input)]) }),
       });
-    // Called ordinary unless a test says otherwise, so what gets caught is caught by the store; until when it holds is for memory-until.test.mjs.
-    const remember = (entry, now) => cli(["remember", "--json-stdin"], { sensitivity: "low", until: "none", ...entry }, now);
+    // Called ordinary unless a test says otherwise, so what gets caught is caught by the store; until when it holds is for memory-until.test.mjs,
+    // and what to leave out of meals for food-limits.test.mjs.
+    const remember = (entry, now) => cli(["remember", "--json-stdin"], { sensitivity: "low", until: "none", avoid: "none", ...entry }, now);
     const store = {
       path,
       cli,
@@ -71,7 +72,7 @@ describe("a sensitive memory", () => {
       ["a merge that carries its text along", ["remember", "--category", "general", "--key", "notes", "--value", "likes oats; Knee pain, after running."]],
     ];
     for (const [name, argv] of attempts) {
-      const result = await memory.cli(argv);
+      const result = await memory.cli([...argv, "--avoid", "none"]);
       assert.equal(result.remembered, false, name);
       assert.equal(result.status, "approval_required", name);
       assert.deepEqual(memory.entries(), before, name);
@@ -190,7 +191,7 @@ describe("the yes a sensitive memory needs", () => {
   });
 
   memoryTest("works from a dry run, and the bare --approved flag no longer stores anything", async (memory) => {
-    const argv = ["remember", "--category", "health", "--key", "knee", "--value", KNEE.value, "--sensitivity", "sensitive"];
+    const argv = ["remember", "--category", "health", "--key", "knee", "--value", KNEE.value, "--avoid", "none", "--sensitivity", "sensitive"];
     const draft = await memory.cli([...argv, "--dry-run"]);
     assert.equal(draft.dryRun, true);
     assert.equal(draft.approvalRequired, true);
@@ -244,9 +245,8 @@ describe("what needs a yes before it is stored", () => {
     });
   }
 
-  memoryTest("a food allergy, with a word that meal plans won't see it", async (memory) => {
-    assert.match((await memory.remember({ category: "food", key: "allergy", value: "allergic to peanuts" })).text, /[Mm]eal plans/);
-    assert.match((await memory.remember({ category: "health", key: "nuts", value: "nötallergi" })).text, /[Mm]eal plans/);
+  memoryTest("a food allergy, with what meal plans make of it", async (memory) => {
+    assert.match((await memory.remember({ category: "food", key: "allergy", value: "allergic to peanuts", avoid: ["peanuts"] })).text, /\nMeal plans leave out dishes with: peanuts\.$/);
     assert.doesNotMatch((await memory.remember({ ...KNEE, value: "knee hurts after 10 minutes" })).text, /[Mm]eal plans/);
     assert.doesNotMatch((await memory.remember({ category: "food", key: "budget", value: "can't afford eating out" })).text, /[Mm]eal plans/);
   });
@@ -272,7 +272,7 @@ describe("what needs a yes before it is stored", () => {
     assert.equal(memory.entries().length, ordinary.length);
     // An ordinary entry is changed as before, without a question.
     assert.equal((await memory.remember({ category: "health", key: "gym-days", value: "gym on Tuesdays and Fridays" })).remembered, true);
-    assert.equal((await memory.cli(["remember", "--category", "food", "--key", "breakfast", "--value", "oat porridge", "--sensitivity", "low"])).entry.value, "oat porridge");
+    assert.equal((await memory.cli(["remember", "--category", "food", "--key", "breakfast", "--value", "oat porridge", "--avoid", "none", "--sensitivity", "low"])).entry.value, "oat porridge");
   });
 
   memoryTest("what only hints at it, since the assistant has to say how sensitive a memory is", async (memory) => {
@@ -496,7 +496,7 @@ describe("the memory command", () => {
     assert.equal(saved.status, 0, saved.stderr);
     assert.equal(listMemoryEntries(memory.path)[0].value, value);
 
-    const asked = run(["remember", "--json-stdin"], JSON.stringify(KNEE));
+    const asked = run(["remember", "--json-stdin"], JSON.stringify({ ...KNEE, avoid: "none" }));
     assert.equal(asked.status, 0, asked.stderr);
     assert.equal(JSON.parse(asked.stdout).status, "approval_required");
     assert.equal(memory.entries().length, 1);
