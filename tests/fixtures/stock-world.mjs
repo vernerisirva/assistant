@@ -37,8 +37,8 @@ export function noticeList(notices, { now, everyMs = HOUR }) {
 }
 
 /** One company's feed at MFN: its latest 30 releases. */
-export function companyFeed(releases, { now, entityId = ENTITY, name = "Example", isins = [EXAMPLE.isin], leis = [] }) {
-  const author = { entity_id: entityId, name, isins, leis, tickers: ["XSTO:EXAM B"] };
+export function companyFeed(releases, { now, entityId = ENTITY, name = "Example", isins = [EXAMPLE.isin], leis = [], tickers = ["XSTO:EXAM B"] }) {
+  const author = { entity_id: entityId, name, isins, leis, tickers };
   const items = releases
     .filter(({ at }) => Date.parse(at) <= now.getTime())
     .sort((left, right) => right.at.localeCompare(left.at))
@@ -89,7 +89,8 @@ export function createStockWorld({ start = "2026-12-14T08:07:00.100Z", policy = 
     notices: { main: [], firstNorth: [] },
     /** How often others' notices come: the list holds 20. */
     noticeEveryMs: HOUR,
-    releases: { mfn: [], cision: [] },
+    /** At MFN there is one from long before the user followed the company. */
+    releases: { mfn: [{ id: "earlier", title: "Example AB: invitation to a presentation", at: "2024-10-16T07:00:00Z" }], cision: [] },
     /** The shares of the company that publishes through MFN. */
     isins: [EXAMPLE.isin],
     /** The oldest first. */

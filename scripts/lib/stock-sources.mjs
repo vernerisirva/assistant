@@ -377,17 +377,23 @@ function mfnEntity({ entity_id: entityId, name, isins, leis, tickers }) {
   };
 }
 
-/** Whether MFN's company issued the followed share, going by the ISIN and, as its list of shares may not be complete, the LEI. */
-function isIssuer({ isins, leis }, { isin, lei }) {
-  return !isin || isins.length === 0 || isins.includes(isin) || leis.includes(lei);
+const tickersOn = (exchange, tickers) =>
+  tickers.filter((tag) => (FIRDS_VENUES[tag.slice(0, 4)] ?? tag.slice(0, 4)) === exchange).map((tag) => normalizeTicker(tag.slice(5))).filter(Boolean);
+
+/** Whether MFN's company issued the followed share: the share's ISIN, the company's LEI or the ticker on that exchange must say so. */
+function isIssuer({ isins, leis, tickers }, { isin, lei, ticker, exchange }) {
+  return isins.includes(isin) || leis.includes(lei) || tickersOn(exchange, tickers).includes(ticker);
 }
 
 /** The ticker of the followed share among those MFN gives for all of a company's, or null when it isn't clear which one it is. */
 export function tickerOf(tickers, { exchange, shareClass }) {
-  const own = tickers.filter((tag) => FIRDS_VENUES[tag.slice(0, 4)] === exchange).map((tag) => normalizeTicker(tag.slice(5))).filter(Boolean);
   const classOf = (ticker) => /[ -]([A-D]|PREF)$/.exec(ticker)?.[1] ?? null;
-  const matching = own.length > 1 ? own.filter((ticker) => classOf(ticker) === shareClass) : own;
-  return matching.length === 1 ? matching[0] : null;
+  const listed = tickersOn(exchange, tickers);
+  const exact = listed.filter((ticker) => classOf(ticker) === shareClass);
+  // A ticker that says nothing about the class, or a class the register's name left out.
+  const possible = listed.filter((ticker) => (shareClass ? classOf(ticker) === null : classOf(ticker) !== "PREF"));
+  const [ticker, ...others] = exact.length > 0 ? exact : possible;
+  return ticker && others.length === 0 ? ticker : null;
 }
 
 function mfnSource() {
@@ -409,11 +415,9 @@ function mfnSource() {
       if (page.status !== "ok") return page;
       const items = parseMfnFeed(page.body, { entityId });
       if (!items) return { status: "error", reason: "MFN returned something that is not its feed." };
-      // A feed that names another company's ISIN is not this security's.
       const company = mfnCompany(page.body, { entityId });
-      if (company && !isIssuer(company, security)) {
-        return { status: "blocked", reason: "MFN's feed for that id belongs to another company; check the MFN id." };
-      }
+      if (!company) return { status: "blocked", reason: "MFN has no releases of the company's own under that id; check the MFN id." };
+      if (!isIssuer(company, security)) return { status: "blocked", reason: "MFN's feed for that id belongs to another company; check the MFN id." };
       return { status: "ok", items, listStartsAt: listStart(JSON.parse(page.body).items.map((entry) => entry?.content?.publish_date), MFN_FEED_SIZE) };
     },
   };

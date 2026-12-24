@@ -110,11 +110,24 @@ describe("MFN's company", () => {
   it("is the same for another share of the company, and refused for another company", async () => {
     const lei = "549300VEBQPHRZBKUX38";
     const other = isin("SE000000044");
-    assert.equal((await check(feed({ isins: [EXAMPLE.isin, other] }))).status, "ok");
-    assert.equal((await check(feed({ isins: [other], leis: [lei] }), { ...EXAMPLE, lei })).status, "ok", "the same issuer");
-    const wrong = await check(feed({ isins: [other], leis: ["549300MSNMHPC3O60W78"] }), { ...EXAMPLE, lei });
+    assert.equal((await check(feed({ isins: [EXAMPLE.isin, other], tickers: [] }))).status, "ok");
+    assert.equal((await check(feed({ isins: [other], leis: [lei], tickers: [] }), { ...EXAMPLE, lei })).status, "ok", "the same issuer");
+    const wrong = await check(feed({ isins: [other], leis: ["549300MSNMHPC3O60W78"], tickers: ["XSTO:OTHER B"] }), { ...EXAMPLE, lei });
     assert.equal(wrong.status, "blocked");
     assert.match(wrong.reason, /another company/);
+  });
+
+  it("must be proven by its own releases", async () => {
+    const noIds = { isins: [], leis: [], tickers: [] };
+    assert.equal((await check(feed(noIds))).status, "blocked", "nothing says whose share it is");
+    assert.equal((await check(feed({ ...noIds, tickers: ["XSTO:EXAM A", "XSTO:EXAM B"] }), { ...EXAMPLE, isin: null })).status, "ok", "a share followed by its ticker");
+    assert.equal((await check(feed({ ...noIds, tickers: ["XHEL:EXAM B"] }), { ...EXAMPLE, isin: null })).status, "blocked", "the ticker of another exchange");
+    const [other] = JSON.parse(feed({ entityId: "2efd4898-350b-439d-b495-9b8fbddcbb25" })).items;
+    for (const items of [[{ ...other, subjects: [{ entity_id: ENTITY }] }], [other], []]) {
+      const { status, reason } = await check(JSON.stringify({ items }));
+      assert.equal(status, "blocked");
+      assert.match(reason, /no releases of the company's own/);
+    }
   });
 
   it("gives the ticker of the followed share, or none when that isn't clear", () => {
@@ -123,6 +136,10 @@ describe("MFN's company", () => {
     assert.equal(tickerOf(tickers, { exchange: "XSTO", shareClass: "A" }), "EXAM A");
     assert.equal(tickerOf(tickers, { exchange: "XSTO", shareClass: null }), null);
     assert.equal(tickerOf(["XSTO:EXAM", "XSTO:EXAM PREF"], { exchange: "XSTO", shareClass: null }), "EXAM");
+    assert.equal(tickerOf(["XSTO:EXAM A"], { exchange: "XSTO", shareClass: "B" }), null, "the other share's");
+    assert.equal(tickerOf(["XSTO:EXAM PREF"], { exchange: "XSTO", shareClass: null }), null, "the preference share's");
+    assert.equal(tickerOf(["XHEL:EXAMBV"], { exchange: "XHEL", shareClass: "B" }), "EXAMBV", "a ticker that doesn't show the class");
+    assert.equal(tickerOf(["XSTO:EXAM B"], { exchange: "XSTO", shareClass: null }), "EXAM B", "a class the register left out");
     assert.equal(tickerOf(["FNSE:EXAM"], { exchange: "SSME", shareClass: null }), "EXAM", "one market, two codes");
     assert.equal(tickerOf(["XLON:0AAA"], { exchange: "XSTO", shareClass: null }), null);
   });
