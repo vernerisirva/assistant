@@ -51,7 +51,7 @@ import { lateText } from "./outbox.mjs";
 import { inQuietHours } from "./quiet-hours.mjs";
 import { GUIDANCE_TEXT, IMPORTANCE_LEVELS, THESIS_TEXT, analysisSources, metricLine, pageNumbers, pageText, refineLevel, sourceKey, validateAnalysis } from "./stock-analysis.mjs";
 import { reportIdentity } from "./stock-events.mjs";
-import { describeSecurity } from "./stock-identity.mjs";
+import { describeSecurity, isSameCompany } from "./stock-identity.mjs";
 import { formatTime, monitorAuthorization, nextReportDate, sourceGaps } from "./stock-monitor.mjs";
 import { outageNews, outageRefs, outagesStand, renderOutages } from "./stock-outages.mjs";
 import { EVIDENCE_TEXT, TYPE_TEXT } from "./stock-sources.mjs";
@@ -989,6 +989,29 @@ function newLifecycle(event, record, { now, level }) {
   };
 }
 
+// The routes by how surely the user hears of an event.
+const SUREST_FIRST = ["alert", "missed", "also", "digest", "none"];
+
+/**
+ * Two shares of one company have the same releases. Each is told, and analysed, once: for the share it was told for
+ * already, or else the one whose messages the user wants most of, or else the one followed first.
+ * @returns `(item) => item | null`: the other share's item that this one is told with
+ */
+function sharedReleases(items) {
+  const releaseKeys = ({ event }) => event.keys.filter((key) => /^(?:doc|group|url):/.test(key));
+  const byKey = Map.groupBy(items.flatMap((item) => releaseKeys(item).map((key) => ({ key, item }))), ({ key }) => key);
+  const isSettled = ({ lifecycle }) => ["sent", "suppressed"].includes(lifecycle.alert?.status) || Boolean(lifecycle.ack);
+  const place = (item) => (isSettled(item) ? -1 : SUREST_FIRST.indexOf(routeFor(item.lifecycle.level, item.record, item.event)));
+  const order = (left, right) => place(left) - place(right) || left.record.addedAt.localeCompare(right.record.addedAt) || left.record.id.localeCompare(right.record.id);
+  return (item) => {
+    const twins = releaseKeys(item)
+      .flatMap((key) => byKey.get(key).map(({ item: other }) => other))
+      .filter((other) => other.record !== item.record && place(other) < SUREST_FIRST.indexOf("none") && isSameCompany(other.record.security, item.record.security));
+    const first = twins.sort(order)[0];
+    return first && order(first, item) < 0 ? first : null;
+  };
+}
+
 const ageHours = (event, now) => (now.getTime() - eventTime(event)) / 3_600_000;
 const done = (lifecycle) => lifecycle.alert?.status === "sent" || lifecycle.alert?.status === "suppressed" || lifecycle.alert?.status === "none" || Boolean(lifecycle.ack);
 
@@ -1125,11 +1148,13 @@ export async function runStockAlerts({
     }
   }
 
+  const toldWith = sharedReleases(items);
+
   // Analysis, bounded: critical first, then the longest waiting, within the run's and the day's budget.
   const budgetDay = global.analysisBudget.day === today ? global.analysisBudget.turns : 0;
   let turnsLeft = scheduled && !paused ? Math.max(0, Math.min(settings.analysis.maxTurnsPerRun, settings.analysis.maxTurnsPerDay - budgetDay)) : 0;
   const candidates = items
-    .filter((item) => !done(item.lifecycle) && routeFor(item.lifecycle.level, item.record, item.event) === "alert" && alertPlan(item, { now, settings, ignoreAge }).action === "analyse")
+    .filter((item) => !done(item.lifecycle) && routeFor(item.lifecycle.level, item.record, item.event) === "alert" && !toldWith(item) && alertPlan(item, { now, settings, ignoreAge }).action === "analyse")
     .sort((left, right) => IMPORTANCE_LEVELS.indexOf(left.lifecycle.level) - IMPORTANCE_LEVELS.indexOf(right.lifecycle.level) || Date.parse(left.lifecycle.firstSeenAt) - Date.parse(right.lifecycle.firstSeenAt));
   const budgetHit = new Set();
   for (const item of candidates) {
@@ -1168,6 +1193,12 @@ export async function runStockAlerts({
     if (paused) {
       report.suppressed += 1;
       patch(item, (lifecycle) => ({ ...lifecycle, alert: { status: "suppressed", at: now.toISOString(), reason: preferencesProblem ? "alert preferences unreadable" : "alerts paused" } }));
+      continue;
+    }
+    const twin = toldWith(item);
+    if (twin) {
+      // Until it has been told for the other share, it stays open: that one may be paused or removed first.
+      if (done(twin.lifecycle)) patch(item, (lifecycle) => ({ ...lifecycle, alert: { status: "none", at: now.toISOString(), reason: `told for ${describeSecurity(twin.record.security)}` } }));
       continue;
     }
     if (route === "digest") continue;
@@ -1238,7 +1269,7 @@ export async function runStockAlerts({
     if (due) {
       digestKey = period.key;
       const since = now.getTime() - period.windowHours * 3_600_000;
-      const digestItems = items.filter((item) => !item.lifecycle.ack && item.lifecycle.alert === null && routeFor(item.lifecycle.level, item.record, item.event) === "digest" && Date.parse(item.event.discoveredAt) >= since);
+      const digestItems = items.filter((item) => !item.lifecycle.ack && item.lifecycle.alert === null && routeFor(item.lifecycle.level, item.record, item.event) === "digest" && !toldWith(item) && Date.parse(item.event.discoveredAt) >= since);
       for (const group of groups) group.items = digestItems.filter((item) => item.group === group);
       const text = renderDigest(groups, { period, today, timezone, settings });
       report.digest = text ? "sent" : "empty";

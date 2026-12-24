@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { formatTime } from "./stock-monitor.mjs";
 import { isoDate, parseFeed, parseIcs } from "./stock-feeds.mjs";
 import { cleanExternalText, decodeEntities, detectReport } from "./stock-events.mjs";
-import { EXCHANGES, describeSecurity, isValidIsin, matchListings, nameKey, normalizeCik, normalizeTicker } from "./stock-identity.mjs";
+import { EXCHANGES, commonName, describeSecurity, fullName, isValidIsin, matchListings, nameKey, normalizeCik, normalizeTicker } from "./stock-identity.mjs";
 import { ensurePrivateDir, resolveStockWatchDir } from "./stock-watchlist.mjs";
 import { writeFileAtomicSync } from "./state-file.mjs";
 
@@ -70,16 +70,36 @@ export function linkOn(value, hosts) {
 }
 
 /** The name the company goes by in headlines: the configured one, else the listing name without its legal form. */
-export function headlineName(security) {
-  if (security.identifiers?.newsName) return security.identifiers.newsName;
-  const words = security.companyName.split(/\s+/).filter((word) => !/^(?:ab|abp|oyj|oy|asa|as|a\/s|plc|inc\.?|corp\.?|corporation|ltd|limited|sa|se|nv|ag|\(publ\)|publ|group|holding|ser\.?|serie|series|class|cl\.?|[a-d])$/i.test(word));
-  return words.join(" ") || security.companyName;
+export function headlineName({ companyName, identifiers }) {
+  return identifiers?.newsName ?? commonName(companyName);
 }
 
-/** Whether a headline names the company: its headline name as whole words, in any case. */
+/** What follows each mention of a name in a text: as whole words, in any case. */
+function afterMentions(text, name) {
+  const pattern = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  return [...text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, "giu"))].map((match) => text.slice(match.index + match[0].length));
+}
+
+/** Whether a headline names the company. */
 export function namesCompany(title, security) {
-  const name = headlineName(security).toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
-  return new RegExp(`(?<![\\p{L}\\p{N}])${name}(?![\\p{L}\\p{N}])`, "iu").test(String(title ?? ""));
+  return afterMentions(String(title ?? ""), headlineName(security)).length > 0;
+}
+
+const FORM = String.raw`(?:AB|A[Bb][Pp]|O[Yy][Jj]?|ASA|A\/S|PLC|plc|Aktiebolag(?:et)?)(?![\p{L}\p{N}])`;
+// More words of a name, then its legal form: " Invest AB", " & OTHER OYJ".
+const LONGER_NAME = new RegExp(String.raw`^((?:(?: & | |-)(?!${FORM}|(?:AND|OCH|JA) )[\p{Lu}\p{N}][\p{L}\p{N}.'’/]*){1,4}),? ${FORM}`, "u");
+
+/**
+ * Whether an exchange notice is about the company. Notices give full names, so a longer one that only starts the same
+ * is another company's: "Example Invest AB" is not Example AB.
+ */
+function noticeIsAbout(title, { companyName, identifiers }) {
+  const own = nameKey(companyName).split(" ");
+  const isOwn = (rest) => {
+    const longer = LONGER_NAME.exec(rest)?.[1];
+    return !longer || nameKey(longer).split(" ").every((word) => word === "" || own.includes(word));
+  };
+  return [commonName(companyName), identifiers?.newsName].filter(Boolean).some((name) => afterMentions(String(title ?? ""), name).some(isOwn));
 }
 
 /** Why a page couldn't be read, to go inside a sentence: the site's answer, or what went wrong. */
@@ -117,7 +137,7 @@ export function parseNasdaqNotices(text, { security }) {
     .filter((item) => {
       const company = item.categories.find((category) => /\/rss\/company$/i.test(category.domain ?? ""))?.value ?? "";
       if (companyName && company === companyName) return true;
-      return namesCompany(item.title, security);
+      return noticeIsAbout(item.title, security);
     })
     .map((item) => ({
       documentId: /[?&]id=([a-z0-9]+)/i.exec(item.link ?? "")?.[1] ?? item.id,
@@ -335,20 +355,45 @@ export function parseMfnFeed(text, { entityId }) {
   return items;
 }
 
-/** The MFN company a feed belongs to: its ISINs and MIC:ticker pairs. */
-export function mfnCompany(text) {
+/** The company an MFN feed belongs to, as its own releases there describe it, or null when the feed has none. Others' releases about it can be in the feed too. */
+export function mfnCompany(text, { entityId }) {
   try {
-    const author = JSON.parse(text)?.items?.find((entry) => entry?.author)?.author;
-    if (!author || !UUID.test(author.entity_id ?? "")) return null;
-    return {
-      entityId: author.entity_id,
-      name: cleanExternalText(author.name ?? "", { max: 80 }),
-      isins: (author.isins ?? []).filter((isin) => isValidIsin(isin)),
-      tickers: (author.tickers ?? []).filter((ticker) => typeof ticker === "string" && /^[A-Z]{4}:/.test(ticker)),
-    };
+    const author = JSON.parse(text)?.items?.find((entry) => entry?.author?.entity_id === entityId)?.author;
+    return author ? mfnEntity(author) : null;
   } catch {
     return null;
   }
+}
+
+/** One company as MFN describes it. The ISINs and "MIC:ticker" pairs are those of all its shares, in no common order. */
+function mfnEntity({ entity_id: entityId, name, isins, leis, tickers }) {
+  const texts = (list) => (Array.isArray(list) ? list : []).filter((entry) => typeof entry === "string");
+  return {
+    entityId,
+    name: cleanExternalText(name ?? "", { max: 80 }),
+    isins: texts(isins).filter(isValidIsin),
+    leis: texts(leis),
+    tickers: texts(tickers).filter((ticker) => /^[A-Z]{4}:/.test(ticker)),
+  };
+}
+
+const tickersOn = (exchange, tickers) =>
+  tickers.filter((tag) => (FIRDS_VENUES[tag.slice(0, 4)] ?? tag.slice(0, 4)) === exchange).map((tag) => normalizeTicker(tag.slice(5))).filter(Boolean);
+
+/** Whether MFN's company issued the followed share: the share's ISIN, the company's LEI or the ticker on that exchange must say so. */
+function isIssuer({ isins, leis, tickers }, { isin, lei, ticker, exchange }) {
+  return isins.includes(isin) || leis.includes(lei) || tickersOn(exchange, tickers).includes(ticker);
+}
+
+/** The ticker of the followed share among those MFN gives for all of a company's, or null when it isn't clear which one it is. */
+export function tickerOf(tickers, { exchange, shareClass }) {
+  const classOf = (ticker) => /[ -]([A-D]|PREF)$/.exec(ticker)?.[1] ?? null;
+  const listed = tickersOn(exchange, tickers);
+  const exact = listed.filter((ticker) => classOf(ticker) === shareClass);
+  // A ticker that says nothing about the class, or a class the register's name left out.
+  const possible = listed.filter((ticker) => (shareClass ? classOf(ticker) === null : classOf(ticker) !== "PREF"));
+  const [ticker, ...others] = exact.length > 0 ? exact : possible;
+  return ticker && others.length === 0 ? ticker : null;
 }
 
 function mfnSource() {
@@ -370,11 +415,9 @@ function mfnSource() {
       if (page.status !== "ok") return page;
       const items = parseMfnFeed(page.body, { entityId });
       if (!items) return { status: "error", reason: "MFN returned something that is not its feed." };
-      // A feed that names another company's ISIN is not this security's.
-      const company = mfnCompany(page.body);
-      if (company && security.isin && company.isins.length > 0 && !company.isins.includes(security.isin)) {
-        return { status: "blocked", reason: "MFN's feed for that id belongs to another company; check the MFN id." };
-      }
+      const company = mfnCompany(page.body, { entityId });
+      if (!company) return { status: "blocked", reason: "MFN has no releases of the company's own under that id; check the MFN id." };
+      if (!isIssuer(company, security)) return { status: "blocked", reason: "MFN's feed for that id belongs to another company; check the MFN id." };
       return { status: "ok", items, listStartsAt: listStart(JSON.parse(page.body).items.map((entry) => entry?.content?.publish_date), MFN_FEED_SIZE) };
     },
   };
@@ -400,12 +443,13 @@ export function parseMfnCompanyPage(html) {
   if (!title) return null;
   const entityId = /var\s+entityId\s*=\s*"([0-9a-f-]{36})"/.exec(text)?.[1] ?? null;
   const table = /<table class="table-calender">([\s\S]*?)<\/table>/i.exec(text)?.[1] ?? "";
-  const rows = [...table.matchAll(/<tr[^>]*>\s*<td[^>]*>\s*(\d{4}-\d{2}-\d{2})\s*<\/td>\s*<td[^>]*>\s*([^<]*?)\s*<\/td>\s*<td[^>]*>\s*([^<]*?)\s*<\/td>\s*<\/tr>/gi)].map((match) => ({
-    date: match[1],
-    time: /^\d{2}:\d{2}$/.test(match[2].trim()) ? match[2].trim() : null,
-    label: cleanExternalText(decodeEntities(match[3]), { max: 120 }),
-  }));
-  return { name: cleanExternalText(decodeEntities(title[1] ?? title[2] ?? ""), { max: 80 }), entityId: entityId && UUID.test(entityId) ? entityId : null, calendar: rows };
+  // Cut up rather than matched as a whole: the real cells are padded with empty lines, which a pattern tries in every combination.
+  const calendar = table
+    .split(/<tr\b/i)
+    .map((row) => row.split(/<td\b[^>]*>/i).slice(1).map((cell) => cleanExternalText(decodeEntities(cell.split("</td")[0]), { max: 120 })))
+    .filter((cells) => cells.length === 3 && /^\d{4}-\d{2}-\d{2}$/.test(cells[0]))
+    .map(([date, time, label]) => ({ date, time: /^\d{2}:\d{2}$/.test(time) ? time : null, label }));
+  return { name: cleanExternalText(decodeEntities(title[1] ?? title[2] ?? ""), { max: 80 }), entityId: entityId && UUID.test(entityId) ? entityId : null, calendar };
 }
 
 /** "Kvartalsrapport 2026-Q3", "Bokslutskommuniké 2026", "Halvårsrapport 2026" → a calendar report, or null. */
@@ -436,7 +480,9 @@ function mfnCalendarSource() {
       if (page.status !== "ok") return page;
       const parsed = parseMfnCompanyPage(page.body);
       if (!parsed) return { status: "error", reason: "MFN's company page could not be read." };
-      if (nameKey(parsed.name).split(" ")[0] !== nameKey(security.companyName).split(" ")[0]) {
+      // MFN answers any address with a page; one without a company has no name.
+      if (!parsed.name) return { status: "blocked", reason: "MFN has no company page by that name; check the MFN page name." };
+      if (![security.companyName, security.identifiers.newsName].filter(Boolean).some((name) => nameKey(name) === nameKey(parsed.name))) {
         return { status: "blocked", reason: "That MFN page belongs to another company; check the MFN page name." };
       }
       const today = now.toISOString().slice(0, 10);
@@ -821,7 +867,7 @@ const ESTABLISHED_PUBLISHERS = /\b(?:reuters|bloomberg|financial times|ft\.com|w
  */
 export function bingNewsUrl(security) {
   const url = new URL("https://www.bing.com/news/search");
-  url.searchParams.set("q", `"${security.identifiers?.newsName ?? security.companyName}"`);
+  url.searchParams.set("q", `"${security.identifiers?.newsName ?? fullName(security.companyName)}"`);
   url.searchParams.set("format", "rss");
   url.searchParams.set("mkt", BING_MARKETS[security.country] ?? "en-US");
   url.searchParams.set("qft", 'sortbydate="1"');
@@ -1102,6 +1148,12 @@ export function firdsUrl(query) {
   return url.toString();
 }
 
+/** The company's name and the share class in a register's name: "Volvo, AB ser. B", "Sagax AB D", "A.P. Møller - Mærsk B A/S". */
+function splitShareClass(name) {
+  const found = /\s+(?:ser\.?|serie|series|class|cl\.?)\s*([A-D])$/i.exec(name) ?? /(?<= (?:AB|Abp|Oyj|ASA|A\/S|\(publ\)))\s+([A-D])$/.exec(name) ?? /\s+([A-D])(?= A\/S$)/.exec(name);
+  return found ? { companyName: name.slice(0, found.index) + name.slice(found.index + found[0].length), shareClass: found[1] } : { companyName: name, shareClass: null };
+}
+
 /** Listings from a FIRDS answer: one per share on a Nordic venue, ended listings apart. */
 export function parseFirds(text, { now = new Date() } = {}) {
   let document;
@@ -1117,14 +1169,13 @@ export function parseFirds(text, { now = new Date() } = {}) {
   for (const doc of docs) {
     const exchange = FIRDS_VENUES[doc?.mic];
     if (!exchange || typeof doc.isin !== "string" || !isValidIsin(doc.isin) || !/^ES/.test(doc.gnr_cfi_code ?? "")) continue;
-    const fullName = cleanExternalText(String(doc.gnr_full_name ?? ""), { max: 100 });
-    const classMatch = /\s+(?:ser\.?|serie|series|class|cl\.?)\s*([A-D])\s*$/i.exec(fullName);
+    const { companyName, shareClass } = splitShareClass(cleanExternalText(String(doc.gnr_full_name ?? ""), { max: 100 }));
     const shortClass = /\b(?:SH|CL)\s+([A-D])\s*$/i.exec(String(doc.gnr_short_name ?? ""));
     const listing = {
-      companyName: classMatch ? fullName.slice(0, classMatch.index).trim() : fullName,
+      companyName,
       ticker: null,
       exchange,
-      shareClass: (classMatch?.[1] ?? shortClass?.[1] ?? null)?.toUpperCase() ?? null,
+      shareClass: (shareClass ?? shortClass?.[1] ?? null)?.toUpperCase() ?? null,
       isin: doc.isin,
       currency: typeof doc.gnr_notional_curr_code === "string" ? doc.gnr_notional_curr_code : null,
       country: EXCHANGES[exchange].country,
@@ -1209,11 +1260,12 @@ async function discoverNordicSources(listing, { fetcher, problems }) {
       if (parsed.entityId) {
         identifiers.mfnEntityId = parsed.entityId;
         const feed = await fetcher.get(`${MFN_FEED}${parsed.entityId}?limit=1`, { hosts: ["feed.mfn.se"], accept: "application/json" });
-        const company = feed.status === "ok" ? mfnCompany(feed.body) : null;
-        const mic = listing.exchange === "SSME" ? "SSME" : listing.exchange;
-        const tickerTag = company?.tickers.find((tag) => tag.startsWith(`${mic}:`) || tag.startsWith(`${listing.exchange}:`));
-        if (company && listing.isin && !company.isins.includes(listing.isin)) delete identifiers.mfnEntityId;
-        else if (tickerTag && !ticker) ticker = normalizeTicker(tickerTag.slice(tickerTag.indexOf(":") + 1));
+        const company = feed.status === "ok" ? mfnCompany(feed.body, { entityId: parsed.entityId }) : null;
+        // Another company's page: neither its releases nor its calendar are this one's.
+        if (company && !isIssuer(company, listing)) {
+          delete identifiers.mfnEntityId;
+          delete identifiers.mfnSlug;
+        } else if (company) ticker ??= tickerOf(company.tickers, listing);
       }
     } else if (page.status !== "ok" && page.status !== "not_found") problems.push(`MFN could not be checked: ${page.reason ?? page.status}`);
   }
