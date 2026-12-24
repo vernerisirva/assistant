@@ -3,14 +3,14 @@
  * model had expired, a limit was reached, or the network was gone for long.
  *
  * The Gateway's scheduler tries a turn again when the reason may pass
- * (`cron.retry`, render-openclaw-config.mjs). Else it waits for the job's next
- * time, for the weekly plan a week later, and a one-time reminder is over for
- * good. It tells nobody, and the assistant can't: it is what failed. So the
- * weekly plan's check, which needs no model, looks at the jobs and tells the
- * user once what didn't come, why, and what helps.
+ * (`RETRY_AFTER_MINUTES`, live-cron.mjs). Else it waits for the job's next time,
+ * for the weekly plan a week later, and a one-time reminder is over for good. It
+ * tells nobody, and the assistant can't: it is what failed. So the weekly plan's
+ * check, which needs no model, looks at the jobs and tells the user once what
+ * didn't come, why, and what helps.
  */
 import { GATEWAY_WRAPPER_PATH } from "./launchd.mjs";
-import { safeReasonCode } from "./live-cron.mjs";
+import { RETRY_AFTER_MINUTES, safeReasonCode } from "./live-cron.mjs";
 import { ROUTINE_JOB_PREFIX } from "./routine-cron.mjs";
 import { localDateInTimeZone } from "./routine-skips.mjs";
 import { WEEKLY_PLAN_PROPOSE_JOB } from "./weekly-plan-cron.mjs";
@@ -94,7 +94,7 @@ export async function untoldFailures({ jobs, log, hasPlan, now, timezone }) {
 
 /** Whether the job's last turn is over and done with: it ended well, or failed and isn't tried again. */
 function isOver(job, now) {
-  const { payload, schedule, status, enabled, lastRunAt, nextRunAt, lastStatus } = job;
+  const { payload, schedule, status, enabled, lastRunAt, nextRunAt, lastStatus, failuresInARow } = job;
   if (payload.kind !== "agentTurn" || !lastRunAt || status === "running") return false;
   if (now.getTime() - Date.parse(lastRunAt) > NEWS_MS) return false;
   // The scheduler switches a one-time job off when it gives up. One the user switches off between two tries looks the same:
@@ -102,7 +102,9 @@ function isOver(job, now) {
   if (schedule.kind === "at") return lastStatus === "error" && !enabled && nextRunAt === null;
   if (!enabled) return false;
   if (lastStatus !== "error") return lastStatus === "ok";
-  return nextRunAt === null || Date.parse(nextRunAt) - Date.parse(lastRunAt) > TRIES_AGAIN_WITHIN_MS;
+  if (nextRunAt === null || Date.parse(nextRunAt) - Date.parse(lastRunAt) > TRIES_AGAIN_WITHIN_MS) return true;
+  // One that runs this often by itself is over when it has failed more often than the scheduler tries.
+  return failuresInARow > RETRY_AFTER_MINUTES.length;
 }
 
 /** What the user missed with the job's last turn, or null when it did its job, ended well, or did it in an earlier try. */

@@ -8,7 +8,7 @@ import { runRoutineCli } from "../scripts/routine.mjs";
 import { buildOpenClawConfig } from "../scripts/render-openclaw-config.mjs";
 import { createRoutineLog } from "../scripts/lib/routine-log.mjs";
 import { WEEKLY_PLAN_APPLY_JOB, WEEKLY_PLAN_PROPOSE_JOB } from "../scripts/lib/weekly-plan-cron.mjs";
-import { REVIEW_JOB, createWorld } from "./fixtures/world.mjs";
+import { MINUTE, REVIEW_JOB, createWorld } from "./fixtures/world.mjs";
 
 // In December Stockholm is an hour ahead of UTC.
 const SATURDAY_9 = "2026-12-26T08:00:00.000Z";
@@ -240,6 +240,28 @@ describe("another scheduled turn failed", () => {
     await world.turnFails("Water the plants", "format");
     await world.checksUntil("2027-01-10T12:00:00.000Z");
     assert.match(world.chat.at(-1), /it failed at 08:00 on Sunday 10 Jan/);
+  });
+
+  worldTest("one that runs every hour: told when it keeps failing, not for a few times that pass", async (world) => {
+    const name = "Look for tee times";
+    world.times[name] = "5 * * * *";
+    world.every[name] = 60 * MINUTE;
+    const failFrom = async (day, hours) => {
+      for (const hour of hours) {
+        world.at(`2026-12-${day}T${hour}:05:00.000Z`);
+        await world.turnFails(name, "auth");
+        await world.checksUntil(new Date(Date.parse(`2026-12-${day}T${hour}:00:00.000Z`) + 60 * MINUTE).toISOString());
+      }
+    };
+    await failFrom(29, ["07", "08", "09", "10", "11"]);
+    world.at("2026-12-29T13:05:00.000Z");
+    await world.run(name, async () => "NO_REPLY");
+    await failFrom(30, ["07", "08", "09", "10", "11"]);
+    assert.equal(world.listed, 10);
+    assert.deepEqual(world.chat, []);
+    await failFrom(30, ["13", "15", "17"]);
+    assert.equal(world.chat.length, 1);
+    assert.match(world.chat[0], /^“Look for tee times” didn't come: it failed at 14:05 on Wednesday 30 Dec, because Hilla's sign-in to its model no longer works\.\n/);
   });
 
   worldTest("a try right after one that had handed in its findings: they are told once", async (world) => {

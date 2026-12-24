@@ -23,22 +23,25 @@ const PASSING_REASONS = ["timeout", "network", "overloaded", "rate_limit", "serv
 const RETRIES = 5;
 const WEEK = 7 * 24 * 60 * MINUTE;
 
+function failuresInARow(runs) {
+  const succeeded = runs.findIndex((run) => run.status !== "error");
+  return succeeded === -1 ? runs.length : succeeded;
+}
+
 /** The moment before which the scheduler starts no new run of a job whose last runs failed. */
 function heldBackUntil(runs) {
-  const succeeded = runs.findIndex((run) => run.status !== "error");
-  const failed = succeeded === -1 ? runs.length : succeeded;
+  const failed = failuresInARow(runs);
   if (failed === 0) return 0;
   return runs[0].runAtMs + runs[0].durationMs + WAITS_AFTER_FAILURES[Math.min(failed, WAITS_AFTER_FAILURES.length) - 1] * MINUTE;
 }
 
-/** What the scheduler notes about a job after its last run, as `cron list` gives it. */
-function stateAfter(runs, { reason, isOneTime }) {
+/** What the scheduler notes about a job after its last run, as `cron list` gives it. `every` is the time between two of its runs. */
+function stateAfter(runs, { reason, isOneTime, every }) {
   const [{ runAtMs, durationMs, status }] = runs;
-  const succeeded = runs.findIndex((run) => run.status !== "error");
-  const failed = succeeded === -1 ? runs.length : succeeded;
+  const failed = failuresInARow(runs);
   const triesAgain = failed > 0 && failed <= RETRIES && PASSING_REASONS.includes(reason);
-  const next = triesAgain ? runAtMs + durationMs + WAITS_AFTER_FAILURES[failed - 1] * MINUTE : isOneTime ? undefined : runAtMs + WEEK;
-  return { lastRunAtMs: runAtMs, lastStatus: status, lastDurationMs: durationMs, nextRunAtMs: next, ...(reason ? { lastErrorReason: reason } : {}) };
+  const next = triesAgain ? heldBackUntil(runs) : isOneTime ? undefined : Math.max(runAtMs + every, heldBackUntil(runs));
+  return { lastRunAtMs: runAtMs, lastStatus: status, lastDurationMs: durationMs, nextRunAtMs: next, consecutiveErrors: failed, ...(reason ? { lastErrorReason: reason } : {}) };
 }
 
 /**
@@ -65,6 +68,8 @@ export function createWorld() {
     listed: 0,
     /** The jobs' own times, as cron expressions. */
     times: { [WEEKLY_PLAN_PROPOSE_JOB]: "0 9 * * 6", [REVIEW_JOB]: "0 19 * * 0" },
+    /** The time between two runs of a job, in milliseconds, when it isn't a week. */
+    every: {},
     /** The names of one-time jobs, and of jobs that are switched off. */
     oneTime: [],
     switchedOff: [],
@@ -106,7 +111,7 @@ export function createWorld() {
         return [...Object.keys(world.times), WEEKLY_PLAN_APPLY_JOB, ...world.oneTime].map((name) => {
           const runs = history.get(name) ?? [];
           const isOneTime = world.oneTime.includes(name);
-          const { nextRunAtMs = null, ...last } = runs.length > 0 ? stateAfter(runs, { reason: reasons.get(name), isOneTime }) : {};
+          const { nextRunAtMs = null, ...last } = runs.length > 0 ? stateAfter(runs, { reason: reasons.get(name), isOneTime, every: world.every[name] ?? WEEK }) : {};
           return normalizeCronJob({
             id: idOf(name),
             name,

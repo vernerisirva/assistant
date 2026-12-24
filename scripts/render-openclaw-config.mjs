@@ -8,6 +8,7 @@ import { mergedEnv, requiredEnvReport, REQUIRED_ENV_KEYS } from "./lib/env.mjs";
 import { codexHomeFiles } from "./lib/codex-home.mjs";
 import { loadCommandPolicy } from "./lib/command-policy.mjs";
 import { readJson, projectPath, safeGeneratedPath, safeOpenClawPath } from "./lib/config.mjs";
+import { RETRY_AFTER_MINUTES } from "./lib/live-cron.mjs";
 import { reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
@@ -85,8 +86,6 @@ function skillFolders(root) {
     .sort();
 }
 
-const RETRY_AFTER_MINUTES = [0.5, 1, 5, 15, 60];
-
 export function buildOpenClawConfig(env, root = projectRoot) {
   const agents = readJson(projectPath(root, "config/agents.json"));
   const telegramUserId = env.TELEGRAM_USER_ID;
@@ -100,8 +99,6 @@ export function buildOpenClawConfig(env, root = projectRoot) {
     gateway: {
       mode: "local",
     },
-    // A scheduled turn that fails for a reason that may pass is tried again, for a good hour in all. By itself the scheduler
-    // gives up after three times, which are six minutes. What it gives up is told: scripts/lib/failed-turns.mjs.
     cron: {
       retry: {
         maxAttempts: RETRY_AFTER_MINUTES.length,
