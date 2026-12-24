@@ -50,7 +50,7 @@ import { isUndelivered, reconcileOutbox } from "./contract-watch.mjs";
 import { lateText } from "./outbox.mjs";
 import { inQuietHours } from "./quiet-hours.mjs";
 import { GUIDANCE_TEXT, IMPORTANCE_LEVELS, THESIS_TEXT, analysisSources, metricLine, pageNumbers, pageText, refineLevel, sourceKey, validateAnalysis } from "./stock-analysis.mjs";
-import { reportIdentity } from "./stock-events.mjs";
+import { periodName, reportIdentity, yearName } from "./stock-events.mjs";
 import { describeSecurity, isSameCompany } from "./stock-identity.mjs";
 import { formatTime, monitorAuthorization, nextReportDate, sourceGaps, withFound } from "./stock-monitor.mjs";
 import { outageNews, outageRefs, outagesStand, renderOutages } from "./stock-outages.mjs";
@@ -389,6 +389,7 @@ const CRITICAL_TYPES = { trading_suspension: "a trading halt", delisting: "a del
 const IMPORTANT_REASONS = {
   guidance_upgrade: "raised guidance",
   guidance_change: "changed guidance",
+  preliminary_results: "figures ahead of the report",
   share_issue: "new shares, which dilute existing holders",
   acquisition: "an acquisition",
   divestment: "a divestment",
@@ -473,12 +474,12 @@ function shortName(security) {
   return `${security.companyName}${security.ticker ? ` (${security.ticker})` : ""}`;
 }
 
-function reportLabel(report) {
+function reportLabel({ report, publishedAt }) {
   if (!report) return "report";
   const named = { year_end: "year-end report", annual: "annual report", half_year: "half-year report", quarterly_filing: "quarterly filing", annual_filing: "annual filing" }[report.kind];
   const label = named
-    ? `${named}${report.fiscalYear ? ` ${report.fiscalYear}` : ""}`
-    : `${report.period && report.fiscalYear ? `${report.period} ${report.fiscalYear} ` : ""}${report.kind === "earnings_release" ? "results" : report.kind === "business_review" ? "business review" : "report"}`;
+    ? `${named}${report.fiscalYear ? ` ${yearName(report, publishedAt)}` : ""}`
+    : `${report.period && report.fiscalYear ? `${periodName(report, publishedAt)} ` : ""}${report.kind === "earnings_release" ? "results" : report.kind === "business_review" ? "business review" : "report"}`;
   return `${report.correction ? "corrected " : ""}${label}`;
 }
 
@@ -497,7 +498,7 @@ const HEADINGS = {
 };
 
 function heading(record, event, level) {
-  const what = event.type === "report" ? `${reportLabel(event.report)} published` : HEADINGS[event.type] ?? TYPE_TEXT[event.type] ?? "announcement";
+  const what = event.type === "report" ? `${reportLabel(event)} published` : HEADINGS[event.type] ?? TYPE_TEXT[event.type] ?? "announcement";
   return `**${shortName(record.security)} — ${what}${level === "critical" ? " (time-sensitive)" : ""}**`;
 }
 
@@ -561,7 +562,7 @@ function documentLines(event, analysis) {
     if (url && !links.some((link) => link.url === url)) links.push({ label, url });
   };
   const source = originalSource(event);
-  add(event.type === "report" ? `${reportLabel(event.report)} release` : "Official release", source?.url);
+  add(event.type === "report" ? `${reportLabel(event)} release` : "Official release", source?.url);
   for (const url of source?.documents ?? []) add("Attached document", url);
   for (const entry of analysis?.sourcesRead ?? []) if (entry.read) add("Read for this analysis", entry.url);
   return links.slice(0, 5).map((link) => `- ${link.label}: ${link.url}`);
@@ -653,7 +654,7 @@ export function renderDigest(groups, { period, today, timezone = DEFAULT_TIMEZON
     for (const { event } of items.slice(0, settings.digest.maxItemsPerSecurity)) lines.push(itemLine(group.record, event, { timezone, withName: false }));
     if (items.length > settings.digest.maxItemsPerSecurity) lines.push(`  (+${items.length - settings.digest.maxItemsPerSecurity} more)`);
     const next = nextReportDate(group.state?.calendar, { today, events: group.state?.events ?? [] });
-    if (next) lines.push(`Next report: ${next.period ? `${next.period} ${next.fiscalYear ?? ""}`.trim() : "report"} on ${shortDate(next.date)}, ${next.status === "confirmed" ? "confirmed by the company" : "estimated, not confirmed"}.`);
+    if (next) lines.push(`Next report: ${periodName(next, next.date) || "report"} on ${shortDate(next.date)}, ${next.status === "confirmed" ? "confirmed by the company" : "estimated, not confirmed"}.`);
     if (group.gaps.length > 0) lines.push(`Not fully checked: ${group.gaps.map((gap) => gap.label).join(", ")}.`);
   }
   if (withItems.length > settings.digest.maxSecurities) lines.push("", `(${withItems.length - settings.digest.maxSecurities} more stocks had news; ask what's new.)`);
@@ -731,7 +732,7 @@ export function analysisBrief({ record, event, events = [], lifecycle, requestId
       externalTitle: event.title,
       publishedAt: event.publishedAt,
       evidence: event.evidence,
-      report: event.report ? { kind: event.report.kind, period: event.report.period, fiscalYear: event.report.fiscalYear, correction: Boolean(event.report.correction) } : null,
+      report: event.report ? { kind: event.report.kind, name: periodName(event.report, event.publishedAt), period: event.report.period, fiscalYear: event.report.fiscalYear, correction: Boolean(event.report.correction) } : null,
       firstSorting: lifecycle ? { level: lifecycle.level, reason: lifecycle.triage?.reason ?? null } : null,
       officialSources: sources,
     },

@@ -13,7 +13,11 @@
  * - the same source document id or the same canonical URL;
  * - the same report (security, report kind and period) from several sources
  *   or languages, unless one of them is a correction, which is kept as a new
- *   version linked to the first;
+ *   version linked to the first, or came out in another half-year, as a
+ *   headline can name the wrong year, or its own source sends it again a day
+ *   later, as what came first may have been about the report only;
+ * - a report that two sources carry within half an hour, when one of them
+ *   doesn't say the period, or says it otherwise;
  * - the same official release in two languages: same security, same type,
  *   published within ten minutes, different languages;
  * - the same normalized headline about the same security within a few days
@@ -38,6 +42,8 @@ const TITLE_MAX = 240;
 const LANGUAGE_TWIN_MS = 10 * 60_000;
 const REPEAT_WINDOW_MS = 2 * 86_400_000;
 const CHANNEL_WINDOW_MS = 30 * 60_000;
+const SAME_REPORT_MS = 180 * 86_400_000;
+const SENT_TWICE_MS = 86_400_000;
 const COVERAGE_WINDOW_MS = 3 * 86_400_000;
 
 // --- Text ------------------------------------------------------------------------------
@@ -101,19 +107,19 @@ export function canonicalUrl(value) {
 // --- Report detection ------------------------------------------------------------------
 
 const MONTHS = {
-  // English, Swedish and Finnish month stems, as they open a month range such as "January–September".
-  1: ["january", "jan", "januari", "tammi", "tammikuu"],
-  2: ["february", "feb", "februari", "helmi", "helmikuu"],
-  3: ["march", "mar", "mars", "maalis", "maaliskuu"],
-  4: ["april", "apr", "huhti", "huhtikuu"],
-  5: ["may", "maj", "touko", "toukokuu"],
-  6: ["june", "jun", "juni", "kesä", "kesäkuu"],
-  7: ["july", "jul", "juli", "heinä", "heinäkuu"],
-  8: ["august", "aug", "augusti", "elo", "elokuu"],
-  9: ["september", "sep", "sept", "syys", "syyskuu"],
-  10: ["october", "oct", "oktober", "okt", "loka", "lokakuu"],
-  11: ["november", "nov", "marras", "marraskuu"],
-  12: ["december", "dec", "joulu", "joulukuu"],
+  // English, Scandinavian and Finnish months, as a period such as "January–September" names them.
+  1: ["january", "jan", "januari", "januar", "tammi"],
+  2: ["february", "feb", "februari", "februar", "helmi"],
+  3: ["march", "mar", "mars", "marts", "maalis"],
+  4: ["april", "apr", "huhti"],
+  5: ["may", "maj", "mai", "touko"],
+  6: ["june", "jun", "juni", "kesä"],
+  7: ["july", "jul", "juli", "heinä"],
+  8: ["august", "aug", "augusti", "elo"],
+  9: ["september", "sep", "sept", "syys"],
+  10: ["october", "oct", "oktober", "okt", "loka"],
+  11: ["november", "nov", "marras"],
+  12: ["december", "dec", "desember", "joulu"],
 };
 const MONTH_BY_WORD = new Map(Object.entries(MONTHS).flatMap(([month, words]) => words.map((word) => [word, Number(month)])));
 
@@ -126,49 +132,212 @@ function words(pattern) {
 }
 
 const REPORT_PATTERNS = [
-  ["year_end", words(/\b(?:year[- ]end report|full[- ]year report|financial statements? (?:release|bulletin)|bokslutskommunik|tilinpäätöstiedot)/)],
-  ["annual", words(/\b(?:annual (?:and sustainability )?report|integrated report|årsredovisning|års- och hållbarhetsredovisning|årsrapport|vuosikertomu|vuosiraport)/)],
-  ["half_year", words(/\b(?:half[- ]year(?:ly)? (?:financial )?report|six[- ]month report|halvårsrapport|puolivuosikatsau|puolivuotiskatsau)/)],
+  ["year_end", words(/\b(?:year[- ]end (?:report|release)|full[- ]year report|financial statements? (?:release|bulletin|review)|bokslutskommunik|bokslutsrapport|tilinpäätöstiedot)/)],
+  ["annual", words(/\b(?:annual (?:(?:and|&) sustainability )?report|annual review \d{4}|integrated report|årsredovisning|års- (?:och|&) hållbarhetsredovisning|årsrapport|vuosikertomu|vuosiraport)/)],
+  ["half_year", words(/\b(?:half[- ]year(?:ly)? (?:financial )?(?:report|review)|six[- ]month (?:interim )?report|halvårsrapport|sexmånadersrapport|puolivuosikatsau|puolivuotiskatsau)/)],
   ["business_review", words(/\b(?:business review|liiketoimintakatsau)/)],
-  ["interim", words(/\b(?:interim (?:financial )?report|interim management statement|quarterly report|q[1-4] (?:\d{4} )?report|delårsrapport|kvartalsrapport|delårsredogörelse|osavuosikatsau)/)],
-  // "Results for January–September 2026": a results release with a stated period.
-  ["interim", words(/\b(?:results? (?:for|of) (?:the )?(?:(?:first|second|third|fourth) quarter|q[1-4]|january|jan|full[- ]year|financial year|fiscal year|period)|resultat för (?:första|andra|tredje|fjärde|perioden|januari|helåret)|tulos (?:tammi|ensimmäiseltä|toiselta|kolmannelta|viimeiseltä))/)],
+  ["interim", words(/\b(?:interim (?:financial )?(?:report|review)|interim (?:management )?statement|quarterly report|(?:q[1-4]|(?:first|second|third|fourth)[- ]quarter)(?: \d{4})? (?:interim )?report|(?:three|nine)[- ]month (?:interim )?report|report for (?:the )?(?:q[1-4]|(?:first|second|third|fourth) quarter)|delårsrapport|kvartalsrapport|delårsredogörelse|(?:tre|nio)månadersrapport|osavuosikatsau|osavuotinen selvity)/)],
 ];
+// "Results for January–September 2026", "Q3 results 2026": a results release with a stated period …
+const RESULTS_PATTERNS = [
+  ["year_end", words(/\bfull[- ]year results\b/)],
+  ["half_year", words(/\b(?:half[- ]year|first[- ]half|h1)(?: \d{4})? (?:results|report)\b/)],
+  ["interim", words(/\b(?:(?:q[1-4]|(?:first|second|third|fourth)[- ]quarter)(?: \d{4})? results\b|results? (?:for|of) (?:the )?(?:(?:first|second|third|fourth) quarter|q[1-4]|h1|first half|january|jan|full[- ]year|financial year|fiscal year|period)|resultat för (?:första|andra|tredje|fjärde|perioden|januari|helåret)|tulos (?:tammi|ensimmäiseltä|toiselta|kolmannelta|viimeiseltä))/)],
+];
+// … unless the same part of the headline is about what they will be, or about a study's.
+const NOT_THE_RESULTS = words(/\b(?:preliminar|preliminär|alustav|guidance|outlook|forecast|expect|prognos|utsikter|förvänt|ohjeistu|trial|study|studie|clinical|klinisk|phase \d)/);
 // Notices about a report that is still to come are calendar news, never a publication.
 const NOT_YET_PUBLISHED = words(
-  /\b(?:invitation|invites|inbjudan|bjuder in|kutsu|will (?:publish|present|release|report)|to (?:publish|present|release)|to be (?:published|presented|released)|publiceras|presenteras|kommer att (?:publicera|presentera)|julkaistaan|julkaisee .* (?:\d{1,2}\.\d{1,2}\.|päivänä)|webcast|telephone conference|telefonkonferens|conference call|audiocast|webbsändning|financial calendar|finansiell kalender|taloudellinen kalenteri|change of (?:date|reporting date)|changed date|date of|ändrat datum|nytt datum|datum för|päivämäärän muutos|päivämäärä)\b|\b(?:on|den|päivänä) \d{1,2}(?:st|nd|rd|th|:e|\.)? |\b\d{1,2}\.\d{1,2}\.20\d{2}\b|\bon (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december)\b|\b(?:måndag|tisdag|onsdag|torsdag|fredag|lördag|söndag)(?:en)? den\b|\b(?:maanantaina|tiistaina|keskiviikkona|torstaina|perjantaina)\b|\bat \d{1,2}[:.]\d{2}\s*(?:a\.?m\.?|p\.?m\.?|eet|eest|cet|cest|gmt|utc)\b|\bkl\.? \d{1,2}[:.]\d{2}\b|\bklo \d{1,2}[:.]\d{2}\b|\b\d{1,2}\.\s*(?:tammi|helmi|maalis|huhti|touko|kesä|heinä|elo|syys|loka|marras|joulu)kuuta\b/,
+  /\b(?:invitation|invites|inbjudan|bjuder in|kutsu|will (?:publish|present|release|report|announce)|to (?:publish|present|release)|(?<!(?:pleased|proud|happy) )to announce|to report (?:its )?(?:interim|results|q[1-4]|first|second|third|fourth|half|full)|(?:to|will) be (?:published|presented|released|announced)|schedules (?:its |the )?(?:interim|results|q[1-4]|first|second|third|fourth|half|full)|dates? for .*(?:reports?|results)|publiceras|presenteras|kommer att (?:publicera|presentera)|julkaistaan|julkaisee .* (?:\d{1,2}\.\d{1,2}\.|päivänä)|webcast|telephone conference|telefonkonferens|conference call|audiocast|webbsändning|financial calendar|finansiell kalender|taloudellinen kalenteri|change of (?:date|reporting date)|changed date|date of|ändrat datum|nytt datum|datum för|päivämäärän muutos|päivämäärä)\b|\b(?:on|den|päivänä) \d{1,2}(?:st|nd|rd|th|:e|\.)? |\b\d{1,2}\.\d{1,2}\.20\d{2}\b|\bon (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december)\b|\b(?:måndag|tisdag|onsdag|torsdag|fredag|lördag|söndag)(?:en)? den\b|\b(?:maanantaina|tiistaina|keskiviikkona|torstaina|perjantaina)\b|\bat \d{1,2}[:.]\d{2}\s*(?:a\.?m\.?|p\.?m\.?|eet|eest|cet|cest|gmt|utc)\b|\bkl\.? \d{1,2}[:.]\d{2}\b|\bklo \d{1,2}[:.]\d{2}\b|\b\d{1,2}\.\s*(?:tammi|helmi|maalis|huhti|touko|kesä|heinä|elo|syys|loka|marras|joulu)kuuta\b/,
 );
 const CORRECTION = words(/^(?:correction|rättelse|korrigering|oikaisu|korjaus)\b|\((?:corrected|correction|rättad|korrigerad|oikaistu|korjattu)\)|\bcorrection to\b|\brättelse av\b|\boikaisu\b/);
 
 /**
  * The report a headline announces as published, or null. Returns `{ kind,
- * fiscalYear, period, months, correction }`: period is Q1–Q4, H1 or FY when
- * the headline says it, and months the stated month range. An invitation or
- * a date notice is not a report.
+ * fiscalYear, period, months, correction }`: the period as reportPeriod reads
+ * it, and months the stated month range. An invitation or a date notice is
+ * not a report.
  */
-export function detectReport(title, { notice = false } = {}) {
-  const text = String(title ?? "");
+export function detectReport(title, { notice = false, publishedAt = null } = {}) {
+  const text = String(title ?? "").slice(0, HEADLINE_MAX);
   // `notice` reads which report a date notice is about; a published report is never read from a notice.
-  if (!notice && NOT_YET_PUBLISHED.test(text)) return null;
-  const kind = REPORT_PATTERNS.find(([, pattern]) => pattern.test(text))?.[0];
+  if (!notice && NOT_YET_PUBLISHED.test(withoutRange(text))) return null;
+  const named = (patterns, part) => patterns.find(([, pattern]) => pattern.test(part))?.[0] ?? null;
+  const results = text.split(/[:;]\s/).filter((part) => !NOT_THE_RESULTS.test(part)).map((part) => named(RESULTS_PATTERNS, part)).find(Boolean);
+  const kind = named(REPORT_PATTERNS, text) ?? results ?? (isOnlyAPeriod(text) ? "interim" : null);
   if (!kind) return null;
-  const months = monthRange(text);
-  const year = reportYear(text, months);
-  const quarter =
-    /\bq([1-4])\b/i.exec(text)?.[1] ??
-    /\b(first|second|third|fourth) quarter\b/i.exec(text)?.[1] ??
-    /\b(första|andra|tredje|fjärde) kvartalet\b/i.exec(text)?.[1] ??
-    /(?<!\p{L})(ensimmäisen|toisen|kolmannen|neljännen) (?:vuosi)?neljännek/iu.exec(text)?.[1] ??
-    null;
-  const ordinals = { first: 1, second: 2, third: 3, fourth: 4, första: 1, andra: 2, tredje: 3, fjärde: 4, ensimmäisen: 1, toisen: 2, kolmannen: 3, neljännen: 4 };
-  const quarterNumber = quarter ? ordinals[String(quarter).toLowerCase()] ?? Number(quarter) : null;
-  let period = quarterNumber ? `Q${quarterNumber}` : null;
-  if (!period && months && months.from === 1) period = { 3: "Q1", 6: "H1", 9: "Q3", 12: "FY" }[months.to] ?? null;
-  if (!period && months && months.to - months.from === 2) period = `Q${months.to / 3}`;
-  if (!period && (kind === "year_end" || kind === "annual")) period = "FY";
-  if (!period && kind === "half_year") period = "H1";
-  if (period && !/^Q[1-4]$|^H1$|^FY$/.test(period)) period = null;
-  return { kind, fiscalYear: year, period, months, correction: CORRECTION.test(text) };
+  return { kind, ...reportPeriod(text, { kind, publishedAt }), correction: CORRECTION.test(text) };
+}
+
+// --- A report's period ---------------------------------------------------------------------
+
+const HEADLINE_MAX = 500;
+const DASH = "[-‐‑‒–—−]{1,2}";
+const DAY_OF_MONTH = String.raw`\d{1,2}(?:st|nd|rd|th|\.)?`;
+const MONTH = `(?:${[...MONTH_BY_WORD.keys()].sort((left, right) => right.length - left.length).join("|")})(?:kuu\\p{L}{0,4})?`;
+/** A period as headlines write it: in months, with or without days and years. */
+const RANGES = [
+  // "January–September 2026", "1 april 2025 – 31 mars 2026", "January, 1 – September 30, 2026", "tammi–syyskuulta"
+  new RegExp(String.raw`(?<![\p{L}\d])(?:${DAY_OF_MONTH}\s*)?(?<from>${MONTH})(?!\p{L})\.?(?:,?\s*${DAY_OF_MONTH}(?!\d))?(?:,?\s*(?<fromYear>20\d{2}))?\s*(?:${DASH}|to|till|until|through)\s*(?:${DAY_OF_MONTH}\s*)?(?<to>${MONTH})(?!\p{L})\.?(?:,?\s*${DAY_OF_MONTH}(?!\d))?(?:,?\s*(?<toYear>20\d{2})(?!\s*/|\d))?`, "giu"),
+  // "1.1.–30.9.2026", "1/1 – 30/9 2026"
+  new RegExp(String.raw`(?<![\d.])\d{1,2}[./](?<from>\d{1,2})\.?(?:\s*(?<fromYear>20\d{2}))?\s*${DASH}\s*\d{1,2}[./](?<to>\d{1,2})\.?(?:\s*(?<toYear>20\d{2}))?(?!\d)`, "gu"),
+  // "2026-01-01 – 2026-09-30"
+  new RegExp(String.raw`(?<!\d)(?<fromYear>20\d{2})-(?<from>\d{2})-\d{2}\s*(?:${DASH}|to|till)\s*(?<toYear>20\d{2})-(?<to>\d{2})-\d{2}(?!\d)`, "gu"),
+  // "1–9/2026"
+  new RegExp(String.raw`(?<![\d./])(?<from>\d{1,2})\s*${DASH}\s*(?<to>\d{1,2})\s*/\s*(?<toYear>20\d{2})(?!\d)`, "gu"),
+];
+const monthNumber = (word) => (/^\d/.test(word) ? (Number(word) >= 1 && Number(word) <= 12 ? Number(word) : null) : MONTH_BY_WORD.get(word.toLowerCase().replace(/kuu\p{L}{0,4}$/u, "")) ?? null);
+
+/** The first period a headline states in months: `{ from, to, year, start, end }`, `year` being the one it ends in, when given. */
+function statedRange(text) {
+  for (const pattern of RANGES) {
+    for (const { 0: found, index, groups } of text.matchAll(pattern)) {
+      const [from, to] = [monthNumber(groups.from), monthNumber(groups.to)];
+      if (!from || !to) continue;
+      const year = groups.toYear ? Number(groups.toYear) : groups.fromYear ? Number(groups.fromYear) + (to < from ? 1 : 0) : null;
+      return { from, to, year, start: index, end: index + found.length };
+    }
+  }
+  return null;
+}
+
+/** The headline without its period, whose days would otherwise look like a date something happens on. */
+function withoutRange(text) {
+  const range = statedRange(text);
+  return range ? `${text.slice(0, range.start)} ${text.slice(range.end)}` : text;
+}
+
+/** "January–September 2026", "1 januari–30 september" or "1.1.–30.9.2026" → { from: 1, to: 9 }; null without a clear range. */
+export function monthRange(text) {
+  const range = statedRange(String(text ?? "").slice(0, HEADLINE_MAX));
+  return range && { from: range.from, to: range.to };
+}
+
+const ORDINALS = new Map(Object.entries({ first: 1, "1st": 1, första: 1, første: 1, ensimmäi: 1, second: 2, "2nd": 2, andra: 2, andet: 2, annet: 2, toi: 2, third: 3, "3rd": 3, tredje: 3, kolma: 3, fourth: 4, "4th": 4, fjärde: 4, fjerde: 4, neljä: 4, viimei: 4, three: 3, tre: 3, kolmen: 3, six: 6, sex: 6, kuuden: 6, nine: 9, nio: 9, yhdeksän: 9, h1: 6, "first half": 6, "första halvår": 6 }));
+const QUARTERS = [
+  // "Q1–Q3/2026" is the year up to the third.
+  words(/\bq1[-–]q?(?<n>[2-4])\b/),
+  words(/\bq(?<n>[1-4])\b/),
+  words(/\b(?<n>first|1st|second|2nd|third|3rd|fourth|4th)[- ]quarter/),
+  words(/\b(?<n>första|første|andra|andet|annet|tredje|fjärde|fjerde|[1-4])(?::[ae]|\.)? kvartal/),
+  words(/\b(?<n>ensimmäi|toi(?=nen|se)|kolma|neljä|viimei)\p{L}* (?:vuosi)?neljänne/),
+  words(/\b(?<n>[1-4])\. (?:vuosi)?neljänne/),
+  // "Interim Report 3, 2026"
+  words(/\b(?:report|rapport|\p{L}+rapport|\p{L}*katsaus) (?<n>[1-4])(?=,? 20\d{2}\b|$)/),
+];
+const MONTHS_SO_FAR = [
+  words(/\b(?<n>three|six|nine|3|6|9)[- ]months?\b/),
+  words(/\b(?<n>tre|sex|nio)[- ]?månader/),
+  words(/\b(?<n>kolmen|kuuden|yhdeksän|3|6|9) kuukauden\b/),
+  words(/\b(?<n>[369]) ?m\b/),
+  words(/\b(?<n>h1|first half|första halvår)/),
+];
+
+/** The first match of any of the patterns, as a number and its place. */
+function stated(patterns, text) {
+  for (const pattern of patterns) {
+    const match = pattern.exec(text);
+    if (match) return { n: ORDINALS.get(match.groups.n.toLowerCase()) ?? Number(match.groups.n), start: match.index, end: match.index + match[0].length };
+  }
+  return null;
+}
+
+/** "Second quarter, August–October 2026/27", with or without the company before it: a headline that names nothing but a period. */
+function isOnlyAPeriod(text) {
+  const headline = text.replace(/^.{0,100}\(publ\.?\)/iu, "");
+  if (!stated(QUARTERS, headline)) return false;
+  let rest = withoutRange(headline);
+  for (const pattern of QUARTERS) rest = rest.replace(new RegExp(`${pattern.source}\\p{L}*`, "iu"), " ");
+  rest = rest.replace(words(/\b(?:and|och) (?:the )?(?:full[- ]year|first (?:half|nine months)|helåret)\b/), " ").replace(/20\d{2}(?:\s*[/–-]\s*(?:20)?\d{2})?/gu, " ");
+  return !/[\p{L}\d]/u.test(rest);
+}
+
+/** The quarter a report closes, as a number: a half-year report the second, a year-end or annual report the fourth. */
+const QUARTER_OF = { Q1: 1, Q2: 2, H1: 2, Q3: 3, Q4: 4, FY: 4 };
+
+/**
+ * Which period and financial year a report is about: `{ period, fiscalYear,
+ * months }`, from its headline, a source's own tag for the quarter, and the
+ * time it was published. The period is Q1–Q4, H1 or FY, and null when nothing
+ * says it; a quarter is never guessed. The financial year is the one it ends
+ * in, so "2026/27" is 2027.
+ */
+export function reportPeriod(title, { kind, quarter = null, publishedAt = null }) {
+  const text = String(title ?? "").slice(0, HEADLINE_MAX);
+  const range = statedRange(text);
+  const named = stated(QUARTERS, text);
+  const soFar = stated(MONTHS_SO_FAR, text);
+  const period = periodOf({ kind, quarter: quarter ?? named?.n ?? null, range, soFar: soFar?.n ?? null });
+  const months = range && { from: range.from, to: range.to };
+  const at = new Date(publishedAt ?? Number.NaN);
+  const published = Number.isFinite(at.getTime()) ? { year: at.getUTCFullYear(), month: at.getUTCMonth() + 1 } : null;
+  const anchors = [REPORT_PATTERNS, RESULTS_PATTERNS].flat().map(([, pattern]) => pattern.exec(text)).filter(Boolean).map((match) => ({ start: match.index, end: match.index + match[0].length }));
+  for (const place of [range, named, soFar]) if (place) anchors.push(place);
+  return { period, fiscalYear: financialYear(text, { kind, closes: QUARTER_OF[period] ?? null, range, anchors, published }), months };
+}
+
+function periodOf({ kind, quarter, range, soFar }) {
+  if (kind === "annual") return "FY";
+  if (quarter) return `Q${quarter}`;
+  const length = range ? ((range.to - range.from + 12) % 12) + 1 : null;
+  // Three months are a calendar quarter; which quarter others are ("May–July") depends on the company's year.
+  if (length === 3 && range.to % 3 === 0) return `Q${range.to / 3}`;
+  if (kind === "year_end") return "FY";
+  // More than that is the year so far.
+  return { 6: "H1", 9: "Q3", 12: "FY" }[length] ?? (length ? null : { 3: "Q1", 6: "H1", 9: "Q3" }[soFar]) ?? (kind === "half_year" ? "H1" : null);
+}
+
+/** The year in which the financial year ends whose quarter number `closes` ends in that month. */
+const yearEndAfter = ({ year, month }, closes) => year + (month + 3 * (4 - closes) > 12 ? 1 : 0);
+
+function financialYear(text, { kind, closes, range, anchors, published }) {
+  // "2025/26" says it all. (A dash also joins the years of a strategy, but not two that follow each other.)
+  const split = [...withoutRange(text).matchAll(/(?<!\d)20(\d{2})\s*[/–-]\s*(?:20)?(\d{2})(?!\d)/gu)].find(([, first, second]) => Number(second) === Number(first) + 1);
+  if (split) return 2000 + Number(split[2]);
+  // Stated months end in the year given with them, or else before the report came out.
+  const rangeYear = range && (range.year ?? (published && published.year - (range.to > published.month ? 1 : 0)));
+  const fromRange = rangeYear ? (closes ? yearEndAfter({ year: rangeYear, month: range.to }, closes) : rangeYear) : null;
+  if (range?.year) return fromRange;
+  const years = [...text.matchAll(/(?<![\d.,]|\d{4}\/)20\d{2}(?!\d|\/\d|[.,]\d)/gu)].map((match) => ({ year: Number(match[0]), start: match.index, end: match.index + 4 }));
+  // Beside the words that name the report or its period, a year is the report's own; elsewhere it may be what is compared.
+  const beside = years.find((year) => anchors.some((anchor) => isBeside(text, anchor, year)));
+  if (beside) return fromRange && beside.year === rangeYear ? fromRange : beside.year;
+  const usual = fromRange ?? (closes && published ? yearByPublication(kind, closes, published) : null);
+  if (usual && kind !== "annual") return usual;
+  const first = Math.min(...anchors.map(({ end }) => end));
+  return (years.find(({ start }) => start >= first) ?? years.at(-1))?.year ?? usual;
+}
+
+const BETWEEN = words(/^[\s,()/]*(?:(?:for|of|för|av|the|financial|fiscal|year|fy|räkenskapsåret|verksamhetsåret|året|år|vuoden|vuodelta|tilikauden|tilikaudelta)[\s,]+)*$/);
+const isBeside = (text, anchor, year) => (year.start >= anchor.end && BETWEEN.test(text.slice(anchor.end, year.start))) || (year.end <= anchor.start && BETWEEN.test(text.slice(year.end, anchor.start)));
+
+/**
+ * The financial year of a report that names none. A calendar year's quarterly
+ * report comes within three months, its annual report within six; at any
+ * other time, it is a company whose financial year isn't the calendar year,
+ * and the quarter ended about a month before.
+ */
+function yearByPublication(kind, closes, { year, month }) {
+  const since = (month - 3 * closes + 12) % 12;
+  if (since >= 1 && since <= (kind === "annual" ? 6 : 3)) return closes === 4 ? year - 1 : year;
+  return month === 1 ? yearEndAfter({ year: year - 1, month: 12 }, closes) : yearEndAfter({ year, month: month - 1 }, closes);
+}
+
+/**
+ * A report's period by its usual name: "Q3 2026", or "Q2 2026/27" when the
+ * financial year isn't the calendar year, as its reports then come out (or are
+ * due, for `date`) long before the calendar quarter of that number has ended.
+ */
+export function periodName(report, date = null) {
+  if (!report?.period) return "";
+  return [report.period, yearName(report, date)].filter(Boolean).join(" ");
+}
+
+export function yearName(report, date = null) {
+  if (!report?.fiscalYear) return "";
+  const closes = QUARTER_OF[report.period];
+  const early = closes ? Date.UTC(report.fiscalYear, 3 * closes, 0) - Date.parse(date ?? "") : 0;
+  return early > 45 * 86_400_000 ? `${report.fiscalYear - 1}/${String(report.fiscalYear).slice(2)}` : String(report.fiscalYear);
 }
 
 // Month names as a single date writes them: English and Swedish, and Finnish in the partitive
@@ -185,7 +354,7 @@ const MONTH_NAMES = new Map([
  * the first such day on or after the notice. Null when no single day is named.
  */
 export function noticeDate(title, { publishedAt = null } = {}) {
-  const text = String(title ?? "").toLowerCase();
+  const text = withoutRange(String(title ?? "").slice(0, HEADLINE_MAX)).toLowerCase();
   const iso = (year, month, day) => `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
   const valid = (year, month, day) => month >= 1 && month <= 12 && day >= 1 && day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
   let found = /\b(20\d{2})-(\d{2})-(\d{2})\b/.exec(text);
@@ -196,10 +365,8 @@ export function noticeDate(title, { publishedAt = null } = {}) {
   let year = null;
   if (found) [day, month, year] = [Number(found[1]), Number(found[2]), found[3] ? Number(found[3]) : null];
   else {
-    // A day that opens or closes a period ("1 januari – 30 september") is not the publication day.
     const dayMonth = [...text.matchAll(/(?<![\p{L}\d])(\d{1,2})(?:st|nd|rd|th|:e|\.)?\s+(?:of\s+)?(\p{L}{3,12})(?:\s+(20\d{2}))?(?!\p{L})/gu)]
       .filter((match) => MONTH_NAMES.has(match[2]))
-      .filter((match) => !/^\s*[-–—]/.test(text.slice(match.index + match[0].length)) && !/[-–—]\s*$/.test(text.slice(0, match.index)))
       .at(-1);
     const monthDay = /(?<!\p{L})(\p{L}{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d{2})(?!\d)/u.exec(text);
     if (dayMonth) [day, month, year] = [Number(dayMonth[1]), MONTH_NAMES.get(dayMonth[2]), dayMonth[3] ? Number(dayMonth[3]) : null];
@@ -213,24 +380,6 @@ export function noticeDate(title, { publishedAt = null } = {}) {
     if (iso(year, month, day) < from.toISOString().slice(0, 10)) year += 1;
   }
   return valid(year, month, day) ? iso(year, month, day) : null;
-}
-
-/** "January–September 2026" or "1 januari–30 september" → { from: 1, to: 9 }; null without a clear range. */
-export function monthRange(text) {
-  for (const match of text.toLowerCase().matchAll(/(?<!\p{L})(\p{L}{3,10})\.?\s*(?:[-–—]|to|till|until)\s*(?:\d{1,2}\.?\s*)?(\p{L}{3,10})(?!\p{L})/gu)) {
-    const from = MONTH_BY_WORD.get(match[1]);
-    const to = MONTH_BY_WORD.get(match[2]);
-    if (from && to) return { from, to };
-  }
-  return null;
-}
-
-/** The fiscal year a headline names: "2026", or the later year of "2025/2026". */
-function reportYear(text) {
-  const split = /\b(20\d{2})\s*\/\s*(20\d{2}|\d{2})\b/.exec(text);
-  if (split) return split[2].length === 2 ? Number(`20${split[2]}`) : Number(split[2]);
-  const years = [...text.matchAll(/\b(20\d{2})\b/g)].map((match) => Number(match[1]));
-  return years.length > 0 ? Math.max(...years) : null;
 }
 
 // --- Corporate event types ---------------------------------------------------------------
@@ -247,6 +396,7 @@ const TYPE_RULES = [
   ["profit_warning", "critical", words(/\b(?:profit warning|vinstvarning|tulosvaroitu|negativ resultatavvikelse|lowers? (?:its )?(?:full[- ]year )?(?:outlook|guidance|forecast)|cuts? (?:its )?(?:outlook|guidance|forecast)|sänker (?:sin |sina )?(?:prognos|utsikter)|laskee (?:tulos)?ohjeistu|heikentää (?:tulos)?ohjeistu|alentaa (?:tulos)?ohjeistu|downgrades? (?:its )?(?:outlook|guidance))/)],
   ["takeover_offer", "critical", words(/\b(?:public (?:cash |tender )?offer|tender offer|takeover bid|offentligt uppköpserbjudande|uppköpserbjudande|julkinen ostotarjou|julkinen vaihtotarjou|ostotarjou)/)],
   ["rights_issue", "critical", words(/\b(?:rights issue|företrädesemission|nyemission med företrädesrätt|merkintäoikeusanti|osakeanti merkintäoikeuksin|claims issue)/)],
+  ["preliminary_results", "important", words(/\b(?:preliminary|preliminär\p{L}*|alustav\p{L}*) (?:\p{L}+ |q[1-4] |h1 )*(?:results?|figures|numbers|information|sales|revenues?|resultat|siffror|uppgifter|omsättning|försäljning|tulo\p{L}*|lu[vk]u\p{L}*|tieto\p{L}*|tiedot)/)],
   ["guidance_upgrade", "important", words(/\b(?:raises? (?:its )?(?:full[- ]year )?(?:outlook|guidance|forecast)|upgrades? (?:its )?(?:outlook|guidance)|höjer (?:sin |sina )?(?:prognos|utsikter)|nostaa (?:tulos)?ohjeistu|parantaa (?:tulos)?ohjeistu|positiv resultatavvikelse|positiivinen tulosvaroitu)/)],
   ["guidance_change", "important", words(/\b(?:revised? (?:outlook|guidance)|updated? (?:outlook|guidance)|new (?:outlook|guidance)|(?:changes|updates|specifies) (?:its )?(?:outlook|guidance)|ändrad prognos|ny prognos|uppdaterad prognos|ändrar (?:sin )?prognos|tarkentaa (?:tulos)?ohjeistu|muuttaa (?:tulos)?ohjeistu|päivittää (?:tulos)?ohjeistu|tulosohjeistu)/)],
   ["share_issue", "important", words(/\b(?:directed (?:share )?issue|share issue|new share issue|issue of new shares|private placement|riktad nyemission|riktad emission|nyemission|kvittningsemission|suunnattu osakeanti|suunnattu anti|osakeanti|convertible|konvertib|vaihtovelkakirj|warrants? issue|teckningsoptioner|optio-oikeu)/)],
@@ -271,11 +421,11 @@ const REPORT_WORDS = words(/(?:report|rapport|katsau|tiedot|results?|resultat|tu
  * Type and prefilter level of an official or company item. `category` is the
  * source's own category, such as Nasdaq's "Inside information", when it has one.
  */
-export function classifyDisclosure(title, { category = "" } = {}) {
-  const report = detectReport(title);
+export function classifyDisclosure(title, { category = "", publishedAt = null } = {}) {
+  const report = detectReport(title, { publishedAt });
   if (report) return { type: "report", report, prefilter: "important", insideInformation: INSIDE_INFORMATION.test(`${category} ${title}`) };
   const insideInformation = INSIDE_INFORMATION.test(`${category} ${title}`);
-  if (NOT_YET_PUBLISHED.test(title) && REPORT_WORDS.test(title)) {
+  if (NOT_YET_PUBLISHED.test(withoutRange(title)) && REPORT_WORDS.test(title)) {
     return { type: "report_notice", report: null, prefilter: "informational", insideInformation };
   }
   for (const [type, level, pattern] of TYPE_RULES) {
@@ -322,7 +472,7 @@ export function normalizeItem(item, { watchId, security, now }) {
   if (!title) return null;
   const evidence = EVIDENCE_CLASSES.includes(item.evidence) ? item.evidence : "news";
   const official = evidence === "official_disclosure" || evidence === "company_release";
-  let classification = official ? classifyDisclosure(title, { category: item.category ?? "" }) : { type: evidence === "forum" ? "forum_discussion" : "news_article", report: null, prefilter: "informational", insideInformation: false };
+  let classification = official ? classifyDisclosure(title, { category: item.category ?? "", publishedAt: item.publishedAt ?? null }) : { type: evidence === "forum" ? "forum_discussion" : "news_article", report: null, prefilter: "informational", insideInformation: false };
   // A source's own structured tags, such as a distributor's "interim report, Q1" or "MAR", beat words in a headline.
   if (official && item.report && REPORT_KINDS.includes(item.report.kind)) {
     const fromTitle = classification.report;
@@ -334,7 +484,7 @@ export function normalizeItem(item, { watchId, security, now }) {
         kind: item.report.kind,
         fiscalYear: item.report.fiscalYear ?? fromTitle?.fiscalYear ?? null,
         period: item.report.period ?? fromTitle?.period ?? null,
-        months: fromTitle?.months ?? null,
+        months: monthRange(title),
         correction: Boolean(fromTitle?.correction || CORRECTION.test(title)),
       },
     };
@@ -396,7 +546,7 @@ export function mergeEvents(existing, candidates, { watchId, baseline = false, n
   const merged = new Set();
 
   for (const candidate of candidates) {
-    const sameKey = candidate.keys.map((key) => byKey.get(key)).find(Boolean);
+    const sameKey = candidate.keys.map((key) => [key, byKey.get(key)]).find(([key, event]) => event && !(key.startsWith("report:") && isAnotherReport(event, candidate)))?.[1];
     const twin = sameKey ?? findTwin(events, candidate);
     if (twin) {
       if (absorb(twin, candidate)) merged.add(twin.id);
@@ -460,16 +610,33 @@ function findTwin(events, candidate) {
     const eventAt = Date.parse(event.publishedAt ?? "");
     const close = (window) => Number.isFinite(at) && Number.isFinite(eventAt) && Math.abs(at - eventAt) <= window;
     const eventOfficial = event.evidence === "official_disclosure" || event.evidence === "company_release";
-    if (official && eventOfficial && candidate.type === event.type && candidate.language && event.language && candidate.language !== event.language && close(LANGUAGE_TWIN_MS)) return event;
+    if (official && eventOfficial && candidate.type === event.type && candidate.language && event.language && candidate.language !== event.language && close(LANGUAGE_TWIN_MS) && (candidate.type !== "report" || maybeSameReport(candidate.report, event.report))) return event;
+    if (official && eventOfficial && isFromAnother(candidate, event) && close(CHANNEL_WINDOW_MS) && maybeSameReport(candidate.report, event.report)) return event;
     if (!candidate.titleKey || candidate.titleKey !== event.titleKey || official !== eventOfficial) continue;
     // The same headline proves the same item only in narrow cases. An official release is the same one
     // when another channel (the exchange, a distributor) carries it within half an hour; from the same
     // channel, a new id is a new release, such as this week's "Managers' transactions". A news headline
     // is a syndicated copy when another publisher carries it within two days.
-    if (official && !event.sources.some((source) => source.key === candidate.source.key) && close(CHANNEL_WINDOW_MS)) return event;
+    if (official && isFromAnother(candidate, event) && close(CHANNEL_WINDOW_MS)) return event;
     if (!official && close(REPEAT_WINDOW_MS) && differentPublisher(candidate, event)) return event;
   }
   return null;
+}
+
+/** Whether two reports of one name are two after all: a year apart, or sent by one source in one language on two days. */
+function isAnotherReport(event, candidate) {
+  const between = (publishedAt) => Math.abs(Date.parse(publishedAt ?? "") - Date.parse(candidate.publishedAt ?? ""));
+  if (between(event.publishedAt) > SAME_REPORT_MS) return true;
+  return event.sources.some((source) => source.key === candidate.source.key && source.language && source.language === candidate.language && between(source.publishedAt) > SENT_TWICE_MS);
+}
+
+const isFromAnother = (candidate, event) => !event.sources.some((source) => source.key === candidate.source.key);
+
+/** Whether nothing in two reports' names says that they are two: an annual and a year-end report are, and two different quarters. */
+function maybeSameReport(one, other) {
+  if (!one || !other || (one.kind === "annual") !== (other.kind === "annual")) return false;
+  if (one.months && other.months) return one.months.from === other.months.from && one.months.to === other.months.to;
+  return !one.period || !other.period || QUARTER_OF[one.period] === QUARTER_OF[other.period];
 }
 
 function differentPublisher(candidate, event) {
@@ -535,7 +702,8 @@ function absorb(event, candidate, { as } = {}) {
   event.sources.push({ ...candidate.source, title: candidate.title, language: candidate.language, publishedAt: candidate.publishedAt, role });
   // The earliest publication time and an official source's evidence win.
   if (candidate.publishedAt && (!event.publishedAt || candidate.publishedAt < event.publishedAt) && role !== "coverage" && role !== "repeat") event.publishedAt = candidate.publishedAt;
-  if (event.report && candidate.report && !event.report.fiscalYear && candidate.report.fiscalYear) event.report = { ...event.report, fiscalYear: candidate.report.fiscalYear };
+  // A source that says the period tells it for one that doesn't.
+  if (event.report && candidate.report && !(event.report.period && event.report.fiscalYear) && candidate.report.period) event.report = { ...event.report, period: candidate.report.period, fiscalYear: candidate.report.fiscalYear ?? event.report.fiscalYear, months: event.report.months ?? candidate.report.months };
   return true;
 }
 
