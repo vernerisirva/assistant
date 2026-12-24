@@ -160,14 +160,15 @@ describe("buildOpenClawConfig", () => {
     assert.throws(() => buildOpenClawConfig(env, root), /agents\/personal\/skills\/renamed\/SKILL\.md.*name: renamed/);
   });
 
-  it("starts Codex without its own list of the skills on this Mac, and its commands without the shell's startup files", () => {
+  it("starts Codex without its own list of the skills on this Mac or the programmers' guide, and its commands without the shell's startup files", () => {
     const { appServer } = buildOpenClawConfig(env, projectRoot).plugins.entries.codex.config;
 
     // A startup file such as ~/.zshrc can load a key of its own. Codex would keep
     // it in a saved shell and give it to every command, whatever clearEnv removes.
-    assert.deepEqual(appServer.args.slice(0, 9), [
+    assert.deepEqual(appServer.args.slice(0, 11), [
       ...["app-server", "--listen", "stdio://"],
       ...["-c", "skills.include_instructions=false"],
+      ...["-c", "project_root_markers=[]"],
       ...["-c", "features.shell_snapshot=false"],
       ...["-c", "allow_login_shell=false"],
     ]);

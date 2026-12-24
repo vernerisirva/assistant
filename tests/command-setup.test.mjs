@@ -245,6 +245,16 @@ describe("the installed Codex", { skip: codex ? false : "OpenClaw's Codex is not
     assert.deepEqual(notes().slice(-2).map(({ answer }) => answer), ["failed", "failed"]);
   });
 
+  it("gives an agent its own standing orders, not the programmers' guide at the top of the repository", async (t) => {
+    const { home, talk } = setUp(t, "watch");
+    mkdirSync(join(home, ".git"));
+    writeFileSync(join(home, "AGENTS.md"), "Guide for programmers\n");
+    writeFileSync(join(home, "work/AGENTS.md"), "Standing orders\n");
+    const { sent } = await talk(SCHEDULED, []);
+    assert.match(sent, /Standing orders/);
+    assert.doesNotMatch(sent, /Guide for programmers/);
+  });
+
   it("runs everything while the check only watches, also when that fails, and as before once it is off", async (t) => {
     const { home, root, render, talk, notes } = setUp(t, "watch");
     const commands = ["cat x", `${helper} tasks`, "gog gmail send --to a@example.com", "node -e 'console.log(6 * 7)'", "for n in 1 2; do echo $n > y; done; cat y"];
@@ -281,6 +291,7 @@ async function codexTurn({ codex, home, root, user, commands }) {
   // Without a policy OpenClaw has Codex run everything.
   const { args, approvalPolicy = "never", sandbox = "danger-full-access" } = codexAppServer(root);
   const outputs = [];
+  let sent;
   let questions = 0;
   let step = 0;
   let finished;
@@ -290,6 +301,7 @@ async function codexTurn({ codex, home, root, user, commands }) {
     let body = "";
     for await (const chunk of request) body += chunk;
     if (!request.url.includes("/responses")) return response.end("{}");
+    sent ??= body;
     const last = JSON.parse(body).input.filter((item) => item.type === "function_call_output").at(-1);
     if (step > 0) outputs.push(typeof last.output === "string" ? last.output : last.output.map((part) => part.text).join("\n"));
     const command = commands[step];
@@ -332,7 +344,7 @@ async function codexTurn({ codex, home, root, user, commands }) {
     const { thread } = await call(2, "thread/start", { cwd: join(home, "work"), approvalPolicy, sandbox });
     await call(3, "turn/start", { threadId: thread.id, input: [{ type: "text", text: user }], approvalPolicy });
     await Promise.race([done, new Promise((resolvePromise) => setTimeout(resolvePromise, 40_000).unref())]);
-    return { outputs, questions };
+    return { outputs, questions, sent };
   } finally {
     child.kill("SIGKILL");
     model.close();
