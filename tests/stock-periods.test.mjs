@@ -13,7 +13,7 @@ function read(title, day, tag = null) {
   const report = tag ? mfnReport([":regulatory", "sub:report", `sub:report:${tag.split(":")[0]}`, `sub:report:${tag}`], { title, publishedAt: at(day) }) : null;
   return normalizeItem(
     { sourceKey: "s", sourceName: "S", evidence: "official_disclosure", documentId: title, title, publishedAt: at(day), ...(report ? { report } : {}) },
-    { watchId: "sw-1", security: { companyName: "Example AB" }, now: new Date(at(day)) },
+    { watchId: "sw-1", security: { companyName: "Example Metals AB" }, now: new Date(at(day)) },
   );
 }
 const summary = ({ type, report }) => (report ? [report.kind, report.period, report.fiscalYear] : [type]);
@@ -50,7 +50,10 @@ describe("A report's headline", () => {
       // A headline that is nothing but a period.
       ["Second quarter, August–October 2026/27", "2026-11-25", "interim", "Q2", 2027],
       ["Tredje kvartalet, november–januari 2025/26", "2026-03-05", "interim", "Q3", 2026],
-      ["Example AB (publ) Fourth quarter and full year 2025", "2026-02-03", "interim", "Q4", 2025],
+      ["Example Metals AB (publ) Fourth quarter and full year 2025", "2026-02-03", "interim", "Q4", 2025],
+      ["Example Metals Q3 2026: Solid performance across mines and smelters", "2026-10-29", "interim", "Q3", 2026],
+      ["Example Metals’ Q1 2026: Solid performance despite a fire, outlook unchanged", "2026-04-28", "interim", "Q1", 2026],
+      ["Example Metals' tredje kvartal 2026: Stabilt resultat", "2026-10-29", "interim", "Q3", 2026],
     ]) assert.deepEqual(summary(read(title, day)), expected, title);
   });
 
@@ -79,6 +82,7 @@ describe("A report's headline", () => {
       "Example to announce third quarter 2026 results next week",
       "Example schedules third quarter 2026 results release",
       "Example's Interim Report for the fourth quarter will be presented on June 5",
+      "Example Metals Q3 2026: Invitation to conference call",
     ]) assert.equal(classifyDisclosure(title).type, "report_notice", title);
     assert.equal(noticeDate("Example Oyj julkaisee osavuosikatsauksen 1.1.–30.9.2026 perjantaina 23.10.2026"), "2026-10-23");
   });
@@ -93,14 +97,16 @@ describe("A report's headline", () => {
       "Example: Remuneration Report 2025",
       "Example's financial reporting in 2027",
       "Strong operating profit in the fourth quarter 2025",
+      "Example Metals mine visit Q3 2026: Photos",
+      "Example Metals Q3: Two new mines",
       "Preliminary result of Example Corporation’s rights issue of B shares",
       "Preliminary result of the subsequent offer period of Sample Ltd’s public cash tender offer for Example",
-    ]) assert.notEqual(classifyDisclosure(title).type, "report", title);
+    ]) assert.notEqual(read(title, "2026-10-22").type, "report", title);
   });
 
   it("isn't seen in preliminary figures, which come before the report", () => {
-    for (const title of ["Example AB: Preliminary results for the third quarter 2026", "Preliminary Q3 results 2026", "Example AB: Preliminära siffror för tredje kvartalet 2026", "Alustavia tietoja Example Oyj:n kolmannen neljänneksen tuloksesta"]) {
-      assert.deepEqual([classifyDisclosure(title).type, classifyDisclosure(title).prefilter], ["preliminary_results", "important"], title);
+    for (const title of ["Example AB: Preliminary results for the third quarter 2026", "Preliminary Q3 results 2026", "Example AB: Preliminära siffror för tredje kvartalet 2026", "Alustavia tietoja Example Oyj:n kolmannen neljänneksen tuloksesta", "Example Metals Q3 2026: Preliminary figures below last year"]) {
+      assert.deepEqual([read(title, "2026-10-05").type, read(title, "2026-10-05").prefilter], ["preliminary_results", "important"], title);
     }
     assert.equal(classifyDisclosure("Example lowers its guidance for 2026 and provides preliminary information on the third quarter").type, "profit_warning");
     assert.equal(classifyDisclosure("Preliminary result of Example’s rights issue").type, "rights_issue");
@@ -233,6 +239,18 @@ describe("What the user is told of a report", { timeout: 60_000 }, () => {
       assert.equal(world.chat.length, 2);
       assert.equal(world.state(id).events.length, 2);
     }));
+
+  it("comes once for a report whose translation follows the next day, though the source names no language", async () => {
+    for (const [title, messages] of [["Other AB: Delårsrapport augusti–oktober 2026", 1], ["Other Oyj: Osavuosikatsaus elo–lokakuu 2026", 1], ["Other AB: Interim report August–October 2026, updated", 2]]) {
+      await inStockWorld({}, async (world) => {
+        world.follow(OTHER);
+        await world.runsUntil("2026-12-14T09:30:00Z");
+        world.releases.cision.push({ id: "41", title: "Other AB: Interim report August–October 2026", at: "2026-12-15T07:00:00Z" }, { id: "42", title, at: "2026-12-16T08:00:00Z" });
+        await world.runsUntil("2026-12-16T14:30:00Z");
+        assert.equal(world.chat.length, messages, title);
+      });
+    }
+  });
 
   it("comes for a Finnish company's report that gives its period in days", async () =>
     inStockWorld({}, async (world) => {

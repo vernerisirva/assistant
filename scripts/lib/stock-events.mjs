@@ -33,6 +33,7 @@
  * instructions. No article body is ever stored.
  */
 import { createHash } from "node:crypto";
+import { nameKey } from "./stock-identity.mjs";
 import { cleanLine } from "./text-safety.mjs";
 
 export const EVIDENCE_CLASSES = Object.freeze(["official_disclosure", "company_release", "news", "forum"]);
@@ -145,6 +146,7 @@ const RESULTS_PATTERNS = [
   ["interim", words(/\b(?:(?:q[1-4]|(?:first|second|third|fourth)[- ]quarter)(?: \d{4})? results\b|results? (?:for|of) (?:the )?(?:(?:first|second|third|fourth) quarter|q[1-4]|h1|first half|january|jan|full[- ]year|financial year|fiscal year|period)|resultat för (?:första|andra|tredje|fjärde|perioden|januari|helåret)|tulos (?:tammi|ensimmäiseltä|toiselta|kolmannelta|viimeiseltä))/)],
 ];
 // … unless the same part of the headline is about what they will be, or about a study's.
+const PRELIMINARY = words(/\b(?:preliminar|preliminär|alustav)/);
 const NOT_THE_RESULTS = words(/\b(?:preliminar|preliminär|alustav|guidance|outlook|forecast|expect|prognos|utsikter|förvänt|ohjeistu|trial|study|studie|clinical|klinisk|phase \d)/);
 // Notices about a report that is still to come are calendar news, never a publication.
 const NOT_YET_PUBLISHED = words(
@@ -158,13 +160,13 @@ const CORRECTION = words(/^(?:correction|rättelse|korrigering|oikaisu|korjaus)\
  * it, and months the stated month range. An invitation or a date notice is
  * not a report.
  */
-export function detectReport(title, { notice = false, publishedAt = null } = {}) {
+export function detectReport(title, { notice = false, publishedAt = null, companyName = "" } = {}) {
   const text = String(title ?? "").slice(0, HEADLINE_MAX);
   // `notice` reads which report a date notice is about; a published report is never read from a notice.
   if (!notice && NOT_YET_PUBLISHED.test(withoutRange(text))) return null;
   const named = (patterns, part) => patterns.find(([, pattern]) => pattern.test(part))?.[0] ?? null;
   const results = text.split(/[:;]\s/).filter((part) => !NOT_THE_RESULTS.test(part)).map((part) => named(RESULTS_PATTERNS, part)).find(Boolean);
-  const kind = named(REPORT_PATTERNS, text) ?? results ?? (isOnlyAPeriod(text) ? "interim" : null);
+  const kind = named(REPORT_PATTERNS, text) ?? results ?? (isOnlyAPeriod(text, companyName) ? "interim" : null);
   if (!kind) return null;
   return { kind, ...reportPeriod(text, { kind, publishedAt }), correction: CORRECTION.test(text) };
 }
@@ -242,14 +244,18 @@ function stated(patterns, text) {
   return null;
 }
 
-/** "Second quarter, August–October 2026/27", with or without the company before it: a headline that names nothing but a period. */
-function isOnlyAPeriod(text) {
-  const headline = text.replace(/^.{0,100}\(publ\.?\)/iu, "");
-  if (!stated(QUARTERS, headline)) return false;
-  let rest = withoutRange(headline);
+/**
+ * Whether a headline names nothing but a period and the company: "Second quarter, August–October 2026/27", or
+ * "Example Q3 2026: Strong growth", which must give the year as well.
+ */
+function isOnlyAPeriod(text, companyName) {
+  const [name, ...news] = text.split(/:\s/);
+  if (PRELIMINARY.test(text) || !stated(QUARTERS, name) || (news.length > 0 && !/20\d{2}/.test(name))) return false;
+  let rest = withoutRange(name).replace(/[’'´](?:s(?!\p{L}))?/giu, " ");
   for (const pattern of QUARTERS) rest = rest.replace(new RegExp(`${pattern.source}\\p{L}*`, "iu"), " ");
   rest = rest.replace(words(/\b(?:and|och) (?:the )?(?:full[- ]year|first (?:half|nine months)|helåret)\b/), " ").replace(/20\d{2}(?:\s*[/–-]\s*(?:20)?\d{2})?/gu, " ");
-  return !/[\p{L}\d]/u.test(rest);
+  const own = nameKey(companyName).split(" ").flatMap((word) => [word, `${word}s`, `${word}n`]);
+  return nameKey(rest).split(" ").every((word) => !/[\p{L}\d]/u.test(word) || own.includes(word));
 }
 
 /** The quarter a report closes, as a number: a half-year report the second, a year-end or annual report the fourth. */
@@ -421,8 +427,8 @@ const REPORT_WORDS = words(/(?:report|rapport|katsau|tiedot|results?|resultat|tu
  * Type and prefilter level of an official or company item. `category` is the
  * source's own category, such as Nasdaq's "Inside information", when it has one.
  */
-export function classifyDisclosure(title, { category = "", publishedAt = null } = {}) {
-  const report = detectReport(title, { publishedAt });
+export function classifyDisclosure(title, { category = "", publishedAt = null, companyName = "" } = {}) {
+  const report = detectReport(title, { publishedAt, companyName });
   if (report) return { type: "report", report, prefilter: "important", insideInformation: INSIDE_INFORMATION.test(`${category} ${title}`) };
   const insideInformation = INSIDE_INFORMATION.test(`${category} ${title}`);
   if (NOT_YET_PUBLISHED.test(withoutRange(title)) && REPORT_WORDS.test(title)) {
@@ -472,7 +478,7 @@ export function normalizeItem(item, { watchId, security, now }) {
   if (!title) return null;
   const evidence = EVIDENCE_CLASSES.includes(item.evidence) ? item.evidence : "news";
   const official = evidence === "official_disclosure" || evidence === "company_release";
-  let classification = official ? classifyDisclosure(title, { category: item.category ?? "", publishedAt: item.publishedAt ?? null }) : { type: evidence === "forum" ? "forum_discussion" : "news_article", report: null, prefilter: "informational", insideInformation: false };
+  let classification = official ? classifyDisclosure(title, { category: item.category ?? "", publishedAt: item.publishedAt ?? null, companyName: security.companyName }) : { type: evidence === "forum" ? "forum_discussion" : "news_article", report: null, prefilter: "informational", insideInformation: false };
   // A source's own structured tags, such as a distributor's "interim report, Q1" or "MAR", beat words in a headline.
   if (official && item.report && REPORT_KINDS.includes(item.report.kind)) {
     const fromTitle = classification.report;
@@ -627,8 +633,11 @@ function findTwin(events, candidate) {
 function isAnotherReport(event, candidate) {
   const between = (publishedAt) => Math.abs(Date.parse(publishedAt ?? "") - Date.parse(candidate.publishedAt ?? ""));
   if (between(event.publishedAt) > SAME_REPORT_MS) return true;
-  return event.sources.some((source) => source.key === candidate.source.key && source.language && source.language === candidate.language && between(source.publishedAt) > SENT_TWICE_MS);
+  return event.sources.some((source) => source.key === candidate.source.key && languageOf(source) === languageOf(candidate) && between(source.publishedAt) > SENT_TWICE_MS);
 }
+
+/** A report's language: as its source says, or else by what its headline calls it. */
+const languageOf = ({ language, title }) => language ?? (/rapport|kommunik|redovisning|kvartal|resultat|redogörelse/i.test(title) ? "sv" : /katsau|tiedot|kertomu|neljänne|selvity|tulos/i.test(title) ? "fi" : "en");
 
 const isFromAnother = (candidate, event) => !event.sources.some((source) => source.key === candidate.source.key);
 
