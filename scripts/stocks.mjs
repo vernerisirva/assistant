@@ -44,6 +44,7 @@ import { localDate } from "./lib/contract-dates.mjs";
 import { mergedEnv } from "./lib/env.mjs";
 import { changedJobs, createGatewayCron, createProjectOpenClawRunner, publicCronJob } from "./lib/live-cron.mjs";
 import { resolveOpenClawStateDir } from "./lib/commands.mjs";
+import { withOutcome } from "./lib/approval-log.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
 import {
   ALERT_REQUEST_PATTERN,
@@ -250,14 +251,17 @@ export async function runStocksCli(argv, overrides = {}) {
     case "selftest":
       return selftest(await readJsonInput(context.stdin), options, context);
     default: {
-      const result = runStockAction(command, await readJsonInput(context.stdin), {
-        store,
-        now,
-        coverage: (security, monitoring) => sourceCoverage(security, monitoring, context.sources()).filter((source) => source.status !== "not_applicable"),
-        maxWatched: context.settings().limits.maxSecurities,
-        monitorRunning: context.monitorRunning(),
-        questions: context.questions,
-      });
+      const input = await readJsonInput(context.stdin);
+      const result = await withOutcome(context.questions, () =>
+        runStockAction(command, input, {
+          store,
+          now,
+          coverage: (security, monitoring) => sourceCoverage(security, monitoring, context.sources()).filter((source) => source.status !== "not_applicable"),
+          maxWatched: context.settings().limits.maxSecurities,
+          monitorRunning: context.monitorRunning(),
+          questions: context.questions,
+        }),
+      );
       // A removed security's events, source notes and alert notes go with it.
       if (command === "remove" && result.status === "removed" && result.watchId) {
         monitorStore.remove(result.watchId);

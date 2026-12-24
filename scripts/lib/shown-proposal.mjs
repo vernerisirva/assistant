@@ -25,13 +25,13 @@ import { NO_LOG } from "./open-questions.mjs";
  *   still has to be this one's
  * @param does what it asks to do, in one word: a key of `YES_TO`, or a word of its own
  * @param own what is a yes to this question besides "yes"
- * @param questions what else the user was asked (open-questions.mjs)
+ * @param questions what else the user was asked (open-questions.mjs), and where the decision is noted (approval-log.mjs)
  * @returns `approved`; `refused` when a reply is neither, `isNo` when it is a plain no; or `ask` with the id of the
  *   proposal to show, and with what was wrong with the yes that came, see `YES_PROBLEMS`
  */
 export function checkConsent({ scope, payload, replyText, proposal, asked = false, does, own = YES_TO[does], now, questions = NO_LOG }) {
   const at = now ?? new Date();
-  const question = { key: hashOf({ scope, payload }), does, now: at };
+  const question = { key: hashOf({ scope, payload }), does, now: at, action: scope, proposal };
   const ask = (problem) => {
     questions.asked(question);
     return { status: "ask", proposal: proposalId(scope, payload, at), ...(problem ? { problem } : {}) };
@@ -43,9 +43,15 @@ export function checkConsent({ scope, payload, replyText, proposal, asked = fals
     if (isNo) questions.refused(question);
     return { status: "refused", isNo };
   }
-  if (asked && !proposal) return { status: "approved" };
+  if (asked && !proposal) {
+    questions.requested?.(question);
+    return { status: "approved" };
+  }
   const problem = proposalProblem(proposal, scope, payload, at) ?? (asked ? null : questions.problemWith({ ...question, askedAt: shownAt(proposal), yes }));
-  if (problem) return ask(problem);
+  if (problem) {
+    questions.uncounted?.(question, problem);
+    return ask(problem);
+  }
   questions.agreed(question);
   return { status: "approved" };
 }

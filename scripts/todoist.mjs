@@ -25,6 +25,7 @@ import {
   resolveExactTodoistTask,
 } from "./lib/todoist-exact-update.mjs";
 import { ALWAYS_ASK, changeTodoistTask } from "./lib/todoist-change.mjs";
+import { withOutcome } from "./lib/approval-log.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
 import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
 import { hasTransportEscapes, normalizeLineEndings } from "./lib/todoist-format.mjs";
@@ -224,7 +225,9 @@ export function parseTodoistArgs(argv) {
   return parsed;
 }
 
-export async function runTodoistCli(argv, {
+export const runTodoistCli = (argv, options = {}) => withOutcome(options.questions, () => runCommand(argv, options));
+
+async function runCommand(argv, {
   env = mergedEnv(projectPath(projectRoot, ".env")),
   client,
   stdin = process.stdin,

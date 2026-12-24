@@ -223,17 +223,10 @@ describe("approval policy", () => {
     ]);
   });
 
-  it("keeps audit logs reconstructable from approval prompts", () => {
-    assert.deepEqual(policy.auditLogFields, [
-      "timestamp",
-      "agent",
-      "action",
-      "target",
-      "expectedEffect",
-      "risk",
-      "approvalOptions",
-      "decision",
-      "result",
-    ]);
+  it("logs decisions without what they were about", () => {
+    assert.deepEqual(policy.approvalLog.fields, ["at", "action", "proposal", "decision", "reason", "outcome"]);
+    assert.deepEqual(policy.approvalLog.neverIncludes, ["titles-names-or-values", "what-the-user-wrote", "credentials"]);
+    assert.equal(policy.approvalLog.keptDays, 90);
+    assert.equal(policy.auditLogFields, undefined);
   });
 });

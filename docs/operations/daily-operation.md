@@ -132,6 +132,7 @@ See what Hilla is waiting on from you. The command is read-only:
 ```bash
 npm run --silent pending -- --text   # what the agent replies with
 npm run --silent pending             # the same as JSON: items, notes, checked and unavailable sources
+npm run --silent pending -- --answered --text   # what you agreed to and declined in the last 90 days
 ```
 
 It covers a weekly plan awaiting review, a change to an applied plan that waits for approval, and a running focus session. An unreadable source shows up under `unavailable`, not as an empty list.

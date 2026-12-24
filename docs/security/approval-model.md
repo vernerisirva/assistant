@@ -2,7 +2,7 @@
 
 Hilla uses risk-tiered approval. The goal is to be useful without becoming reckless: read-only work should be frictionless, exact low-risk personal productivity work can run from an explicit user instruction, unclear work should ask one clarifying question, and risky work still needs Telegram approval.
 
-Every approval prompt must say which agent is acting, what action is proposed, which target will change, what effect is expected, and what risk exists. The user can approve or deny. Both approved and denied attempts are logged with the approval prompt context so the decision can be reconstructed later. Denied actions are not retried unless the user asks again.
+Every approval prompt must say which agent is acting, what action is proposed, which target will change, what effect is expected, and what risk exists. The user can approve or deny. What they agreed to and what they declined is noted, though not what it was about ([The Log Of Decisions](#the-log-of-decisions)). Denied actions are not retried unless the user asks again.
 
 Approval wording is flexible but must be explicit and tied to a pending approval prompt. Short natural replies such as `approve`, `ok`, `that's ok`, `yes do it`, `go ahead`, `proceed`, `sounds good`, and `looks good` are allowed, and so are their plain Swedish and Finnish equivalents such as `ja`, `okej`, `kör`, `ser bra ut`, `joo`, and `kyllä`. They combine as people combine them: `Yes, looks good`, `Ja, det ser bra ut`, `Joo, näyttää hyvältä`. Every part of such a reply has to be a yes, or add nothing to one (`please`, `tack`); one word more, such as `but` or `except`, and it is something to ask about. A question about one kind of thing takes the words for it too: `Yes, save it` saves, and deletes nothing. `scripts/lib/approval-language.mjs` decides that for every approval alike. Questions, hedges, and denials such as `maybe ok`, `probably`, `is that ok?`, `can you approve this?`, `no`, `stop`, and `cancel` are not approvals. Neither is a reply with a question mark in any script (`ok？`, `ok ❓`), an ellipsis (`ok…`), or an emoji other than 👍, 👌, ✅, ✔ or ☑ (`ok 👎`, `ok 🤔`).
 
@@ -19,6 +19,28 @@ The assistant passes the reply on, and could do that for the wrong question. `sc
 The assistant then asks again, and the next yes counts. The questions of one message are answered together. `Yes, both` covers the last two questions, `Yes, all of them` those of the last message, and neither counts when only one waits. Words that say what to do go to the question about that: `Yes, save it` saves the memory, though a Todoist question came after it.
 
 This holds for sensitive memories, routines, Todoist, contracts, stocks, the weekly plan and changes to it. The log is one owner-only file, `.openclaw/state/approvals/questions.json`. It keeps a day of hashes and times, never what was asked. A question the assistant asks only in its own words isn't in it, and nothing in it shows who wrote a reply. When it can't be read, a yes is still held to its id.
+
+## The Log Of Decisions
+
+Every question that needs a yes leaves one entry once it is decided, in `.openclaw/state/approvals/decisions.jsonl` (`scripts/lib/approval-log.mjs`). It is for looking back: did I agree to that, when, and was it done?
+
+| Field | What it says |
+| --- | --- |
+| `at` | when it was decided |
+| `action` | the kind of action, such as `todoist.delete` or `weekly-plan.create` |
+| `proposal` | the id of what was shown, or `null` when nothing was |
+| `decision` | `yes`; `no`; `own_words`: the user's words asked for exactly this, so there was no question; `no_objection`: a weekly plan's review time ended without a change; `not_counted`: a yes that couldn't be taken for this question |
+| `reason` | for `not_counted`, why: `missing`, `changed`, `expired`, `unseen`, `refused`, `other` or `which` |
+| `outcome` | `done`, `partly`, `failed`, `not_done` when things had changed since, or `unknown` when Todoist didn't answer in time. Without one, the command was cut off |
+
+An entry holds nothing else: no title, name, value or address, no word of what the user wrote, and no credentials. The id is a hash of what was shown, and for a weekly plan its week and version. Nobody can read a text out of it, only check one they already have. What came instead of a valid id is never noted.
+
+- **Kept for 90 days.** That covers a quarter of weekly plans, and a change that turns out wrong weeks later. Every new entry removes those that are older, and the newest 1,000 is the most it holds. The weekly plan adds at least one a week, so nothing stays much longer.
+- **On this computer only**, in a file only its owner can read. It isn't in git, and nothing sends it anywhere. Nothing else depends on it, so it can be deleted at any time.
+- **A log that can't be written stops nothing.** What the user decided is carried out all the same.
+- `npm run --silent pending -- --answered` shows it, and is what Hilla goes by when the user asks `What have I approved?`.
+
+Not in it: what needs no approval, such as an exact change to a task of the user's own, and a question the assistant asks only in its own words.
 
 ## Action Classes
 
@@ -187,7 +209,7 @@ A project named for the session (`I'm working on my thesis`) stays in the conver
 
 ## Pending Actions View
 
-`npm run --silent pending` is read-only. It reads the weekly plan store and the focus record, and writes, locks, and creates nothing. It lists a weekly plan awaiting review, a change to an applied plan that waits for approval or was cut off, and a running focus session. Stored payloads, ids, and secret-shaped text never appear. A source that cannot be read is reported as unchecked, never as "nothing pending". Approving, changing, or cancelling an item still goes through that item's own flow. Other approval prompts asked in chat are not stored, so the view cannot list them. The policy entry is `pendingActions` in `config/approval-policy.json`.
+`npm run --silent pending` is read-only. It reads the weekly plan store and the focus record (with `--answered` the log of decisions instead), and writes, locks, and creates nothing. It lists a weekly plan awaiting review, a change to an applied plan that waits for approval or was cut off, and a running focus session. Stored payloads, ids, and secret-shaped text never appear. A source that cannot be read is reported as unchecked, never as "nothing pending". Approving, changing, or cancelling an item still goes through that item's own flow. Other approval prompts asked in chat are not stored, so the view cannot list them. The policy entry is `pendingActions` in `config/approval-policy.json`.
 
 ## Capability Help
 

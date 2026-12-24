@@ -1096,8 +1096,9 @@ describe("pending actions prompt", () => {
   it("keeps the pending view read-only and inside the one visible assistant", () => {
     assert.ok(from >= 0, "missing Pending section");
     assert.match(pointer, /For `What's waiting on me\?`, `Anything pending\?`, or `What do I need to approve\?`, run `npm run --silent pending` and reply with its `telegramText`, following its guidance/);
+    assert.match(pointer, /for `What have I approved\?` add `-- --answered`/);
     assert.match(pointer, /It is read-only; approving or cancelling anything follows the normal rules/);
-    assert.ok(Buffer.byteLength(pointer) < 320, `pending pointer is ${Buffer.byteLength(pointer)} bytes`);
+    assert.ok(Buffer.byteLength(pointer) < 360, `pending pointer is ${Buffer.byteLength(pointer)} bytes`);
     assert.deepEqual(pointer.match(/npm run [^`]+/g), ["npm run --silent pending"]);
     for (const grant of [/without (a second |extra |further |any )?approval/i, /counts? as (an )?approval/i, /pre-?approved/i, /auto-?appl(y|ies)/i, /--approved/]) {
       assert.doesNotMatch(pointer, grant);

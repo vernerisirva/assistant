@@ -32,6 +32,7 @@ import {
 import { projectPath } from "./lib/config.mjs";
 import { AVOID_HELP, describeAvoid, hasOther } from "./lib/food-limits.mjs";
 import { longDay, memoryDay, savedOn, WHICH_COUNTS } from "./lib/memory-time.mjs";
+import { withOutcome } from "./lib/approval-log.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
 import { isAboutRecipeLanguage } from "./lib/recipes.mjs";
 import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
@@ -125,7 +126,9 @@ export function parseMemoryArgs(argv) {
   return { command, options, dryRun, approved, ...flags };
 }
 
-export async function runMemoryCli(
+export const runMemoryCli = (argv, options = {}) => withOutcome(options.questions, () => runCommand(argv, options));
+
+async function runCommand(
   argv,
   {
     memoryPath = process.env.ASSISTANT_MEMORY_PATH || defaultMemoryPath,
