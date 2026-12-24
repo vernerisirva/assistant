@@ -734,10 +734,10 @@ describe("on-demand coaching prompts", () => {
     for (const request of ["Coach me", "Reset me", "I'm tilting", "I just made a double bogey", "Pre-round coach", "I can't focus", "Debrief my round", "Sleep coach", "Help me wind down tonight"]) {
       assert.ok(pointer.includes(`\`${request}\``), request);
     }
-    assert.match(pointer, /A question about swing technique is not coaching: answer it as general guidance and say their golf coach is the right person for mechanics/);
+    assert.match(pointer, /A question about swing technique is not coaching: answer it as general guidance, say their golf coach is the right person for mechanics, and don't recast it as a purely mental problem/);
     assert.match(pointer, /nothing becomes a task, event, reminder or memory without the user's clear yes/);
     assert.match(pointer, /Significant distress, such as hopelessness, not coping, persistent anxiety or low mood, panic attacks, or thoughts of self-harm, is never a coaching topic\. Answer it at once, without reading anything first/);
-    assert.match(pointer, /their doctor or 1177, and for any self-harm risk point to urgent help first: 112 in Sweden, or the local emergency number/);
+    assert.match(pointer, /their doctor or 1177, and for any self-harm risk point to urgent help first: 112 in Sweden, or the local emergency number\. Do not steer it back to golf or work/);
     assert.match(pointer, /Never diagnose, and never infer or silently store traits, feelings or judgements about the user/);
     assert.match(coaching, /^This adds detail to your standing orders and never overrides them/m);
 
