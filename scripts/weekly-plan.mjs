@@ -119,10 +119,10 @@ import {
   planReconciliation,
   reconciliationBase,
 } from "./lib/weekly-plan-reconcile.mjs";
-import { WEEKLY_PLAN_APPLY_JOB, buildWeeklyPlanCronCommands, buildWeeklyPlanCronJobs, weeklyPlanJobStatus } from "./lib/weekly-plan-cron.mjs";
-import { createGatewayCron, createProjectOpenClawRunner } from "./lib/live-cron.mjs";
+import { WEEKLY_PLAN_APPLY_JOB, WEEKLY_PLAN_PROPOSE_JOB, buildWeeklyPlanCronCommands, buildWeeklyPlanCronJobs, weeklyPlanJobStatus } from "./lib/weekly-plan-cron.mjs";
+import { NO_JOBS, createGatewayCron, createJobLookup, createProjectOpenClawRunner } from "./lib/live-cron.mjs";
 import { NO_OUTBOX, createOutbox, tendOutbox } from "./lib/outbox.mjs";
-import { inQuietHours } from "./lib/quiet-hours.mjs";
+import { inQuietHours, waitsForMorning } from "./lib/quiet-hours.mjs";
 import { localDateInTimeZone } from "./lib/routine-skips.mjs";
 import { shortWeekday } from "./lib/weekly-plan-dates.mjs";
 import { foodLimits } from "./lib/food-limits.mjs";
@@ -314,7 +314,7 @@ function createContext({
   lockWaitMs = CHAT_LOCK_WAIT_MS,
   nodePath = process.execPath,
   outbox = NO_OUTBOX,
-  runsOf = async () => [],
+  jobs = NO_JOBS,
 } = {}) {
   const resolvedStateDir = stateDir ?? resolveOpenClawStateDir(env, root);
   const loadedSchedules = () => schedules ?? readJson(projectPath(root, "config/schedules.json"));
@@ -394,7 +394,7 @@ function createContext({
     execOpenClaw,
     openclawCommand,
     outbox,
-    runsOf,
+    jobs,
   };
 }
 
@@ -738,7 +738,7 @@ async function display(planId, options, context) {
     if (document.status === "failed" || document.revisionHold?.reopened) document = await reopen(document, options, context);
     const version = document.currentVersion;
     const now = context.now();
-    if (options.send && inQuietHours(now, { quietHours, timezone })) {
+    if (options.send && (await waitsForMorning(now, { quietHours, timezone, cronOf: () => context.jobs.cronOf(WEEKLY_PLAN_PROPOSE_JOB) }))) {
       context.store.writePlan(holdDraftForMorning(document, { now }));
       return {
         status: "draft",
@@ -1454,8 +1454,8 @@ async function applyDue(options, context) {
   // at night. Only a send that reaches Telegram shows it and starts its
   // 12-hour window; a failed one is recorded on the draft quietly, since
   // Telegram is what is failing.
-  for (const document of quiet ? [] : store.listPlans()) {
-    if (!isDeliveryRetryDue(document, now, { today })) continue;
+  const unshown = quiet ? [] : store.listPlans().filter((document) => isDeliveryRetryDue(document, now, { today }));
+  for (const document of unshown) {
     try {
       noteQuestion(await display(document.planId, { send: true }, context), context);
     } catch (error) {
@@ -1472,6 +1472,7 @@ async function applyDue(options, context) {
       }
     }
   }
+  // At night too: the plan is created on time, and only its message waits.
   for (const document of store.listPlans()) {
     if (document.status !== "applying" && !isPlanDue(document, now)) continue;
     try {
@@ -1512,14 +1513,13 @@ async function applyDue(options, context) {
       say(`Weekly plan ${document.weekId} is on hold for a change, and that couldn't be recorded: ${error.message}`);
     }
   }
-  // The plan is created on time at night too; only its message waits for the morning.
   const text = await tendOutbox(context.outbox, {
     unkept,
     by: WEEKLY_PLAN_APPLY_JOB,
     now,
     quiet,
     timezone,
-    runsOf: context.runsOf,
+    runsOf: context.jobs.runsOf,
     send: context.sendMessage,
     asked: (question) => context.questions.asked({ ...question, now: context.now() }),
   });
@@ -1955,16 +1955,12 @@ function parseJsonOutput(stdout) {
   }
 }
 
-/** The messages of this checkout and the runs of its scheduler. Only the command itself uses them, so a test can't touch them. */
+/** The messages and the scheduled jobs of this checkout. Only the command itself uses them, so a test can't touch them. */
 function live() {
   const env = mergedEnv(projectPath(projectRoot, ".env"));
-  const cron = createGatewayCron({ root: projectRoot, env });
   return {
     outbox: createOutbox({ stateDir: resolveOpenClawStateDir(env, projectRoot) }),
-    runsOf: async (jobName) => {
-      const runs = (await cron.list()).filter(({ name }) => name === jobName).map(({ id }) => cron.runs(id, { limit: 200 }));
-      return (await Promise.all(runs)).flat();
-    },
+    jobs: createJobLookup(createGatewayCron({ root: projectRoot, env })),
   };
 }
 

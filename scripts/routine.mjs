@@ -10,7 +10,7 @@
  * mistake the assistant can correct make that command fail once, with what to
  * correct; the second time it prints what can be sent. The text is kept until
  * it has arrived (outbox.mjs), so it isn't lost when Telegram is out of reach
- * or the turn ends early.
+ * or the turn ends early, and one that is ready at night waits for the morning.
  *
  * `npm run routine -- notices` says what the scheduled routines found, sent
  * and left out in the last weeks, and why, and which messages still wait.
@@ -24,8 +24,10 @@ import { resolveOpenClawStateDir } from "./lib/commands.mjs";
 import { projectPath, readJson } from "./lib/config.mjs";
 import { mergedEnv } from "./lib/env.mjs";
 import { listMemoryEntries } from "./lib/memory.mjs";
+import { NO_JOBS, createGatewayCron, createJobLookup } from "./lib/live-cron.mjs";
 import { NO_OUTBOX, createOutbox, describeWaiting } from "./lib/outbox.mjs";
 import { owedApprovals } from "./lib/pending.mjs";
+import { waitsForMorning } from "./lib/quiet-hours.mjs";
 import { privateValues, reportCliError } from "./lib/redact.mjs";
 import { routineJobName } from "./lib/routine-cron.mjs";
 
@@ -79,6 +81,7 @@ export async function runRoutineCli(
     stdin = process.stdin,
     log = NO_ROUTINE_LOG,
     outbox = NO_OUTBOX,
+    jobs = NO_JOBS,
     owed = () => null,
   } = {},
 ) {
@@ -104,7 +107,7 @@ export async function runRoutineCli(
     : now;
 
   const at = new Date(routineNow ?? Date.now());
-  const { timezone } = schedules;
+  const { timezone, quietHours } = schedules;
 
   if (parsed.command === "notices") {
     const state = log.read();
@@ -131,8 +134,9 @@ export async function runRoutineCli(
       }
     }
     log.note({ routineId, notice, submitted, status: "printed", now: at });
-    keep("printed", notice);
-    return { routineId, text: notice.text, included: notice.included, dropped: notice.dropped.map(({ index, problems }) => ({ index, problems })) };
+    const waits = notice.included > 0 && (await waitsForMorning(at, { quietHours, timezone, cronOf: () => jobs.cronOf(run.from) }));
+    const isKept = keep(waits ? "held" : "printed", notice);
+    return { routineId, text: waits && isKept ? "NO_REPLY" : notice.text, included: notice.included, dropped: notice.dropped.map(({ index, problems }) => ({ index, problems })) };
   }
 
   const scheduled = parsed.options.scheduled === true;
@@ -146,13 +150,14 @@ export async function runRoutineCli(
   });
 }
 
-/** The log, the messages and the open approvals of this checkout. Only the command itself uses them, so a test can't write there. */
+/** The log, the messages, the jobs and the open approvals of this checkout. Only the command itself uses them, so a test can't touch them. */
 function live() {
   const env = mergedEnv(projectPath(projectRoot, ".env"));
   const stateDir = resolveOpenClawStateDir(env, projectRoot);
   return {
     log: createRoutineLog({ stateDir }),
     outbox: createOutbox({ stateDir }),
+    jobs: createJobLookup(createGatewayCron({ root: projectRoot, env })),
     owed: ({ now, timezone }) => owedApprovals({ stateDir, now, timezone, secrets: privateValues({ env }) }),
   };
 }

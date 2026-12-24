@@ -12,7 +12,7 @@ import { inQuietHours } from "../scripts/lib/quiet-hours.mjs";
 import { routineJobName } from "../scripts/lib/routine-cron.mjs";
 import { createRoutineLog } from "../scripts/lib/routine-log.mjs";
 import { createWeeklyPlanStore } from "../scripts/lib/weekly-plan-store.mjs";
-import { WEEKLY_PLAN_APPLY_JOB } from "../scripts/lib/weekly-plan-cron.mjs";
+import { WEEKLY_PLAN_APPLY_JOB, WEEKLY_PLAN_PROPOSE_JOB } from "../scripts/lib/weekly-plan-cron.mjs";
 import { fakeTodoist } from "./fixtures/fake-todoist.mjs";
 
 const MINUTE = 60_000;
@@ -33,6 +33,8 @@ function createWorld() {
     chat: [],
     telegram: true,
     schedulerAnswers: true,
+    /** The jobs' own times, as cron expressions. */
+    times: { [WEEKLY_PLAN_PROPOSE_JOB]: "0 9 * * 6", [REVIEW_JOB]: "0 19 * * 0" },
     asked: [],
     todoist: fakeTodoist(),
     outbox: createOutbox({ stateDir }),
@@ -58,9 +60,15 @@ function createWorld() {
       };
       history.set(name, [normalizeCronRun(raw), ...(history.get(name) ?? [])]);
     },
-    async runsOf(name) {
-      if (!world.schedulerAnswers) throw new Error("The Gateway doesn't answer.");
-      return history.get(name) ?? [];
+    jobs: {
+      async runsOf(name) {
+        if (!world.schedulerAnswers) throw new Error("The Gateway doesn't answer.");
+        return history.get(name) ?? [];
+      },
+      async cronOf(name) {
+        if (!world.schedulerAnswers) throw new Error("The Gateway doesn't answer.");
+        return world.times[name] ?? null;
+      },
     },
     weeklyPlan: (argv, extra = {}) =>
       runWeeklyPlanCli(argv, {
@@ -71,7 +79,7 @@ function createWorld() {
         memoryPath: join(stateDir, "memory.json"),
         questions: { asked: (question) => world.asked.push({ key: question.key, at: question.now.toISOString() }), agreed() {}, refused() {}, problemWith: () => null },
         outbox: world.outbox,
-        runsOf: world.runsOf,
+        jobs: world.jobs,
         sendMessage: async (text) => {
           if (!world.telegram) throw new Error("Telegram unreachable");
           world.chat.push(text);
@@ -106,6 +114,7 @@ function createWorld() {
         now: clock.toISOString(),
         log: createRoutineLog({ stateDir }),
         outbox: world.outbox,
+        jobs: world.jobs,
       });
       return result.text;
     },
@@ -219,7 +228,7 @@ describe("messages that arrive", () => {
       // The scheduler stops a job that takes too long, here one that waits for the run history.
       world.outbox.keep({ from: "Another job", text: "Something", status: "printed", now: world.now() });
       const never = new Promise(() => {});
-      await Promise.race([world.weeklyPlan(["apply-due"], { runsOf: () => never }), new Promise((resolve) => setTimeout(resolve, 200))]);
+      await Promise.race([world.weeklyPlan(["apply-due"], { jobs: { runsOf: () => never } }), new Promise((resolve) => setTimeout(resolve, 200))]);
       assert.equal(world.plan().status, "applied");
       await world.checksUntil("2026-12-26T20:15:00.000Z");
       assert.equal(world.chat.length, 1);
@@ -297,6 +306,13 @@ describe("messages that arrive", () => {
       await world.checksUntil("2026-12-27T18:00:00.000Z");
       assert.equal(world.plan().status, "applied");
       assert.equal(world.plan().history.filter(({ event }) => event === "held-for-morning").length, 1);
+    });
+
+    it("a plan the user wants late in the evening comes then", async () => {
+      world.times[WEEKLY_PLAN_PROPOSE_JOB] = "15 22 * * 6";
+      world.at("2026-12-26T21:15:00.000Z");
+      assert.equal((await world.weeklyPlan(["propose", "--send"])).sent, true);
+      assert.equal(world.chat.length, 1);
     });
 
     it("a plan asked for in chat is shown at once, whatever the hour", async () => {
@@ -418,6 +434,33 @@ describe("messages that arrive", () => {
       await world.checksUntil("2026-12-29T12:00:00.000Z");
       assert.deepEqual(world.chat, []);
       assert.deepEqual(waiting(), []);
+    });
+
+    it("comes in the morning when the review ran late, at night", async () => {
+      world.at("2026-12-27T20:58:00.000Z"); // The computer was asleep since the afternoon.
+      await world.run(
+        REVIEW_JOB,
+        () => {
+          world.at("2026-12-27T21:01:00.000Z");
+          return world.handIn([FINDING]);
+        },
+        { minutes: 4 },
+      );
+      await world.checksUntil("2026-12-28T05:45:00.000Z");
+      assert.deepEqual(world.chat, []);
+      await world.checksUntil("2026-12-28T12:00:00.000Z");
+      assert.equal(world.chat.length, 1);
+      assert.match(world.chat[0], /^What changed: The rental car offer ends on Tuesday/);
+      assert.deepEqual(waiting(), []);
+    });
+
+    it("comes at night when that is the time the user gave the review", async () => {
+      world.times[REVIEW_JOB] = "30 22 * * 0";
+      world.at("2026-12-27T21:30:00.000Z");
+      await world.run(REVIEW_JOB, () => world.handIn([FINDING]), { minutes: 4 });
+      assert.equal(world.chat.length, 1);
+      await world.checksUntil("2026-12-28T12:00:00.000Z");
+      assert.equal(world.chat.length, 1);
     });
 
     it("waits for the morning when it could only be sent at night", async () => {

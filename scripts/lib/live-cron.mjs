@@ -145,6 +145,19 @@ export function createLiveCron({ run, redact = (text) => text }) {
   };
 }
 
+/** What a command that runs in a job may ask about the jobs, by name: their recent runs, newest first, and their own time. */
+export function createJobLookup(cron) {
+  let listed;
+  const named = async (name) => (await (listed ??= cron.list())).filter((job) => job.name === name);
+  return {
+    runsOf: async (name) => (await Promise.all((await named(name)).map(({ id }) => cron.runs(id, { limit: 200 })))).flat(),
+    cronOf: async (name) => (await named(name))[0]?.schedule.expr ?? null,
+  };
+}
+
+/** For a caller without a scheduler, such as a test of one command. */
+export const NO_JOBS = Object.freeze({ runsOf: async () => [], cronOf: async () => null });
+
 /**
  * A read-only snapshot for status views. A failed job list makes the snapshot
  * unavailable; a failed scheduler-state read is reported next to a live job

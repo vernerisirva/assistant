@@ -74,7 +74,7 @@ export function createRoutineLog({ stateDir }) {
     /**
      * Notes what a routine handed in and what comes of it. When a run does so more than once, the last counts.
      * @param notice what the user gets, unless the run hands in something better
-     * @param status `"returned"` when a correction was asked for, `"printed"` when the text went to the job as its answer
+     * @param status `"returned"` when a correction was asked for, `"printed"` when the text was final
      * @returns whether it could be noted
      */
     note({ routineId, notice, submitted, status, now }) {
