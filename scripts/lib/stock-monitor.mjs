@@ -556,7 +556,10 @@ export function nextReportDate(calendar, { today, events = [] }) {
 /** How many days late a report is before it is worth a word: a third party's date can be a day off. */
 const MISSING_AFTER_DAYS = { confirmed: 1, estimated: 2 };
 const MISSING_UNTIL_DAYS = 14;
-/** A report can also come before its date, but not this long before: that is the one before it. */
+/**
+ * A report can also come before its date. Any that comes within this time is the one that was due, whatever period its
+ * headline gives: a headline can name the wrong one, and two reports of a company are never this close.
+ */
 const EARLY_DAYS = 21;
 const missingReportId = (entry) => `missing:${entry.key}:${entry.date}`;
 const daysAfter = (entry, at, timezone) => (Date.parse(localDate(new Date(at), timezone)) - Date.parse(entry.date)) / DAY_MS;
