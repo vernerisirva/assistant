@@ -129,6 +129,30 @@ describe("health details", () => {
       false,
     );
   });
+
+  it("are named by the word for who has one, too", () => {
+    allOf(
+      [
+        "my partner is an insomniac", "a stroke patient", "dad is hard of hearing", "recovering drug addict", "narcoleptic", "chronically ill since spring", "my mother is blind", "she was deaf from birth", "grandpa went almost blind",
+        "celiakiker, egen matsäck", "sambon är dyslektiker", "MS-sjuk", "farfar är hjärtsjuk", "njurtransplanterad", "långtidssjukskriven", "hörselskadad på ena örat", "pälsdjursallergiker", "förtidspensionär", "min bror är döv", "farfar är nästan blind",
+        "keliaakikko, omat eväät", "kaksi keliaakikkoa mukana", "vaari on sydänsairas", "syöpäpotilas", "narkomaani", "näkövammainen", "huonokuuloisille", "laktoosi-intolerantti", "työkyvyttömyyseläkkeellä", "veljeni on kuuro", "mummo on lähes sokea", "olen sokea vasemmasta silmästä",
+      ],
+      namesHealth,
+      true,
+    );
+  });
+
+  it("aren't found in words that only look like them", () => {
+    allOf(
+      [
+        "a blind shot on the 7th", "the second shot is blind", "the green is blind from the tee", "be patient with the putter", "golf addict", "transplant the tomatoes in May", "deaf to advice about grips",
+        "teknikern kommer på måndag", "musiker i ett band", "golfsjuk hela våren", "sjuan är blind från tee", "han är blind för sina fel", "färgerna är dova", "lägga patiens på tåget", "skriver krönikor", "akademiker",
+        "matemaatikko", "kriitikko lehdessä", "poliitikko naapurissa", "kronikka kaudesta", "merisairas lautalla", "kuuroja iltapäivällä", "huomenna on kuuro iltapäivällä", "sokea lyönti seiskalla",
+      ],
+      namesHealth,
+      false,
+    );
+  });
 });
 
 describe("credentials, numbers, and private finances", () => {

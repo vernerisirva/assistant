@@ -319,7 +319,22 @@ const NAMED = word(
   "kodein|morfin|opioid\\p{L}*|sertralin|citalopram|concerta|litium(?! ?-?(?:batteri|jon))|statiner|betablockerare|kejsarsnitt\\p{L}*|ogonlaser\\p{L}*|(?:gra|gron) starr|fargblind\\p{L}*|dyslexi\\p{L}*|myrkrypning\\p{L}*|gnissl\\p{L}* tander|tandgnissl\\p{L}*|bettsken\\p{L}*|prostata\\p{L}*|urinblas\\p{L}*|inkontinen\\p{L}*|hemorrojd\\p{L}*|forstoppning\\p{L}*|diarre\\p{L}*|gikt(?:en)?|skolios\\p{L}*|benskorhet|fibromyalgi\\p{L}*|lunginflammation\\p{L}*|bronkit\\p{L}*|halsfluss\\p{L}*|blindtarm\\p{L}*|magsar\\p{L}*|njursten\\p{L}*|dialys\\p{L}*|koncentrationstablett\\p{L}*|overviktig\\p{L}*|krampanfall\\p{L}*|epilepti\\p{L}*",
   "kodeiini\\p{L}*|morfiini\\p{L}*|sertraliini\\p{L}*|sitalopraami\\p{L}*|concerta(?:n|a|ssa)?|statiini\\p{L}*|beetasalpaa\\p{L}*|keisari(?:n)?leikkau\\p{L}*|kuum(?:at|ia) aal(?:lot|toja)|kaihi\\p{L}*|glaukooma\\p{L}*|varisoke\\p{L}*|lukihairio\\p{L}*|ankytt\\p{L}*|levottom(?:at|ien) jal(?:at|kojen)|purentakisko\\p{L}*|eturauha\\p{L}*|virtsa\\p{L}*|perapukam\\p{L}*|ummetu\\p{L}*|ripuli\\p{L}*|kihti|kihdin|kihtia|skolioosi\\p{L}*|osteoporoosi\\p{L}*|keuhkokuume\\p{L}*|umpilisak\\p{L}*|mahahaava\\p{L}*|sappikiv\\p{L}*|munuais(?!pa(?:ta|isti|toja))\\p{L}*|(?:maksa|rasva|veri)-?arvo\\p{L}*|dialyysi\\p{L}*|sydamentahdisti\\p{L}*|muisti(?:tutkimu|sairau)\\p{L}*|oikomis(?:hoi|rau|kalvo)\\p{L}*|hammasrau\\p{L}*|hengenahdistu\\p{L}*|ylipainoi\\p{L}*|kaamosmasennu\\p{L}*",
 );
-const findsHealth = finds([HEALTH, CARE, MIND, NAMED]);
+// Who has it: "keliaakikko", "njursjuk", "stroke patient". Not a "golf addict", "svartsjuk" (jealous) or "kriitikko" (a critic).
+const WHO = word(
+  "insomniacs?|narcolep\\p{L}*|(?:para|quadri|tetra)plegi\\p{L}*|amputees?|ha?emophili\\p{L}*|arthriti\\p{L}*|hypochondriacs?|neurodiver\\p{L}*|hard of hearing|deaf in (?:one|the|my|his|her|their)|(?:hearing|sight|vision|visually|physically|mentally)[ -]impaired|partially sighted|immunocompromised|cystic fibrosis|" +
+    "(?:stroke|heart|kidney|liver|lung|organ|bone marrow|stem cell) transplant\\p{L}*|transplant (?:recipients?|patients?|list)|(?:stroke|heart|kidney|liver|lung|dialysis|transplant|ms) patients?|(?:stroke|heart attack) survivors?|on dialysis|chronically ill|long[ -]term sick|disability (?:benefits?|pension|allowance)|(?:drug|gambling|heroin|cocaine|opioid|pill) addicts?|sleepwalk\\p{L}*",
+  "(?:celiaki|anorekti|dyslekti|psoriati|narkolepti|hypokondri|kroni)ker\\p{L}*|narkoman\\p{L}*|\\p{L}*allergiker\\p{L}*|(?:hjart|karl|lung|njur|lever|blodar|mag|tarm|hud|led|skoldkortel|socker|cancer|reuma|demens|parkinson|alzheimer|langtids|ms|kol|ibs|kroniskt )-?sjuk(?:a|t|skriv\\p{L}*)?|\\p{L}+sjukdom\\p{L}*|(?:\\p{L}{3,}|ms-|ibs-|kol-)patient(?:en|er|erna)?|" +
+    "(?:horsel|syn|hjarn)skad\\p{L}*|(?:horsel|syn)nedsatt\\p{L}*|synsvag\\p{L}*|(?:hiv|hepatit)-?(?:smitta|bara)\\p{L}*|infektionskanslig\\p{L}*|\\p{L}*transplanterad\\p{L}*|stomi\\p{L}*|(?:sjuk|fortids)pension\\p{L}*|(?:tablett|lakemedels|alkohol|drog|spel)(?:missbruk|beroende)\\p{L}*",
+  "(?:keliaaki|anorekti|dyslekti|psoriaati|narkolepti|hypokondri|hemofiili|krooni)k(?:ko|on|ot|oi|ol|os|oj)\\p{L}*|narkomaani\\p{L}*|luulosair\\p{L}*|(?!meri|matka)\\p{L}+saira(?:s|an|at|ana|aksi|alle|alla|asta|ita|iden|us|uden|utta|uksi\\p{L}*)|\\p{L}*potila(?:s|an|at|ana|aksi|alle|alla|sta|ita|iden)|\\p{L}+tauti(?:nen|set|sen|sia)|" +
+    "(?:huono|heikko)(?:kuuloi|nakoi)\\p{L}*|(?:kuulo|nako|liikunta|kehitys|puhe)vamma\\p{L}*|kuuroutu\\p{L}*|uneton|(?:elin|munuais|maksa|sydan|keuhko|kantasolu)n?siir(?:to|ro)\\p{L}*|hiv-?tartun\\p{L}*|immuunipuut\\p{L}*|vajaakuntoi\\p{L}*|(?:tyokyvyttomyys|sairaus)elak\\p{L}*|tyokyvyto\\p{L}*|intolerant(?:ti|it|in|teja)\\p{L}*|intoleranssi\\p{L}*",
+);
+// "My mother is blind", but not "the second shot is blind" or "deaf to advice".
+const SENSES = word(
+  "(?:i am|i'm|(?:he|she)(?:'s| is| was| went)|they(?:'re| are| were)|(?:(?:my|his|her|our|their) \\p{L}+|(?:grand)?(?:mother|father|ma|pa)|mum|mom|dad)(?:'s| is| was| went| has been)) (?:\\p{L}+ ){0,2}(?:blind|deaf)(?! (?:to|from the))",
+  "(?:jag|han|hon|hen|(?:min|mitt|hans|hennes|var|vart|deras) \\p{L}+|(?:mor|far)(?:mor|far)|mamma|pappa|bror|syster|sonen|dottern) (?:ar|var|blev|har blivit) (?:\\p{L}+ ){0,2}(?:blind|dov)(?! for)",
+  "(?:olen|(?:han|(?:mun|meidan|hanen) \\p{L}+|\\p{L}+(?:ni|mme|nsa)|aiti|isa|mummo|mummi|ukki|vaari|veli|sisko|poika|tytar|vaimo|mies|lapsi) (?:on|oli)) (?:\\p{L}+ ){0,2}(?:sokea|kuuro)|sokeutu\\p{L}*",
+);
+const findsHealth = finds([HEALTH, CARE, MIND, NAMED, WHO, SENSES]);
 /** Whether a text names a health detail: a condition, a symptom, an injury, a medicine, or care. */
 export const namesHealth = (value) => findsHealth(value) || /(?<!\p{L})(?:smärta|värken)(?!\p{L})/u.test(spelled(value));
 
