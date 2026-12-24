@@ -384,18 +384,27 @@ function unitOf({ start, end }, text) {
   return (UNITS_AFTER.find(([, words]) => words.test(after)) ?? UNITS_BEFORE.find(([, words]) => words.test(before)))?.[0] ?? null;
 }
 
-/** Whether a number the page gives in that unit can be this figure. One without a unit may have it in its table's head. */
-function fitsUnit(shown, { unit, scale }) {
+/** "1 000 EUR" at the head of a table. */
+const THOUSANDS = new RegExp(`(?<!\\d[ .,]?)1[ .,]?000 ?${CURRENCY}|${CURRENCY} ?1[ .,]?000(?![ .,]?\\d)`, "iu");
+const SCALES_NAMED = Object.entries(SCALE_WORDS).map(([scale, words]) => [scale, new RegExp(`(?<!\\p{L})(?:${words})`, "iu")]);
+/** The scales a text names, anywhere in it. */
+const scalesIn = (text) => SCALES_NAMED.filter(([scale, words]) => words.test(text) || (scale === "thousands" && THOUSANDS.test(text))).map(([scale]) => scale);
+
+/**
+ * Whether a number the page gives in that unit can be this figure. One without a unit may have it in its table's head,
+ * and an amount its scale in the rest of its sentence: "from SEK 1,143 to SEK 1,234 million".
+ */
+function fitsUnit({ unit: shown, scales }, { unit, scale }) {
   if (shown === null) return true;
-  if (shown === "units") return unit === "currency" || unit === "per_share";
+  if (shown === "units") return unit === "per_share" || (unit === "currency" && (scale === "units" || scales.includes(scale)));
   return shown === (unit === "percent" ? "percent" : scale);
 }
 
 /** The words that make a figure an adjusted one: in its name, before it with nothing between, or right after it. */
-const ADJUSTED_WORDS = "justera|adjusted|underliggande|underlying|jämförelsestörande|comparable|oikais|vertailukelpoi";
+const ADJUSTED_WORDS = "justera|adjusted|underliggande|underlying|comparable|oikais|vertailukelpoi(?!suu)|(?:exkl\\p{L}*\\.?|excluding|excl\\.?|före|before|ilman) (?:\\p{L}+ ){0,2}(?:jämförelsestörande|comparab|vertailukelpoisuu)";
+/** What a page has to say somewhere before a figure of it can be called so. */
+const BASES_NAMED = { adjusted: new RegExp(`${ADJUSTED_WORDS}|ex[kc]l|normali[sz]|pro ?forma|ilman`, "iu"), organic: /organi|orgaani/iu };
 const [ADJUSTED, ADJUSTED_BEFORE, ADJUSTED_AFTER] = [`(?:${ADJUSTED_WORDS})`, `(?:${ADJUSTED_WORDS})[^\\d.,:;()]*$`, `^[ ,(-]{0,3}(?:${ADJUSTED_WORDS})`].map((words) => new RegExp(words, "iu"));
-/** "1 000 EUR" at the head of a table. */
-const THOUSANDS = new RegExp(`(?<!\\d[ .,]?)1[ .,]?000 ?${CURRENCY}|${CURRENCY} ?1[ .,]?000(?![ .,]?\\d)`, "iu");
 // A full stop, unless it only shortens a word: "approx. SEK 1,234.5 million".
 const SENTENCE_END = /(?<=[\p{L}\d)%][.!?])(?<!(?<!\p{L})(?:approx|appr|ca|incl|excl|inkl|exkl|resp|milj|mill|mio|[Nn]o|nr)\.) (?=\p{Lu})/u;
 /** How far from its name a figure can stand, in characters: a table row has the figures of several periods. */
@@ -409,8 +418,9 @@ const wordsOf = (name) => name.normalize("NFC").match(/\p{L}+|\p{N}+/gu) ?? [];
 
 /**
  * The numbers beside a figure's name on a page, in the same sentence or table row and near it: those after it, or
- * those before it when none comes after. `{ value, isNegative, unit, isAdjusted }`, or null when the page doesn't have
- * the name.
+ * those before it when none comes after. `{ value, isNegative, unit, scales, isAdjusted }`, or null when the page doesn't
+ * have the name. `isAdjusted` is null where its sentence says adjusted before, maybe of this one too: "adjusted EBITA was
+ * 120, a margin of 12%".
  */
 function numbersBeside(label, text) {
   // A long word may have another ending: "nettoomsättning", "Nettoomsättningen".
@@ -421,7 +431,10 @@ function numbersBeside(label, text) {
   for (const line of String(text ?? "").split("\n")) {
     if (line.search(name) < 0) continue;
     for (const sentence of line.split(SENTENCE_END)) {
-      for (const { 0: found, index } of sentence.matchAll(name)) {
+      const places = [...sentence.matchAll(name)];
+      const scales = places.length > 0 ? scalesIn(sentence) : [];
+      const firstAdjusted = places.length > 0 ? sentence.search(ADJUSTED) : -1;
+      for (const [place, { 0: found, index }] of places.entries()) {
         numbers ??= [];
         if ((named += 1) > MOST_NAMED) return numbers;
         const from = Math.max(0, index - REACH.before);
@@ -429,14 +442,17 @@ function numbersBeside(label, text) {
         const blank = (cut) => " ".repeat(cut.length);
         // What the reach cuts in two is no number.
         const near = sentence.slice(from, to).replace(from > 0 ? /^[\d.,\s]+/ : /^$/, blank).replace(to < sentence.length ? /[\d.,\s]+$/ : /^$/, blank);
-        const next = sentence.slice(index + found.length, index + found.length + 25);
-        const isAdjusted = ADJUSTED.test(found) || ADJUSTED_BEFORE.test(sentence.slice(Math.max(0, index - 40), index)) || ADJUSTED_AFTER.test(next);
+        const next = sentence.slice(index + found.length, index + found.length + 60);
+        const isNamedSo = ADJUSTED.test(found) || ADJUSTED_BEFORE.test(sentence.slice(Math.max(0, index - 40), index)) || ADJUSTED_AFTER.test(next);
+        const isAdjusted = isNamedSo || (firstAdjusted >= 0 && firstAdjusted < index ? null : false);
         // "Liikevoitto-% 8,9": the name itself says it.
         const isPercent = /^[ ,(-]{0,3}(?:%|procent)/i.test(next);
         const around = [...numbersOf(near)].map((number) => ({ ...number, start: from + number.start, end: from + number.end }));
         const after = around.filter(({ start }) => start >= index + found.length);
-        for (const { value, isNegative, start, end } of after.length > 0 ? after : around.filter(({ start }) => start < index)) {
-          numbers.push({ value, isNegative, isAdjusted, unit: unitOf({ start, end }, sentence) ?? (isPercent ? "percent" : null) });
+        // "EBIT 610, justerat EBIT 649": each name has its own.
+        const own = after.filter(({ start }) => start < (places[place + 1]?.index ?? Infinity));
+        for (const { value, isNegative, start, end } of [own, after].find((list) => list.length > 0) ?? around.filter(({ start }) => start < index)) {
+          numbers.push({ value, isNegative, isAdjusted, scales, unit: unitOf({ start, end }, sentence) ?? (isPercent ? "percent" : null) });
         }
       }
     }
@@ -562,7 +578,7 @@ function readPage(pages, url) {
 /**
  * Checks a figure against the page it cites, as the helper read it: both
  * values must stand beside the figure's name there, in its unit and scale,
- * and neither as an adjusted nor only as a negative one unless the figure is
+ * and as an adjusted, an organic or a negative one exactly when the figure is
  * given so. A page the helper couldn't read checks nothing, so its figure is
  * refused.
  */
@@ -576,14 +592,20 @@ export function checkMetricOnPage(metric, pages) {
     if (!point) continue;
     const shown = beside.filter(({ value }) => numberKey(value) === numberKey(point.value));
     if (shown.length === 0) return { problem: `${field}.value: ${point.value} isn't beside “${label}” on the cited page, in the same sentence or table row; give it exactly as that page writes it (same scale, such as 1234.5 for "1 234,5"), with the words beside it as the label, cite the page that shows it, or leave the figure out` };
-    const fitting = shown.filter(({ unit }) => fitsUnit(unit, metric));
-    if (fitting.length === 0) return { problem: `${field}.value: beside “${label}” the page gives ${point.value} ${shown[0].unit === "units" ? "as an amount" : /^a /.test(shown[0].unit) ? `as ${shown[0].unit}` : `in ${shown[0].unit}`}; give the figure itself, with its own unit and scale` };
-    const named = metric.basis === "reported" ? fitting.filter(({ isAdjusted }) => !isAdjusted) : fitting;
-    if (named.length === 0) return { problem: `basis: the page calls ${point.value} an adjusted figure; say adjusted, or give the reported one` };
+    const fitting = shown.filter((number) => fitsUnit(number, metric));
+    if (fitting.length === 0) return { problem: `${field}.value: beside “${label}” the page gives ${point.value} ${shown[0].unit === "units" ? "as an amount without a scale" : /^a /.test(shown[0].unit) ? `as ${shown[0].unit}` : `in ${shown[0].unit}`}; give the figure itself, with its own unit and scale` };
+    // Where the page has the figure both ways, it says which is which. Otherwise a heading may say it for a whole table.
+    const hasAdjusted = beside.some((number) => number.isAdjusted && fitsUnit(number, metric));
+    const isSaid = BASES_NAMED[metric.basis]?.test(page.text) ?? true;
+    const named = fitting.filter(({ isAdjusted }) => {
+      if (metric.basis === "reported") return !isAdjusted;
+      return metric.basis === "adjusted" && hasAdjusted ? isAdjusted !== false : isSaid;
+    });
+    if (named.length === 0) return { problem: metric.basis === "reported" ? `basis: the page calls ${point.value} an adjusted figure; say adjusted, or give the reported one` : `basis: the page doesn't call ${point.value} ${metric.basis}; say reported, or other when it is neither, or give the ${metric.basis} one` };
     if (point.value > 0 && named.every(({ isNegative }) => isNegative)) return { problem: `${field}.value: the page shows ${point.value} only as negative; check the sign` };
   }
   // A table gives its scale in its head, so the page must name the one given, if it names any.
-  const scales = Object.keys(SCALE_WORDS).filter((scale) => new RegExp(`(?<!\\p{L})(?:${SCALE_WORDS[scale]})`, "iu").test(page.text) || (scale === "thousands" && THOUSANDS.test(page.text)));
+  const scales = scalesIn(page.text);
   if (metric.unit === "currency" && metric.scale !== "units" && scales.length > 0 && !scales.includes(metric.scale)) return { problem: `scale: the page gives amounts in ${scales.join(" and ")}, not ${metric.scale}` };
   return { problem: null };
 }

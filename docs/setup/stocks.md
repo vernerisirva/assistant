@@ -156,7 +156,8 @@ For a critical or important official release that the stock's level would alert,
 
 - a source isn't one of the listed pages (a tracking parameter or fragment aside), even on the same site;
 - a figure's value doesn't stand beside its name on the page it cites. The submission gives the page's own words for the figure (`source.label`), and the value, in any of the Nordic and English number formats, must be in the same sentence or table row, near those words. A number elsewhere on the page proves nothing ("the last 12 months" is no margin of 12%);
-- the page gives that value as something else: in percent or percentage points, in another scale, as a length of time or a date, as an adjusted figure when it is submitted as reported, or only as negative when it is submitted as positive;
+- the page gives that value as something else: in percent or percentage points, in another scale ("SEK 1,234" is millions only when its sentence says so), as a length of time or a date, or only as negative when it is submitted as positive;
+- it is submitted as reported and the page calls it adjusted, or as adjusted or organic and the page doesn't call it that;
 - a figure, a number in quoted guidance or a deadline cites a page the helper can't read: a PDF (there is no PDF reader), or GlobeNewswire's site, which refuses robots. Those releases are analysed in words, with the limitation stated; their figures are never shown unchecked;
 - a figure lacks its unit, scale, currency or basis (reported, adjusted, organic), or its period isn't the report's own quarter or year to date;
 - quoted guidance has a number its page doesn't show, or shows only as something else, or a deadline is a date its page doesn't state;

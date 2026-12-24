@@ -1,5 +1,5 @@
 // Every figure Hilla gives from a report stands beside its own name on the report's page, in the unit and scale it has there.
-// The pages are built as real Nordic releases are, with invented companies and figures.
+// The pages are worded and built as real Nordic releases are; the company is invented.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { analysisSources, pageNumbers, pageText, sourceKey, validateAnalysis } from "../scripts/lib/stock-analysis.mjs";
@@ -73,6 +73,14 @@ describe("A figure of a report", () => {
       ["<p>EBIT 610, justerat EBIT 649 Mkr</p>", { label: "EBIT", value: 610 }],
       ["<p>Justerat EBITA var 120 Mkr och EBIT 100 Mkr</p>", { label: "EBIT", value: 100 }],
       ["<p>SEK million 88 in comparable operating profit</p>", { label: "operating profit", value: 88, basis: "adjusted" }],
+      ["<p>EBIT 610, justerat EBIT 649 Mkr</p>", { label: "EBIT", value: 649, basis: "adjusted" }],
+      ["<p>EBIT och justerat EBIT uppgick till 610 respektive 649 Mkr</p>", { label: "EBIT", value: 610 }],
+      ["<p>Justerat rörelseresultat uppgick till 340 (270) Mkr, motsvarande en rörelsemarginal om 15,5 (14,5) procent.</p><p>Justerad rörelsemarginal 15,5 procent</p>", { label: "rörelsemarginal", value: 15.5, prior: 14.5, unit: "percent", basis: "adjusted" }],
+      ["<h2>Justerade nyckeltal</h2><table><tr><td>EBITA, Mkr<td>649<td>500</table>", { label: "EBITA", value: 649, prior: 500, basis: "adjusted" }],
+      ["<p>Jämförelsestörande poster uppgick till 35 Mkr</p>", { label: "Jämförelsestörande poster", value: 35 }],
+      ["<p>Net sales rose from SEK 1,143 to SEK 1,234 million.</p>", { label: "Net sales", value: 1234, prior: 1143 }],
+      ["<p>Nettoomsättningen uppgick till SEK 1 234 567</p>", { label: "Nettoomsättningen", value: 1234567, scale: "units" }],
+      ["<p>Omsättningen växte med 16,6 procent, varav organiskt 6,5 procent.</p>", { label: "Omsättningen", value: 6.5, unit: "percent", basis: "organic" }],
     ]) assert.equal(problemWith(html, figure), null, `${figure.label} ${figure.value}`);
   });
 
@@ -103,7 +111,7 @@ describe("A figure of a report", () => {
       [{ label: "Bruttomarginalen", value: 1.9, unit: "percent" }, /1\.9 .*in percentage points/],
       [{ label: "Nettoomsättningen", value: 2236, scale: "thousands" }, /2236 .*in millions/],
       [{ label: "diagrammen", value: 12, unit: "count", scale: "units" }, /12 .*as a length of time/],
-      [{ label: "Resultatet per aktie", value: 1.16, unit: "percent" }, /1\.16 .*as an amount/],
+      [{ label: "Resultatet per aktie", value: 1.16, unit: "percent" }, /1\.16 .*as an amount without a scale/],
     ]) assert.match(problemWith(BULLETS, figure) ?? "accepted", wrong, `${figure.label} ${figure.value}`);
     assert.match(problemWith("<p>Bolagsstämma: Nettoomsättning september 2026, datum 28 oktober</p>", { label: "Nettoomsättning", value: 2026 }) ?? "accepted", /2026 as a date/);
     assert.match(problemWith("<p>Liikevaihto 30. syyskuuta</p>", { label: "Liikevaihto", value: 30 }) ?? "accepted", /30 as a date/);
@@ -114,6 +122,12 @@ describe("A figure of a report", () => {
     assert.match(problemWith("<p>Nettolåneskuld, justerad, uppgick till 220 MSEK</p>", { label: "Nettolåneskuld", value: 220 }) ?? "accepted", /basis: the page calls 220 an adjusted figure/);
     assert.match(problemWith(TABLE, { label: "EBIT-marginal", value: 14, unit: "percent" }) ?? "accepted", /basis: the page calls 14 an adjusted figure/);
     assert.match(problemWith(TABLE, { label: "Justerad EBIT-marginal", value: 14, unit: "percent" }) ?? "accepted", /basis: the page calls 14 an adjusted figure; say adjusted/);
+    assert.match(problemWith("<p>EBIT 610, justerat EBIT 649 Mkr</p>", { label: "EBIT", value: 649 }) ?? "accepted", /basis: the page calls 649 an adjusted figure/);
+    assert.match(problemWith("<p>Rörelseresultatet exklusive jämförelsestörande poster uppgick till 120 Mkr</p>", { label: "Rörelseresultatet", value: 120 }) ?? "accepted", /basis: the page calls 120 an adjusted figure/);
+    assert.match(problemWith("<p>EBIT 610, justerat EBIT 649 Mkr</p>", { label: "EBIT", value: 610, basis: "adjusted" }) ?? "accepted", /basis: the page doesn't call 610 adjusted/);
+    for (const basis of ["adjusted", "organic"]) assert.match(problemWith("<p>Operating margin 12%</p>", { label: "Operating margin", value: 12, unit: "percent", basis }) ?? "accepted", new RegExp(`basis: the page doesn't call 12 ${basis}`));
+    assert.match(problemWith("<p>Net sales SEK 1,234</p>", { label: "Net sales", value: 1234 }) ?? "accepted", /1234 .*as an amount without a scale/);
+    assert.match(problemWith("<p>Net sales per employee was SEK 1,234.</p><p>Net sales amounted to SEK 5 million.</p>", { label: "Net sales per employee", value: 1234 }) ?? "accepted", /1234 .*as an amount without a scale/);
     assert.match(problemWith(BULLETS, { label: "Kassaflödet från den löpande verksamheten", value: 370 }) ?? "accepted", /only as negative/);
     assert.match(problemWith(BULLETS, { label: "Resultatet per aktie", value: 1.16, prior: 0.75, unit: "per_share" }) ?? "accepted", /prior\.value: the page shows 0\.75 only as negative/);
   });
