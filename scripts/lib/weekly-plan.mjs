@@ -18,6 +18,7 @@ import { YES_TO, isPlainYes } from "./approval-language.mjs";
 import { buildTodoistCreatePlan } from "./todoist-create.mjs";
 import { localDateInTimeZone } from "./routine-skips.mjs";
 import { isFood, namesOfIngredient, namesOfMeal } from "./food-words.mjs";
+import { saysItLasts } from "./lasting-words.mjs";
 import {
   DEFAULT_RECIPE_LANGUAGE,
   RecipeInputError,
@@ -162,20 +163,23 @@ export function formatLocalDateTime(iso, timezone = WEEKLY_PLAN_TIMEZONE) {
 
 /**
  * Builds the stored planner inputs for a new proposal. Targets come from the
- * agent when it supplied them, then from the previous plan, then from config,
- * so a normal week needs no questions at all. The golf week is not part of
+ * agent when it supplied them, then from the user's usual counts, then from
+ * config, so a normal week needs no questions at all. The usual counts are kept
+ * beside them (`usual`), so what one week gets never becomes the next week's
+ * start. The golf week is not part of
  * these inputs: it comes from the user's own answers (golf-week.mjs), and
  * `golf` stays null until they are complete. A saved practice focus passed as
  * golfPracticeFocus is not that week's focus, so it is accepted and ignored.
  *
  * @param food the food config, needed to give dishes the user added their
  *   own cooking sessions
+ * @param usual the user's usual counts, `{ targets, since }` (usualCounts)
  * @param language the recipe language when the input names none: a saved
  *   preference, else the food config's default
  * @param asked the user asked for this plan in chat, so the counts and dishes
  *   in the input are their request and beat the preferences beside them
  */
-export function buildInitialPlanInputs(rawInput = {}, { config, food: foodConfig, weekStart, previousTargets, language, asked = false } = {}) {
+export function buildInitialPlanInputs(rawInput = {}, { config, food: foodConfig, weekStart, usual, language, asked = false } = {}) {
   const input = requireObject(rawInput ?? {}, "Weekly plan input");
   rejectUnknownKeys(input, [
     "weekStart",
@@ -192,23 +196,20 @@ export function buildInitialPlanInputs(rawInput = {}, { config, food: foodConfig
   const start = input.weekStart ?? weekStart;
   weekDates(start);
 
-  const targets = { ...config.defaultTargets };
-  for (const key of TARGET_KEYS) {
-    if (previousTargets?.[key] !== undefined) targets[key] = previousTargets[key];
-  }
+  const usualTargets = Object.fromEntries(
+    TARGET_KEYS.map((key) => [key, requireTargetCount(usual?.targets[key] ?? config.defaultTargets[key] ?? 0, key, config)]),
+  );
+  const targets = { ...usualTargets };
   for (const [key, value] of Object.entries(input.targets ?? {})) {
     if (LEGACY_GOLF_TARGETS.includes(key)) continue;
     targets[requireTargetKey(key)] = requireTargetCount(value, key, config);
   }
-  for (const key of Object.keys(targets)) {
-    if (!TARGET_KEYS.includes(key)) delete targets[key];
-  }
-  for (const key of TARGET_KEYS) targets[key] = requireTargetCount(targets[key] ?? 0, key, config);
   normalizeTextList(input.golfPracticeFocus, "golfPracticeFocus", { max: 5 });
 
   const inputs = {
     weekStart: start,
     targets,
+    usual: { targets: usualTargets, since: usual?.since ?? null },
     days: normalizeDayLoads(input.days ?? {}, start),
     skipDays: [],
     preferences: normalizePreferences(input.preferences ?? {}, start, config),
@@ -479,11 +480,6 @@ export function buildWeeklyPlan(inputs, { config, food: foodConfig, today = null
     notes,
     question: inputs.question,
   };
-}
-
-/** How many sessions of each activity the next week starts from: a version's own, without one skipped or added just this once. */
-export function usualTargets({ inputs, plan }) {
-  return Object.fromEntries(Object.entries(plan.targets).map(([activity, count]) => [activity, count - (inputs.oneOffs?.[activity] ?? 0)]));
 }
 
 /** The golf week for these inputs, or null for a plan without one. */
@@ -993,6 +989,7 @@ function buildOperations({ inputs, config, placements, golf, golfDays, recipes, 
 
 const CHANGE_KEYS = Object.freeze([
   "targets",
+  "usual",
   "moves",
   "activityDays",
   "skip",
@@ -1025,6 +1022,13 @@ const GOLF_CHANGE_HINT =
  * one (meal prep +1, shown in the change summary), so no dish is ever on the
  * food plan or the shopping list without its own cooking task.
  *
+ * What the user asks for holds for this week. Only a number they say should
+ * hold from now on (`usual`, with their words) is where the next weeks start,
+ * too. An open plan gets it at once, unless the same message says something
+ * else for its week; an applied one only through `targets`. When their words
+ * don't clearly say that it should last, it doesn't, and the reply says how to
+ * make it last.
+ *
  * What the user asks for now beats their preferences and what they said
  * before: a number of sessions uses the days they usually avoid when it must
  * (`askedCounts`), and a dish they name is cooked although they had ruled out
@@ -1046,14 +1050,15 @@ const GOLF_CHANGE_HINT =
  * is only about the tasks that couldn't be created (`applied.retry`).
  *
  * @param golfContext `{ today, previousWeek, normalWeekText }` for golf changes
+ * @param usual the user's usual counts as last kept (usualCounts); `now` dates a change to them
  * @param applied `{ today, replan, retry }` when the plan's tasks already exist
- * @returns `{ inputs, summary, note, moves, golfLeftOut }`: the changed inputs,
+ * @returns `{ inputs, summary, note, moves, golfLeftOut, usualStays }`: the changed inputs,
  *   what changed in the user's terms, each session that goes to another day,
  *   and the days "golf only on …" leaves out
  * @throws GolfInputError when a golf change cannot be traced to the user's words
  * @throws RecipeInputError when a recipe the user supplied is incomplete
  */
-export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges, { config, food, golfContext = {}, applied = null } = {}) {
+export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges, { config, food, golfContext = {}, applied = null, usual = null, now = null } = {}) {
   const changes = requireObject(rawChanges ?? {}, "Weekly plan changes");
   rejectUnknownKeys(changes, CHANGE_KEYS, "weekly plan changes");
   const substantive = Object.keys(changes).filter((key) => key !== "note");
@@ -1065,6 +1070,10 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
   const inputs = structuredClone(previousInputs);
   const weekStart = inputs.weekStart;
   const summary = [];
+  const { lasting, unclear } = readUsual(changes.usual, config);
+  const known = newerUsual(inputs.usual, usual);
+  if (known) inputs.usual = structuredClone(known);
+  if (Object.keys(lasting).length > 0) inputs.usual = { targets: { ...known?.targets, ...lasting }, since: new Date(now ?? Date.now()).toISOString() };
   // Plans stored before recipes were required have no language or portions,
   // and keep each session's dish only in food.prep.
   inputs.food.language ??= defaultLanguage(food);
@@ -1088,7 +1097,10 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
   };
   // A change to an applied plan starts from the sessions the plan has: "gym 3 times" counts them, and none is added to make up a number.
   if (applied) for (const key of TARGET_KEYS) inputs.targets[key] = existingOf(key) + settledOf(key) + pins.filter((pin) => pin.activity === key).length;
-  const counted = new Set([...Object.keys(changes.targets ?? {}), ...Object.keys(changes.activityDays ?? {})]);
+  const isSaidOfWeek = (activity) => changes.targets?.[activity] !== undefined || changes.activityDays?.[activity] !== undefined;
+  const ofOpenWeek = applied ? [] : Object.entries({ ...lasting, ...unclear }).filter(([activity]) => !isSaidOfWeek(activity));
+  const targets = { ...changes.targets, ...Object.fromEntries(ofOpenWeek) };
+  const counted = new Set([...Object.keys(targets), ...Object.keys(changes.activityDays ?? {})]);
   // The newest word wins: a day that is off loses what the user had put there too, except what this same change puts there or says stays.
   const comingNow = new Set();
   const offWithDay = [];
@@ -1111,16 +1123,17 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     if (inputs.golf && !isOff(date) && !inputs.golf.unavailableDays.includes(date) && (!applied || applied.replan)) giveBackGolf(inputs.golf, date);
   };
 
-  for (const [key, value] of Object.entries(changes.targets ?? {})) {
+  for (const [key, value] of Object.entries(targets)) {
     if (LEGACY_GOLF_TARGETS.includes(key)) throw new Error(GOLF_CHANGE_HINT);
     const activity = requireTargetKey(key);
     const next = requireTargetCount(value, key, config);
     const before = inputs.targets[activity];
     inputs.askedCounts = [...new Set([...(inputs.askedCounts ?? []), activity])];
-    if (!applied) delete inputs.oneOffs?.[activity];
     if (next === before) continue;
     inputs.targets[activity] = next;
-    summary.push(`${TARGET_LABELS[activity]} ${before} → ${next}`);
+    const lasts = !applied && lasting[activity] === next;
+    summary.push(`${TARGET_LABELS[activity]} ${before} → ${next}${lasts ? " from now on" : ""}`);
+    if (lasts) delete lasting[activity];
     if (next < before) {
       // Sessions cooking a dish the user asked for go last.
       const asked = new Set(addedIds());
@@ -1171,6 +1184,10 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     summary.push(`${SCHEDULE_LABELS[activity]} ${shortWeekday(from)} → ${shortWeekday(to)}`);
   }
 
+  // The rest of what should last. The tasks of an applied week wait for their own approval; this doesn't.
+  const kept = nameCounts(lasting);
+  if (kept) summary.push(applied ? `Saved for the weeks after: ${kept}` : `${kept[0].toUpperCase()}${kept.slice(1)} from now on`);
+
   // "Gym on Tuesday and Thursday": that activity's sessions go exactly on the
   // named days, whatever the planner chose, and a session already in Todoist
   // on another day still counts.
@@ -1199,7 +1216,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
       for (const pin of pins) if (pin.activity === activity) comingNow.add(pin);
       noLongerSkipped(activity, dates);
       inputs.targets[activity] = next;
-      if (!applied) delete inputs.oneOffs?.[activity];
+      inputs.daysNamed = [...new Set([...(inputs.daysNamed ?? []), activity])];
       summary.push(`${TARGET_LABELS[activity]} ${dates.map(shortWeekday).join(", ")}`);
     }
   }
@@ -1213,14 +1230,11 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
   };
   const isOn = (entry, activity, date) => entry.activity === activity && entry.date === date;
   const sessionOn = (activity, date) => pins.find((pin) => isOn(pin, activity, date));
-  // The plan's sessions are counted again after one less (Math.min) or more (Math.max), so no other day makes up for it. That
-  // says nothing about next week, which starts from the plan as it was applied (usualTargets).
-  const countOnce = (activity, pick) => {
+  // The plan's sessions are counted again after one less (Math.min) or more (Math.max), so no other day makes up for it.
+  const countAgain = (activity, pick) => {
     if (counted.has(activity)) return;
-    const before = inputs.targets[activity];
     const planned = existingOf(activity) + settledOf(activity) + pins.filter((pin) => pin.activity === activity).length;
-    inputs.targets[activity] = requireTargetCount(pick(before, planned), activity, config);
-    if (!applied) inputs.oneOffs = { ...inputs.oneOffs, [activity]: (inputs.oneOffs?.[activity] ?? 0) + inputs.targets[activity] - before };
+    inputs.targets[activity] = requireTargetCount(pick(inputs.targets[activity], planned), activity, config);
   };
   for (const entry of changes.skip ?? []) {
     const { activity, date } = readSession(entry, "skip");
@@ -1235,7 +1249,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     if (!session) continue;
     pins = pins.filter((pin) => pin !== session);
     if (session.mealId) inputs.food.addedMeals = inputs.food.addedMeals.filter((meal) => (typeof meal === "string" ? meal : meal.id) !== session.mealId);
-    countOnce(activity, Math.min);
+    countAgain(activity, Math.min);
   }
   // "Thursday's gym after all", "add stretching on Friday": one session on that day, beside the others. One that is there
   // already stays. In an applied plan its task may never have been made, or be gone: comparing with Todoist tells.
@@ -1253,7 +1267,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     if (!pins.includes(session)) {
       pins.push(session);
       inputs.existing = inputs.existing.filter((task) => !own.includes(task));
-      countOnce(activity, Math.max);
+      countAgain(activity, Math.max);
       summary.push(`${named} added`);
     } else {
       summary.push(applied ? named : `${named} stays`);
@@ -1421,6 +1435,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     note: normalizeOptionalText(changes.note, "note", 200),
     moves: pins.filter((pin) => pin.was && pin.was !== pin.date).map(({ activity, was, date }) => ({ activity, from: was, to: date })),
     golfLeftOut,
+    usualStays: applied ? usualBesides({ ...inputs.targets, ...unclear }, [...counted, ...Object.keys(unclear)], inputs.usual) : {},
   };
 }
 
@@ -1442,6 +1457,39 @@ export function assertRevisable(inputs) {
     );
   }
 }
+
+/**
+ * The numbers the user says should hold from now on, from
+ * `{ replyText, gym?, stretch?, mealPrep? }`: `lasting` when their words
+ * clearly say so (lasting-words.mjs), else `unclear`. A number of times a week
+ * alone is for the week it is said of.
+ */
+export function readUsual(raw, config) {
+  if (raw === undefined) return { lasting: {}, unclear: {} };
+  const { replyText, ...counts } = requireObject(raw, "usual");
+  if (Object.keys(counts).some((key) => key === "golf" || LEGACY_GOLF_TARGETS.includes(key))) {
+    throw new Error("usual holds how many gym, stretch and mealPrep sessions a week has. Golf that should last is their normal golf week, saved in memory (golf/normal-week).");
+  }
+  const said = Object.entries(counts).map(([key, value]) => [requireTargetKey(key), requireTargetCount(value, key, config)]);
+  if (typeof replyText !== "string" || !replyText.trim() || said.length === 0) {
+    throw new Error('usual needs the user\'s exact words and what should hold from now on: {"replyText": "EXACT USER WORDS", "gym": 4}.');
+  }
+  const lasts = ([activity, count]) => saysItLasts(replyText, { activity, none: count === 0 });
+  return { lasting: Object.fromEntries(said.filter(lasts)), unclear: Object.fromEntries(said.filter((entry) => !lasts(entry))) };
+}
+
+/** Of the activities with a number of their own for one week, those whose usual number is another: `{ gym: 2 }`. */
+const usualBesides = (counts, activities, usual) =>
+  Object.fromEntries(TARGET_KEYS.filter((key) => usual && activities.includes(key) && counts[key] !== usual.targets[key]).map((key) => [key, usual.targets[key]]));
+
+/** "gym 4, stretch 5" */
+export const nameCounts = (counts) => TARGET_KEYS.filter((key) => counts[key] !== undefined).map((key) => `${TARGET_LABELS[key].toLowerCase()} ${counts[key]}`).join(", ");
+
+/** What to say when a number holds for one week and their usual one is another. */
+export const usualStaysLine = (counts) => `Your usual stays ${nameCounts(counts)}; say “from now on” to change it.`;
+
+/** The newer of two notes of the usual counts. One without a date is from before the user said anything about them. */
+export const newerUsual = (one, other) => (!one || (other && String(other.since ?? "") > String(one.since ?? "")) ? other : one);
 
 /**
  * applyWeeklyPlanChanges for a change that may be partly unclear. A golf value
@@ -1597,7 +1645,7 @@ export function formatPlanMessage(document, { version, deadline, changeSummary =
   const lines = [
     `${version === 1 ? (started ? "This week's plan" : "Next week's plan") : "Updated plan"} · ${formatWeekLabel(plan.weekStart)} · v${version}`,
   ];
-  if (changeSummary.length > 0) lines.push(`Changes: ${changeSummary.join(" · ")}`);
+  if (changeSummary.length > 0) lines.push(`Changes: ${changeSummary.join(" · ")}`, ...forThisPlanOnly(entry));
   else if (version === 1) lines.push("Here is your plan. I've used your existing tasks, preferences and sensible defaults.");
   // Plans stored before recipes were required have no food language; they
   // show their extras, breakfast and backup lines exactly as before.
@@ -1682,6 +1730,13 @@ export function formatPlanMessage(document, { version, deadline, changeSummary =
   );
 
   return lines.join("\n");
+}
+
+/** Another number of sessions than usual, because the user set it: whose week it is for, and how to make it last. */
+function forThisPlanOnly({ inputs, plan }) {
+  const usual = usualBesides(plan.targets, [...(inputs.askedCounts ?? []), ...(inputs.daysNamed ?? [])], inputs.usual);
+  const own = Object.fromEntries(Object.keys(usual).map((key) => [key, plan.targets[key]]));
+  return Object.keys(usual).length > 0 ? [`For this plan only: ${nameCounts(own)}. ${usualStaysLine(usual)}`] : [];
 }
 
 /** "Helkropp A" for each new gym task and the routine's name for each mobility task, by `activity:date`. */

@@ -46,7 +46,7 @@ import { localDateInTimeZone } from "./routine-skips.mjs";
 import { GOLF_ROLES_WITH_TASKS } from "./golf-week.mjs";
 import { readOpenTasksWithRetry } from "./weekly-plan-apply.mjs";
 import { freeOpId, groceryLists } from "./weekly-plan-exact.mjs";
-import { WEEKLY_PLAN_TIMEZONE, classifyExistingTask, formatLocalDateTime, formatWeekLabel, operationRequestId } from "./weekly-plan.mjs";
+import { WEEKLY_PLAN_TIMEZONE, classifyExistingTask, formatLocalDateTime, formatWeekLabel, operationRequestId, usualStaysLine } from "./weekly-plan.mjs";
 import { MONTHS, resolvePlanDay, shortWeekday } from "./weekly-plan-dates.mjs";
 import { versionEntry } from "./weekly-plan-store.mjs";
 
@@ -418,7 +418,7 @@ export function namedOperations(changes, weekStart) {
 }
 
 /** A stored proposal: what changes, from what, and what stays. `targetPlan` is the week a later change starts from. */
-export function createReconciliationRecord(document, { base, summary, targetInputs, targetPlan, targetOperations, planned, now }) {
+export function createReconciliationRecord(document, { base, summary, usualStays = {}, targetInputs, targetPlan, targetOperations, planned, now }) {
   const ids = (document.reconciliations ?? []).length + 1;
   const record = {
     id: `r${ids}`,
@@ -426,6 +426,7 @@ export function createReconciliationRecord(document, { base, summary, targetInpu
     createdAt: toIso(now),
     base: { version: document.apply.version, reconciliation: base.from },
     summary,
+    ...(Object.keys(usualStays).length > 0 ? { usualStays } : {}),
     targetInputs,
     ...(targetPlan ? { targetPlan } : {}),
     targetOperations: targetOperations.map(({ opId, activity, date, payload }) => ({ opId, activity, date, ...taskState(payload) })),
@@ -470,6 +471,7 @@ export function formatReconciliationProposal(document, record) {
   if (record.summary.length > 0) lines.push(`Your change: ${record.summary.join(" · ")}`);
   const cutOff = (document.reconciliations ?? []).find((entry) => entry.id === record.base.reconciliation && entry.interrupted);
   if (cutOff) lines.push(`Your earlier change was cut off, so what is left of it is included: ${cutOff.summary.join(" · ")}`);
+  if (record.usualStays) lines.push(usualStaysLine(record.usualStays));
   const of = (action) => record.changes.filter((change) => change.action === action);
   if (of("create").length > 0) lines.push("", "Add:", ...of("create").map((change) => line(change.date, withGist(change.payload.content, change.payload.description))));
   if (of("update").length > 0) {

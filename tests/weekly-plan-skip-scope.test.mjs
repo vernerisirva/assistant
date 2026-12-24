@@ -299,10 +299,10 @@ describe("a plan that waits: a skipped session stays skipped", () => {
     assert.equal(cooking.length, 4);
     await week.revise(2, { skip: [{ activity: "mealPrep", day: DAY_NAMES[cooking[1]] }] });
     assert.deepEqual(days().mealPrep.split(" "), cooking.filter((_, index) => index !== 1));
-    // The number they asked for is still the usual one.
+    // Seven was for this week: the next one starts from the usual two.
     assert.equal((await week.accept("OK", 3)).status, "applied");
     await week.propose({ note: "x", skip: [{ activity: "gym", day: "wednesday" }] }, { saturday: "2026-10-31" });
-    assert.equal(week.plan().versions[0].plan.targets.mealPrep, 7);
+    assert.equal(week.plan().versions[0].plan.targets.mealPrep, 2);
   });
 
   it("says nothing about the next week", async () => {

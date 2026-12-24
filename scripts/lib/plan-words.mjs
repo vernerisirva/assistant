@@ -84,9 +84,9 @@ export const isUnsure = (clause) => UNSURE.test(clause);
 // question does ("can you …?", "golf every day, ok?"), and so does one with a polite condition ("if that's fine").
 const REQUEST = word(
   [
-    "(?:can|could|would) (?:you|i|we)|will you|may i|please|how about|why (?:not|don['’]?t)|possible|ok(?:ay)?|right|is that (?:fine|alright)",
-    "snälla|(?:kan|kunde|skulle) (?:du|jag|vi|man)|vad sägs om|varför inte|går det|möjligt|okej|passar det|funkar det|är det bra",
-    "voi(?:si)?(?:tko|nko|ko|mmeko)|sa(?:a|isi)(?:nko|ko)|miten ois(?:i)?|miks(?:i)? ei|miksei|mahdollista|onnistu(?:u|isi)ko|käykö|kävisikö|sopiiko|passaako",
+    "(?:can|could|would) (?:you|i|we)|will you|may i|mind \\p{L}+ing|please|how about|why (?:not|don['’]?t)|possible|ok(?:ay)?|right|is that (?:fine|alright)",
+    "snälla|(?:kan|kunde|skulle) (?:du|jag|vi|man)|vill du|vad sägs om|varför inte|går det|möjligt|okej|passar det|funkar det|är det bra",
+    "voi(?:si?)?(?:tko|nko|ko|mmeko)|pysty(?:t|isit)kö|sa(?:a|isi?)(?:nko|ko)|miten ois(?:i)?|miks(?:i)? ei|miksei|mahdollista|onnistu(?:u|isi)ko|käykö|kävisi?k[oö]|sopiiko|passaako",
   ].join("|"),
 );
 const CONDITION = word(

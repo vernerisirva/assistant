@@ -293,11 +293,11 @@ describe("weekly plan generation", () => {
     );
   });
 
-  it("uses previous targets when the agent supplies none, and explicit ones otherwise", () => {
-    // Last week's plan may still carry the old golf counts; they are dropped.
-    const previousTargets = { gym: 3, golfRound: 2, golfPractice: 2, stretch: 4, mealPrep: 1 };
-    assert.deepEqual(planFor({}, { previousTargets }).plan.targets, { gym: 3, stretch: 4, mealPrep: 1 });
-    assert.equal(planFor({ targets: { gym: 1 } }, { previousTargets }).plan.targets.gym, 1);
+  it("uses the usual counts when the agent supplies none, and explicit ones otherwise", () => {
+    // An old plan may still carry the golf counts; they are dropped.
+    const usual = { targets: { gym: 3, golfRound: 2, golfPractice: 2, stretch: 4, mealPrep: 1 }, since: null };
+    assert.deepEqual(planFor({}, { usual }).plan.targets, { gym: 3, stretch: 4, mealPrep: 1 });
+    assert.equal(planFor({ targets: { gym: 1 } }, { usual }).plan.targets.gym, 1);
   });
 });
 
