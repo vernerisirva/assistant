@@ -423,12 +423,15 @@ describe("the log", () => {
         { at, ...entry({ action: "Call the clinic" }) },
         { at, ...entry({ action: ["clinic.call"], decision: "clinic" }) },
         { at: "the clinic", ...entry() },
+        { at: `Call the clinic ${at.slice(0, 10)}`, ...entry({ outcome: undefined }) },
       ];
       writeFileSync(file, `${readFileSync(file, "utf8")}${lines.map((line) => `${JSON.stringify(line)}\n`).join("")}`);
       assert.doesNotMatch(JSON.stringify(log.list({ now: START })), /clinic/i);
+      assert.equal(log.finish({ action: "todoist.delete" }, "the clinic", START), true);
+      assert.doesNotMatch(readFileSync(file, "utf8"), /clinic/i);
       log.add(entry({ decision: "no" }), START);
       assert.doesNotMatch(readFileSync(file, "utf8"), /clinic/i);
-      assert.deepEqual(log.list({ now: START }), [
+      assert.deepEqual(log.list({ now: START }).filter((kept) => kept.at === at), [
         { at, ...entry({ proposal: "ok-lz3k9-0123456789abcdef" }) },
         { at, ...entry() },
         { at, action: "todoist.delete", proposal: null, decision: "not_counted" },

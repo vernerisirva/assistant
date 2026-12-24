@@ -57,7 +57,7 @@ export function createApprovalLog({ file }) {
       change(now, (entries) => {
         const index = entries.findLastIndex((entry) => !entry.outcome && Object.entries(fields).every(([field, value]) => entry[field] === value));
         isFound = index !== -1;
-        return isFound ? entries.with(index, { ...entries[index], outcome }) : entries;
+        return isFound ? entries.with(index, entryOf({ ...entries[index], outcome })) : entries;
       });
       return isFound;
     },
@@ -212,7 +212,7 @@ const PROPOSAL = /^(ok-[0-9a-z]+-[0-9a-f]{16}|wp-\d{4}-W\d\d-[0-9a-z]+:[vr]\d+)$
 function entryOf({ at, action, proposal, decision, reason, outcome }) {
   if (!ACTION.test(action) || !Object.hasOwn(DECISION_WORDS, decision)) return null;
   return {
-    at,
+    at: new Date(at).toISOString(),
     action,
     proposal: PROPOSAL.exec(String(proposal).trim())?.[0] ?? null,
     decision,
