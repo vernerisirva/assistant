@@ -7,7 +7,7 @@
  * the notice (routine-notice.mjs), whose text is what the job sends.
  */
 import { isOrdinary } from "./memory.mjs";
-import { timeNote } from "./memory-time.mjs";
+import { timeNote, WHICH_COUNTS } from "./memory-time.mjs";
 import { ATTENTION_KINDS, NOTICE_LIMITS } from "./routine-notice.mjs";
 import { cleanLine } from "./text-safety.mjs";
 
@@ -214,7 +214,8 @@ function formatMemoryContext(memoryEntries, { scheduled }) {
     .map((entry) => ({ ...entry, time: timeNote(entry) }))
     .map((entry) => cleanLine(`${entry.category}/${entry.key}${entry.time ? ` (${entry.time})` : ""}: ${entry.value}`, { markup: true }))
     .map((line) => (line.length > MAX_MEMORY_LINE ? `${line.slice(0, MAX_MEMORY_LINE - 1).replace(/\p{Cs}$/u, "")}…` : line))
-    .toSorted();
+    .toSorted()
+    .concat(usableEntries.length > 1 ? [WHICH_COUNTS] : []);
 }
 
 function buildTelegramPrompt({ routineId, title, agent, sections, memoryContext, scheduled, sent }) {

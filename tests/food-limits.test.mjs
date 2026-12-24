@@ -28,7 +28,7 @@ function memoryAt(path) {
   let id = 0;
   const cli = (argv, input, now = NOW) =>
     runMemoryCli(argv, { memoryPath: path, now, idGenerator: () => `mem-${(id += 1)}`, stdin: Readable.from([JSON.stringify(input ?? {})]) });
-  const remember = (entry, now) => cli(["remember", "--json-stdin"], { sensitivity: "low", until: "none", ...entry }, now);
+  const remember = (entry, now) => cli(["remember", "--json-stdin"], { sensitivity: "low", until: "none", replaces: "none", ...entry }, now);
   return {
     cli,
     remember,
@@ -107,13 +107,13 @@ describe("a memory about food", () => {
     const { entry: saved, note } = await memory.remember({ ...entry, avoid: ["Pork", { ...MUSHROOM, en: [" Mushroom "] }, "pork"] });
     assert.deepEqual(saved.avoid, ["pork", MUSHROOM]);
     assert.match(note, /^Meal plans leave out dishes with: pork, mushroom\. Say so in the reply\. .*already made keeps its dishes: offer to change one that is still open \(revise with "excludeIngredients"\)\.$/);
-    assert.deepEqual((await memory.cli(["remember", "--category", "food", "--key", "meat", "--value", "white meat only", "--avoid", "red meat,pork", "--sensitivity", "low"])).entry.avoid, ["pork", "red meat"]);
+    assert.deepEqual((await memory.cli(["remember", "--category", "food", "--key", "meat", "--value", "white meat only", "--avoid", "red meat,pork", "--sensitivity", "low", "--replaces", "none"])).entry.avoid, ["pork", "red meat"]);
   });
 
   memoryTest("needs a yes to those foods too when it is sensitive, and never loses them on the way", async (memory) => {
     const shown = await memory.remember(COELIAC);
     assert.match(shown.text, /\nMeal plans leave out dishes with: gluten\.$/);
-    assert.match(shown.guidance, /the same category, key, value and avoid/);
+    assert.match(shown.guidance, /the same category, key, value, sensitivity, until, avoid and replaces, their exact reply/);
     // The yes was to gluten: not to more, not to nothing, and not to leaving it unsaid.
     const yes = { replyText: "yes", proposal: shown.proposal };
     for (const [avoid, status] of [[["gluten", "nuts"], "approval_required"], ["none", "approval_required"], [undefined, "food_unsaid"]]) {

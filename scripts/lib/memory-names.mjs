@@ -31,5 +31,5 @@ export function nameOf({ category, key }) {
   return SETTINGS.find((setting) => setting.called.test(called))?.name ?? { category, key: words.join("-") };
 }
 
-/** Whether two entries are called the same, with or without the accents: "äter-inte-lax" and "ater_inte_lax". */
-export const isSameName = (left, right) => left.category === right.category && isSameKey(left.key, right.key);
+/** Whether two entries are called the same, with or without the accents: "äter-inte-lax" and "ater_inte_lax". Two old ones without a letter in their keys aren't. */
+export const isSameName = (left, right) => left.category === right.category && Boolean(left.key) && isSameKey(left.key, right.key);

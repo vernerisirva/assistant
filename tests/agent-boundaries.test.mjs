@@ -347,7 +347,9 @@ describe("agent configuration", () => {
     assert.match(prompt, /Any hint of health, money, feelings or anything private is `sensitive`/);
     assert.match(prompt, /The helper checks too and returns what to show and how to pass on the yes; store it nowhere else/);
     // A memory that holds only for a while says until when; only a review of memory shows sensitive ones, and those that are over.
-    assert.match(prompt, /Something temporary also gets `"until":"YYYY-MM-DD"`, its last day/);
+    assert.match(prompt, /Something temporary also gets `"until":"YYYY-MM-DD"`, its last day, and something that starts later `"from"`, its first/);
+    // The newest word counts, and a doubt that matters goes to the user.
+    assert.match(prompt, /What the user says now comes before what is saved\. A change of mind takes the older memory's place: .* you say which no longer hold \(`replaces`\)\. Ask only when you can't tell and it matters/);
     assert.match(prompt, /`npm run memory -- list --all` when the user asks "What do you remember about me\?" or to review memory, else plain `list`/);
     assert.doesNotMatch(prompt, /--approved/);
   });

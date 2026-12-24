@@ -93,6 +93,7 @@ const FOOD_KINDS = [
   ["alcohol|alkohol|alkoholi", ALCOHOL, "ingredient"],
 ].map(([says, means, only, free]) => ({
   name: says.split("|")[0],
+  names: says.split("|").filter((name) => /^\p{L}+$/u.test(name)),
   says: new RegExp(`^(?:${says})$`, "u"),
   means: new RegExp(`^(?:${means})|(?:${means})${ENDING}$`, "u"),
   only,
@@ -124,5 +125,19 @@ export function isFood(term, { of, names: all, staple }) {
 
 const wordsIn = (text) => text.split(/[^\p{L}\p{N}]+/u);
 
+const kindsNamed = (text) => {
+  const forms = wordsIn(text.toLowerCase()).flatMap((word) => [word, ...plainForms(word)]);
+  return FOOD_KINDS.filter(({ says }) => forms.some((form) => says.test(form)));
+};
+
 /** Whether a text names one of the kinds of food: "no fish", "inget fläsk", "ei kanaa". */
-export const namesFoodKind = (text) => wordsIn(text.toLowerCase()).some((word) => [word, ...plainForms(word)].some((form) => FOOD_KINDS.some(({ says }) => says.test(form))));
+export const namesFoodKind = (text) => kindsNamed(text).length > 0;
+
+/** The kinds that a food belongs to, by its names in recipes: "räka" is "shellfish" and "seafood", "salmon" also "fish". */
+export function kindsOfFood(names) {
+  const all = [...names, ...kindsNamed(names.join(" ")).flatMap((kind) => kind.names)].map((name) => name.toLowerCase());
+  return FOOD_KINDS.filter(({ says, means }) => all.some((name) => says.test(name) || means.test(name))).map(({ name }) => name);
+}
+
+/** The kinds of food a text names, with the wider ones they belong to. */
+export const foodKindsIn = (text) => kindsOfFood(kindsNamed(text).map(({ name }) => name));

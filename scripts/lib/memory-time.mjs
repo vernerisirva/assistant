@@ -1,13 +1,14 @@
 /**
- * When a memory is over. An entry may name the last day it holds (`until`, a
- * date in the user's time zone; null holds until the user says otherwise).
- * After that day nothing that uses memory sees it any more. It stays in the
- * store, and in memory management, until the user deletes it.
+ * When a memory begins and is over. An entry may name the last day it holds
+ * (`until`, a date in the user's time zone; null holds until the user says
+ * otherwise). After that day nothing that uses memory sees it any more. It
+ * stays in the store, and in memory management, until the user deletes it.
+ * One that starts later names its first day (`from`).
  *
- * The assistant works the date out, because it understands "while I'm at my
+ * The assistant works the dates out, because it understands "while I'm at my
  * parents'". The store reads the text for words that name an end, a single week
  * or a date, in English, Swedish and Finnish, and asks for the day when none
- * came with them (`readsAsTemporary`).
+ * came with them (`readsAsTemporary`, `readsAsLater`).
  */
 import { word } from "./plan-words.mjs";
 import { localDateInTimeZone } from "./routine-skips.mjs";
@@ -18,21 +19,40 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 /** Today, as the user's calendar has it. */
 export const memoryDay = (now = new Date()) => localDateInTimeZone(now);
 
+/** The day an entry was saved or last changed, or null when that isn't known. */
+export const savedOn = ({ updatedAt }) => (Number.isNaN(Date.parse(updatedAt ?? "")) ? null : memoryDay(updatedAt));
+
 /**
  * The last day a writer gave: a date, null for one that has no end, undefined when they gave none.
  * @throws for what isn't a date, or a day that has passed
  */
 export function readUntil(until, today) {
-  if (until === undefined) return undefined;
-  const text = String(until ?? "none").trim().toLowerCase();
+  const last = readDate(until, 'until is the last day this holds, as YYYY-MM-DD, or "none" when it has no end.');
+  if (last && last < today) throw new Error(`${last} has passed, so there is nothing left to remember. Work the last day out from today, ${today}.`);
+  return last;
+}
+
+/**
+ * The first day a writer gave when it is still to come: a date, null for one that holds already, undefined when they gave none.
+ * @throws for what isn't a date, or a day after the last one
+ */
+export function readFrom(from, today, until) {
+  const first = readDate(from, 'from is the first day this holds, as YYYY-MM-DD, or "none" when it holds already.');
+  if (first && until && first > until) throw new Error(`This can't begin on ${first} and be over after ${until}.`);
+  return first && first <= today ? null : first;
+}
+
+function readDate(given, help) {
+  if (given === undefined) return undefined;
+  const text = String(given ?? "none").trim().toLowerCase();
   if (["", "none", "null"].includes(text)) return null;
   const date = new Date(`${text}T00:00:00Z`);
-  if (!ISO_DATE.test(text) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== text) {
-    throw new Error('until is the last day this holds, as YYYY-MM-DD, or "none" when it has no end.');
-  }
-  if (text < today) throw new Error(`${text} has passed, so there is nothing left to remember. Work the last day out from today, ${today}.`);
+  if (!ISO_DATE.test(text) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== text) throw new Error(help);
   return text;
 }
+
+/** The first day an entry holds, or null when it always did. */
+export const firstDay = (entry) => (typeof entry.from === "string" && ISO_DATE.test(entry.from) ? entry.from : null);
 
 /** The last day an entry holds, or null when it has none. */
 export function lastDay(entry) {
@@ -46,12 +66,14 @@ export const isOver = (entry, day) => (lastDay(entry) ?? day) < day;
 /** "Tue 5 Jan 2027" */
 export const longDay = (date) => `${shortWeekday(date)} ${Number(date.slice(8))} ${MONTH_NAMES[Number(date.slice(5, 7)) - 1]} ${date.slice(0, 4)}`;
 
-/** What a prompt says about an entry's time, or null: until when it holds, or how old "this week" is in one with no end. */
-export function timeNote(entry) {
-  const last = lastDay(entry);
-  if (last) return `until ${last}`;
-  return !entry.playbook && entry.updatedAt && readsAsTemporary(entry.value) ? `saved ${memoryDay(entry.updatedAt)}` : null;
+/** What a prompt says about the time of an entry, as the store hands it out: when it counts, or how old it is when it lasts. */
+export function timeNote({ from, until, pausedUntil, updatedAt }) {
+  const saved = until ? null : savedOn({ updatedAt });
+  return [from && `from ${from}`, until && `until ${until}`, saved && `saved ${saved}`, pausedUntil && `paused until ${pausedUntil}`].filter(Boolean).join(", ") || null;
 }
+
+/** How to read several memories side by side, for whoever has them in front of them. */
+export const WHICH_COUNTS = "Where two of these disagree, one with a last day counts while it holds, and otherwise the one saved last.";
 
 /**
  * An entry stored before entries had an end: over after the date in its text when it was written ahead of that date, as an
@@ -141,8 +163,26 @@ const GOES_ON = anyOf(
   ],
 );
 
+/** Whether a text names a last day, or a time as short as one: "until Friday", "den här veckan". */
+export const namesAnEnd = (text) => ENDS.test(plainly(String(text ?? "")));
+
 /** Whether a text says something that is over by itself after a while: "no dairy this week", "bortrest till den 5:e". */
 export function readsAsTemporary(text) {
   const plain = plainly(String(text ?? ""));
-  return ENDS.test(plain) || (DATED.test(plain) && !IS_OR_WAS.test(plain));
+  return namesAnEnd(text) || (DATED.test(plain) && !IS_OR_WAS.test(plain));
 }
+
+// A day or a time that can be ahead, after "from", "starting" or "after". Not a range of weekdays, nor hours: "from 9 to 5".
+const AHEAD = {
+  en: `(?:(?:on|in) )?(?:the )?(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}(?:st|nd|rd|th)?(?: of)? ${MONTHS.en}|\\d{1,2}(?:st|nd|rd|th)|\\d{1,2}/\\d{1,2}|${MONTHS.en}|next \\p{L}+|tomorrow|${DAYS.en}(?!s| to | till| until| through| ?[-–])|${SEASONS.en}|holidays)`,
+  sv: `(?:(?:den|i|på|från) )?(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}(?::?[ea])? ${MONTHS.sv}|(?<=den )\\d{1,2}|\\d{1,2}/\\d{1,2}|${MONTHS.sv}|nästa \\p{L}+|i ?morgon|${DAYS.sv}(?!ar| till| t\\.?o\\.?m| ?[-–])|${SEASONS.sv})`,
+  fi: `(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}\\.\\d{1,2}\\.(?:\\d{2,4})?|\\d{1,2}\\. ?${MONTHS.fi}\\p{L}*|${MONTHS.fi}\\p{L}*|ensi \\p{L}+|huomisesta|${DAYS.fi}(?:sta)?|viikosta \\d{1,2}|${SEASONS.fi}\\p{L}*)`,
+};
+const BEGINS = anyOf(
+  [`(?:from|starting|beginning|as of|effective|after) (?:from )?${AHEAD.en}`, `(?:starts?|begins?|switch(?:es)?|changes?|moves?)(?: \\p{L}+){0,4}? ${AHEAD.en}`],
+  [`(?:från(?: och med)?|fr\\.? ?o\\.? ?m\\.?|med (?:start|början)|efter) ${AHEAD.sv}`, `(?:börjar|startar|byter|flyttar|ändras|gäller)(?: \\p{L}+){0,4}? ${AHEAD.sv}`],
+  [`${AHEAD.fi} (?:alkaen|lähtien|eteenpäin|jälkeen)`, `(?:alkaa|alkavat|aloittaa|vaihtuu|siirtyy|muuttuu)(?: \\p{L}+){0,3}? ${AHEAD.fi}`],
+);
+
+/** Whether a text says something that begins on a day that may be ahead: "gym on Tuesdays from 1 March", "nytt schema från och med mars". */
+export const readsAsLater = (text) => BEGINS.test(plainly(String(text ?? "")));

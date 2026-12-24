@@ -27,7 +27,8 @@
  * says what to practise, never how to swing: a technical priority appears only
  * in the user's (or their coach's) words.
  */
-import { listMemoryEntries } from "./memory.mjs";
+import { memoriesOn } from "./memory.mjs";
+import { memoryDay } from "./memory-time.mjs";
 import {
   BALANCE,
   NORMAL,
@@ -1468,11 +1469,11 @@ export function classifyGolfTitle(title) {
  * the wording of golf tasks; nothing here is ever written.
  * @param day the day they have to hold on: the first one of the plan
  */
-export function readSavedGolfRoutines(memoryPath, { day } = {}) {
+export function readSavedGolfRoutines(memoryPath, { day = memoryDay() } = {}) {
   const saved = { cueWord: null, preRoundRoutine: null, badShotReset: null, competitionRoutine: null };
   if (!memoryPath) return { saved, normalWeek: null, unreadable: false };
   try {
-    const entries = listMemoryEntries(memoryPath, { category: "golf", day }).filter((entry) => entry.sensitivity === "low");
+    const entries = memoriesOn(memoryPath, day, { category: "golf" }).filter((entry) => entry.sensitivity === "low");
     saved.cueWord = clip(entries.find((entry) => entry.key === "cue-word")?.value, 40);
     const normalWeek = clip(entries.find((entry) => entry.key === "normal-week")?.value, 300);
     for (const playbook of listPlaybooks(memoryPath, { domain: "golf" })) {

@@ -24,6 +24,7 @@ import { isPlainNo, readYes } from "./approval-language.mjs";
 import { asksForRoutine, asksToReplace } from "./consent-words.mjs";
 import { isPersonalStateText } from "./focus.mjs";
 import { isOrdinary, listMemoryEntries, memoryBehindPlaybook, rememberMemoryEntry, withMemoryLock } from "./memory.mjs";
+import { timeNote } from "./memory-time.mjs";
 import { checkConsent } from "./shown-proposal.mjs";
 import { judgesPerson, namesHealth } from "./text-safety.mjs";
 
@@ -84,7 +85,8 @@ export function listCoachingSettings(memoryPath, { domain } = {}) {
   return listMemoryEntries(memoryPath)
     .filter((entry) => COACHING_SETTING_KEYS.includes(`${entry.category}/${entry.key}`) && isOrdinary(entry))
     .filter((entry) => !requested || entry.category === requested)
-    .map((entry) => ({ key: `${entry.category}/${entry.key}`, value: entry.value, ...(entry.until ? { until: entry.until } : {}) }));
+    .map((entry) => ({ entry, time: timeNote({ ...entry, updatedAt: null }) }))
+    .map(({ entry, time }) => ({ key: `${entry.category}/${entry.key}`, value: entry.value, ...(time ? { time } : {}) }));
 }
 
 /**
@@ -269,7 +271,7 @@ export function formatPlaybookList(views, settings = []) {
     ? ["Saved playbooks:", ...views.map((view) => `- ${view.name} (${view.domain}/${view.key}): ${renderPlaybookValue(view)}`)]
     : ["No saved playbooks."];
   if (settings.length > 0) {
-    lines.push(`Coaching settings: ${settings.map(({ key, value, until }) => `${key}: ${value}${until ? ` (until ${until})` : ""}`).join("; ")}`);
+    lines.push(`Coaching settings: ${settings.map(({ key, value, time }) => `${key}: ${value}${time ? ` (${time})` : ""}`).join("; ")}`);
   }
   return lines.join("\n");
 }

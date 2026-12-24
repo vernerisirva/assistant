@@ -124,9 +124,9 @@ import { NO_JOBS, createGatewayCron, createJobLookup, createProjectOpenClawRunne
 import { NO_OUTBOX, createOutbox, tendOutbox } from "./lib/outbox.mjs";
 import { inQuietHours, waitsForMorning } from "./lib/quiet-hours.mjs";
 import { localDateInTimeZone } from "./lib/routine-skips.mjs";
-import { shortWeekday } from "./lib/weekly-plan-dates.mjs";
+import { shortWeekday, weekDates } from "./lib/weekly-plan-dates.mjs";
 import { foodLimits } from "./lib/food-limits.mjs";
-import { listMemoryEntries, savedRecipeLanguage } from "./lib/memory.mjs";
+import { memoriesOn, savedRecipeLanguage } from "./lib/memory.mjs";
 import { DEFAULT_RECIPE_LANGUAGE, RecipeInputError, formatRecipeClarification, localizedMealName } from "./lib/recipes.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
 import { reportCliError } from "./lib/redact.mjs";
@@ -365,7 +365,7 @@ function createContext({
           };
       if (!weekStart) return planningCache;
       const today = localDateInTimeZone(currentTime(), settings().timezone);
-      return { ...planningCache, food: { ...planningCache.food, limits: savedFoodLimits(memories, today > weekStart ? today : weekStart) } };
+      return { ...planningCache, food: { ...planningCache.food, limits: savedFoodLimits(memories, weekDates(weekStart).filter((day, index) => day >= today || index === 6)) } };
     },
     todoist: () => {
       todoistCache ??= todoistClient ?? createTodoistClient({ token: env.TODOIST_API_TOKEN });
@@ -655,18 +655,18 @@ function recipeLanguageOf(memoryPath, weekStart) {
 }
 
 /**
- * What the user's memories mean for the dishes of a week. For this alone the
- * planner goes through sensitive ones too, and all that comes of those is which
- * dishes don't fit (food-limits.mjs).
+ * What the user's memories mean for the dishes of a week: all that count on any
+ * of its days, since a dish made on Sunday is eaten all week. For this alone
+ * the planner goes through sensitive ones too, and all that comes of those is
+ * which dishes don't fit (food-limits.mjs).
  */
-function savedFoodLimits(memoryPath, day) {
-  let entries = null;
+function savedFoodLimits(memoryPath, days) {
   try {
-    entries = listMemoryEntries(memoryPath, { day });
+    return foodLimits([...new Map(days.flatMap((day) => memoriesOn(memoryPath, day)).map((entry) => [entry.id, entry])).values()]);
   } catch {
     // Then the plan says that it couldn't check.
+    return foodLimits(null);
   }
-  return foodLimits(entries);
 }
 
 function clarification(planId, problems) {
