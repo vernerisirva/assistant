@@ -98,7 +98,8 @@ describe("the notice", () => {
     assert.deepEqual(result.dropped, []);
     assert.equal(result.text.match(/^What changed:/gm).length, 3);
     assert.ok(result.text.endsWith("\n\nAlso:\n- Offer 4 arrived.\n- Offer 5 arrived. Deadline: Fri 30 Oct 2026."), result.text);
-    assert.deepEqual(why(notice(Array.from({ length: 9 }, (_, n) => ({ ...decision, whatChanged: `Offer ${n} arrived.` })))), ["too-many", "too-many"]);
+    const many = notice(Array.from({ length: 12 }, (_, n) => ({ ...decision, whatChanged: `Offer ${n} arrived.` })));
+    assert.deepEqual([many.included, many.dropped], [12, []], "however many there are");
   });
 
   it("refuses findings that aren't in the expected form", () => {
@@ -446,6 +447,16 @@ describe("a scheduled run", () => {
     assert.equal((await submit([decision])).included, 1);
     assert.equal(stored().notices.length, 1);
     assert.deepEqual(readdirSync(join(stateDir, "routines")).sort(), ["notices.json", "notices.json.damaged"]);
+  });
+
+  it("passes over a log entry it can't use, and sends its notice", async () => {
+    mkdirSync(join(stateDir, "routines"), { recursive: true });
+    const at = later(-7 * 24 * 60).toISOString();
+    const odd = [{ at }, { at, routineId: "weekly-review" }, { at, routineId: "weekly-review", findings: [null] }, { at, routineId: "weekly-review", findings: [{ kind: "change" }] }, null, 5];
+    writeFileSync(file(), JSON.stringify({ version: 1, notices: odd, checks: [...odd, { at, routineId: "weekly-review", status: "printed", leftOut: [{}], changed: [] }] }));
+    assert.equal((await submit([decision])).included, 1);
+    assert.match((await runRoutineCli(["weekly-review", "--scheduled"], { schedules, food, memoryEntries: [], log, now: now.toISOString() })).telegramPrompt, /Scheduled rules/);
+    assert.equal((await runRoutineCli(["notices"], { schedules, food, log, now: now.toISOString() })).telegramText, "2026-10-25, weekly-review: 1 found, 1 sent.");
   });
 
   it("sends its notice also when the log can't be written, without asking for a correction it couldn't recognize", async () => {

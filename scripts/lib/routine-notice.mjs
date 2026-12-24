@@ -23,9 +23,8 @@ import { cleanLine, comparableText } from "./text-safety.mjs";
 /** What may make a scheduled routine write to the user. A plan already in Todoist is none of these. */
 export const ATTENTION_KINDS = Object.freeze(["decision", "change", "deadline", "approval", "conflict", "failure", "opportunity", "risk"]);
 
-export const NOTICE_LIMITS = Object.freeze({ items: 3, alsoItems: 4, whatChanged: 300, whyItMatters: 300, decision: 240, source: 200, deadlineWords: 80 });
+export const NOTICE_LIMITS = Object.freeze({ items: 3, whatChanged: 300, whyItMatters: 300, decision: 240, source: 200, deadlineWords: 80 });
 
-const MOST_SENT = NOTICE_LIMITS.items + NOTICE_LIMITS.alsoItems;
 const PARTS = ["whatChanged", "whyItMatters", "decision"];
 const KIND_NAMES = new Map([["problem", "risk"], ["warning", "risk"]]);
 // What these name is planned already or needs nobody.
@@ -62,12 +61,8 @@ export function buildRoutineNotice(routineId, findings, { timezone, now = new Da
   const dropped = [];
   for (const { index, item, leftOut, fixes } of checked) {
     const reason = leftOut ?? (fixes.length > 0 && !canGo(item) ? fixes[0] : null) ?? repeatOf(item, { ...context, included });
-    if (!reason && included.length < MOST_SENT) {
-      included.push({ ...item, reasons: fixes.map(({ code }) => code) });
-      continue;
-    }
-    const { code, text } = reason ?? problem("too-many", `more than ${MOST_SENT} findings`);
-    dropped.push({ index, kind: item?.kind ?? null, reasons: [code], problems: [text] });
+    if (reason) dropped.push({ index, kind: item?.kind ?? null, reasons: [reason.code], problems: [reason.text] });
+    else included.push({ ...item, reasons: fixes.map(({ code }) => code) });
   }
 
   return {

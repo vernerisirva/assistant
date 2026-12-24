@@ -34,7 +34,7 @@ export function createRoutineLog({ stateDir }) {
   const read = () => {
     try {
       const { notices, checks } = JSON.parse(readFileSync(file, "utf8"));
-      return { version: 1, notices: notices.filter(isEntry), checks: checks.filter(isEntry) };
+      return { version: 1, notices: notices.filter(isNotice), checks: checks.filter(isCheck) };
     } catch {
       return empty();
     }
@@ -105,7 +105,10 @@ export function createRoutineLog({ stateDir }) {
 }
 
 const empty = () => ({ version: 1, notices: [], checks: [] });
-const isEntry = (entry) => Boolean(entry) && typeof entry === "object" && !Number.isNaN(Date.parse(entry.at));
+// An entry in another shape, from a hand edit or another version, is passed over: it must not stop the notice.
+const isEntry = (entry) => Boolean(entry) && typeof entry === "object" && !Number.isNaN(Date.parse(entry.at)) && typeof entry.routineId === "string";
+const isNotice = (entry) => isEntry(entry) && Array.isArray(entry.findings) && entry.findings.every((finding) => typeof finding?.whatChanged === "string");
+const isCheck = (entry) => isEntry(entry) && [entry.leftOut, entry.changed].every((list) => Array.isArray(list) && list.every((item) => Array.isArray(item?.reasons)));
 // A kind the assistant made up is its own text, so only a plain short word is kept.
 const knownWord = (kind) => (/^[a-z][a-z -]{0,23}$/.test(kind ?? "") ? kind : null);
 
@@ -119,7 +122,6 @@ const REASONS = {
   exercises: "it was an exercise list",
   passed: "its deadline had passed",
   repeat: "you were sent it before",
-  "too-many": "there were too many at once",
   what: "it didn't say what changed",
   why: "why it matters was missing",
   decision: "the decision was missing",
