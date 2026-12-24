@@ -5,10 +5,14 @@
  * the store checks: what reads as sensitive is, a sensitive entry stays so
  * through every update, and it is written only after the user's plain yes to
  * exactly that entry. Only `unprotectMemory` lowers one, after a yes to that alone.
+ *
+ * An entry holds until the user says otherwise, or until its last day (memory-time.mjs).
+ * Once that has passed only memory management lists it, and no write changes it.
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { isAbout, isSameKey, neverStoredReason, sensitiveReason } from "./memory-guard.mjs";
+import { isOver, lastDay, memoryDay, readsAsTemporary, readUntil } from "./memory-time.mjs";
 import { checkConsent } from "./shown-proposal.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
 
@@ -34,35 +38,46 @@ export const isOrdinary = (entry) => entry?.sensitivity === "low";
  * carried out under one lock, against what the store holds at that moment.
  * @param replyText the user's exact reply to the proposal they were shown, with its id in `proposal`
  * @param questions what else the user was asked (open-questions.mjs)
- * @param mustClassify an ordinary entry is saved only when the writer said it is one
+ * @param mustClassify an ordinary entry is saved only when the writer said it is one, and one that sounds temporary only
+ *   when they said until when it holds
  * @param dryRun only decides, and writes nothing
- * @returns `{ status: "saved", entry }`, with `unchanged` when the user already agreed to exactly this;
+ * @returns `{ status: "saved", entry }`, with `unchanged` when the user already agreed to exactly this, and with `beside`,
+ *   the entry under the same key that this one doesn't change: a lasting one next to a temporary one, or the other way;
  *   `{ status: "approval_required", proposal, reason, replaces, problem }`: `reason` is what makes it sensitive (`health`,
  *   `money`, `account`, `feelings`, `protected` by an entry already saved, or `asked` for), `problem` why a yes that came
- *   doesn't count; `{ status: "not_approved" }`; or `{ status: "unclassified" }`
- * @throws for what is never stored
+ *   doesn't count; `{ status: "not_approved" }`; or `{ status, undated, holdsUntil }` when the writer has more to say:
+ *   `unclassified` how private it is, and when `undated` is set until when it holds, `undated` only the latter
+ * @throws for what is never stored, and for a last day that has passed
  */
 export function saveMemory(memoryPath, input, { replyText, proposal, questions, mustClassify = false, dryRun = false, now = new Date().toISOString(), idGenerator = randomUUID } = {}) {
   const entryInput = normalizeMemoryInput(input);
   const never = neverStoredReason(entryInput);
   if (never) throw new Error(never);
+  const today = memoryDay(now);
+  const until = readUntil(input.until, today);
   const run = dryRun ? (work) => work() : (work) => withFileLockSync(memoryPath, work);
   return run(() => {
     const document = readMemoryDocument(memoryPath);
-    const { index, existing, reason } = decide(document.entries, entryInput);
+    const { index, existing, beside, reason } = decide(document.entries, { ...entryInput, until }, today);
+    const last = existing && lastDay(existing);
+    const isSame = existing?.value === entryInput.value && last === (until ?? null);
     if (reason && entryInput.playbook) throw sensitiveMemoryError(entryInput);
-    if (existing && !isOrdinary(existing) && existing.value === entryInput.value) return { status: "saved", unchanged: true, entry: existing };
+    const isRoutine = !reason && Boolean(existing?.playbook) && !entryInput.playbook;
+    if (isSame && (!isOrdinary(existing) || isRoutine)) return { status: "saved", unchanged: true, entry: asRead(existing, today) };
+    if (isRoutine) {
+      throw new Error(`${existing.category}/${existing.key} is a saved routine, and a plain memory would replace its steps. Change it with npm run --silent playbook -- update, or replace it with save --replace: they check what the user asked for.`);
+    }
+    if (mustClassify) {
+      const undated = until === undefined && !entryInput.playbook && Boolean(last || readsAsTemporary(entryInput.value));
+      const unclassified = !reason && (input.sensitivity ?? null) === null;
+      if (undated || unclassified) return { status: unclassified ? "unclassified" : "undated", undated, holdsUntil: last };
+    }
     if (reason) {
       const { category, key, value } = entryInput;
-      const replaces = existing ? { id: existing.id, value: existing.value, sensitivity: existing.sensitivity ?? null } : null;
-      const consent = checkConsent({ scope: "memory.remember", payload: { category, key, value, replaces }, does: "save", replyText, proposal, now, questions: dryRun ? undefined : questions });
+      const replaces = existing ? { id: existing.id, value: existing.value, sensitivity: existing.sensitivity ?? null, ...(last ? { until: last } : {}) } : null;
+      const consent = checkConsent({ scope: "memory.remember", payload: { category, key, value, ...(until ? { until } : {}), replaces }, does: "save", replyText, proposal, now, questions: dryRun ? undefined : questions });
       if (consent.status === "refused") return { status: "not_approved" };
-      if (consent.status === "ask") return { ...consent, status: "approval_required", reason, replaces: existing?.value ?? null };
-    } else if (existing?.playbook && !entryInput.playbook) {
-      if (existing.value === entryInput.value) return { status: "saved", unchanged: true, entry: existing };
-      throw new Error(`${existing.category}/${existing.key} is a saved routine, and a plain memory would replace its steps. Change it with npm run --silent playbook -- update, or replace it with save --replace: they check what the user asked for.`);
-    } else if (mustClassify && (input.sensitivity ?? null) === null) {
-      return { status: "unclassified" };
+      if (consent.status === "ask") return { ...consent, status: "approval_required", reason, replaces: existing ? { value: existing.value, until: last } : null };
     }
 
     const entry = {
@@ -74,15 +89,17 @@ export function saveMemory(memoryPath, input, { replyText, proposal, questions, 
       source: entryInput.source,
       createdAt: existing ? existing.createdAt : now,
       updatedAt: now,
+      until: until ?? null,
       // A personal playbook keeps its structured form next to the readable value;
       // scripts/lib/playbooks.mjs validates it. Plain entries have no such field.
       ...(entryInput.playbook ? { playbook: entryInput.playbook } : {}),
     };
-    if (dryRun) return { status: "saved", entry };
+    const saved = { status: "saved", entry: asRead(entry, today), ...(beside ? { beside: asRead(beside, today) } : {}) };
+    if (dryRun) return saved;
     if (existing) document.entries[index] = entry;
     else document.entries.push(entry);
     writeMemoryDocument(memoryPath, document);
-    return { status: "saved", entry };
+    return saved;
   });
 }
 
@@ -95,9 +112,14 @@ export function rememberMemoryEntry(memoryPath, input, options = {}) {
   throw error;
 }
 
-/** Throws when a routine by this name would replace, or sit next to, a sensitive memory it is about. */
-export function refuseOverSensitiveMemory(memoryPath, input) {
-  if (decide(readMemoryDocument(memoryPath).entries, { ...input, sensitivity: "low", playbook: {} }).reason) throw sensitiveMemoryError(input);
+/**
+ * What a routine by this name would replace, or null.
+ * @throws when it would replace, or sit next to, a sensitive memory it is about
+ */
+export function memoryBehindPlaybook(memoryPath, input, { now } = {}) {
+  const { existing, reason } = decide(readMemoryDocument(memoryPath).entries, { ...input, sensitivity: "low", playbook: {} }, memoryDay(now));
+  if (reason) throw sensitiveMemoryError(input);
+  return existing;
 }
 
 /**
@@ -111,27 +133,48 @@ export function unprotectMemory(memoryPath, id, { replyText, proposal, questions
     const index = document.entries.findIndex((entry) => entry.id === id);
     if (index < 0) throw new Error(`Memory not found: ${id}`);
     const existing = document.entries[index];
-    if (isOrdinary(existing)) return { status: "saved", unchanged: true, entry: existing };
+    const today = memoryDay(now);
+    if (isOrdinary(existing)) return { status: "saved", unchanged: true, entry: asRead(existing, today) };
     const { category, key, value } = existing;
     const consent = checkConsent({ scope: "memory.unprotect", payload: { id, category, key, value }, replyText, proposal, now, questions });
     if (consent.status === "refused") return { status: "not_approved" };
-    if (consent.status === "ask") return { ...consent, status: "approval_required", entry: existing };
+    if (consent.status === "ask") return { ...consent, status: "approval_required", entry: asRead(existing, today) };
     const entry = { ...existing, sensitivity: "low", updatedAt: now };
     document.entries[index] = entry;
     writeMemoryDocument(memoryPath, document);
-    return { status: "saved", unprotected: true, entry };
+    return { status: "saved", unprotected: true, entry: asRead(entry, today) };
   });
 }
 
-/** Which entry a write changes, and why it needs the user's yes, if it does. */
-function decide(entries, input) {
-  const exact = entries.findIndex((entry) => entry.category === input.category && entry.key === input.key);
-  const index = exact >= 0 ? exact : entries.findIndex((entry) => entry.category === input.category && !isOrdinary(entry) && isSameKey(entry.key, input.key));
-  const existing = index >= 0 ? entries[index] : null;
+/**
+ * Which entry a write changes, which one under the same key it leaves alone (`beside`), and why it needs the user's yes,
+ * if it does. What holds for a while never replaces what lasts, so that counts again afterwards. What the writer says lasts
+ * does replace what held for a while, unless a lasting entry has the key too, or it is a routine.
+ */
+function decide(entries, input, today) {
+  const current = entries.filter((entry) => entry.category === input.category && !isOver(entry, today));
+  const exact = current.filter((entry) => entry.key === input.key);
+  const same = exact.length > 0 ? exact : current.filter((entry) => !isOrdinary(entry) && isSameKey(entry.key, input.key));
+  const lasting = same.find((entry) => !lastDay(entry));
+  const temporary = same.find((entry) => lastDay(entry));
+  const existing = (input.until ? temporary : lasting ?? (input.playbook ? null : temporary)) ?? null;
+  const beside = [lasting, temporary].find((entry) => entry && entry !== existing) ?? null;
+  const index = existing ? entries.indexOf(existing) : -1;
   const isProtected = (existing && !isOrdinary(existing)) || entries.some((entry) => !isOrdinary(entry) && isAbout(entry, input));
   const found = input.playbook ? null : sensitiveReason(input);
   const reason = found ?? (isProtected ? "protected" : input.sensitivity !== "low" ? "asked" : null);
-  return { index, existing, reason };
+  return { index, existing, beside, reason };
+}
+
+/** An entry as the store hands it out: one whose class is missing or unknown is sensitive, and `until` is there when it has a last day. */
+function asRead({ until, ...entry }, day) {
+  const last = lastDay({ until, ...entry });
+  return {
+    ...entry,
+    sensitivity: isOrdinary(entry) ? "low" : "sensitive",
+    ...(last ? { until: last } : {}),
+    ...(isOver({ until, ...entry }, day) ? { over: true } : {}),
+  };
 }
 
 function sensitiveMemoryError({ category, key }) {
@@ -140,14 +183,19 @@ function sensitiveMemoryError({ category, key }) {
   return error;
 }
 
-/** All entries, sorted; one whose class is missing or unknown is returned as sensitive, so every reader leaves it out. */
-export function listMemoryEntries(memoryPath, { category } = {}) {
+/**
+ * The entries that hold, sorted; of two with the same key the temporary one is first, as it is the one that counts.
+ * @param day the day they have to hold on; today when not given
+ * @param includeOver also those whose last day has passed, marked `over`: for memory management only
+ */
+export function listMemoryEntries(memoryPath, { category, now, day = memoryDay(now), includeOver = false } = {}) {
   const requestedCategory = category ? normalizeCategory(category) : null;
   return readMemoryDocument(memoryPath).entries
     .filter((entry) => !requestedCategory || entry.category === requestedCategory)
-    .map((entry) => (isOrdinary(entry) ? entry : { ...entry, sensitivity: "sensitive" }))
+    .map((entry) => asRead(entry, day))
+    .filter((entry) => includeOver || !entry.over)
     .toSorted((left, right) =>
-      `${left.category}/${left.key}`.localeCompare(`${right.category}/${right.key}`),
+      `${left.category}/${left.key}`.localeCompare(`${right.category}/${right.key}`) || (left.until ?? "9999").localeCompare(right.until ?? "9999"),
     );
 }
 
@@ -170,7 +218,7 @@ export function forgetMemoryEntry(memoryPath, id) {
 }
 
 /** What the user is shown before a sensitive memory is stored, changed, or made an ordinary one. */
-export function buildMemoryApprovalPrompt(input = {}, { replaces = null, unprotect = false } = {}) {
+export function buildMemoryApprovalPrompt(input = {}, { replaces = null, unprotect = false, now } = {}) {
   const { category, key, value } = normalizeMemoryInput(input);
   const target = `${category}/${key}`;
   if (unprotect) {
@@ -184,12 +232,14 @@ export function buildMemoryApprovalPrompt(input = {}, { replaces = null, unprote
       approvalOptions: ["Reply approve, ok, that's ok, yes do it, or go ahead to make it an ordinary memory.", "Reply no, stop, or cancel to keep it protected."],
     };
   }
+  const until = readUntil(input.until, memoryDay(now));
   return {
     agent: "personal",
     action: "remember-sensitive-preference",
     target,
     stores: value,
-    ...(replaces === null ? {} : { replaces }),
+    ...(until ? { until } : {}),
+    ...(replaces === null ? {} : { replaces: replaces.value, ...(replaces.until ? { replacesUntil: replaces.until } : {}) }),
     expectedEffect: "Store this sensitive memory locally for future personalization.",
     risk: "Sensitive personal information may be reused in future assistant responses until forgotten.",
     approvalOptions: [

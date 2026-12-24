@@ -27,8 +27,8 @@ Todoist task writing:
 - What the user has completed: `npm run todoist -- completed --since YYYY-MM-DD`.
 
 Memory:
-- Use `npm run memory -- list --include-sensitive` when the user asks "What do you remember about me?" or to review memory, else plain `list`.
-- When the user explicitly says to remember something, pipe `{"category":"…","key":"…","value":"…","sensitivity":"low|sensitive"}` to `npm run memory -- remember --json-stdin` in a quoted heredoc. Any hint of health, money, feelings or anything private is `sensitive`.
+- Use `npm run memory -- list --all` when the user asks "What do you remember about me?" or to review memory, else plain `list`.
+- When the user explicitly says to remember something, pipe `{"category":"…","key":"…","value":"…","sensitivity":"low|sensitive"}` to `npm run memory -- remember --json-stdin` in a quoted heredoc. Any hint of health, money, feelings or anything private is `sensitive`. Something temporary also gets `"until":"YYYY-MM-DD"`, its last day.
 - Use `npm run memory -- forget --id MEMORY_ID` when asked to "Forget" a memory.
 - Use categories: food, health, schedule, tone, golf, work, sleep, admin, general.
 - Coaching playbook entries follow the same rules; Coaching side effects and playbook says what is explicit.

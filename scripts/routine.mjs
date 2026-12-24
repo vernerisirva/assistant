@@ -94,7 +94,7 @@ export async function runRoutineCli(
   return buildRoutineBrief(parsed.command, {
     schedules,
     food,
-    memoryEntries: memoryEntries ?? listMemoryEntries(memoryPath),
+    memoryEntries: memoryEntries ?? listMemoryEntries(memoryPath, { now: routineNow }),
     now: routineNow ?? new Date().toISOString(),
     scheduled: parsed.options.scheduled === true,
   });

@@ -18,12 +18,12 @@ npm run memory -- remember --json-stdin <<'JSON'
 JSON
 ```
 
-Review memories. Sensitive ones are left out unless asked for:
+List memories. `--all` is for reviewing them: it adds the sensitive ones and those that are over:
 
 ```bash
 npm run memory -- list
 npm run memory -- list --category food
-npm run memory -- list --include-sensitive
+npm run memory -- list --all
 ```
 
 Forget a memory:
@@ -31,6 +31,24 @@ Forget a memory:
 ```bash
 npm run memory -- forget --id MEMORY_ID
 ```
+
+## Temporary Memories
+
+Some things hold only for a while: `away for work until 9 January`, `ingen mjölk den här veckan`. Such a memory carries `until`, its last day in the user's time zone:
+
+```bash
+npm run memory -- remember --json-stdin <<'JSON'
+{"category":"schedule","key":"away","value":"away for work","until":"2027-01-09","sensitivity":"low"}
+JSON
+```
+
+The assistant works the date out. When a text sounds temporary and comes without one, nothing is stored yet and the store asks for it (`scripts/lib/memory-time.mjs` reads English, Swedish and Finnish for that); `"until": "none"` says that it is meant to last. It asks in the same way when a temporary memory is changed without a last day, so an addition to this week's note doesn't make it a lasting one.
+
+After its last day nothing uses the memory any more: not lists, not routines, not the weekly plan. It is not deleted. `list --all` still shows it, marked `over`, until the user asks to forget it.
+
+A temporary memory never replaces a lasting one with the same key. This week's `food/breakfast` stands beside the usual one, counts while it holds, and then the usual one counts again. No write changes a memory that is over. For a sensitive memory the user's yes covers the last day too.
+
+Memories saved before they could have a last day are read as they are, and never rewritten for it. One whose text names a date later than the day it was saved (`dentist, 2026-06-03`) ends after that date, unless it says that something starts or comes back then. One that sounds temporary without such a date still holds, and routines see the day it was saved next to it, so an old `this week` can't pass for the current one.
 
 ## Sensitive Memories
 

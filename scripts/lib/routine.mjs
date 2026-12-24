@@ -9,6 +9,7 @@
  * fixed shape, or NO_REPLY, which the Gateway's cron delivery never posts.
  */
 import { isOrdinary } from "./memory.mjs";
+import { timeNote } from "./memory-time.mjs";
 import { cleanLine } from "./text-safety.mjs";
 
 const titleByRoutine = {
@@ -339,7 +340,8 @@ function formatMemoryContext(memoryEntries) {
   }
 
   return usableEntries
-    .map((entry) => cleanLine(`${entry.category}/${entry.key}: ${entry.value}`, { markup: true }))
+    .map((entry) => ({ ...entry, time: timeNote(entry) }))
+    .map((entry) => cleanLine(`${entry.category}/${entry.key}${entry.time ? ` (${entry.time})` : ""}: ${entry.value}`, { markup: true }))
     .map((line) => (line.length > MAX_MEMORY_LINE ? `${line.slice(0, MAX_MEMORY_LINE - 1).replace(/\p{Cs}$/u, "")}…` : line))
     .toSorted();
 }

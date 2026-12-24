@@ -454,7 +454,7 @@ async function propose(options, context) {
         food,
         weekStart,
         usual: usualCounts(plans),
-        language: savedRecipeLanguage(context.memoryPath),
+        language: savedRecipeLanguage(context.memoryPath, weekStart),
         asked: Boolean(options.reply),
       },
     );
@@ -471,7 +471,7 @@ async function propose(options, context) {
     if (inputs.question && GOLF_TOPIC.test(inputs.question)) inputs.question = null;
     // Saved golf routines shape the wording only of a plan built in chat,
     // never of the scheduled one.
-    const routines = options.reply ? readSavedGolfRoutines(context.memoryPath) : { saved: null, normalWeek: null };
+    const routines = options.reply ? readSavedGolfRoutines(context.memoryPath, { day: weekStart }) : { saved: null, normalWeek: null };
     inputs.golf = { ...emptyGolfInputs(config), saved: routines.saved };
     if (options.reply && golfAnswer) {
       const result = applyGolfChanges(inputs.golf, golfAnswer, {
@@ -551,7 +551,7 @@ async function completeAwaiting(planId, payload, options, context) {
     }
     const now = context.now();
     const today = localDateInTimeZone(now, timezone);
-    const routines = chat ? readSavedGolfRoutines(context.memoryPath) : { saved: null, normalWeek: null };
+    const routines = chat ? readSavedGolfRoutines(context.memoryPath, { day: document.weekStart }) : { saved: null, normalWeek: null };
     const golfContext = { today, previousWeek: previousGolfWeek(store.listPlans(), document.weekStart), normalWeekText: routines.normalWeek };
     let golf = document.awaiting.golf;
     if (payload.golf) {
@@ -570,7 +570,7 @@ async function completeAwaiting(planId, payload, options, context) {
     const base = structuredClone(document.awaiting.baseInputs);
     // Stored before the scheduled run lost its food additions, or before recipes had a language.
     if (document.awaiting.source === "scheduled") base.food = { ...base.food, addedMeals: [], customMeals: [], extraShopping: [], portions: {} };
-    base.food.language ??= savedRecipeLanguage(context.memoryPath) ?? food.weeklyMealPlan?.defaultLanguage ?? DEFAULT_RECIPE_LANGUAGE;
+    base.food.language ??= savedRecipeLanguage(context.memoryPath, document.weekStart) ?? food.weeklyMealPlan?.defaultLanguage ?? DEFAULT_RECIPE_LANGUAGE;
     countTodoistTasks(base, (await readTodoistTasks(context)).tasks);
     let inputs = { ...base, golf: { ...golf, saved: routines.saved } };
     let plan = buildWeeklyPlan(inputs, { config, food, today });
@@ -624,10 +624,10 @@ function withoutAdditions(food) {
   return rest;
 }
 
-/** A saved recipe-language preference (`food/recipe-language` in memory), read only. */
-function savedRecipeLanguage(memoryPath) {
+/** A saved recipe-language preference (`food/recipe-language` in memory) that holds in the plan's week, read only. */
+function savedRecipeLanguage(memoryPath, weekStart) {
   try {
-    const entry = listMemoryEntries(memoryPath, { category: "food" }).find(
+    const entry = listMemoryEntries(memoryPath, { category: "food", day: weekStart }).find(
       (candidate) => candidate.key === "recipe-language" && candidate.sensitivity === "low",
     );
     return parseRecipeLanguage(entry?.value);
@@ -844,7 +844,7 @@ async function revise(options, context) {
       // A golf reply in chat may word the golf tasks with the user's saved
       // routines (read only) when it replaces the defaults, and is read
       // together with the question it answers.
-      const routines = changes.golf ? readSavedGolfRoutines(context.memoryPath) : null;
+      const routines = changes.golf ? readSavedGolfRoutines(context.memoryPath, { day: current.weekStart }) : null;
       const golfContext = routines
         ? {
             today,
@@ -1552,7 +1552,7 @@ async function proposeChanges({ planId, changes, replan = false, retry = false, 
   base.plan ??= buildWeeklyPlan(base.inputs, { config, food, today: localDateInTimeZone(new Date(base.plannedAt), timezone) });
   // A session that was never created keeps the workout it was shown with.
   base.plan = withSessionNames(base.plan, [...versionEntry(document, document.apply.version).plan.operations, ...base.operations], config);
-  const routines = changes.golf ? readSavedGolfRoutines(context.memoryPath) : null;
+  const routines = changes.golf ? readSavedGolfRoutines(context.memoryPath, { day: document.weekStart }) : null;
   const golfContext = routines
     ? { today, previousWeek: previousGolfWeek(store.listPlans(), document.weekStart), normalWeekText: routines.normalWeek, saved: routines.saved }
     : { today };
