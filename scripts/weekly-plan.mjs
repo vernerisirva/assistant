@@ -20,7 +20,8 @@
  *   show      print the current version
  *   status    read-only summary: pending? when? which version? applied? a change waiting for approval?
  *   apply-due deterministic check used by the scheduled command job: sends an
- *             undelivered proposal again, and applies plans whose window has passed
+ *             undelivered proposal again, applies plans whose window has passed, and looks
+ *             after the scheduled jobs' messages that didn't arrive (outbox.mjs)
  *   install   install or update the two scheduled jobs through the Gateway cron CLI
  *   guide     the personal agent's weekly-plan guide, with the current status (text)
  */
@@ -77,6 +78,7 @@ import {
   createWeeklyPlanStore,
   deliveryErrorText,
   hasFailedAcceptance,
+  holdDraftForMorning,
   holdForRevision,
   isAsShown,
   isDeliveryRetryDue,
@@ -117,8 +119,10 @@ import {
   planReconciliation,
   reconciliationBase,
 } from "./lib/weekly-plan-reconcile.mjs";
-import { buildWeeklyPlanCronCommands, buildWeeklyPlanCronJobs, weeklyPlanJobStatus } from "./lib/weekly-plan-cron.mjs";
-import { createProjectOpenClawRunner } from "./lib/live-cron.mjs";
+import { WEEKLY_PLAN_APPLY_JOB, buildWeeklyPlanCronCommands, buildWeeklyPlanCronJobs, weeklyPlanJobStatus } from "./lib/weekly-plan-cron.mjs";
+import { createGatewayCron, createProjectOpenClawRunner } from "./lib/live-cron.mjs";
+import { NO_OUTBOX, createOutbox, tendOutbox } from "./lib/outbox.mjs";
+import { inQuietHours } from "./lib/quiet-hours.mjs";
 import { localDateInTimeZone } from "./lib/routine-skips.mjs";
 import { shortWeekday } from "./lib/weekly-plan-dates.mjs";
 import { foodLimits } from "./lib/food-limits.mjs";
@@ -234,11 +238,14 @@ export async function runWeeklyPlanCli(argv, overrides = {}) {
 /** What an OK to a shown plan, or to a shown change of an applied one, is an answer to (open-questions.mjs). */
 const planQuestion = (planId, version, { now }) => ({ key: `plan ${planId} v${version}`, does: "create", now: now() });
 const changeQuestion = (planId, record, { now }) => ({ key: `change to ${planId}: ${record.digest}`, does: "change", now: now() });
+/** Whether a plan is shown for an OK, or says that not all of it could be created and an OK tries again. */
+const asksAboutPlan = ({ status, version }) => ["pending", "failed", "applied_with_errors"].includes(status) && Boolean(version);
 
 /** Notes what a result asks the user: whether a plan is right, whether to try again, or whether to make a change. */
-function noteQuestion({ status, planId, version, proposalId }, context) {
+function noteQuestion(result, context) {
   const { questions, store } = context;
-  if (["pending", "failed", "applied_with_errors"].includes(status) && version) questions.asked(planQuestion(planId, version, context));
+  const { status, planId, version, proposalId } = result;
+  if (asksAboutPlan(result)) questions.asked(planQuestion(planId, version, context));
   if (status === "proposed") questions.asked(changeQuestion(planId, store.readPlan(planId).reconciliations.find(({ id }) => id === proposalId), context));
 }
 
@@ -306,6 +313,8 @@ function createContext({
   retryDelaysMs,
   lockWaitMs = CHAT_LOCK_WAIT_MS,
   nodePath = process.execPath,
+  outbox = NO_OUTBOX,
+  runsOf = async () => [],
 } = {}) {
   const resolvedStateDir = stateDir ?? resolveOpenClawStateDir(env, root);
   const loadedSchedules = () => schedules ?? readJson(projectPath(root, "config/schedules.json"));
@@ -327,6 +336,7 @@ function createContext({
       timezone: loadedSchedules().timezone ?? WEEKLY_PLAN_TIMEZONE,
       reviewWindowHours: weeklyPlan.reviewWindowHours ?? DEFAULT_REVIEW_WINDOW_HOURS,
       roundMinutes: weeklyPlan.applyCheckEveryMinutes ?? DEFAULT_APPLY_CHECK_MINUTES,
+      quietHours: loadedSchedules().quietHours,
     };
   };
 
@@ -383,6 +393,8 @@ function createContext({
       }),
     execOpenClaw,
     openclawCommand,
+    outbox,
+    runsOf,
   };
 }
 
@@ -715,16 +727,29 @@ async function supersedeEarlierWeeks(store, weekStart, context) {
  * Shows the current version: sends it (--send) or hands it back for the chat
  * reply (--reply). Only a send that reached Telegram, or the reply itself,
  * makes it pending and starts its review window. A failed send leaves the
- * draft unshown and records it, so the apply check sends it again later.
- * A plan that couldn't be created is opened again for it (`reopen`).
+ * draft unshown and records it, so the apply check sends it again later. At
+ * night nothing is sent: the draft waits, and has its whole window from the
+ * morning. A plan that couldn't be created is opened again for it (`reopen`).
  */
 async function display(planId, options, context) {
-  const { timezone, reviewWindowHours, roundMinutes } = context.settings();
+  const { timezone, reviewWindowHours, roundMinutes, quietHours } = context.settings();
   return context.store.withPlanLock(planId, async () => {
     let document = context.store.readPlan(planId);
     if (document.status === "failed" || document.revisionHold?.reopened) document = await reopen(document, options, context);
     const version = document.currentVersion;
     const now = context.now();
+    if (options.send && inQuietHours(now, { quietHours, timezone })) {
+      context.store.writePlan(holdDraftForMorning(document, { now }));
+      return {
+        status: "draft",
+        planId,
+        version,
+        reviewDeadline: null,
+        sent: false,
+        telegramText: null,
+        message: "It is night for the user, so the plan is stored, and the first check in the morning sends it; its review window starts then. Return NO_REPLY.",
+      };
+    }
     const displayedAt = now.toISOString();
     const deadline = computeReviewDeadline(displayedAt, { hours: reviewWindowHours, roundMinutes });
     const text = formatPlanMessage(document, {
@@ -1362,7 +1387,9 @@ function describeStatus(summary, { timezone, today, recoverable, openChanges }) 
       lines.push(
         plan.deliveryAttempts
           ? `Weekly plan for ${week} (v${plan.currentVersion}) couldn't be delivered yet (${plan.deliveryAttempts} ${plan.deliveryAttempts === 1 ? "try" : "tries"}; last error: ${plan.deliveryError}). It won't apply until you've seen it; the next try is at ${formatLocalDateTime(plan.nextDeliveryAt, timezone)}.`
-          : `Weekly plan for ${week} is a draft (v${plan.currentVersion}); it was not shown yet and will not apply.`,
+          : plan.heldForMorning
+            ? `Weekly plan for ${week} is ready (v${plan.currentVersion}). I'll show it in the morning, and nothing is created before you've had your time to look at it.`
+            : `Weekly plan for ${week} is a draft (v${plan.currentVersion}); it was not shown yet and will not apply.`,
       );
     } else if (plan.status === "applying") lines.push(`Weekly plan for ${week} (v${plan.currentVersion}) is being applied now.`);
     else if (plan.changeOnHold) {
@@ -1414,13 +1441,20 @@ function describeStatus(summary, { timezone, today, recoverable, openChanges }) 
 async function applyDue(options, context) {
   const store = context.store;
   const now = context.now();
-  const today = localDateInTimeZone(now, context.settings().timezone);
-  const summaries = [];
+  const { timezone, quietHours } = context.settings();
+  const today = localDateInTimeZone(now, timezone);
+  const quiet = inQuietHours(now, { quietHours, timezone });
+  const unkept = [];
+  /** Kept at once, so that nothing that goes wrong later loses it. */
+  const say = (text, questions = []) => {
+    if (!context.outbox.keep({ from: WEEKLY_PLAN_APPLY_JOB, text, questions, status: "held", now })) unkept.push({ text, questions });
+  };
   let failures = 0;
-  // A proposal the scheduled job could not deliver is sent again. Only a send
-  // that reaches Telegram shows it and starts its 12-hour window; a failed one
-  // is recorded on the draft quietly, since Telegram is what is failing.
-  for (const document of store.listPlans()) {
+  // A proposal the scheduled job could not deliver is sent again, though not
+  // at night. Only a send that reaches Telegram shows it and starts its
+  // 12-hour window; a failed one is recorded on the draft quietly, since
+  // Telegram is what is failing.
+  for (const document of quiet ? [] : store.listPlans()) {
     if (!isDeliveryRetryDue(document, now, { today })) continue;
     try {
       noteQuestion(await display(document.planId, { send: true }, context), context);
@@ -1434,7 +1468,7 @@ async function applyDue(options, context) {
       }
       if (document.delivery?.lastError !== deliveryErrorText(error.message)) {
         failures += 1;
-        summaries.push(`Weekly plan ${document.weekId} could not be sent: ${error.message}`);
+        say(`Weekly plan ${document.weekId} could not be sent: ${error.message}`);
       }
     }
   }
@@ -1449,16 +1483,17 @@ async function applyDue(options, context) {
         now: context.now,
         ...(context.sleep ? { sleep: context.sleep } : {}),
         ...(context.retryDelaysMs ? { retryDelaysMs: context.retryDelaysMs } : {}),
-        timezone: context.settings().timezone,
+        timezone,
       });
       if (result.summary) {
-        summaries.push(result.summary);
-        noteQuestion({ status: result.document.status, planId: document.planId, version: result.document.currentVersion }, context);
+        const { status, planId, currentVersion: version } = result.document;
+        const { key, does } = planQuestion(planId, version, context);
+        say(result.summary, asksAboutPlan({ status, version }) ? [{ key, does }] : []);
       }
     } catch (error) {
       if (error.code === "PLAN_LOCKED") continue;
       failures += 1;
-      summaries.push(`Weekly plan ${document.weekId} could not be applied: ${error.message}`);
+      say(`Weekly plan ${document.weekId} could not be applied: ${error.message}`);
     }
   }
   // A change the user asked for that was never finished kept a shown plan
@@ -1470,14 +1505,25 @@ async function applyDue(options, context) {
       const reported = await store.mutatePlan(document.planId, async (current) =>
         isRevisionHoldReportDue(current, now) ? recordRevisionHoldReported(current, { now }) : null,
       );
-      if (reported.revisionHold?.reportedAt === now.toISOString()) summaries.push(formatRevisionHold(reported, { timezone: context.settings().timezone }));
+      if (reported.revisionHold?.reportedAt === now.toISOString()) say(formatRevisionHold(reported, { timezone }));
     } catch (error) {
       if (error.code === "PLAN_LOCKED") continue;
       failures += 1;
-      summaries.push(`Weekly plan ${document.weekId} is on hold for a change, and that couldn't be recorded: ${error.message}`);
+      say(`Weekly plan ${document.weekId} is on hold for a change, and that couldn't be recorded: ${error.message}`);
     }
   }
-  return { text: summaries.length > 0 ? summaries.join("\n\n") : "NO_REPLY", failures };
+  // The plan is created on time at night too; only its message waits for the morning.
+  const text = await tendOutbox(context.outbox, {
+    unkept,
+    by: WEEKLY_PLAN_APPLY_JOB,
+    now,
+    quiet,
+    timezone,
+    runsOf: context.runsOf,
+    send: context.sendMessage,
+    asked: (question) => context.questions.asked({ ...question, now: context.now() }),
+  });
+  return { text, failures };
 }
 
 /**
@@ -1909,6 +1955,19 @@ function parseJsonOutput(stdout) {
   }
 }
 
+/** The messages of this checkout and the runs of its scheduler. Only the command itself uses them, so a test can't touch them. */
+function live() {
+  const env = mergedEnv(projectPath(projectRoot, ".env"));
+  const cron = createGatewayCron({ root: projectRoot, env });
+  return {
+    outbox: createOutbox({ stateDir: resolveOpenClawStateDir(env, projectRoot) }),
+    runsOf: async (jobName) => {
+      const runs = (await cron.list()).filter(({ name }) => name === jobName).map(({ id }) => cron.runs(id, { limit: 200 }));
+      return (await Promise.all(runs)).flat();
+    },
+  };
+}
+
 export function formatWeeklyPlanCliResult(command, result, { json = false, text = false } = {}) {
   if (command === "apply-due" || command === "guide") return result.text;
   if (json) return JSON.stringify(result, null, 2);
@@ -1920,7 +1979,7 @@ if (process.argv[1] && currentFile === resolve(process.argv[1])) {
   try {
     const argv = process.argv.slice(2);
     const parsed = parseWeeklyPlanArgs(argv);
-    const result = await runWeeklyPlanCli(argv);
+    const result = await runWeeklyPlanCli(argv, live());
     console.log(formatWeeklyPlanCliResult(parsed.command, result, parsed.options));
     if (parsed.command === "apply-due" && result.failures > 0) process.exitCode = 1;
   } catch (error) {

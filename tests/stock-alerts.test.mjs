@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { inQuietHours } from "../scripts/lib/quiet-hours.mjs";
 import { isinCheckDigit } from "../scripts/lib/stock-identity.mjs";
 import { createMonitorStore, nextReportDate, runStockMonitor, stockMonitorSettings } from "../scripts/lib/stock-monitor.mjs";
 import { createWatchlistStore, runStockAction } from "../scripts/lib/stock-watchlist.mjs";
@@ -18,7 +19,6 @@ import {
   createAlertStore,
   createPreferencesStore,
   digestPeriod,
-  inQuietHours,
   recentAlerts,
   routeFor,
   runStockAlerts,

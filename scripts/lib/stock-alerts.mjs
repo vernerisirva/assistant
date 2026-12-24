@@ -46,6 +46,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { addDays, localDate } from "./contract-dates.mjs";
 import { reconcileOutbox } from "./contract-watch.mjs";
+import { inQuietHours } from "./quiet-hours.mjs";
 import { GUIDANCE_TEXT, IMPORTANCE_LEVELS, THESIS_TEXT, analysisSources, metricLine, pageNumbers, pageText, refineLevel, sourceKey, validateAnalysis } from "./stock-analysis.mjs";
 import { reportIdentity } from "./stock-events.mjs";
 import { describeSecurity } from "./stock-identity.mjs";
@@ -124,14 +125,6 @@ function localParts(now, timezone) {
       .map((part) => [part.type, part.value]),
   );
   return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` };
-}
-
-/** Whether `now` falls in the quiet hours, which may run past midnight. */
-export function inQuietHours(now, { quietHours, timezone }) {
-  const { time } = localParts(now, timezone);
-  const { start, end } = quietHours;
-  if (start === end) return false;
-  return start < end ? time >= start && time < end : time >= start || time < end;
 }
 
 const weekdayOf = (date) => WEEKDAYS[new Date(`${date}T12:00:00Z`).getUTCDay()];

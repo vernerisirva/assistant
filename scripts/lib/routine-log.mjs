@@ -5,8 +5,9 @@
  * finding with a mistake gets one chance to correct it, and so that "why
  * didn't you tell me?" has an answer. Two lists:
  *
- * - `notices`: what the user was sent, the first line of each finding and its
- *   deadline. Kept for five weeks.
+ * - `notices`: what the user is told, the first line of each finding and its
+ *   deadline. Kept for five weeks. What went back for a correction counts,
+ *   because it is sent as it is when none comes (outbox.mjs).
  * - `checks`: for each time findings were handed in, how many there were, and
  *   for one that was left out or had to be changed its kind and a reason code.
  *   Never a text. Kept for 60 days.
@@ -23,7 +24,7 @@ const DAY_MS = 86_400_000;
 const NOTICES_KEPT_MS = 35 * DAY_MS;
 const CHECKS_KEPT_MS = 60 * DAY_MS;
 // A run takes a few minutes. What one routine hands in within this time belongs to the same run.
-const ONE_RUN_MS = 30 * 60_000;
+export const ONE_RUN_MS = 30 * 60_000;
 
 /** For a caller that keeps no log, such as a test of the notice alone. */
 export const NO_ROUTINE_LOG = Object.freeze({ sentBefore: () => [], isCorrection: () => false, note: () => false, read: () => empty() });
@@ -71,19 +72,19 @@ export function createRoutineLog({ stateDir }) {
     /** Whether a correction was asked for in this run already, which happens once. */
     isCorrection: ({ routineId, now }) => read().checks.filter(ofThisRun(routineId, now)).some(({ status }) => status === "returned"),
     /**
-     * Notes what a routine handed in and what came of it. When a run prints its notice more than once, the last counts.
+     * Notes what a routine handed in and what comes of it. When a run does so more than once, the last counts.
+     * @param notice what the user gets, unless the run hands in something better
      * @param status `"returned"` when a correction was asked for, `"printed"` when the text went to the job as its answer
      * @returns whether it could be noted
      */
     note({ routineId, notice, submitted, status, now }) {
       const at = now.toISOString();
-      const printed = status === "printed";
       try {
         change((state) => {
           const isOfThisRun = ofThisRun(routineId, now);
-          state.notices = state.notices.filter((entry) => !(printed && isOfThisRun(entry)) && keptFor(NOTICES_KEPT_MS, now)(entry));
+          state.notices = state.notices.filter((entry) => !isOfThisRun(entry) && keptFor(NOTICES_KEPT_MS, now)(entry));
           state.checks = state.checks.filter(keptFor(CHECKS_KEPT_MS, now));
-          if (printed && notice.findings.length > 0) {
+          if (notice.findings.length > 0) {
             state.notices.push({ at, routineId, findings: notice.findings.map(({ kind, whatChanged, deadline }) => ({ kind, whatChanged, deadline })) });
           }
           state.checks.push({
@@ -91,7 +92,7 @@ export function createRoutineLog({ stateDir }) {
             routineId,
             status,
             submitted,
-            sent: printed ? notice.included : 0,
+            sent: notice.included,
             leftOut: notice.dropped.map(({ kind, reasons }) => ({ kind: knownWord(kind), reasons })),
             changed: notice.findings.filter(({ reasons }) => reasons.length > 0).map(({ kind, reasons }) => ({ kind: knownWord(kind), reasons })),
           });
@@ -133,7 +134,8 @@ const REASONS = {
 /** The last weeks of the log in plain words, for "why didn't you tell me?". */
 export function describeRoutineLog(state, { now, timezone, days = 30 }) {
   const since = now.getTime() - days * DAY_MS;
-  const checks = state.checks.filter((entry) => Date.parse(entry.at) >= since && entry.status !== "returned").reverse();
+  const isAnswered = (entry) => state.checks.some((other) => other.status === "printed" && other.routineId === entry.routineId && Date.parse(other.at) >= Date.parse(entry.at) && Date.parse(other.at) - Date.parse(entry.at) < ONE_RUN_MS);
+  const checks = state.checks.filter((entry) => Date.parse(entry.at) >= since && !(entry.status === "returned" && isAnswered(entry))).reverse();
   if (checks.length === 0) return `No scheduled routine has handed in findings in the last ${days} days.`;
   const reasonsOf = (entries) => entries.map(({ kind, reasons }) => `${kind ? `${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind}` : "one finding"}: ${reasons.map((code) => REASONS[code] ?? code).join(", ")}`);
   return checks

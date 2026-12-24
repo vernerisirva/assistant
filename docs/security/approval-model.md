@@ -107,7 +107,7 @@ Hilla may create the user's own Todoist tasks from the latest weekly planning pr
 - the actions only create the user's own Todoist tasks;
 - no unrelated action is added.
 
-The review window is 12 elapsed hours from the moment the latest version was shown, rounded up to the next 15-minute apply check. Each substantive change stores a new version and restarts the window. The Telegram message always states the local apply time in Europe/Stockholm. Around a DST change the window is still 12 real hours, so the local clock time can differ by an hour from a naive "+12".
+The review window is 12 elapsed hours from the moment the latest version was shown, rounded up to the next 15-minute apply check. Each substantive change stores a new version and restarts the window. The Telegram message always states the local apply time in Europe/Stockholm. Around a DST change the window is still 12 real hours, so the local clock time can differ by an hour from a naive "+12". Nothing is sent at night (22:00–07:00): a plan that is ready then is shown in the morning and has its whole window from there, and a window that ends at night ends on time, with the message in the morning.
 
 The digest check catches a plan file that changed after it was shown, such as an accidental edit or a partial write. It is not a signature. Anything that can write the private state directory could also call Todoist directly, so what limits the damage is the create-only Todoist gateway and the operation guard, not the digest.
 

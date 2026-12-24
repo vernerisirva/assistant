@@ -308,12 +308,15 @@ export function normalizeCronJob(raw) {
 export function normalizeCronRun(raw) {
   const source = raw && typeof raw === "object" ? raw : {};
   const number = (value) => (Number.isFinite(value) ? value : null);
+  const arrived = (delivery) => delivery?.delivered === true || [delivery?.deliveryStatus, delivery?.status].includes("delivered");
   return {
     runAtMs: number(source.runAtMs) ?? number(source.ts),
     durationMs: number(source.durationMs),
     status: stringOrNull(source.status),
     delivered: typeof source.delivered === "boolean" ? source.delivered : null,
     deliveryStatus: stringOrNull(source.deliveryStatus),
+    // The text of a run that failed counts as its failure message: "not-delivered", although the user has it.
+    reached: arrived({ delivered: source.delivered, deliveryStatus: source.deliveryStatus }) || arrived(source.failureNotificationDelivery),
   };
 }
 

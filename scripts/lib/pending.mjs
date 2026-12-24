@@ -125,7 +125,9 @@ export const weeklyPlanPendingProvider = Object.freeze({
         notes.push(
           plan.delivery?.attempts > 0
             ? `The weekly plan for ${week} couldn't be delivered yet, so it won't apply until you've seen it; the apply check keeps trying to send it.`
-            : `A weekly plan draft for ${week} was never shown, so it will not apply.`,
+            : plan.delivery
+              ? `The weekly plan for ${week} is ready. I'll show it in the morning, and it won't apply before you've seen it.`
+              : `A weekly plan draft for ${week} was never shown, so it will not apply.`,
         );
       } else if (plan.status === "applying") {
         notes.push(`The weekly plan for ${week} is being applied right now.`);
