@@ -194,13 +194,16 @@ export function isPlainYes(reply, own = []) {
   // "Yesss" and "jepppp" are said with feeling; "jaaa" is a hesitation, so vowels stay as they are.
   const text = String(reply ?? "").replace(JOY, " ").replace(/([b-df-hj-np-tv-z])\1{2,}/giu, "$1");
   const ownYes = new Set([...own].map((phrase) => withoutDots(normalizeApprovalText(phrase))));
-  const kindOf = (phrase, last) => {
+  const kindOf = (phrase) => {
     if (NO_YES.has(phrase)) return "none";
-    if (AND.has(phrase) || (phrase === "ja" && FINNISH.has(last))) return "and";
+    if (AND.has(phrase)) return "and";
     if (YES.has(phrase) || ownYes.has(phrase) || VERDICT.test(phrase)) return "yes";
     return MUTTER.has(phrase) ? "mutter" : FILLER.has(phrase) ? "filler" : null;
   };
   const phrases = phrasesIn(text, kindOf, Math.max(LONGEST, ...[...ownYes].map((phrase) => phrase.split(" ").length)));
+  phrases.forEach((part, index) => {
+    if (part.phrase === "ja" && FINNISH.has(phrases[index - 1]?.phrase)) part.kind = "and";
+  });
   const kinds = new Set(phrases.map(({ kind }) => kind));
   if (kinds.has("none") || phrases.at(-1)?.kind === "and") return false;
   const yes = phrases.filter(({ kind }) => kind === "yes").map(({ phrase }) => phrase);
@@ -234,27 +237,28 @@ export function isPlainNo(reply) {
 }
 
 /**
- * The reply cut into the phrases `kindOf` knows, the longest first, each as
- * `{ phrase, kind }`; empty when the reply isn't plain or a part of it is
- * unknown.
- * @param kindOf what a phrase is, by the phrase and the one before it
+ * The reply cut into the phrases `kindOf` knows, each as `{ phrase, kind }`;
+ * empty when the reply isn't plain or a part of it is unknown. The longest
+ * phrase comes first, and a shorter one when that leaves a rest nobody knows:
+ * "yes | please | do it", not "yes | please do | it".
+ * @param kindOf what a phrase is; "none" settles the reply
  */
 function phrasesIn(reply, kindOf, longest = LONGEST) {
   const words = approvalReplyText(reply)?.split(" ") ?? [];
-  const phrases = [];
-  for (let at = 0; at < words.length; ) {
-    let length = Math.min(longest, words.length - at);
-    let found = null;
-    for (; length > 0 && !found; length -= 1) {
+  const deadEnds = new Set();
+  const cut = (at) => {
+    if (at === words.length) return [];
+    if (deadEnds.has(at)) return null;
+    for (let length = Math.min(longest, words.length - at); length > 0; length -= 1) {
       const phrase = withoutDots(words.slice(at, at + length).join(" "));
-      const kind = kindOf(phrase, phrases.at(-1)?.phrase);
-      if (kind) found = { phrase, kind };
+      const kind = kindOf(phrase);
+      const rest = kind === "none" ? [] : kind && cut(at + length);
+      if (rest) return [{ phrase, kind }, ...rest];
     }
-    if (!found) return [];
-    phrases.push(found);
-    at += found.phrase.split(" ").length;
-  }
-  return phrases;
+    deadEnds.add(at);
+    return null;
+  };
+  return cut(0) ?? [];
 }
 
 /** Whether the reply approves what is waiting for an answer; without anything waiting, nothing does. */

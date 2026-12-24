@@ -130,6 +130,19 @@ describe("a plain yes", () => {
     allOf(["Yes", "ja", "joo", "ok", "Go ahead"], isRequest, false);
   });
 
+  it("finds the parts where one of them could also start another way", () => {
+    allOf(
+      [
+        "Yes please do it", "Yes, please do it", "Please do it", "Exactly, that is fine", "I approve, this is good", "Let's go ahead",
+        "Gärna, det går bra", "Jag godkänner, det blir perfekt", "Kör på, det funkar", "Precis, så gör vi",
+        "Hyvä, näin tehdään", "Toteuta, se on ok", "Just niin tehdään",
+      ],
+      isPlainYes,
+      true,
+    );
+    allOf(["Yes please do it tomorrow", "Please don't do it", "Precis, så gör vi inte", "Nyt toimii hyvin", "Just ok by me"], isPlainYes, false);
+  });
+
   it("reads everyday wordings of one, also when it is said twice", () => {
     allOf(
       [
@@ -192,9 +205,10 @@ describe("a plain yes", () => {
   });
 
   it("reads the longest reply it accepts without getting stuck", () => {
-    for (const unit of ["yes ", "looks ", "det ser ", "näyttää ", "kör ", "'"]) {
+    // "All right" is one part, or two when "all" is a yes of its own: that is 2 to the power of 23 ways.
+    for (const unit of ["yes ", "looks ", "det ser ", "näyttää ", "kör ", "all right ", "'"]) {
       const started = performance.now();
-      isPlainYes(unit.repeat(240).slice(0, 240), YES_TO.create);
+      isPlainYes(`${unit.repeat(240).slice(0, 238)} x`, [...YES_TO.create, "all"]);
       assert.ok(performance.now() - started < 1000, `slow on repeated ${JSON.stringify(unit)}`);
     }
   });
@@ -205,6 +219,7 @@ describe("a plain no", () => {
     allOf(["No", "no thanks", "Nope, leave it", "Don't do it", "Cancel", "Never mind", "👎", "No, thanks anyway", "Leave them as they are"], isPlainNo, true);
     allOf(["Nej", "nej tack", "Nä, låt det vara", "Avbryt", "Gör inte det", "Nej tack ändå", "Strunta i det"], isPlainNo, true);
     allOf(["Ei", "ei kiitos", "Ei, anna olla", "Älä tee", "Peruuta", "Ala muuta mitaan", "Ei tarvii, kiitti kuitenkin"], isPlainNo, true);
+    allOf(["Please don't do it", "Nej, tack så mycket", "Ei kiitos paljon"], isPlainNo, true);
   });
 
   it("is no other answer: a yes, a doubt, a delay, a question or another wish", () => {
