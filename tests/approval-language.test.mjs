@@ -182,6 +182,10 @@ describe("a plain yes", () => {
     allOf(["Oh yes, please", "Well yes, go ahead", "Thanks, looks good", "Tack, det ser bra ut", "Kiitos, näyttää hyvältä", "Aa just niin, kiitos", "Käy, kiitos"], isPlainYes, true);
   });
 
+  it("stays no yes when a yes stands beside words that only say how things are now", () => {
+    allOf(["Ok, that works now", "Yes, all good now", "Ja, det funkar nu", "Okej, nu funkar det bra", "Joo, nyt toimii", "Ok, nyt toimii hyvin", "Nyt toimii, kiitos, joo"], isPlainYes, false);
+  });
+
   it("waits for the rest of a reply that breaks off", () => {
     allOf(["Yes and", "Approve and", "Yes just", "Ok, och", "Joo ja", "Kyllä, hyvä ja", "Yes,", "Ja -"], isPlainYes, false);
     allOf(["Yes and go ahead", "Yes, just do it", "Kör och gör det", "Joo ja tee se", "Ok, ja", "Tack, ja"], isPlainYes, true);
