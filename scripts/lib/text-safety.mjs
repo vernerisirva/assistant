@@ -328,7 +328,13 @@ const WHO = word(
   "(?:keliaaki|anorekti|dyslekti|psoriaati|narkolepti|hypokondri|hemofiili|krooni)k(?:ko|on|ot|oi|ol|os|oj)\\p{L}*|narkomaani\\p{L}*|luulosair\\p{L}*|(?!meri|matka)\\p{L}+saira(?:s|an|at|ana|aksi|alle|alla|asta|ita|iden|us|uden|utta|uksi\\p{L}*)|\\p{L}*potila(?:s|an|at|ana|aksi|alle|alla|sta|ita|iden)|\\p{L}+tauti(?:nen|set|sen|sia)|" +
     "(?:huono|heikko)(?:kuuloi|nakoi)\\p{L}*|(?:kuulo|nako|liikunta|kehitys|puhe)vamma\\p{L}*|kuuroutu\\p{L}*|uneton|(?:elin|munuais|maksa|sydan|keuhko|kantasolu)n?siir(?:to|ro)\\p{L}*|hiv-?tartun\\p{L}*|immuunipuut\\p{L}*|vajaakuntoi\\p{L}*|(?:tyokyvyttomyys|sairaus)elak\\p{L}*|tyokyvyto\\p{L}*|intolerant(?:ti|it|in|teja)\\p{L}*|intoleranssi\\p{L}*",
 );
-const findsHealth = finds([HEALTH, CARE, MIND, NAMED, WHO]);
+// "My mother is blind", but not "the second shot is blind" or "deaf to advice".
+const SENSES = word(
+  "(?:i am|i'm|(?:he|she)(?:'s| is| was| went)|they(?:'re| are| were)|(?:(?:my|his|her|our|their) \\p{L}+|(?:grand)?(?:mother|father|ma|pa)|mum|mom|dad)(?:'s| is| was| went| has been)) (?:\\p{L}+ ){0,2}(?:blind|deaf)(?! (?:to|from the))",
+  "(?:jag|han|hon|hen|(?:min|mitt|hans|hennes|var|vart|deras) \\p{L}+|(?:mor|far)(?:mor|far)|mamma|pappa|bror|syster|sonen|dottern) (?:ar|var|blev|har blivit) (?:\\p{L}+ ){0,2}(?:blind|dov)(?! for)",
+  "(?:olen|(?:han|(?:mun|meidan|hanen) \\p{L}+|\\p{L}+(?:ni|mme|nsa)|aiti|isa|mummo|mummi|ukki|vaari|veli|sisko|poika|tytar|vaimo|mies|lapsi) (?:on|oli)) (?:\\p{L}+ ){0,2}(?:sokea|kuuro)|sokeutu\\p{L}*",
+);
+const findsHealth = finds([HEALTH, CARE, MIND, NAMED, WHO, SENSES]);
 /** Whether a text names a health detail: a condition, a symptom, an injury, a medicine, or care. */
 export const namesHealth = (value) => findsHealth(value) || /(?<!\p{L})(?:smärta|värken)(?!\p{L})/u.test(spelled(value));
 
