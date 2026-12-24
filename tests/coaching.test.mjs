@@ -1,12 +1,15 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   classifyCoachingRequest,
   coachingModeContracts,
   coachingModes,
 } from "../scripts/lib/coaching.mjs";
 import { routineIds } from "../scripts/lib/routine.mjs";
+import { copyAgentSkills } from "../scripts/render-openclaw-config.mjs";
 
 const skill = readFileSync("agents/personal/skills/coaching/SKILL.md", "utf8");
 const policy = JSON.parse(readFileSync("config/approval-policy.json", "utf8"));
@@ -50,6 +53,19 @@ function expectCoaching(messages, expected) {
     assert.deepEqual(classified(message), { kind: "coaching", ...expected }, message);
   }
 }
+
+describe("the coaching skill", () => {
+  it("is copied word for word into the personal workspace by render:config", () => {
+    const root = mkdtempSync(join(tmpdir(), "coaching-skill-"));
+    try {
+      copyAgentSkills("agents/personal/skills", join(root, "skills"));
+      assert.equal(readFileSync(join(root, "skills/coaching/SKILL.md"), "utf8"), skill);
+      assert.match(skill, /^---\nname: coaching\ndescription: "On-demand mental and performance coaching for golf, work and sleep habits: /);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("coaching routing", () => {
   it("classifies every routing example the way the skill says", () => {
