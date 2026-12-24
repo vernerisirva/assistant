@@ -1222,7 +1222,7 @@ async function createMissing(document, options, context) {
     return nothingDone(`Nothing is missing from the plan for ${week}, so nothing new was created.\n\n${formatApplySummary(document, { offer: false })}`);
   }
   const { tasks, error } = await readTodoistTasks(context);
-  if (error) return nothingDone(`I still can't read Todoist (${errorInSentence(error.message)}), so nothing was created and the plan for ${week} stays as it is. Say “try again” when it works.`);
+  if (error) return nothingDone(`I still can't read Todoist (${errorInSentence(deliveryErrorText(error.message))}), so nothing was created and the plan for ${week} stays as it is. Say “try again” when it works.`);
   if (status === "failed") {
     const { asShown } = await planAgain(document, tasks, context);
     if (!asShown) return { ...(await display(planId, { reply: true, tasks }, context)), applied: false };

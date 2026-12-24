@@ -824,9 +824,12 @@ describe("an error in the middle of a sentence", () => {
 
   it("a plan that couldn't be sent", async () => {
     week.at("2026-10-24T07:01:00.000Z");
-    const failure = await week.run(["propose", "--send"], { sendMessage: () => Promise.reject(new Error(ERROR)) }).catch((error) => error);
-    assertReadsWell(failure.message);
+    const sending = (error) => week.run(["propose", "--send"], { sendMessage: () => Promise.reject(new Error(error)) }).catch((failure) => failure);
+    assertReadsWell((await sending(ERROR)).message);
     assertReadsWell((await week.status()).telegramText);
+    // Only the full stop goes: a long error stays whole.
+    const long = `${"x".repeat(300)}\nand its last line`;
+    assert.ok((await sending(`${long}.`)).message.includes(`: ${long}. It stays`));
   });
 
   it("a plan that can't be created yet, or still not", async () => {
