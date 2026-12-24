@@ -14,8 +14,8 @@
  * - the same report (security, report kind and period) from several sources
  *   or languages, unless one of them is a correction, which is kept as a new
  *   version linked to the first, or came out in another half-year, as a
- *   headline can name the wrong year, or its own source sends it again a day
- *   later, as what came first may have been about the report only;
+ *   headline can name the wrong year, or its own source sends it again more
+ *   than 24 hours later, as what came first may have been about the report only;
  * - a report that two sources carry within half an hour, when one of them
  *   doesn't say the period, or says it otherwise;
  * - the same official release in two languages: same security, same type,
@@ -629,7 +629,7 @@ function findTwin(events, candidate) {
   return null;
 }
 
-/** Whether two reports of one name are two after all: a year apart, or sent by one source in one language on two days. */
+/** Whether two reports of one name are two after all: a year apart, or sent by one source in one language more than 24 hours apart. */
 function isAnotherReport(event, candidate) {
   const between = (publishedAt) => Math.abs(Date.parse(publishedAt ?? "") - Date.parse(candidate.publishedAt ?? ""));
   if (between(event.publishedAt) > SAME_REPORT_MS) return true;
