@@ -301,7 +301,8 @@ async function lookUpSources(followed, states, { monitorStore, sources, findSour
     const record = withFound(saved, states.get(saved.id));
     if (!isLookDue(record, states.get(saved.id), sources, { now })) continue;
     const result = await findSources(record.security, { fetcher, now }).catch((error) => ({ identifiers: {}, problems: [error.message] }));
-    if (!result || result.outOfBudget) continue;
+    if (!result) continue;
+    if (result.outOfBudget) break;
     looks += 1;
     const complete = result.problems.length === 0;
     // What couldn't be looked up now stays as it was.

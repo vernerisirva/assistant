@@ -104,6 +104,26 @@ describe("stock monitor settings", () => {
   });
 });
 
+describe("looking up where companies publish", () => {
+  it("stops when a run has no requests left, and starts there the next time", async () => {
+    const h = harness({ sources: [{ ...fakeSource({ covers: () => false }), releasesOf: "company" }] });
+    try {
+      for (const security of [EXAMPLE, OTHER]) h.follow(security);
+      const asked = [];
+      const findSources = (outOfBudget) => async (security) => {
+        asked.push(security.companyName);
+        return { identifiers: {}, name: null, ticker: null, problems: [], outOfBudget };
+      };
+      const without = await h.run("2026-10-22T08:07:00.000Z", { findSources: findSources(true) });
+      assert.deepEqual([asked, without.report.lookedUp], [["Example AB"], 0]);
+      const withRequests = await h.run("2026-10-22T09:07:00.000Z", { findSources: findSources(false) });
+      assert.deepEqual([asked, withRequests.report.lookedUp], [["Example AB", "Example AB", "Other AB"], 2]);
+    } finally {
+      h.cleanup();
+    }
+  });
+});
+
 describe("stock monitor runs", () => {
   it("does nothing, calls no source and sends nothing when nobody is followed", async () => {
     const h = harness();

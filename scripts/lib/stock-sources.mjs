@@ -1280,8 +1280,8 @@ const CISION_SEARCH = "https://news.cision.com/ListItems?format=rss&q=";
  * calls it. A company that moves leaves its old page behind, so a page counts only while it is in use.
  * @param security with the `identifiers` known so far
  * @returns `{ identifiers, name, ticker, problems, outOfBudget }`, or null for a share that isn't Nordic. An identifier
- *   is null when the company has no such page in use, and missing when that couldn't be looked up; `problems` says why,
- *   and `outOfBudget` whether the run had no requests left for it.
+ *   is null for a page the company has left or that isn't its own, and missing when nothing was found out about it.
+ *   `problems` says what couldn't be looked up, and `outOfBudget` whether the run had no requests left for it.
  */
 export async function findCompanySources(security, { fetcher, now }) {
   if (!["SE", "FI", "DK", "NO"].includes(EXCHANGES[security.exchange]?.country)) return null;
@@ -1298,7 +1298,8 @@ export async function findCompanySources(security, { fetcher, now }) {
     if (page.status !== "not_found" && page.httpStatus !== 400) problems.set(site, `${site} could not be checked: ${page.reason ?? page.status}`);
     return null;
   };
-  const isRecent = (iso) => now.getTime() - Date.parse(iso) < STILL_USED_DAYS * 86_400_000;
+  /** Whether a page is in use, from its latest release; null when it has none, as an empty page proves nothing. */
+  const isUsed = (latestAt) => (latestAt ? now.getTime() - Date.parse(latestAt) < STILL_USED_DAYS * 86_400_000 : null);
   const identifiers = {};
 
   const answer = await read(`${MFN_SEARCH}${encodeURIComponent(security.isin ?? commonName(security.companyName))}`, "MFN", { hosts: ["mfn.se"], accept: "application/json" });
@@ -1308,8 +1309,7 @@ export async function findCompanySources(security, { fetcher, now }) {
   if (company) identifiers.mfnSlug = company.slug;
   const entityId = company?.entityId ?? known.mfnEntityId;
   const feed = entityId ? await read(`${MFN_FEED}${entityId}?limit=${MFN_FEED_SIZE}`, "MFN", { hosts: ["feed.mfn.se"], accept: "application/json" }) : null;
-  const usesMfn = ownReleases(feed, { entityId }).some(({ content }) => isRecent(content?.publish_date));
-  if (!problems.has("MFN")) identifiers.mfnEntityId = usesMfn ? entityId : null;
+  const usesMfn = isUsed(ownReleases(feed, { entityId })[0]?.content?.publish_date);
 
   // Cision's search finds releases by a word in them. Whose newsroom they are from, only its own page says.
   const newsroomsWith = async (words, naming) => {
@@ -1323,13 +1323,13 @@ export async function findCompanySources(security, { fetcher, now }) {
     // Where the releases carry the share's ISIN, the name may have more to it: "H & M Hennes & Mauritz AB" for "Hennes & Mauritz AB".
     return names.some((own) => own.every((word) => words.includes(word)) && (withIsin.includes(slug) || own.length === words.length));
   };
-  const tried = new Set();
-  const inUse = async (slugs) => {
+  const newsrooms = new Map();
+  const firstInUse = async (slugs) => {
     for (const slug of slugs) {
-      if (!slug || tried.has(slug) || tried.size === NEWSROOMS_TRIED) continue;
-      tried.add(slug);
-      const newsroom = parseCisionNewsroom(await read(`https://news.cision.com/${slug}`, "Cision", { hosts: ["news.cision.com"], accept: "text/html", maxResponseBytes: 1_000_000 }));
-      if (newsroom && isTheirs(slug, newsroom.name) && isRecent(newsroom.latestAt)) return slug;
+      if (!slug || newsrooms.has(slug) || newsrooms.size === NEWSROOMS_TRIED) continue;
+      const page = parseCisionNewsroom(await read(`https://news.cision.com/${slug}`, "Cision", { hosts: ["news.cision.com"], accept: "text/html", maxResponseBytes: 1_000_000 }));
+      newsrooms.set(slug, page && (isTheirs(slug, page.name) ? isUsed(page.latestAt) : false));
+      if (newsrooms.get(slug)) return slug;
     }
     return null;
   };
@@ -1339,8 +1339,15 @@ export async function findCompanySources(security, { fetcher, now }) {
     // A single release that names the company can be anybody's.
     return [...(await newsroomsWith(company?.name ?? headlineName(security), 2)), ...likely];
   };
-  const newsroom = (await inUse([...withIsin, known.cisionSlug])) ?? (await inUse(await byName()));
-  if (newsroom || !problems.has("Cision")) identifiers.cisionSlug = newsroom;
+  const newsroom = (await firstInUse([...withIsin, known.cisionSlug])) ?? (await firstInUse(await byName()));
+
+  // A page that is empty or gone is given up only when the company is found elsewhere. Until then the checks go on, and say what is wrong.
+  const settle = (site, key, page, isInUse, isElsewhere) => {
+    if (isInUse) identifiers[key] = page;
+    else if (!problems.has(site) && (isInUse === false || isElsewhere)) identifiers[key] = null;
+  };
+  settle("MFN", "mfnEntityId", entityId, usesMfn, newsroom);
+  settle("Cision", "cisionSlug", newsroom, newsroom ? true : newsrooms.get(known.cisionSlug), usesMfn);
 
   const wellFormed = normalizeIdentifiers(identifiers, []);
   return {

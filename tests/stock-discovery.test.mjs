@@ -31,7 +31,7 @@ describe("Where a company publishes", () => {
     inStockWorld({}, async (world) => {
       world.broken.set(SITES.mfn, 400);
       const { identifiers, problems } = await lookUp(world, LISTED);
-      assert.deepEqual([identifiers.mfnSlug, identifiers.mfnEntityId, problems], ["example", null, []]);
+      assert.deepEqual([identifiers, problems], [{ mfnSlug: "example" }, []]);
     }));
 
   it("is not a page it has left", async () =>
@@ -51,7 +51,7 @@ describe("Where a company publishes", () => {
       await inStockWorld({}, async (world) => {
         world.newsrooms["their-newsroom"] = name;
         for (const id of ["a", "b"]) world.releases.cision.push({ newsroom: "their-newsroom", id, title: `Example: a release (${id})`, body, at: "2026-12-01T07:00:00Z" });
-        assert.equal((await lookUp(world, LISTED)).identifiers.cisionSlug, expected, name);
+        assert.equal((await lookUp(world, LISTED)).identifiers.cisionSlug ?? null, expected, name);
       });
     }
   });
@@ -73,7 +73,27 @@ describe("Where a company publishes", () => {
         world.atMfn = { isins: [] };
         world.releases.mfn.push(...releases);
         const { identifiers } = await lookUp(world, { ...LISTED, identifiers: { mfnSlug: "example", mfnEntityId: ENTITY } });
-        assert.deepEqual(identifiers, { mfnEntityId: expected, cisionSlug: null });
+        assert.equal(identifiers.mfnEntityId, expected);
+      });
+    }
+  });
+
+  it("is given up when a known page is another company's or has nothing newer than from long ago, not when it is just empty or gone", async () => {
+    const known = { ...LISTED, identifiers: { cisionSlug: "example-ab" } };
+    for (const [name, releases, expected] of [
+      ["Example AB", ["2026-10-22T06:00:00Z"], { cisionSlug: "example-ab" }],
+      ["Example AB", ["2018-04-20T06:00:00Z"], { cisionSlug: null }],
+      ["Example Cars AB", ["2026-10-22T06:00:00Z"], { cisionSlug: null }],
+      ["Example AB", [], {}],
+      [null, [], {}],
+    ]) {
+      await inStockWorld({}, async (world) => {
+        if (name) world.newsrooms["example-ab"] = name;
+        for (const at of releases) world.releases.cision.push({ newsroom: "example-ab", id: at, title: "Interim report", at });
+        assert.deepEqual((await lookUp(world, known)).identifiers, { mfnSlug: "example", mfnEntityId: null, ...expected }, `${name}: ${releases}`);
+        // Once the company is found elsewhere, an empty page is no loss.
+        world.releases.mfn.push(REPORT);
+        assert.deepEqual((await lookUp(world, known)).identifiers, { mfnSlug: "example", mfnEntityId: ENTITY, cisionSlug: expected.cisionSlug ?? null });
       });
     }
   });
@@ -121,15 +141,20 @@ describe("A followed stock", () => {
     }));
 
   it("keeps a source that works when a look finds nothing or fails", async () => {
-    for (const isDown of [false, true]) {
+    for (const goesWrong of [
+      (world) => world.broken.set(SITES.mfnPages, 500),
+      (world) => (world.atMfn = { isins: [] }),
+      // The feed is empty in the hour of the look.
+      (world) => world.broken.set(SITES.mfn, () => (world.now().toISOString().startsWith("2026-12-20T08") ? { status: 200, body: '{"items":[]}' } : null)),
+    ]) {
       await inStockWorld({}, async (world) => {
         world.releases.mfn.push(REPORT);
         const id = world.follow(EXAMPLE, { since: "2026-11-20T08:00:00.000Z" });
-        if (isDown) world.broken.set(SITES.mfnPages, 500);
-        else world.atMfn = { isins: [] };
-        await world.runsUntil("2027-01-10T12:30:00Z", { every: 12 });
+        goesWrong(world);
+        await world.runsUntil("2026-12-22T12:30:00Z");
         assert.ok(asked(world, SITES.mfnPages).some(({ pathname }) => pathname === "/search/companies"), "it did look");
-        assert.match(await show(world, id), /Company releases via MFN: last checked 10 Jan/);
+        assert.match(await show(world, id), /Company releases via MFN: last checked 22 Dec/);
+        assert.equal(world.chat.length, 0);
       });
     }
   });

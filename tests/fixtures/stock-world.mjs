@@ -115,7 +115,7 @@ export function createStockWorld({ start = "2026-12-14T08:07:00.100Z", policy = 
     /** The oldest first. */
     news: [],
     calendar: [["2027-02-12", "08:00", "Bokslutskommuniké 2026"]],
-    /** What a site answers instead, by host: a status, "timeout", or `(url) => status | "timeout" | { status, headers } | null`. */
+    /** What a site answers instead, by host: a status, "timeout", or `(url) => status | "timeout" | { status, headers, body } | null`. */
     broken: new Map(),
     robots: new Map(),
     requests: [],
@@ -209,7 +209,7 @@ function answer(world, url) {
   const instead = typeof broken === "function" ? broken(url) : broken;
   if (instead === "timeout") return Promise.reject(Object.assign(new TypeError("fetch failed"), { cause: { code: "ETIMEDOUT" } }));
   if (typeof instead === "number") return Promise.resolve(new Response("", { status: instead }));
-  if (instead) return Promise.resolve(new Response("", instead));
+  if (instead) return Promise.resolve(new Response(instead.body ?? "", instead));
   const body = page(world, url, now);
   return Promise.resolve(body === null ? new Response("Not found", { status: 404 }) : new Response(body));
 }
