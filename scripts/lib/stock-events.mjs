@@ -384,10 +384,11 @@ export function normalizeItem(item, { watchId, security, now }) {
  * Merges candidates into a security's stored events. Returns `{ events, added,
  * merged }` without mutating the input: `added` are the new events, `merged`
  * the existing ones that gained a source, a language version or a repeat.
- * `baseline` marks everything found on a source's first successful check, so
- * history is never reported as new.
+ * `baseline` marks what a source's first successful check finds, so history
+ * is never reported as new: all of it, or what the given test says.
  */
 export function mergeEvents(existing, candidates, { watchId, baseline = false, now }) {
+  const isHistory = typeof baseline === "function" ? baseline : () => baseline;
   const events = existing.map((event) => ({ ...event, sources: [...event.sources], keys: [...event.keys] }));
   const byKey = new Map();
   for (const event of events) for (const key of event.keys) byKey.set(key, event);
@@ -424,7 +425,7 @@ export function mergeEvents(existing, candidates, { watchId, baseline = false, n
       language: candidate.language,
       publishedAt: candidate.publishedAt,
       discoveredAt: candidate.discoveredAt,
-      baseline,
+      baseline: isHistory(candidate),
       sources: [{ ...candidate.source, title: candidate.title, language: candidate.language, publishedAt: candidate.publishedAt, role: "original" }],
       keys: [...new Set([...candidate.keys, `id-seed:${firstKey}`])],
     };

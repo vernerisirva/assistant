@@ -35,7 +35,8 @@
  *
  * Quiet hours hold non-critical alerts until morning. "Pause all stock
  * alerts" suppresses them; an opt-in daily or weekly digest gathers the rest
- * and is never sent empty.
+ * and is never sent empty. A source of official releases that hasn't worked
+ * for a day is worth a message too (stock-outages.mjs).
  *
  * The phase writes only its own notes (`<stateDir>/stock-watch/alerts/`) and,
  * on the user's request, their alert preferences. It never changes a
@@ -51,6 +52,7 @@ import { GUIDANCE_TEXT, IMPORTANCE_LEVELS, THESIS_TEXT, analysisSources, metricL
 import { reportIdentity } from "./stock-events.mjs";
 import { describeSecurity } from "./stock-identity.mjs";
 import { formatTime, monitorAuthorization, nextReportDate, sourceGaps } from "./stock-monitor.mjs";
+import { outageNews, outageRefs, outagesStand, renderOutages } from "./stock-outages.mjs";
 import { EVIDENCE_TEXT, TYPE_TEXT } from "./stock-sources.mjs";
 import { WATCH_ID_PATTERN, assertPlainDir, checkStockText, ensurePrivateDir, isLink, resolveStockWatchDir, resolveWatched } from "./stock-watchlist.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
@@ -259,10 +261,11 @@ export function defaultAlertGlobal() {
 
 /**
  * The alert phase's notes: one owner-only file per security with each
- * event's lifecycle (importance, analysis, alert, acknowledgement), and a
- * global file with the outbox, the day's analysis budget and the digest's
- * last period. Locks are held only for a read-change-write, never across an
- * analysis turn, so the agent's submission can land while the run waits.
+ * event's lifecycle (importance, analysis, alert, acknowledgement) and what
+ * was said about its sources' `outages`, and a global file with the outbox,
+ * the day's analysis budget and the digest's last period. Locks are held only
+ * for a read-change-write, never across an analysis turn, so the agent's
+ * submission can land while the run waits.
  */
 export function createAlertStore({ stateDir, lockTimeoutMs }) {
   const base = resolveStockWatchDir(stateDir);
@@ -1030,7 +1033,7 @@ export async function runStockAlerts({
 }) {
   const timezone = settings.timezone;
   const today = localDate(now, timezone);
-  const report = { scheduled, authorized: true, triaged: 0, levels: { critical: 0, important: 0, informational: 0, noise: 0 }, analysis: [], alerts: 0, fallbacks: 0, also: 0, missed: 0, held: 0, waiting: 0, suppressed: 0, digest: "off", resent: 0, deliveryCheck: "skipped", issues: [] };
+  const report = { scheduled, authorized: true, triaged: 0, levels: { critical: 0, important: 0, informational: 0, noise: 0 }, analysis: [], alerts: 0, fallbacks: 0, also: 0, missed: 0, held: 0, waiting: 0, suppressed: 0, outages: 0, digest: "off", resent: 0, deliveryCheck: "skipped", issues: [] };
   const authorization = monitorAuthorization(policy, { today });
   if (!authorization.authorized) {
     report.authorized = false;
@@ -1111,7 +1114,7 @@ export async function runStockAlerts({
       alertState = { ...alertState, events: { ...alertState.events, ...fresh } };
     }
     const byId = new Map(monitorState.events.map((event) => [event.id, event]));
-    const group = { record, state: monitorState, items: [], gaps: record.status === "watching" ? sourceGaps(record, monitorState, sources) : [] };
+    const group = { record, state: monitorState, outages: alertState.outages ?? {}, items: [], gaps: record.status === "watching" ? sourceGaps(record, monitorState, sources, { timezone }) : [] };
     groups.push(group);
     for (const [id, lifecycle] of Object.entries(alertState.events)) {
       const event = byId.get(id);
@@ -1199,6 +1202,11 @@ export async function runStockAlerts({
     report[analysed ? "alerts" : "fallbacks"] += 1;
     sections.push({ kind: analysed ? "analysis" : "fallback", items: [item], text });
   }
+  const outages = paused || quiet ? { items: [], told: new Map() } : outageNews(groups, sources, { now });
+  if (outages.items.length > 0) {
+    report.outages = outages.items.length;
+    sections.push({ kind: "outage", items: [], watchIds: outages.items.map(({ record }) => record.id), refs: { outages: outageRefs(outages.items) }, text: renderOutages(outages.items, { timezone }) });
+  }
   if (alsoItems.length > 0) {
     report.also = alsoItems.length;
     sections.push({ kind: "also", items: alsoItems, text: renderAlsoSection(alsoItems, { timezone }) });
@@ -1241,7 +1249,7 @@ export async function runStockAlerts({
     const entry = global.outbox.find((candidate) => candidate.id === entryId);
     if (!entry) continue;
     const answered = entry.eventIds.length > 0 && entry.eventIds.every((eventId) => items.some((item) => item.event.id === eventId && item.lifecycle.ack));
-    if (answered || paused) continue;
+    if (answered || paused || (entry.outages && !outagesStand(entry.outages, groups))) continue;
     resendSections.push(entry);
   }
 
@@ -1258,8 +1266,9 @@ export async function runStockAlerts({
   const outboxEntries = sections.map((section) => ({
     id: `al-${random(4).toString("hex")}`,
     kind: section.kind,
-    watchIds: [...new Set(section.items.map((item) => item.record.id))],
+    watchIds: [...new Set(section.watchIds ?? section.items.map((item) => item.record.id))],
     eventIds: section.items.map((item) => item.event.id),
+    ...section.refs,
     printedAt,
     attempts: 1,
     status: "printed",
@@ -1274,6 +1283,13 @@ export async function runStockAlerts({
         for (const { eventId, change } of list) if (state.events[eventId]) state.events[eventId] = change(state.events[eventId]);
         return state;
       });
+    } catch (error) {
+      report.issues.push(error.message);
+    }
+  }
+  for (const [watchId, told] of outages.told) {
+    try {
+      alertStore.mutate(watchId, (state) => ({ ...state, outages: told }));
     } catch (error) {
       report.issues.push(error.message);
     }
@@ -1390,10 +1406,12 @@ export function acknowledgeAlerts({ alertStore, watchlistStore, input, now }) {
         ? { ok: false, status: "ambiguous", candidates: resolution.candidates.map((record) => ({ id: record.id, name: describeSecurity(record.security) })), telegramText: `Which one do you mean? ${resolution.candidates.map((record) => describeSecurity(record.security)).join("; ")}.` }
         : { ok: false, status: "not_found", telegramText: "That stock isn't on your watchlist." };
     }
-    const latest = global.outbox.filter((entry) => entry.watchIds.includes(resolution.record.id) && entry.kind !== "digest" && now.getTime() - Date.parse(entry.printedAt) < 14 * 86_400_000).sort((left, right) => right.printedAt.localeCompare(left.printedAt))[0];
+    const latest = global.outbox.filter((entry) => entry.watchIds.includes(resolution.record.id) && !["digest", "outage"].includes(entry.kind) && now.getTime() - Date.parse(entry.printedAt) < 14 * 86_400_000).sort((left, right) => right.printedAt.localeCompare(left.printedAt))[0];
     entries = latest ? [latest] : [];
   }
   if (entries.length === 0) return { ok: false, status: "not_found", telegramText: "I couldn't find a recent stock alert that matches." };
+  // A message about a source has no events to mark.
+  if (entries.every((entry) => entry.kind === "outage")) return { ok: true, status: "saved", decision: input.decision, events: 0, telegramText: "Noted." };
   const reply = typeof input.replyText === "string" ? checkStockText(input.replyText, { max: 200 }) : { value: null };
   const eventIds = new Set(entries.flatMap((entry) => entry.eventIds));
   let marked = 0;

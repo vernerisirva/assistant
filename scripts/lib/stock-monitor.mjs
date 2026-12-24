@@ -9,13 +9,17 @@
  * only what is new. Nothing calls a model.
  *
  * Honesty about coverage comes first. Every source check is recorded per
- * security: the last attempt, the last success, the newest item seen, its
- * health and the last error. A failed source is never reported as "nothing
- * new"; a source that could not be checked this run because the budget ran
- * out is deferred, not skipped silently. Everything a source returns on its
- * first successful check is history (`baseline`), never news. When the
- * computer was asleep or offline, the next run catches up over at most
- * `catchUpDays`, and anything older is kept as missed, not as new.
+ * security: the last attempt, the last success, since when the source hasn't
+ * fully worked, the newest item seen, its health and the last error. A failed
+ * source is never reported as "nothing new"; a source that could not be
+ * checked this run because the budget ran out is deferred, not skipped
+ * silently. What a source returns on its first successful check is history
+ * (`baseline`), never news, but for a release that came out after the user
+ * began to follow the stock. After a pause, because the computer was asleep or
+ * the source out of order, the next check catches up over at most
+ * `catchUpDays`, and anything older is kept as missed, not as new. When a
+ * source's list no longer reaches back to the last check, the time it doesn't
+ * show is kept as `unseen`.
  *
  * The monitor writes only its own state (`<stateDir>/stock-watch/monitor/`)
  * and caches, never a watchlist record. It never trades, places orders,
@@ -25,6 +29,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { localDate } from "./contract-dates.mjs";
 import { detectReport, mergeEvents, noticeDate, normalizeItem, reportIdentity } from "./stock-events.mjs";
+import { retryAfterMs } from "./stock-http.mjs";
 import { describeSecurity } from "./stock-identity.mjs";
 import { WATCH_ID_PATTERN, assertPlainDir, ensurePrivateDir, isLink, resolveStockWatchDir } from "./stock-watchlist.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
@@ -34,7 +39,13 @@ export const MONITOR_SCHEMA_VERSION = 1;
 export const SOURCE_KINDS = Object.freeze(["disclosures", "calendar", "news", "forums"]);
 export const SOURCE_HEALTH = Object.freeze(["ok", "partial", "degraded", "failing", "blocked"]);
 const DEFAULT_TIMEZONE = "Europe/Stockholm";
-const MAX_BACKOFF_MS = 24 * 3_600_000;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+// The job starts some milliseconds early or late, and what is due in an hour must not wait for two.
+const SLACK_MS = 120_000;
+// However often it failed, a source is tried again at least this often, or at its own interval when that is longer.
+const LONGEST_PAUSE_MS = { refused: DAY_MS, failed: 6 * HOUR_MS };
+const UNSEEN_KEPT = 20;
 const ERROR_MAX = 160;
 
 export const DEFAULT_MONITOR_SETTINGS = Object.freeze({
@@ -250,48 +261,64 @@ export function dueChecks(records, states, sources, { now, settings, force = fal
 
 function nextCheckAt(notes, interval) {
   if (!notes?.lastAttemptAt) return 0;
-  const attempted = Date.parse(notes.lastAttemptAt);
   const retryAfter = notes.retryAfter ? Date.parse(notes.retryAfter) : 0;
-  // A small slack keeps an hourly check from slipping a whole hour when the job runs a few seconds early.
-  return Math.max(attempted + interval - 120_000, retryAfter);
+  return Math.max(Date.parse(notes.lastAttemptAt) + interval - SLACK_MS, retryAfter);
 }
 
 // --- One source check --------------------------------------------------------------------
 
-/** Notes after a successful check. A first success is the baseline: what it found was already there. */
+/** When all of a source was last read. */
+const lastCompleteAt = (notes) => notes?.lastCompleteAt ?? notes?.lastSuccessAt ?? null;
+
+/** One more check that left something of the source unread: since when that is so, and how many checks have found it so. */
+const troubled = (notes, now) => ({ lastCompleteAt: lastCompleteAt(notes), troubleSince: notes?.troubleSince ?? now.toISOString(), troubleChecks: (notes?.troubleChecks ?? 0) + 1 });
+
+/** Notes after a check that worked. When part of the source couldn't be read (`partial`), what was read is kept, and the source is not called healthy. */
 function successNotes(notes, result, { now, latestItemAt }) {
+  const at = now.toISOString();
+  const completeAt = lastCompleteAt(notes);
+  // The list starts after the last complete check: what came out in between is not in it.
+  const unseen = !result.partial && completeAt && result.listStartsAt > completeAt ? [{ from: completeAt, to: result.listStartsAt }] : [];
   return {
     ...(notes ?? {}),
-    lastAttemptAt: now.toISOString(),
-    lastSuccessAt: now.toISOString(),
+    lastAttemptAt: at,
+    lastSuccessAt: at,
+    ...(result.partial ? troubled(notes, now) : { lastCompleteAt: at, troubleSince: null, troubleChecks: 0 }),
+    unseen: [...(notes?.unseen ?? []), ...unseen].slice(-UNSEEN_KEPT),
     latestItemAt: latestItemAt ?? notes?.latestItemAt ?? null,
-    health: "ok",
-    lastError: null,
+    health: result.partial ? "partial" : "ok",
+    lastError: result.partial ? sanitizeError(result.partial) : null,
     consecutiveFailures: 0,
     retryAfter: null,
-    baselineDone: true,
+    // Until all of the source has been read once, what it shows of the time before is history.
+    baselineDone: Boolean(notes?.baselineDone) || !result.partial,
     etag: result.etag ?? notes?.etag ?? null,
     lastModified: result.lastModified ?? notes?.lastModified ?? null,
     cursor: result.cursor ?? notes?.cursor ?? null,
   };
 }
 
-/** Notes after a failed check: health falls with repeated failures, and the next try backs off. */
+/**
+ * Notes after a failed check: health falls with repeated failures, and the
+ * pause before the next try grows. A source that says how long to wait is left
+ * alone for that long, but asked again after a day whatever it says.
+ */
 function failureNotes(notes, result, { now, interval }) {
   const failures = (notes?.consecutiveFailures ?? 0) + 1;
-  const backoff = Math.min(interval * 2 ** Math.min(failures - 1, 6), MAX_BACKOFF_MS);
-  const retryAfterHeader = Number(result.retryAfter);
-  const retryAfter = Number.isFinite(retryAfterHeader) && retryAfterHeader > 0 ? Math.max(retryAfterHeader * 1000, backoff) : backoff;
+  const longest = Math.max(interval, result.status === "blocked" ? LONGEST_PAUSE_MS.refused : LONGEST_PAUSE_MS.failed);
+  const pause = Math.min(interval * 2 ** Math.min(failures - 1, 6), longest) - SLACK_MS;
+  const asked = Math.min(retryAfterMs(result.retryAfter, now), DAY_MS - SLACK_MS);
   return {
     ...(notes ?? {}),
     lastAttemptAt: now.toISOString(),
     lastSuccessAt: notes?.lastSuccessAt ?? null,
+    ...troubled(notes, now),
     latestItemAt: notes?.latestItemAt ?? null,
     health: result.status === "blocked" ? "blocked" : failures >= 3 ? "failing" : "degraded",
     lastError: sanitizeError(result.reason ?? result.status),
     lastErrorStatus: result.status,
     consecutiveFailures: failures,
-    retryAfter: new Date(now.getTime() + retryAfter).toISOString(),
+    retryAfter: new Date(now.getTime() + Math.max(pause, asked)).toISOString(),
     baselineDone: notes?.baselineDone ?? false,
   };
 }
@@ -307,29 +334,33 @@ export function sanitizeError(text) {
 
 /**
  * Stores what one successful check found. New events are flagged: `baseline`
- * on a source's first success, `catchUp` when the source's last success was
- * more than two intervals ago, and `missed` when such an item is older than
- * the catch-up window.
+ * when they are history, `catchUp` when they came out during a pause of more
+ * than two intervals and so are found late, and `missed` when they are older
+ * than the catch-up window.
  */
 export function recordCheck(state, { record, source, result, now, settings, interval }) {
   const notes = state.sources[source.key] ?? null;
-  const baseline = !notes?.baselineDone;
+  const first = !notes?.baselineDone;
+  const completeAt = lastCompleteAt(notes);
+  const catchUp = !first && completeAt !== null && now.getTime() - Date.parse(completeAt) > 2 * interval;
   const lastSuccessMs = notes?.lastSuccessAt ? Date.parse(notes.lastSuccessAt) : null;
-  const catchUp = !baseline && lastSuccessMs !== null && now.getTime() - lastSuccessMs > 2 * interval;
-  const windowStart = now.getTime() - settings.limits.catchUpDays * 86_400_000;
+  const windowStart = now.getTime() - settings.limits.catchUpDays * DAY_MS;
+  const followedMs = Date.parse(record.addedAt ?? "");
+  // A release from after the user began to follow the stock is news to them, also when its source only now works for the first time.
+  const isHistory = (candidate) => first && !(source.kind === "disclosures" && Date.parse(candidate.publishedAt ?? "") > followedMs);
   const candidates = (result.items ?? [])
     .slice(0, settings.limits.maxItemsPerCheck)
     .map((item) => normalizeItem({ ...item, sourceKey: source.key, sourceName: source.name, evidence: item.evidence ?? source.evidence }, { watchId: record.id, security: record.security, now }))
     .filter(Boolean);
-  const merged = mergeEvents(state.events, candidates, { watchId: record.id, baseline, now });
+  const merged = mergeEvents(state.events, candidates, { watchId: record.id, baseline: isHistory, now });
   for (const event of merged.added) {
-    if (baseline) continue;
+    if (event.baseline) continue;
     const publishedMs = Date.parse(event.publishedAt ?? "");
-    if (catchUp) event.catchUp = true;
+    if ((catchUp || first) && !(publishedMs > now.getTime() - 2 * interval)) event.catchUp = true;
     // Found late and published before the catch-up window: kept, but as missed, never as news.
     if (Number.isFinite(publishedMs) && publishedMs < windowStart) event.missed = true;
     // A source can surface an old item at any time, such as a page that changed order.
-    if (!catchUp && Number.isFinite(publishedMs) && lastSuccessMs !== null && publishedMs < lastSuccessMs - 7 * 86_400_000) event.missed = true;
+    if (!catchUp && Number.isFinite(publishedMs) && lastSuccessMs !== null && publishedMs < lastSuccessMs - 7 * DAY_MS) event.missed = true;
   }
   const latestItemAt = candidates.map((candidate) => candidate.publishedAt).filter(Boolean).sort().at(-1) ?? null;
   state.sources[source.key] = successNotes(notes, result, { now, latestItemAt: latestItemAt && (!notes?.latestItemAt || latestItemAt > notes.latestItemAt) ? latestItemAt : notes?.latestItemAt ?? null });
@@ -363,7 +394,7 @@ export function recordCheck(state, { record, source, result, now, settings, inte
     }
   }
   state.events = pruneEvents(events, settings.limits.eventsKeptPerSecurity);
-  return { added, merged: merged.merged, baseline, catchUp };
+  return { added, merged: merged.merged };
 }
 
 /** The newest events stay; history found on a first check goes first when space runs out. */
@@ -481,8 +512,6 @@ export async function runStockMonitor({ watchlistStore, monitorStore, settings, 
         return state;
       }
       item.outcome = recordCheck(state, { record, source, result: result.status === "not_modified" ? { ...result, items: [] } : result, now, settings, interval });
-      // Part of the source failed: what was read is kept, and the source is not called healthy.
-      if (result.partial) Object.assign(state.sources[source.key], { health: "partial", lastError: sanitizeError(result.partial) });
       return state;
     });
     states.set(record.id, outcome);
@@ -491,12 +520,13 @@ export async function runStockMonitor({ watchlistStore, monitorStore, settings, 
       continue;
     }
     if (result.partial) report.failures.push({ watchId: record.id, source: source.key, status: "partial", reason: sanitizeError(result.partial) });
-    const { added, merged, baseline, catchUp } = item.outcome;
-    report.added += baseline ? 0 : added.length;
-    report.baseline += baseline ? added.length : 0;
+    const { added, merged } = item.outcome;
+    const count = (flag) => added.filter((event) => event[flag]).length;
+    report.added += added.length - count("baseline");
+    report.baseline += count("baseline");
     report.merged += merged.length;
-    report.catchUp += catchUp ? added.length : 0;
-    report.missed += added.filter((event) => event.missed).length;
+    report.catchUp += count("catchUp");
+    report.missed += count("missed");
   }
   report.documents = await confirmReportDocuments({ followed, monitorStore, sources, fetcher, now, settings, deadline, clock });
   report.requests = fetcher.requestsUsed();
@@ -564,11 +594,31 @@ async function confirmReportDocuments({ followed, monitorStore, sources, fetcher
 
 // --- Views ---------------------------------------------------------------------------------------
 
-const HEALTH_TEXT = { ok: "checked", partial: "checked only in part", degraded: "failing lately", failing: "failing", blocked: "refused" };
+const HEALTH_TEXT = { partial: "checked only in part", degraded: "failing", failing: "failing", blocked: "refused" };
+
+/** "failing since 14 Dec, 10:07" */
+function troubleText(notes, timezone) {
+  return `${HEALTH_TEXT[notes.health] ?? "failing"}${notes.troubleSince ? ` since ${formatTime(notes.troubleSince, timezone)}` : ""}`;
+}
+
+/** What was wrong at the last check, to go inside a sentence. */
+export function sourceProblem(notes) {
+  return (notes.lastError ?? "unknown error").replace(/\.$/, "");
+}
+
+/** What a source's list was too short to show since `afterMs`: the latest such time, and how many there were before it. Null when it showed everything. */
+function unseenText(notes, { afterMs, timezone }) {
+  const unseen = (notes.unseen ?? []).filter(({ to }) => Date.parse(to) > afterMs);
+  if (unseen.length === 0) return null;
+  const { from, to } = unseen.at(-1);
+  const before = unseen.length - 1;
+  return `its list was too short to show what came out between ${formatTime(from, timezone)} and ${formatTime(to, timezone)}${before > 0 ? ` (and ${before} time${before === 1 ? "" : "s"} before that)` : ""}`;
+}
 
 /**
  * Per-source health for one security, in words: what was checked when, what
- * failed and since when. "Never checked" is never shown as "nothing new".
+ * failed and since when, and what couldn't be seen in the last week. "Never
+ * checked" is never shown as "nothing new".
  */
 export function sourceHealthLines(record, state, sources, { timezone = DEFAULT_TIMEZONE } = {}) {
   const lines = [];
@@ -586,8 +636,8 @@ export function sourceHealthLines(record, state, sources, { timezone = DEFAULT_T
       continue;
     }
     const success = notes.lastSuccessAt ? `last checked ${formatTime(notes.lastSuccessAt, timezone)}` : "never checked successfully";
-    if (notes.health === "ok") lines.push(`${source.label}: ${success}.`);
-    else lines.push(`${source.label}: ${HEALTH_TEXT[notes.health] ?? "failing"} (${notes.lastError ?? "unknown error"}); ${success}.`);
+    const parts = [notes.health === "ok" ? null : `${troubleText(notes, timezone)} (${sourceProblem(notes)})`, success, unseenText(notes, { afterMs: Date.parse(notes.lastAttemptAt) - 7 * DAY_MS, timezone })];
+    lines.push(`${source.label}: ${parts.filter(Boolean).join("; ")}.`);
   }
   return lines;
 }
@@ -595,15 +645,22 @@ export function sourceHealthLines(record, state, sources, { timezone = DEFAULT_T
 /**
  * The followed sources that are not fully checked for a security: never
  * checked yet, failing, refused, or checked only in part. Whatever they would
- * have found is unknown, so a view of "what's new" must say so.
+ * have found is unknown, so a view of "what's new" must say so, also about
+ * what a list was too short to show since `unseenAfterMs`.
  */
-export function sourceGaps(record, state, sources) {
+export function sourceGaps(record, state, sources, { timezone = DEFAULT_TIMEZONE, unseenAfterMs = Infinity } = {}) {
   const gaps = [];
   for (const source of sources) {
     if (!source.enabledFor(record.monitoring) || source.coverage(record.security).status !== "available") continue;
     const notes = state?.sources?.[source.key];
-    if (!notes?.lastAttemptAt) gaps.push({ key: source.key, label: source.label, problem: "not checked yet" });
-    else if (notes.health !== "ok") gaps.push({ key: source.key, label: source.label, problem: `${HEALTH_TEXT[notes.health] ?? "failing"}: ${notes.lastError ?? "unknown error"}` });
+    const gap = (problem) => gaps.push({ key: source.key, label: source.label, problem });
+    if (!notes?.lastAttemptAt) {
+      gap("not checked yet");
+      continue;
+    }
+    if (notes.health !== "ok") gap(`${troubleText(notes, timezone)}: ${sourceProblem(notes)}`);
+    const unseen = unseenText(notes, { afterMs: unseenAfterMs, timezone });
+    if (unseen) gap(unseen);
   }
   return gaps;
 }

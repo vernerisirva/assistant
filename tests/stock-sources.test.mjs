@@ -419,6 +419,6 @@ describe("Cision partial reads", () => {
     const result = await source.check({ companyName: "Example AB", identifiers: { cisionSlug: "example-ab" } }, { fetcher });
     assert.equal(result.status, "ok");
     assert.equal(result.items.length, 1);
-    assert.match(result.partial, /the full feed could not be read \(HTTP 500\.\), so only regulatory releases were checked/);
+    assert.match(result.partial, /the full feed could not be read \(HTTP 500\), so only regulatory releases were checked/);
   });
 });

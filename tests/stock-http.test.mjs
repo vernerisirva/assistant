@@ -64,9 +64,23 @@ describe("source fetcher", () => {
     const missing = fakeFetch({ "https://a.example/robots.txt": { status: 404 }, "https://a.example/x": { body: "ok" } });
     assert.equal((await createSourceFetcher({ fetchImpl: missing.fetchImpl, sleep: async () => {} }).get("https://a.example/x", { hosts: ["a.example"] })).status, "ok");
     const down = fakeFetch({ "https://b.example/robots.txt": { status: 500 }, "https://b.example/x": { body: "ok" } });
-    const result = await createSourceFetcher({ fetchImpl: down.fetchImpl, sleep: async () => {} }).get("https://b.example/x", { hosts: ["b.example"] });
-    assert.equal(result.status, "blocked");
-    assert.equal(down.calls.length, 1);
+    const fetcher = createSourceFetcher({ fetchImpl: down.fetchImpl, sleep: async () => {} });
+    const results = [await fetcher.get("https://b.example/x", { hosts: ["b.example"] }), await fetcher.get("https://b.example/x", { hosts: ["b.example"] })];
+    assert.deepEqual(results.map(({ status }) => status), ["error", "error"], "an outage, not a refusal");
+    assert.deepEqual(down.calls.map((call) => new URL(call.url).pathname), ["/robots.txt"], "the page isn't fetched, and the rules are asked for once in a run");
+  });
+
+  it("reads rules that couldn't be read again at the next hourly run, and the others after a day", async () => {
+    let time = Date.parse("2026-12-14T08:07:00Z");
+    const robots = {};
+    const readsAt = async (iso, host) => {
+      time = Date.parse(iso);
+      const { fetchImpl, calls } = fakeFetch({ "https://up.example/robots.txt": ALLOW_ALL, "https://up.example/x": { body: "ok" }, "https://down.example/robots.txt": { status: 503 } });
+      await createSourceFetcher({ fetchImpl, sleep: async () => {}, now: () => new Date(time), robots }).get(`https://${host}/x`, { hosts: [host] });
+      return calls.some((call) => call.url.endsWith("/robots.txt"));
+    };
+    assert.deepEqual([await readsAt("2026-12-14T08:07:00Z", "up.example"), await readsAt("2026-12-14T09:07:00Z", "up.example"), await readsAt("2026-12-15T08:08:00Z", "up.example")], [true, false, true]);
+    assert.deepEqual([await readsAt("2026-12-14T08:07:00Z", "down.example"), await readsAt("2026-12-14T09:06:59Z", "down.example")], [true, true]);
   });
 
   it("reuses the robots cache between runs", async () => {
