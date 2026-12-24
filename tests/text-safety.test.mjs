@@ -129,6 +129,30 @@ describe("health details", () => {
       false,
     );
   });
+
+  it("are named by the word for who has one, too", () => {
+    allOf(
+      [
+        "my partner is an insomniac", "a stroke patient", "dad is hard of hearing", "recovering drug addict", "narcoleptic", "chronically ill since spring",
+        "celiakiker, egen matsäck", "sambon är dyslektiker", "MS-sjuk", "farfar är hjärtsjuk", "njurtransplanterad", "långtidssjukskriven", "hörselskadad på ena örat", "pälsdjursallergiker", "förtidspensionär",
+        "keliaakikko, omat eväät", "kaksi keliaakikkoa mukana", "vaari on sydänsairas", "syöpäpotilas", "narkomaani", "näkövammainen", "huonokuuloisille", "laktoosi-intolerantti", "työkyvyttömyyseläkkeellä",
+      ],
+      namesHealth,
+      true,
+    );
+  });
+
+  it("aren't found in words that only look like them", () => {
+    allOf(
+      [
+        "a blind shot on the 7th", "be patient with the putter", "golf addict", "transplant the tomatoes in May", "deaf to advice about grips",
+        "teknikern kommer på måndag", "musiker i ett band", "golfsjuk hela våren", "lägga patiens på tåget", "skriver krönikor", "akademiker",
+        "matemaatikko", "kriitikko lehdessä", "poliitikko naapurissa", "kronikka kaudesta", "merisairas lautalla", "kuuroja iltapäivällä",
+      ],
+      namesHealth,
+      false,
+    );
+  });
 });
 
 describe("credentials, numbers, and private finances", () => {
