@@ -8,11 +8,11 @@ import {
 } from "../scripts/lib/coaching.mjs";
 import { routineIds } from "../scripts/lib/routine.mjs";
 
-const personalPrompt = readFileSync("agents/personal/AGENTS.md", "utf8");
+const skill = readFileSync("agents/personal/skills/coaching/SKILL.md", "utf8");
 const policy = JSON.parse(readFileSync("config/approval-policy.json", "utf8"));
 const schedules = JSON.parse(readFileSync("config/schedules.json", "utf8"));
 
-// The prompt's "Coaching routing examples" and the deterministic classifier
+// "What each request gets" in the coaching skill and the deterministic classifier
 // must agree, so each example is listed once here with its expected result.
 const routingExamples = [
   ["Coach me", "ask what it is for", { kind: "coaching", context: "general", mode: "clarify" }],
@@ -40,13 +40,6 @@ const specifiedExamples = [
   ["Debrief today's work", { kind: "coaching", context: "work", mode: "debrief" }],
 ];
 
-function section(prompt, start, end) {
-  const from = prompt.indexOf(start);
-  const to = prompt.indexOf(end, from);
-  assert.ok(from >= 0 && to > from, `missing section ${start}`);
-  return prompt.slice(from, to);
-}
-
 function classified(message) {
   const result = classifyCoachingRequest(message);
   return result && { kind: result.kind, context: result.context, mode: result.mode };
@@ -59,7 +52,7 @@ function expectCoaching(messages, expected) {
 }
 
 describe("coaching routing", () => {
-  it("classifies every prompt routing example the way the prompt says", () => {
+  it("classifies every routing example the way the skill says", () => {
     for (const [message, , expected] of routingExamples) {
       assert.deepEqual(classified(message), expected, message);
     }
@@ -71,8 +64,9 @@ describe("coaching routing", () => {
     }
   });
 
-  it("keeps the prompt's routing examples and this table in step", () => {
-    const examples = section(personalPrompt, "Coaching routing examples:", "Confirm-before-action:")
+  it("keeps the skill's routing examples and this table in step", () => {
+    const examples = skill
+      .slice(skill.indexOf("## What each request gets"))
       .split("\n")
       .filter((line) => line.startsWith("- `"));
 
@@ -216,9 +210,9 @@ describe("coaching mode contracts", () => {
     assert.equal(classifyCoachingRequest("Coach me").contract.minQuestions, 1);
   });
 
-  it("matches the question budget stated in the prompt", () => {
+  it("matches the question budget stated in the skill", () => {
     assert.match(
-      personalPrompt,
+      skill,
       /Ask none when the situation is clear and urgent, at most one for a quick reset, one to three for preparation or sleep, and three to five short prompts for a debrief\./,
     );
   });

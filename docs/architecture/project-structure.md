@@ -5,7 +5,7 @@ This repo is the source of truth for Hilla's prompts, config templates, safety p
 ## Source Directories
 
 - `agents/`: source prompts and standing orders.
-- `agents/personal/skills/<skill>/SKILL.md`: OpenClaw skills for the personal agent, such as `travel-deals`, `contract-renewals` and `stock-watch`. `render:config` copies them into `.openclaw/workspace-personal/skills/`, where OpenClaw discovers them; the model sees only each skill's name and description until it reads the file, so skills do not count against the project-doc budget either.
+- `agents/personal/skills/<skill>/SKILL.md`: OpenClaw skills for the personal agent: `coaching`, `contract-renewals`, `stock-watch` and `travel-deals`. `render:config` copies them into `.openclaw/workspace-personal/skills/`, where OpenClaw discovers them; the model sees only each skill's name and description until it reads the file, so skills do not count against the project-doc budget either.
 - `agents/personal/guides/`: detailed feature guides that a helper serves on demand, such as `npm run --silent focus -- guide`, `npm run --silent playbook -- guide` and `npm run --silent weekly-plan -- guide`. They are not rendered into workspaces and do not count against the project-doc budget.
 - `config/`: JSON configuration templates used by render scripts and tests.
 - `scripts/`: command-line helpers for config rendering, status, routines, Todoist, memory, Min Golf, and quiet ops.
@@ -45,11 +45,11 @@ Generated runtime files are local and private. They are ignored by git and shoul
 
 ### Prompt Size Budget
 
-The agents run on the Codex harness. It reads `AGENTS.md` files from the repository root down to the agent workspace, so each agent gets this repo's root `AGENTS.md` followed by its own prompt. Together they share Codex's 32 KiB project-doc budget. Anything past the budget is dropped without an error, and the end of an agent prompt holds its Confirm-before-action rules. `tests/agent-boundaries.test.mjs` fails when any agent prompt plus the root guide exceeds the budget. Keep prompt additions compact, and check a new session's Codex rollout after large prompt changes.
+The agents run on the Codex harness. It reads `AGENTS.md` files from the repository root down to the agent workspace, so each agent gets this repo's root `AGENTS.md` followed by its own prompt. Together they share Codex's 32 KiB project-doc budget. Anything past the budget is dropped without an error, and the end of an agent prompt holds its Confirm-before-action rules. `tests/agent-boundaries.test.mjs` fails when any agent prompt plus the root guide uses more than four fifths of it, so there is always room for a new rule. Keep prompt additions compact, and check a new session's Codex rollout after large prompt changes.
 
 `agents/personal/SOUL.md` is outside that budget: OpenClaw puts it in the system prompt it builds (its "Agent Soul" section, in each turn's developer instructions), scheduled turns included. It holds the personal agent's voice and the policy for messages the user did not ask for.
 
-A new capability keeps its triggers and hard boundaries in the standing orders and moves the detail into `agents/personal/guides/<feature>.md`, which its helper prints when the agent runs it. The focus, playbook and weekly-plan guides work this way: the prompt says when to run `npm run --silent focus -- guide` or `npm run --silent playbook -- guide`, and tests pin both the pointer and the guide.
+A new capability keeps its triggers and hard boundaries in the standing orders and moves the detail into `agents/personal/guides/<feature>.md`, which its helper prints when the agent runs it, or into a skill when it has no helper, such as `coaching`. The focus, playbook and weekly-plan guides work this way: the prompt says when to run `npm run --silent focus -- guide` or `npm run --silent playbook -- guide`, and tests pin both the pointer and the guide.
 
 ## Capability Registry
 
