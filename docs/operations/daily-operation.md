@@ -269,7 +269,7 @@ The morning brief is a short, read-only daily plan. It covers calendar pressure,
 
 A scheduled job adds `--scheduled` (`npm run --silent routine -- weekly-review --scheduled`): nobody asked for that message, so it looks only for decisions, changes, deadlines that need a choice, approvals, conflicts, connections that need fixing, opportunities and risks, and its final answer is `NO_REPLY` unless one of them needs the user. If its commands keep failing it says so in one line. `docs/setup/routines.md` describes the notice it sends.
 
-What the scheduled routines found, sent and left out in the last weeks, and why, and which messages haven't arrived yet (read-only):
+What the scheduled routines found, sent and left out in the last weeks, and why, which scheduled turns failed, and which messages haven't arrived yet (read-only):
 
 ```bash
 npm run --silent routine -- notices
@@ -361,3 +361,14 @@ It never guesses an nvm install path, and if nothing qualifies it fails and list
 - runs `openclaw gateway install --wrapper <wrapper> --port 18789`.
 
 OpenClaw writes the plist, its protected service environment and its log path (`~/Library/Logs/openclaw/gateway.log`). It leaves an installation that already matches alone, and the installer restarts the service only when the wrapper changed. The installer does not pass `.env` values to OpenClaw's installer, so they are not copied into the service environment. `assistant:status` reads the log path from the installed plist, so the two always agree. Use `--dry-run` rather than reinstalling a healthy Gateway just to check the installer.
+
+### Signing In To The Model Again
+
+When an agent's sign-in to its model has expired, its scheduled turns fail and it doesn't answer in chat. Hilla says so once in Telegram, since that needs no model. The Gateway's wrapper runs any OpenClaw command with this project's settings, so these list the agent's sign-ins and sign in again:
+
+```bash
+~/.openclaw/bin/ai-assistant-launchd-wrapper models auth --agent personal list
+~/.openclaw/bin/ai-assistant-launchd-wrapper models auth --agent personal login --provider openai
+```
+
+Without the wrapper OpenClaw looks in its own folder, where it knows none of the agents.
