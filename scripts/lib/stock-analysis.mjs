@@ -30,7 +30,7 @@
  * Nothing here calls a model or trades. Reading pages is the caller's job.
  */
 import { CURRENCIES } from "./stock-identity.mjs";
-import { canonicalUrl, decodeEntities, monthRange, periodName } from "./stock-events.mjs";
+import { canonicalUrl, decodeEntities, isOfficial, monthRange, periodName } from "./stock-events.mjs";
 import { cleanLine, comparableText, readsLikeInstructions } from "./text-safety.mjs";
 
 export const IMPORTANCE_LEVELS = Object.freeze(["critical", "important", "informational", "noise"]);
@@ -324,8 +324,6 @@ function hostOf(url) {
     return null;
   }
 }
-
-const isOfficial = (item) => item?.evidence === "official_disclosure" || item?.evidence === "company_release";
 
 /** A link as it is compared: https only, canonical (no tracking, fragment or trailing slash). */
 export const sourceKey = (url) => (hostOf(url) ? canonicalUrl(url) : null);

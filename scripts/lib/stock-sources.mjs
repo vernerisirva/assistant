@@ -22,7 +22,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { formatTime } from "./stock-monitor.mjs";
 import { isoDate, parseFeed, parseIcs } from "./stock-feeds.mjs";
-import { cleanExternalText, decodeEntities, detectReport, reportPeriod } from "./stock-events.mjs";
+import { MONITOR_NOTES, cleanExternalText, decodeEntities, detectReport, reportPeriod } from "./stock-events.mjs";
 import { EXCHANGES, commonName, describeSecurity, fullName, isValidIsin, matchListings, nameKey, normalizeCik, normalizeIdentifiers, normalizeTicker } from "./stock-identity.mjs";
 import { ensurePrivateDir, resolveStockWatchDir } from "./stock-watchlist.mjs";
 import { writeFileAtomicSync } from "./state-file.mjs";
@@ -1026,6 +1026,7 @@ export const TYPE_TEXT = {
   report: "report",
   report_notice: "report date notice",
   report_date_changed: "report date moved",
+  report_missing: "report not found",
   trading_suspension: "trading halt",
   delisting: "delisting",
   insolvency: "insolvency",
@@ -1067,7 +1068,7 @@ export function describeEvent(event, record, { timezone = "Europe/Stockholm" } =
   const kind = TYPE_TEXT[event.type] ?? "announcement";
   const original = event.sources.find((source) => source.role === "original") ?? event.sources[0];
   const flags = [
-    EVIDENCE_TEXT[event.evidence],
+    MONITOR_NOTES.has(event.type) ? "my own note" : EVIDENCE_TEXT[event.evidence],
     original?.publisher ? `${original.publisher}${original.category ? `, ${original.category}` : ""}` : null,
     event.insideInformation ? "inside information" : null,
     event.correctionOf ? "correction" : null,
