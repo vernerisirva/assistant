@@ -580,7 +580,7 @@ describe("agent configuration", () => {
 
     assert.match(
       prompt,
-      /- Unasked messages follow SOUL\.md: a reminder the user set always goes, a planned Todoist task is not news, and without news, a decision, an approval or a failure reply exactly NO_REPLY\. Never ask about timing, tone or detail\.\n/,
+      /- Unasked messages follow SOUL\.md: a reminder the user set always goes, a planned Todoist task is not news, and with none of its reasons to write reply exactly NO_REPLY\. Never ask about timing, tone or detail\.\n/,
     );
     assert.doesNotMatch(prompt, /may ask brief feedback/i);
     assert.match(prompt, /do not silently remember/i);
@@ -594,6 +594,7 @@ describe("agent configuration", () => {
       "an approaching deadline the existing plan does not cover",
       "an approval, or essential missing information",
       "an unexpected failure that needs attention",
+      "an opportunity or a risk in something the user plans, follows or asked about",
       "a planning proposal or a reminder the user asked for",
     ]) {
       assert.ok(soul.includes(reason), reason);
@@ -614,7 +615,7 @@ describe("agent configuration", () => {
     const from = prompt.indexOf("Status and automatic messages:");
     const pointer = prompt.slice(from, prompt.indexOf("\n\n", from));
 
-    assert.match(pointer, /whether the assistant is running, what is running right now, why it messaged them, what is sent or done automatically, whether it is too noisy or what recently failed/);
+    assert.match(pointer, /whether the assistant is running, what is running right now, why it did or didn't message them, what is sent or done automatically, whether it is too noisy or what recently failed/);
     assert.match(pointer, /or wants to turn a routine, reminder or scheduled job on or off, move it or skip it for a day, first run `npm run --silent assistant:status -- guide` and follow it; it starts with the current status/);
     assert.match(pointer, /Reading is always allowed\. Skipping a routine and changing any other scheduled job need their yes to its exact name first\./);
     assert.match(prompt, /Actions requiring explicit Telegram approval: the hard stop points, skipping a routine, changing a scheduled job, sensitive memory/);

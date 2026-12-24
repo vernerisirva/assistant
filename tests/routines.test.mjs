@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Readable } from "node:stream";
-import { buildRoutineBrief, buildRoutineNotice, routineIds } from "../scripts/lib/routine.mjs";
+import { buildRoutineBrief, routineIds } from "../scripts/lib/routine.mjs";
 import { parseRoutineArgs, runRoutineCli } from "../scripts/routine.mjs";
 
 const schedules = JSON.parse(readFileSync("config/schedules.json", "utf8"));
@@ -191,7 +191,7 @@ describe("routine briefs", () => {
     assert.equal(brief.scheduled, false);
     assert.deepEqual(
       brief.sections.map((section) => section.id),
-      ["decision", "change", "deadline", "approval", "conflict", "failure", "not-news"],
+      ["decision", "change", "deadline", "approval", "conflict", "failure", "opportunity", "risk", "not-news"],
     );
     assert.match(brief.telegramPrompt, /Look at the coming week and what is still open from this one for:/);
     assert.match(brief.telegramPrompt, /- deadline: A deadline that needs a choice, not just doing a task already planned in Todoist\./);
@@ -199,6 +199,8 @@ describe("routine briefs", () => {
     assert.doesNotMatch(brief.telegramPrompt, /week-recap|unfinished-tasks|health-routines|top-3-priorities|stop-or-simplify|top 3 priorities/i);
     assert.ok(brief.foodSections.includes("meat-fish"));
     assert.ok(brief.memoryContext.some((line) => line.includes("golf/tee-time")));
+    // Nothing adds these here, so the assistant looks them up. A plan that applies by itself is not one of them.
+    assert.match(brief.telegramPrompt, /- approval: An approval or essential missing information the user still owes, .*npm run --silent pending lists what Hilla is waiting for\. A weekly plan in its review window is not one: it applies by itself/);
     // Asked for in chat it always answers, in the same shape as a scheduled notice.
     assert.match(brief.telegramPrompt, /at most 3 items, each as What changed, Why it matters and Decision needed, with a Deadline or Source when known\. If nothing qualifies, say so in one line\./);
     assert.doesNotMatch(brief.telegramPrompt, /NO_REPLY|findings-json-stdin/);
@@ -214,11 +216,15 @@ describe("routine briefs", () => {
       const brief = buildRoutineBrief(routineId, { schedules, food, memoryEntries, now: "2026-10-20T15:30:00.000Z", scheduled: true });
 
       assert.equal(brief.scheduled, true);
-      assert.deepEqual(brief.sections.map((section) => section.id), ["decision", "change", "deadline", "approval", "conflict", "failure", "not-news"], routineId);
+      assert.deepEqual(brief.sections.map((section) => section.id), ["decision", "change", "deadline", "approval", "conflict", "failure", "opportunity", "risk", "not-news"], routineId);
       assert.match(brief.telegramPrompt, new RegExp(`^${brief.title} \\(${brief.agent}\\), scheduled\\n`));
       assert.match(brief.telegramPrompt, /Nobody asked for this message\. The user follows Todoist directly, so write only about what needs their attention, and never make up a decision to have something to send\./);
       assert.match(brief.telegramPrompt, /News about something that also has a Todoist task is still news: say what changed, never what the task says\./);
-      assert.ok(brief.telegramPrompt.includes(`to npm run --silent routine -- ${routineId} --scheduled --findings-json-stdin through a quoted heredoc, and return its text exactly as your final answer. With nothing to report submit {"items": []}; the text is then NO_REPLY.`), routineId);
+      assert.ok(brief.telegramPrompt.includes(`to npm run --silent routine -- ${routineId} --scheduled --findings-json-stdin through a quoted heredoc, and return its text exactly as your final answer. With nothing to report submit {"items": []}; the text is then NO_REPLY, or what Hilla itself still waits for.`), routineId);
+      assert.match(brief.telegramPrompt, /- When it asks for a correction, correct those findings, or leave out what you can't correct, and submit all of them once more\./);
+      assert.match(brief.telegramPrompt, /- opportunity: .*belongs to something the user plans, follows or asked about.*never an advert or an idea of your own\./);
+      assert.match(brief.telegramPrompt, /- risk: Something that costs the user money, time or a plan if nothing is done/);
+      assert.doesNotMatch(brief.telegramPrompt, /Already sent/, "nothing was sent before");
       assert.match(brief.telegramPrompt, /never ask about timing, tone or detail level/);
       // No section asks for a workout, a start time, a tip or a question.
       assert.doesNotMatch(brief.telegramPrompt, /suggest one primary workout|sets × reps or time|hydration|energy or stress question|quick wins|suggested-day-plan|Draft or recommend freely/i, routineId);
@@ -237,94 +243,6 @@ describe("routine briefs", () => {
     assert.match(asked.telegramPrompt, /Draft or recommend freely; ask for approval before side effects\./);
     assert.doesNotMatch(asked.telegramPrompt, /NO_REPLY|findings-json-stdin|Nobody asked/);
     assert.notEqual(asked.telegramPrompt, scheduled.telegramPrompt);
-  });
-});
-
-describe("scheduled routine notice", () => {
-  const now = new Date("2026-10-25T17:00:00.000Z");
-  const notice = (items, routineId = "weekly-review") => buildRoutineNotice(routineId, { items }, { schedules, now });
-  const decision = {
-    kind: "decision",
-    whatChanged: "Two offers for the November golf trip arrived; the cheaper one expires Wednesday.",
-    whyItMatters: "Waiting past Wednesday loses the 1,200 kr difference.",
-    decision: "Pick an offer, or let both go.",
-    deadline: "2026-10-28",
-    source: "Gmail, Golfresor 24 Oct",
-  };
-
-  it("sends exactly NO_REPLY when nothing qualifies", () => {
-    assert.deepEqual(notice([]), { routineId: "weekly-review", text: "NO_REPLY", included: 0, dropped: [] });
-  });
-
-  it("writes a real decision as What changed, Why it matters and Decision needed, with its deadline and source", () => {
-    const result = notice([decision]);
-    assert.equal(
-      result.text,
-      [
-        "What changed: Two offers for the November golf trip arrived; the cheaper one expires Wednesday.",
-        "Why it matters: Waiting past Wednesday loses the 1,200 kr difference.",
-        "Decision needed: Pick an offer, or let both go.",
-        "Deadline: Wed 28 Oct 2026",
-        "Source: Gmail, Golfresor 24 Oct",
-      ].join("\n"),
-    );
-    assert.equal(result.included, 1);
-    assert.equal(notice([{ ...decision, deadline: "2026-10-28 12:00" }]).text.split("\n")[3], "Deadline: Wed 28 Oct 2026, 12:00");
-    assert.doesNotMatch(result.text, /\?$|timing|tone|detail/i);
-  });
-
-  it("drops what isn't news and says why, so nothing unchecked reaches the user", () => {
-    const result = notice([
-      { kind: "reminder", whatChanged: "Today is gym day: Todoist has Helkropp A and 15 minutes of mobility.", whyItMatters: "It is planned.", decision: "Train tonight." },
-      { ...decision, kind: "decision", decision: "Start at 18:00 with Knäböj 3 × 8, vila 2 min." },
-      { ...decision, decision: "Would you like to change the time, tone or detail level of these check-ins?" },
-      { ...decision, decision: "Vill du ändra tidpunkt, ton eller detaljnivå på dessa check-ins?" },
-      { ...decision, kind: "change", source: "" },
-      { ...decision, kind: "deadline", deadline: undefined },
-      { ...decision, deadline: "2026-10-24" },
-      { ...decision, deadline: "2026-02-30" },
-      { ...decision, whyItMatters: "" },
-      "not an object",
-    ]);
-
-    assert.equal(result.text, "NO_REPLY");
-    assert.deepEqual(
-      result.dropped.map((entry) => [entry.index, entry.problems]),
-      [
-        [0, ["kind must be decision, change, deadline, approval, conflict, failure: a planned task, workout, meal or recap is not news"]],
-        [1, ["an exercise prescription: planned sessions stay in Todoist"]],
-        [2, ["a question about Hilla's own messages: the user can ask for changes any time"]],
-        [3, ["a question about Hilla's own messages: the user can ask for changes any time"]],
-        [4, ["a change needs its source"]],
-        [5, ["a deadline needs its verified date"]],
-        [6, ["the deadline has passed"]],
-        [7, ["deadline must be YYYY-MM-DD or YYYY-MM-DD HH:mm"]],
-        [8, ["whyItMatters is missing"]],
-        [9, ["not an object"]],
-      ],
-    );
-  });
-
-  it("drops a deadline that passed earlier today, on the user's clock", () => {
-    // 17:00 UTC on 25 Oct 2026 is 18:00 in Stockholm, the day summer time ends.
-    for (const deadline of ["2026-10-25 09:00", "2026-10-25 18:00"]) {
-      assert.deepEqual(notice([{ ...decision, deadline }]).dropped, [{ index: 0, problems: ["the deadline has passed"] }], deadline);
-    }
-    assert.equal(notice([{ ...decision, deadline: "2026-10-25 19:00" }]).text.split("\n")[3], "Deadline: Sun 25 Oct 2026, 19:00");
-    assert.equal(notice([{ ...decision, deadline: "2026-10-25" }]).included, 1, "a deadline later today without a time still counts");
-  });
-
-  it("sends at most three findings and keeps each one to its lines", () => {
-    const result = notice([1, 2, 3, 4].map((n) => ({ ...decision, whatChanged: `Offer ${n}\n\narrived from Golfresor.`, deadline: null })));
-    assert.equal(result.included, 3);
-    assert.deepEqual(result.dropped, [{ index: 3, problems: ["more than 3 items; send only the most important"] }]);
-    assert.equal(result.text.split("\n\n").length, 3);
-    assert.match(result.text, /^What changed: Offer 1 arrived from Golfresor\.\n/);
-  });
-
-  it("refuses findings that are not the expected JSON, and unknown routines", () => {
-    assert.throws(() => buildRoutineNotice("weekly-review", { findings: [] }, { schedules, now }), /Findings must be a JSON object like \{"items": \[\]\}/);
-    assert.throws(() => buildRoutineNotice("daily-digest", { items: [] }, { schedules, now }), /Unknown routine: daily-digest/);
   });
 });
 
@@ -357,6 +275,7 @@ describe("routine CLI", () => {
       options: { scheduled: true, findingsJsonStdin: true },
     });
     assert.throws(() => parseRoutineArgs(["weekly-review", "--findings-json-stdin"]), /only for a scheduled run: add --scheduled/);
+    assert.throws(() => parseRoutineArgs(["notices", "--scheduled"]), /notices takes no options/);
     assert.throws(() => parseRoutineArgs(["weekly-review", "--loud", "yes"]), /Unknown routine option: --loud/);
   });
 
@@ -373,5 +292,6 @@ describe("routine CLI", () => {
       return true;
     });
     await assert.rejects(run(""), /needs JSON on stdin/);
+    await assert.rejects(runRoutineCli(["daily-digest", "--scheduled", "--findings-json-stdin"], { schedules, food, memoryEntries, stdin: Readable.from(['{"items": []}']) }), /Unknown routine: daily-digest/);
   });
 });

@@ -74,6 +74,8 @@ Look at the coming week and what is still open from this one for:
 - approval: An approval or essential missing information the user still owes, such as a weekly plan held for an OK. A weekly plan in its review window is not one: it applies by itself.
 - conflict: A real scheduling conflict or an unforeseen blocker.
 - failure: A connection Hilla relies on that stopped working and needs the user to fix it, such as an expired sign-in.
+- opportunity: A chance that ends or has to be taken soon, in something the user plans, follows or asked about.
+- risk: Something that costs the user money, time or a plan if nothing is done.
 - not-news: Leave out what is already planned in Todoist or the weekly plan, exercise lists, start times, tips, motivation, recaps, generic priorities, and alerts already sent.
 
 Weekly review rules:
@@ -90,7 +92,7 @@ The user follows Todoist directly, so a scheduled routine never repeats what is 
 npm run --silent routine -- weekly-review --scheduled
 ```
 
-That template, for any routine, looks only for the six kinds above (a decision, a change, a deadline that needs a choice, an approval or missing information, a conflict, a connection that stopped working and needs the user), in the routine's own window: today, the rest of today, this evening, tomorrow, or the coming week. The agent hands what it found to the notice and returns the notice's `text` as the job's final answer:
+That template, for any routine, looks only for a decision, a change, a deadline that needs a choice, an approval or information someone waits for, a conflict, a connection that stopped working and needs the user, an opportunity, or a risk, in the routine's own window: today, the rest of today, this evening, tomorrow, or the coming week. It lists what the user was sent in the last five weeks. The agent hands what it found to the notice and returns the notice's `text` as the job's final answer:
 
 ```bash
 npm run --silent routine -- weekly-review --scheduled --findings-json-stdin <<'JSON'
@@ -98,7 +100,23 @@ npm run --silent routine -- weekly-review --scheduled --findings-json-stdin <<'J
 JSON
 ```
 
-The notice writes each finding as `What changed`, `Why it matters` and `Decision needed`, then `Deadline` and `Source` when given, at most three findings. It drops, with the reason, a finding of another kind, one missing a part, a change without its source, a deadline item without a date, a deadline that is malformed or has passed, an exercise prescription such as `3 × 8`, and a question about Hilla's own messages. With nothing left the text is exactly `NO_REPLY`, which the Gateway's cron delivery never posts; the run history records such a run as `not-delivered`. A routine whose commands keep failing (after one fix of its JSON) is not silent: its final answer is one short line saying it could not run and why.
+The notice (`scripts/lib/routine-notice.mjs`) writes each finding as `What changed`, `Why it matters` and `Decision needed`, then `Deadline` and `Source`: three in full, any others in a line each. With nothing left the text is exactly `NO_REPLY`, which the Gateway's cron delivery never posts; the run history records such a run as `not-delivered`. A routine whose commands keep failing (after one fix of its JSON) is not silent: its final answer is one short line saying it could not run and why.
+
+**Nothing is lost for how it is written.** A deadline is read in the forms people and programs write (`2026-12-31T12:00:00+02:00`, `31.12.2026 klo 12`, `Thu 31 December, 5 pm`; `scripts/lib/notice-deadline.mjs`), on the user's clock and across a clock change. What the agent can correct goes back to it once, with what is wrong: a missing part, an outside finding without its source, a date that can be two days (`5/1/2027`), doesn't exist or has a wrong weekday, a text that is too long. If it is still wrong the second time, the finding is sent as far as it goes, and says what isn't known, such as ``Deadline: “5/1/2027” as it was written, so check the date``.
+
+**A finding is left out only for what it is:**
+
+- it is in Todoist or the weekly plan already (its only source), unless it is a conflict or a failure;
+- it asks nothing of the user, or its kind says that it is a reminder, a recap or a tip;
+- its deadline has passed, for a decision, a deadline, an approval or an opportunity;
+- it says the same as one sent in the last five weeks. A deadline may come back once in its last week, and a failure or an approval that is still open a week later;
+- it is an exercise prescription such as `3 × 8` or a question about Hilla's own messages. Beside a real finding only those words go.
+
+What Hilla itself waits for, such as a weekly plan held for an OK, is read from the stored plans and added by the notice, so the agent neither has to find it nor can report a plan that applies by itself.
+
+The check reads what a finding says about itself. It cannot tell that a finding with an outside source is unimportant, or that its source doesn't say so; that stays the agent's judgement.
+
+**The log.** `.openclaw/state/routines/notices.json` (readable only by its owner) holds what was sent, so that nothing is told twice: the first line of each finding and its deadline, for 35 days. For a finding that was left out or had to be changed it holds the kind and a reason code for 60 days, never the text. `npm run --silent routine -- notices` puts it in plain words. A log that can't be read or written stops no notice.
 
 A routine the user asks for in chat is still the full briefing: `npm run routine -- workout-window` gives a complete session, and a weekly review asked for says in one line when nothing needs a decision.
 

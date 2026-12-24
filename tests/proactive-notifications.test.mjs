@@ -254,7 +254,7 @@ describe("proactive notifications: a scheduled run", () => {
     assert.deepEqual(
       run.notice.dropped.map((entry) => entry.problems[0]),
       [
-        "kind must be decision, change, deadline, approval, conflict, failure: a planned task, workout, meal or recap is not news",
+        "kind must be decision, change, deadline, approval, conflict, failure, opportunity, risk: a planned task, workout, meal or recap is not news",
         "an exercise prescription: planned sessions stay in Todoist",
         "a question about Hilla's own messages: the user can ask for changes any time",
       ],
@@ -271,8 +271,17 @@ describe("proactive notifications: a scheduled run", () => {
       source: "Google Calendar",
     };
 
+    // The dinner is news whatever stands beside it: only the copied session goes.
     const copied = await scheduledRun(fake, "workout-window", { items: [{ ...conflict, decision: `Move it: ${TODOIST_TODAY[0].description}` }] });
-    assert.equal(copied.finalAnswer, "NO_REPLY");
+    assert.equal(
+      copied.finalAnswer,
+      [
+        "What changed: A 17:30–19:30 client dinner was added to tonight's calendar.",
+        "Why it matters: It overlaps the evening you planned for Helkropp A.",
+        "Decision needed: Move it.",
+        "Source: Google Calendar",
+      ].join("\n"),
+    );
 
     const plain = await scheduledRun(fake, "workout-window", { items: [conflict] });
     assert.equal(
@@ -293,7 +302,7 @@ describe("proactive notifications: a scheduled run", () => {
 
     const run = await scheduledRun(fake, "weekly-review", { items: [] }, { now: sunday });
     assert.equal(run.job.enabled, true);
-    assert.deepEqual(run.brief.sections.map((section) => section.id), ["decision", "change", "deadline", "approval", "conflict", "failure", "not-news"]);
+    assert.deepEqual(run.brief.sections.map((section) => section.id), ["decision", "change", "deadline", "approval", "conflict", "failure", "opportunity", "risk", "not-news"]);
     assert.doesNotMatch(run.brief.telegramPrompt, /week-recap|unfinished-tasks|health-routines|top-3-priorities|stop-or-simplify/);
     assert.equal(run.finalAnswer, "NO_REPLY");
 
@@ -366,8 +375,9 @@ describe("proactive notifications: a scheduled run", () => {
     );
 
     assert.match(run.brief.telegramPrompt, /- failure: A connection Hilla relies on that stopped working and needs the user to fix it, such as an expired sign-in; not a source that was merely unavailable this time\./);
-    // The first live check reported Saturday's plan, still in its review window, as an approval owed.
-    assert.match(run.brief.telegramPrompt, /- approval: An approval or essential missing information the user still owes, such as a weekly plan held for an OK or a change to one that was never answered; npm run --silent pending lists what Hilla is waiting for\. A weekly plan in its review window is not one: it applies by itself, and its own message already told the user\./);
+    // The first live check reported Saturday's plan, still in its review window, as an approval owed. What Hilla itself
+    // waits for is now read from the stored plans (routine-notice.test.mjs, pending.test.mjs), not judged by the assistant.
+    assert.match(run.brief.telegramPrompt, /- approval: An approval or essential information someone else still waits for from the user\. Leave out what Hilla itself waits for, such as a weekly plan held for an OK: the command that takes your findings adds it\./);
     assert.equal(
       run.finalAnswer,
       "What changed: Todoist refuses Hilla's token since Thursday.\nWhy it matters: Saturday's weekly plan can't see or create tasks until it is renewed.\nDecision needed: Create a new Todoist token and update it in Hilla's settings.\nSource: Todoist API, 401 Unauthorized",
