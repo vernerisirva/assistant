@@ -250,6 +250,8 @@ npm run --silent weekly-plan -- status --jobs     # also show the two installed 
 npm run --silent weekly-plan -- install --dry-run # preview job installation
 ```
 
+Tasks you already have in Todoist count: a gym session of yours is one of the week's, and with a grocery task of yours the plan makes no second list. In a project others share, only what is assigned to you counts, not what others have to do there or nobody has taken.
+
 State lives in `.openclaw/state/weekly-plan/`. A plan file is the authority for what will be created. Never edit it by hand: the apply step refuses a plan whose content changed after it was shown.
 
 Run a routine manually:

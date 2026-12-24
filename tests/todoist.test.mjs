@@ -219,6 +219,33 @@ describe("createTodoistClient", () => {
     ]);
   });
 
+  it("reads every page of projects and sections, which come 50 at a time unless asked otherwise", async () => {
+    const calls = [];
+    const client = createTodoistClient({
+      token: "todoist-secret",
+      fetchImpl: async (url) => {
+        calls.push(url);
+        const cursor = new URL(url).searchParams.get("cursor");
+        return jsonResponse(cursor ? { results: [{ id: "p-51", name: "Home" }], next_cursor: null } : { results: [{ id: "p-1", name: "Inbox" }], next_cursor: "c1" });
+      },
+    });
+
+    assert.deepEqual((await client.getProjects()).map(({ id }) => id), ["p-1", "p-51"]);
+    assert.deepEqual((await client.getSections({ projectId: "p-51" })).length, 2);
+    assert.deepEqual(calls, [
+      "https://api.todoist.com/api/v1/projects?limit=200",
+      "https://api.todoist.com/api/v1/projects?limit=200&cursor=c1",
+      "https://api.todoist.com/api/v1/sections?project_id=p-51&limit=200",
+      "https://api.todoist.com/api/v1/sections?project_id=p-51&limit=200&cursor=c1",
+    ]);
+  });
+
+  it("tells whose account it is, and nothing else about them", async () => {
+    const client = (user) => createTodoistClient({ token: "todoist-secret", fetchImpl: async (url) => (assert.equal(url, "https://api.todoist.com/api/v1/user"), jsonResponse(user)) });
+    assert.deepEqual(await client({ id: "77", email: "someone@example.com", full_name: "Some One" }).getUser(), { id: "77" });
+    await assert.rejects(client({}).getUser(), /didn't say whose account it is/);
+  });
+
   it("refuses a task list it cannot read completely instead of returning part of it", async () => {
     const endless = createTodoistClient({
       token: "todoist-secret",

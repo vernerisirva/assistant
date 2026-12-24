@@ -42,6 +42,7 @@
 import { createHash } from "node:crypto";
 import { YES_TO, readYes } from "./approval-language.mjs";
 import { findTodoistDuplicates } from "./todoist-duplicates.mjs";
+import { canComeFrom, getTasksWithOwner, isSomeoneElses, isTheirs } from "./todoist-own.mjs";
 import { localDateInTimeZone } from "./routine-skips.mjs";
 import { GOLF_ROLES_WITH_TASKS } from "./golf-week.mjs";
 import { readOpenTasksWithRetry } from "./weekly-plan-apply.mjs";
@@ -61,7 +62,7 @@ const ACTION_ORDER = Object.freeze(["create", "update", "delete"]);
 export function createReconciliationTodoistGateway(client) {
   const has = (name) => typeof client?.[name] === "function";
   return Object.freeze({
-    getTasks: () => client.getTasks({}),
+    getTasks: () => getTasksWithOwner(client),
     getTask: (taskId) => client.getTask(taskId),
     ...(has("addTask") ? { addTask: (payload, options) => client.addTask(payload, options) } : {}),
     ...(has("updateTask") ? { updateTask: (taskId, fields, options) => client.updateTask(taskId, fields, options) } : {}),
@@ -349,11 +350,11 @@ export function planReconciliation({ expected, target, openTasks, closed = new M
  * `covering` the activity that day, or `unreadable` when part of the list
  * can't rule out either; null when the day is free. A task in `leaving`
  * doesn't stand in the way, and one that is `claimed` covers only its own
- * operation.
+ * operation. What others have to do that day never does.
  */
 function standingOn(operation, open, { leaving = new Set(), claimed = new Set() }) {
   const others = without(open, leaving);
-  const duplicate = findTodoistDuplicates(operation.payload, [...others.values()]);
+  const duplicate = findTodoistDuplicates(operation.payload, possibleTwins(operation, others));
   const same = duplicate.matches.find((match) => String(match.dueDate ?? "").slice(0, 10) === operation.date || match.recurring);
   if (same) return { same };
   if (duplicate.unreadableEntries > 0) return { unreadable: true };
@@ -375,9 +376,9 @@ function sameDayOf(change, open) {
   return change.activity === "shopping" && sameDay.length > 0 ? { sameDay } : {};
 }
 
-/** Open tasks for the change's activity on its day, other than the task it changes. */
+/** The user's open tasks for the change's activity on its day, other than the task it changes. */
 function sameActivityOn(change, open) {
-  return [...open.values()].filter((task) => dueDate(task) === change.date && classifyExistingTask(task.content) === change.activity && String(task.id) !== change.taskId);
+  return [...open.values()].filter((task) => isTheirs(task) && dueDate(task) === change.date && classifyExistingTask(task.content) === change.activity && String(task.id) !== change.taskId);
 }
 
 function update(operation, taskId, task, fromOpId = null) {
@@ -589,11 +590,15 @@ export async function applyReconciliation({
       if (unsupported.length > 0) {
         return { status: record.status, record, telegramText: `Todoist can't make all of these changes from here (${unsupported.join(", ")} is missing), so nothing was changed.` };
       }
-      const read = await readOpenTasksWithRetry(todoist, { ...(sleep ? { sleep } : {}), ...(retryDelaysMs ? { retryDelaysMs } : {}) });
-      if (read.error) {
-        return { status: record.status, record, telegramText: `I couldn't read Todoist just now, so nothing was changed: ${shorten(read.error.message)}` };
+      const base = reconciliationBase(document);
+      const readOpen = async () => {
+        const { tasks, error } = await readOpenTasksWithRetry(todoist, { ...(sleep ? { sleep } : {}), ...(retryDelaysMs ? { retryDelaysMs } : {}) });
+        return error ? { error } : { open: byId(withPlansOwn(tasks, base)) };
+      };
+      let { open, error } = await readOpen();
+      if (error) {
+        return { status: record.status, record, telegramText: `I couldn't read Todoist just now, so nothing was changed: ${shorten(error.message)}` };
       }
-      let open = new Map(read.tasks.map((task) => [String(task.id), task]));
       const save = (next) => {
         document = store.writePlan({ ...document, updatedAt: toIso(now()), reconciliations: (document.reconciliations ?? []).map((entry) => (entry.id === next.id ? next : entry)) });
         record = next;
@@ -619,12 +624,12 @@ export async function applyReconciliation({
         if (previous && previous.status !== "in_progress") continue;
         // A change that was cut off may have reached Todoist: look before doing anything again.
         if (previous?.status === "in_progress") {
-          const reread = await readOpenTasksWithRetry(todoist, { ...(sleep ? { sleep } : {}), ...(retryDelaysMs ? { retryDelaysMs } : {}) });
+          const reread = await readOpen();
           if (reread.error) {
             save({ ...record, outcomes: { ...record.outcomes, [change.id]: { status: "failed", error: `Couldn't check whether it was already made: ${shorten(reread.error.message)}` } } });
             continue;
           }
-          open = new Map(reread.tasks.map((task) => [String(task.id), task]));
+          open = reread.open;
           const settled = await alreadyDone(change, open, todoist);
           if (settled) {
             save({ ...record, outcomes: { ...record.outcomes, [change.id]: settled } });
@@ -787,7 +792,7 @@ export function staleReasons(record, open, todayDate, changes = record.changes) 
       continue;
     }
     if (change.action === "create") {
-      const duplicate = findTodoistDuplicates(change.payload, [...without(open, new Set(change.sameDay)).values()]);
+      const duplicate = findTodoistDuplicates(change.payload, possibleTwins(change, without(open, new Set(change.sameDay))));
       const same = duplicate.matches.find((match) => String(match.dueDate ?? "").slice(0, 10) === change.date || match.recurring);
       const covering = newcomerOn(change, open, own);
       if (same || covering) reasons.push(`${day}: ${(covering ?? same).content} is in Todoist now.`);
@@ -826,7 +831,7 @@ function newcomerOn(change, open, own) {
  */
 async function alreadyDone(change, open, todoist) {
   if (change.action === "create") {
-    const match = findTodoistDuplicates(change.payload, [...without(open, new Set(change.sameDay)).values()]).matches.find((task) => String(task.dueDate ?? "").slice(0, 10) === change.date);
+    const match = findTodoistDuplicates(change.payload, possibleTwins(change, without(open, new Set(change.sameDay)))).matches.find((task) => String(task.dueDate ?? "").slice(0, 10) === change.date);
     return match ? { status: "done", recovered: true, taskId: String(match.id) } : null;
   }
   if (change.action === "update") {
@@ -1015,13 +1020,14 @@ function fits(task, wanted) {
  * and nothing else, so a time, recurrence, duration, deadline, priority,
  * label, parent, subtask or comment on it is the user's: a new date would
  * drop the time or the recurrence, and removing the task would take the rest
- * with it.
+ * with it. One that someone else was given is theirs.
  */
 function untouched(task, wanted, parents) {
   if (!fits(task, wanted)) return false;
   const due = task.due && typeof task.due === "object" ? task.due : null;
   const timed = Boolean(due?.datetime) || String(due?.date ?? "").length > 10;
   return !(
+    isSomeoneElses(task) ||
     due?.is_recurring === true ||
     timed ||
     task.duration ||
@@ -1032,6 +1038,12 @@ function untouched(task, wanted, parents) {
     Number(task.note_count ?? task.comment_count ?? 0) > 0 ||
     parents.has(String(task.id))
   );
+}
+
+/** Open tasks, with the ones the plan has as its own also where others share the project, until someone else is given one. */
+export function withPlansOwn(tasks, { expected }) {
+  const made = new Set(Object.values(expected).map(({ taskId }) => taskId));
+  return tasks.map((task) => (made.has(String(task?.id)) && !isTheirs(task) && !isSomeoneElses(task) ? { ...task, notTheirs: undefined } : task));
 }
 
 /** The ids of tasks that have open subtasks. */
@@ -1047,6 +1059,8 @@ function dueDate(task) {
 function splitOpId(opId) {
   return opId.split(":").slice(0, 2);
 }
+
+const possibleTwins = ({ payload }, open) => [...open.values()].filter((task) => canComeFrom(payload, task));
 
 function without(open, ids) {
   return ids.size === 0 ? open : new Map([...open].filter(([id]) => !ids.has(id)));

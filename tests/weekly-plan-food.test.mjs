@@ -598,8 +598,9 @@ function fakeTodoist(initial = []) {
     tasks,
     calls,
     async getTasks() {
-      return tasks.map((task) => ({ ...task }));
+      return tasks.map((task) => ({ project_id: "inbox", ...task }));
     },
+    getProjects: async () => [{ id: "inbox", is_shared: false }],
     async addTask(payload, options) {
       calls.addTask.push({ payload: structuredClone(payload), requestId: options?.requestId });
       const task = { id: String(nextId++), content: payload.content, due: { date: payload.due_string, string: payload.due_string } };

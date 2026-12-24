@@ -118,6 +118,7 @@ import {
   openReconciliations,
   planReconciliation,
   reconciliationBase,
+  withPlansOwn,
 } from "./lib/weekly-plan-reconcile.mjs";
 import { WEEKLY_PLAN_APPLY_JOB, WEEKLY_PLAN_PROPOSE_JOB, buildWeeklyPlanCronCommands, buildWeeklyPlanCronJobs, weeklyPlanJobStatus } from "./lib/weekly-plan-cron.mjs";
 import { NO_JOBS, createGatewayCron, createJobLookup, createProjectOpenClawRunner } from "./lib/live-cron.mjs";
@@ -1668,12 +1669,13 @@ async function proposeChanges({ planId, changes, replan = false, retry = false, 
     ...(context.retryDelaysMs ? { retryDelaysMs: context.retryDelaysMs } : {}),
   });
   if (read.error) throw new Error(`I couldn't read Todoist, so I can't compare the plan's tasks: ${read.error.message}. Nothing was changed.`);
-  const open = new Set(read.tasks.map((task) => String(task.id)));
+  const openTasks = withPlansOwn(read.tasks, base);
+  const open = new Set(openTasks.map((task) => String(task.id)));
   const closed = await closedTaskStates(todoist, Object.values(base.expected).map((entry) => entry.taskId).filter((taskId) => !open.has(taskId)));
   const named = namedOperations(changes, document.weekStart);
-  const week = exactWeek({ base, changes, changed, named, canChange: changeableOperations(base, read.tasks), today, config, food, replan, retry, openTasks: read.tasks });
+  const week = exactWeek({ base, changes, changed, named, canChange: changeableOperations(base, openTasks), today, config, food, replan, retry, openTasks });
   await resolveConfiguredTarget(week, config, context);
-  const planned = planReconciliation({ expected: base.expected, target: week.operations, openTasks: read.tasks, closed, named, moves: week.moves, today });
+  const planned = planReconciliation({ expected: base.expected, target: week.operations, openTasks, closed, named, moves: week.moves, today });
   const asked = [...(replan ? ["The rest of the week, planned again"] : []), ...(retry ? ["The tasks that couldn't be created"] : [])];
   const summary = [...new Set([...changed.summary, ...asked, ...notes, ...week.notes])];
   const record = createReconciliationRecord(document, { base, summary, usualStays: changed.usualStays, targetInputs: week.inputs, targetPlan: week.plan, targetOperations: week.operations, planned, now });

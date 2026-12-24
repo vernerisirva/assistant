@@ -14,6 +14,7 @@
  * explicitly added. Nothing is bought "just in case".
  */
 import { createHash } from "node:crypto";
+import { isTheirs } from "./todoist-own.mjs";
 import { YES_TO, isPlainYes } from "./approval-language.mjs";
 import { buildTodoistCreatePlan } from "./todoist-create.mjs";
 import { localDateInTimeZone } from "./routine-skips.mjs";
@@ -298,14 +299,14 @@ export function classifyExistingTask(title) {
   return null;
 }
 
-/** Accepts raw Todoist tasks or `{ title, date }` pairs; keeps open, classified tasks due in the week. */
+/** Accepts raw Todoist tasks or `{ title, date }` pairs; keeps the user's own open, classified tasks due in the week (todoist-own.mjs). */
 export function normalizeExistingTasks(tasks, weekStart) {
   if (!Array.isArray(tasks)) throw new Error("existingTasks must be a list.");
   const dates = new Set(weekDates(weekStart));
   const result = [];
   for (const task of tasks) {
     if (!task || typeof task !== "object") continue;
-    if (task.checked === true || task.is_completed === true || task.completed_at) continue;
+    if (task.checked === true || task.is_completed === true || task.completed_at || !isTheirs(task)) continue;
     const title = String(task.title ?? task.content ?? "").trim();
     const date = String(task.date ?? task.due?.date ?? "").slice(0, 10);
     if (!title || !dates.has(date)) continue;

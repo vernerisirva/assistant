@@ -3,9 +3,9 @@ import { redactSensitiveText } from "./redact.mjs";
 export const TODOIST_API_BASE_URL = "https://api.todoist.com/api/v1";
 /** Without a limit of its own a request may wait for minutes, and whatever sent it hangs with it. */
 export const TODOIST_TIMEOUT_MS = 30_000;
-/** Tasks per page; the API maximum. */
+/** Entries per page; the API maximum. */
 export const TODOIST_TASK_PAGE_LIMIT = 200;
-/** A task list longer than this is refused rather than read partially. */
+/** A list longer than this is refused rather than read partially. */
 export const TODOIST_MAX_TASK_PAGES = 25;
 
 const taskFieldMap = {
@@ -102,47 +102,44 @@ export function createTodoistClient({
     }
   }
 
+  /**
+   * Every page of a list. The endpoints are cursor-paginated, and whoever saw only the first page would miss the rest: most
+   * open tasks in a duplicate check, a project from its 51st on. So a list that can't be read completely fails instead of
+   * looking complete.
+   */
+  async function readAll(path, query, name) {
+    const entries = [];
+    let cursor = null;
+    for (let page = 0; page < TODOIST_MAX_TASK_PAGES; page += 1) {
+      const response = await request(path, { query: { ...query, limit: TODOIST_TASK_PAGE_LIMIT, cursor } });
+      if (Array.isArray(response)) return [...entries, ...response];
+      if (!Array.isArray(response?.results)) {
+        if (page === 0) return response;
+        throw new Error(`Todoist returned an unreadable page of ${name}, so the ${name.replace(/s$/, "")} list is incomplete.`);
+      }
+      entries.push(...response.results);
+      cursor = response.next_cursor;
+      if (!cursor) return entries;
+    }
+    throw new Error(`Todoist has more than ${TODOIST_MAX_TASK_PAGES * TODOIST_TASK_PAGE_LIMIT} matching ${name}, so the list could not be read completely.`);
+  }
+
   return {
-    async getProjects() {
-      return normalizePaginatedResults(await request("/projects"));
+    getProjects() {
+      return readAll("/projects", {}, "projects");
+    },
+    /** Whose account it is: only the id, which tells the user's own tasks from what others have to do. */
+    async getUser() {
+      const user = await request("/user");
+      if (!user?.id) throw new Error("Todoist didn't say whose account it is.");
+      return { id: String(user.id) };
     },
     async getProject(projectId) {
       if (!projectId) throw new Error("Todoist didn't say which project the task is in, so nothing was changed.");
       return request(`/projects/${encodeURIComponent(projectId)}`);
     },
-    /**
-     * Reads every page. The endpoint is cursor-paginated, and a duplicate
-     * check that saw only the first page would miss most open tasks, so a list
-     * that cannot be read completely fails instead of looking complete.
-     */
-    async getTasks({ filter, projectId, sectionId, label } = {}) {
-      const path = filter ? "/tasks/filter" : "/tasks";
-      const query = filter
-        ? { query: filter }
-        : {
-            project_id: projectId,
-            section_id: sectionId,
-            label,
-          };
-
-      const tasks = [];
-      let cursor = null;
-      for (let page = 0; page < TODOIST_MAX_TASK_PAGES; page += 1) {
-        const response = await request(path, {
-          query: { ...query, limit: TODOIST_TASK_PAGE_LIMIT, cursor },
-        });
-        if (Array.isArray(response)) return [...tasks, ...response];
-        if (!Array.isArray(response?.results)) {
-          if (page === 0) return response;
-          throw new Error("Todoist returned an unreadable page of tasks, so the task list is incomplete.");
-        }
-        tasks.push(...response.results);
-        cursor = response.next_cursor;
-        if (!cursor) return tasks;
-      }
-      throw new Error(
-        `Todoist has more than ${TODOIST_MAX_TASK_PAGES * TODOIST_TASK_PAGE_LIMIT} matching tasks, so the list could not be read completely.`,
-      );
+    getTasks({ filter, projectId, sectionId, label } = {}) {
+      return filter ? readAll("/tasks/filter", { query: filter }, "tasks") : readAll("/tasks", { project_id: projectId, section_id: sectionId, label }, "tasks");
     },
     /** Everything completed from `since` up to `until`, both UTC moments. A list that can't be read completely fails. */
     async getCompletedTasks({ since, until }) {
@@ -159,10 +156,8 @@ export function createTodoistClient({
       }
       throw new Error("Todoist's list of completed tasks could not be read completely.");
     },
-    async getSections({ projectId } = {}) {
-      return normalizePaginatedResults(await request("/sections", {
-        query: { project_id: projectId },
-      }));
+    getSections({ projectId } = {}) {
+      return readAll("/sections", { project_id: projectId }, "sections");
     },
     getSection(sectionId) {
       return request(`/sections/${encodeURIComponent(sectionId)}`);
@@ -222,10 +217,4 @@ function requireTaskId(taskId) {
 function noAnswer(method, timeoutMs) {
   const unknown = method === "GET" ? "" : ", so it isn't known whether the change was made";
   return Object.assign(new Error(`Todoist didn't answer within ${timeoutMs / 1000} seconds${unknown}.`), { name: "TimeoutError" });
-}
-
-function normalizePaginatedResults(response) {
-  if (Array.isArray(response)) return response;
-  if (Array.isArray(response?.results)) return response.results;
-  return response;
 }

@@ -40,8 +40,9 @@ function fakeTodoist(initial = []) {
     failures: new Map(),
     async getTasks() {
       calls.getTasks += 1;
-      return tasks.map((task) => ({ ...task }));
+      return tasks.map((task) => ({ project_id: "inbox", ...task }));
     },
+    getProjects: async () => [{ id: "inbox", is_shared: false }],
     async addTask(payload, options) {
       calls.addTask.push({ payload: structuredClone(payload), requestId: options?.requestId });
       const failure = this.failures.get(payload.content);

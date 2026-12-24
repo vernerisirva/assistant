@@ -28,6 +28,7 @@ import { ALWAYS_ASK, changeTodoistTask } from "./lib/todoist-change.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
 import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
 import { hasTransportEscapes, normalizeLineEndings } from "./lib/todoist-format.mjs";
+import { getTasksWithOwner } from "./lib/todoist-own.mjs";
 import { mergedEnv } from "./lib/env.mjs";
 import { projectPath } from "./lib/config.mjs";
 import { reportCliError } from "./lib/redact.mjs";
@@ -279,7 +280,7 @@ export async function runTodoistCli(argv, {
     case "projects":
       return todoist.getProjects();
     case "tasks":
-      return todoist.getTasks(parsed.options);
+      return getTasksWithOwner(todoist, parsed.options);
     case "completed":
       return completedTasks(todoist, parsed.options, { env, now });
     case "add": {

@@ -131,6 +131,15 @@ rather than previewing the task, because a preview with the named destination
 dropped would show a task going to the Inbox that the real create would never
 make.
 
+## Projects Others Share
+
+The list of open tasks also holds the projects others share: what they have to do there, and what nobody has taken. Those aren't the user's to do, so `npm run todoist -- tasks` gives them a `notTheirs` that says why, and the weekly plan doesn't count them. In a shared project only a task that is assigned to the user is theirs; in the projects only they have, every task is (`scripts/lib/todoist-own.mjs`).
+
+- Someone else's `Groceries` doesn't replace the plan's own grocery list, and someone else's `Gym` neither uses up a session nor keeps the plan off that day.
+- A task the plan made stays the plan's when the user moves it to a shared project, until someone else is given it: then the plan neither changes nor removes it.
+- When Todoist doesn't say whether a project is shared, or whose account it is, it isn't known whose the tasks are, and nothing is assumed. The plan then says what it says when it can't read the tasks at all, and checks again before it creates anything.
+- Changing a task in a shared project still [needs a yes](../security/approval-model.md).
+
 ## Duplicate Detection
 
 Every `add` reads the open tasks first and refuses to create a second copy of a
