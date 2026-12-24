@@ -1,11 +1,10 @@
 // What the hourly stock command does when the public sites it reads stop working, and what it says about it.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { DAY, EXAMPLE, OTHER, SITES, hoursBetween, inStockWorld, outageMessages } from "./fixtures/stock-world.mjs";
+import { DAY, EXAMPLE, OTHER, SITES, hoursBetween, inStockWorld, localHour, outageMessages } from "./fixtures/stock-world.mjs";
 
 const REFUSED = 403;
 const DOWN = 503;
-const localHour = (iso) => Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Stockholm", hour: "2-digit", hourCycle: "h23" }).format(new Date(iso)));
 
 describe("A source of official releases that stops working", { timeout: 60_000 }, () => {
   it("is not worth a message when it works again the same day, and what came out meanwhile is told", async () =>

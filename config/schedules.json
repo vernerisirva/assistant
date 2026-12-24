@@ -134,7 +134,7 @@
         "maxSecurities": 10
       },
       "delivery": {
-        "maxAttempts": 3
+        "maxAttempts": 12
       }
     },
     "analysis": {

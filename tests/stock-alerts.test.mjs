@@ -27,6 +27,7 @@ import {
   submitAnalysis,
   triageEvent,
 } from "../scripts/lib/stock-alerts.mjs";
+import { normalizeCronRun } from "../scripts/lib/live-cron.mjs";
 
 const SCHEDULES = JSON.parse(readFileSync("config/schedules.json", "utf8"));
 const MONITOR_SETTINGS = stockMonitorSettings(SCHEDULES);
@@ -114,7 +115,7 @@ function harness({ settings = SETTINGS, policy = POLICY } = {}) {
     const now = new Date(iso);
     agent.now = now;
     await runStockMonitor({ ...stores, settings: MONITOR_SETTINGS, policy, sources: list, fetcher: { requestsUsed: () => 0, robots: {} }, now, scheduled: true, force: true });
-    const result = await runStockAlerts({ ...stores, settings, policy, sources: list, now, runAgent: agent.run, readRuns: async () => runs, scheduled: true, random, ...extra });
+    const result = await runStockAlerts({ ...stores, settings, policy, sources: list, now, runAgent: agent.run, readRuns: async () => runs.map(normalizeCronRun), scheduled: true, random, ...extra });
     const printed = result.text !== "NO_REPLY";
     runs.unshift({ runAtMs: now.getTime() - 30_000, durationMs: 90_000, delivered: printed ? delivered : false, deliveryStatus: printed ? (delivered ? "delivered" : "failed") : "not-requested" });
     return result;
@@ -545,7 +546,7 @@ describe("stock alerts: runs", () => {
     }
   });
 
-  it("prints a failed delivery again at most three times and never calls it delivered", async () => {
+  it("prints a failed delivery again after growing pauses and never calls it delivered", async () => {
     const h = harness();
     try {
       h.follow(EXAMPLE);
@@ -555,12 +556,13 @@ describe("stock alerts: runs", () => {
       const first = await h.cycle("2026-10-22T07:07:00Z", { delivered: false });
       assert.match(first.text, /trading halted/);
       const second = await h.cycle("2026-10-22T08:07:00Z", { delivered: false });
-      assert.equal(second.text, first.text, "printed again as it was");
+      const late = `Sent late: this was ready at 09:07 on Thursday 22 Oct.\n\n${first.text}`;
+      assert.equal(second.text, late, "printed again as it was, with when that was");
       assert.equal(second.report.resent, 1);
-      const third = await h.cycle("2026-10-22T09:07:00Z", { delivered: false });
-      assert.equal(third.text, first.text);
-      const fourth = await h.cycle("2026-10-22T10:07:00Z", { delivered: false });
-      assert.equal(fourth.text, "NO_REPLY", "three attempts, then it stops");
+      assert.equal((await h.cycle("2026-10-22T09:07:00Z", { delivered: false })).text, "NO_REPLY", "two failed: it waits two hours");
+      const third = await h.cycle("2026-10-22T10:07:00Z", { delivered: false });
+      assert.equal(third.text, late);
+      assert.equal((await h.cycle("2026-10-22T10:09:00Z", { delivered: false })).text, "NO_REPLY");
       const [alert] = recentAlerts({ alertStore: h.stores.alertStore, watchlistStore: h.stores.watchlistStore, now: new Date("2026-10-22T10:10:00Z") });
       assert.equal(alert.delivery, "failed");
       const status = alertStatusView({ alertStore: h.stores.alertStore, preferencesStore: h.stores.preferencesStore, watchlistStore: h.stores.watchlistStore, now: new Date("2026-10-22T10:10:00Z"), settings: SETTINGS });
