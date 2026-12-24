@@ -452,12 +452,6 @@ export function parseMfnCompanyPage(html) {
   return { name: cleanExternalText(decodeEntities(title[1] ?? title[2] ?? ""), { max: 80 }), entityId: entityId && UUID.test(entityId) ? entityId : null, calendar };
 }
 
-/** Whether two names can be one company's: one has all the words of the other that aren't a legal form. */
-function namesFit(left, right) {
-  const [ours, theirs] = [left, right].map((name) => nameKey(name).split(" "));
-  return ours.every((word) => theirs.includes(word)) || theirs.every((word) => ours.includes(word));
-}
-
 /** "Kvartalsrapport 2026-Q3", "Bokslutskommuniké 2026", "Halvårsrapport 2026" → a calendar report, or null. */
 export function mfnCalendarReport(label) {
   const quarter = /^(?:kvartalsrapport|delårsrapport|interim report|quarterly report)\s+(\d{4})-Q([1-4])$/i.exec(label);
@@ -488,7 +482,9 @@ function mfnCalendarSource() {
       if (!parsed) return { status: "error", reason: "MFN's company page could not be read." };
       // MFN answers any address with a page; one without a company has no name.
       if (!parsed.name) return { status: "blocked", reason: "MFN has no company page by that name; check the MFN page name." };
-      if (!namesFit(parsed.name, security.companyName)) return { status: "blocked", reason: "That MFN page belongs to another company; check the MFN page name." };
+      if (![security.companyName, security.identifiers.newsName].filter(Boolean).some((name) => nameKey(name) === nameKey(parsed.name))) {
+        return { status: "blocked", reason: "That MFN page belongs to another company; check the MFN page name." };
+      }
       const today = now.toISOString().slice(0, 10);
       const calendar = parsed.calendar
         .filter((row) => row.date >= today)

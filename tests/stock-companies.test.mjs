@@ -163,14 +163,17 @@ describe("MFN's company page", () => {
     assert.ok(ms < 200, `took ${Math.round(ms)} ms`);
   });
 
-  it("belongs to the company when the names share a word that isn't only a legal form", async () => {
+  it("belongs to the company when the names are the same but for the legal form", async () => {
     const calendar = createStockSources({ env: {} }).find(({ key }) => key === "mfn-calendar");
     const page = (name) => ({ get: async () => ({ status: "ok", body: `<html><title>MFN.se > ${name}</title><table class="table-calender"></table></html>` }) });
-    const check = (companyName, name) => calendar.check({ ...EXAMPLE, companyName }, { fetcher: page(name), now: NOW });
-    assert.equal((await check("Telefonaktiebolaget E M Example", "Example")).status, "ok");
+    const check = (companyName, name, identifiers = {}) => calendar.check({ ...EXAMPLE, companyName, identifiers: { mfnSlug: "example", ...identifiers } }, { fetcher: page(name), now: NOW });
+    assert.equal((await check("Example, Telefonab. E M", "Example")).status, "ok");
     assert.equal((await check("Example AB", "AB Example (publ)")).status, "ok");
     assert.equal((await check("Other AB", "Example AB")).status, "blocked");
     assert.equal((await check("Other Real Estate AB", "Example Real Estate AB")).status, "blocked");
+    assert.equal((await check("Example Real Estate AB", "Example")).status, "blocked");
+    assert.equal((await check("Example", "Example Real Estate AB")).status, "blocked");
+    assert.equal((await check("Example & Other AB", "E&O", { newsName: "E&O" })).status, "ok", "the name the user gave for it");
     const none = await check("Example AB", " ");
     assert.equal(none.status, "blocked");
     assert.match(none.reason, /no company page/);
