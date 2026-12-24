@@ -26,7 +26,9 @@ const SHARED_SKILLS = ["browser-automation", "gog", "weather"];
 
 // How the Codex program behind the agents is started. It looks for skills on
 // this Mac by itself and would show the coding skills again, so its own list is
-// off. The helpers read credentials from .env; in the environment of a turn they
+// off. It also looks for AGENTS.md files from the top of the repository down, and
+// the one at the top is the guide for people who program Hilla; with no marker for
+// "the top", an agent gets only its own from its workspace. The helpers read credentials from .env; in the environment of a turn they
 // would only end up in what `env` prints and in saved shells. ~/.zprofile and
 // ~/.zshrc can load one as well, so commands run without them, with the programs
 // the Gateway's own PATH finds.
@@ -34,6 +36,7 @@ const CODEX_APP_SERVER = {
   args: [
     ...["app-server", "--listen", "stdio://"],
     ...["-c", "skills.include_instructions=false"],
+    ...["-c", "project_root_markers=[]"],
     ...["-c", "features.shell_snapshot=false"],
     ...["-c", "allow_login_shell=false"],
   ],

@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as assistantStatusModule from "../scripts/lib/assistant-status.mjs";
@@ -14,6 +14,8 @@ import {
 import { redactSensitiveText } from "../scripts/lib/redact.mjs";
 import {
   formatAssistantStatus,
+  AUTOMATIC_MESSAGES_GUIDE_PATH,
+  assistantStatusGuide,
   parseAssistantStatusArgs,
   runAssistantStatusCli,
 } from "../scripts/assistant-status.mjs";
@@ -468,6 +470,19 @@ describe("assistant status CLI", () => {
       recentHours: 6,
       includeLogs: true,
     });
+  });
+
+  it("prints the guide after the status, also when the status can't be read", async () => {
+    assert.equal(parseAssistantStatusArgs(["guide"]).guide, true);
+    assert.throws(() => parseAssistantStatusArgs(["guide", "--json"]), /Unknown assistant status option: guide/);
+
+    const inputs = { env: {}, config: {}, launchd: null, cronJobs: [], liveCron: { available: false, jobs: [], error: "not checked" } };
+    const text = await assistantStatusGuide({ loadInputs: () => inputs });
+    assert.match(text, /^Current status:\nStatus: /);
+    assert.ok(text.endsWith(readFileSync(AUTOMATIC_MESSAGES_GUIDE_PATH, "utf8").trim()));
+
+    const broken = await assistantStatusGuide({ loadInputs: () => { throw new Error("no such file"); } });
+    assert.match(broken, /^Current status:\nIt couldn't be read: no such file\n\n# Status And Automatic Messages\n/);
   });
 
   it("rejects invalid recent-hours values", () => {

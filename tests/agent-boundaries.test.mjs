@@ -55,13 +55,13 @@ describe("agent configuration", () => {
   });
 
   it("fits each agent's standing orders in the Codex project-doc budget", () => {
-    // On the Codex harness the Gateway runs, Codex reads AGENTS.md from the git
-    // root down to the agent workspace and stops at project_doc_max_bytes, 32 KiB
-    // in total. This repository guide and each agent prompt share that budget.
-    // Anything past it is cut without an error, and the tail of the personal
-    // prompt is Confirm-before-action. A fifth stays free, so that a new rule never
-    // has to push out an old one: detail for one kind of request goes to a skill
-    // or a guide that is read when it is needed.
+    // Codex reads at most 32 KiB of AGENTS.md files (project_doc_max_bytes). What
+    // comes after is cut without an error, and the tail of the personal prompt is
+    // Confirm-before-action. A fifth stays free, so that a new rule never has to
+    // push out an old one: detail for one kind of request goes to a skill or a
+    // guide that is read when it is needed. This repository's guide doesn't reach
+    // the agents (project_root_markers in render-openclaw-config.mjs), but it still
+    // counts here, in case another version of Codex reads it again.
     const budget = 0.8 * 32 * 1024;
     const repoGuideBytes = readFileSync("AGENTS.md").length;
 
@@ -368,7 +368,7 @@ describe("agent configuration", () => {
   it("teaches the personal agent the weekly plan workflow and its narrow authorization", () => {
     const personalAgent = agents.find((agent) => agent.id === "personal");
     const prompt = readFileSync(`${personalAgent.promptDir}/AGENTS.md`, "utf8");
-    const section = prompt.slice(prompt.indexOf("Weekly plan:"), prompt.indexOf("Quiet Ops:"));
+    const section = prompt.slice(prompt.indexOf("Weekly plan:"), prompt.indexOf("Status and automatic messages:"));
 
     assert.match(section, /stored plan is the authority, not the chat history/);
     assert.match(section, /scheduled job sends next week's complete food, shopping, gym, stretching and golf plan, with labelled defaults for what the user hasn't said; replies refine it, silence lets it apply/);
@@ -578,7 +578,6 @@ describe("agent configuration", () => {
     const prompt = readFileSync(`${personalAgent.promptDir}/AGENTS.md`, "utf8");
     const soul = readFileSync(`${personalAgent.promptDir}/SOUL.md`, "utf8");
 
-    assert.match(prompt, /scheduled routine/i);
     assert.match(
       prompt,
       /- Unasked messages follow SOUL\.md: a reminder the user set always goes, a planned Todoist task is not news, and without news, a decision, an approval or a failure reply exactly NO_REPLY\. Never ask about timing, tone or detail\.\n/,
@@ -608,61 +607,60 @@ describe("agent configuration", () => {
     assert.match(soul, /no closing question about timing, tone or detail: the user can ask for changes any time/);
     assert.match(soul, /The Saturday weekly plan shows its exact stored plan, and stock and renewal alerts keep their own wording\./);
     assert.match(soul, /When the user asks, .*answer normally and use Todoist freely\./);
-    assert.match(prompt, /routines:status/);
-    assert.match(prompt, /routines:disable/);
-    assert.match(prompt, /routines:set-time/);
-    assert.match(prompt, /routines:set-time -- ROUTINE_ID HH:mm` when the user asks to control routine check-ins\. These apply to the live scheduler at once; no gateway restart\./);
-    assert.doesNotMatch(prompt, /gateway must restart|restart to reload/i);
   });
 
-  it("teaches the personal agent approval-gated routine-only skip controls", () => {
-    const personalAgent = agents.find((agent) => agent.id === "personal");
-    const prompt = readFileSync(`${personalAgent.promptDir}/AGENTS.md`, "utf8");
+  it("sends status questions and changes to automatic messages to one guide, and keeps what needs a yes in the standing orders", () => {
+    const prompt = readFileSync("agents/personal/AGENTS.md", "utf8");
+    const from = prompt.indexOf("Status and automatic messages:");
+    const pointer = prompt.slice(from, prompt.indexOf("\n\n", from));
 
-    assert.match(prompt, /Routine skips/);
-    assert.match(prompt, /npm run routines:skips/);
-    assert.match(prompt, /npm run routines:skip -- ROUTINE_ID YYYY-MM-DD/);
-    assert.match(prompt, /npm run routines:unskip -- ROUTINE_ID YYYY-MM-DD/);
-    assert.match(prompt, /Read-only skip inspection is allowed without extra approval/i);
-    assert.match(prompt, /requires Telegram approval/i);
-    assert.match(prompt, /agent, action, target routine id and date, expected effect, risk, and approval options/i);
-    assert.match(prompt, /temporary and routine-only/i);
-    assert.match(prompt, /does not skip one-shot reminders/i);
-    assert.match(prompt, /arbitrary cron jobs/i);
-    assert.match(prompt, /skip\/unskip.*does not require a gateway restart/i);
-    assert.match(prompt, /confirmation.*No gateway restart is required/i);
-    assert.match(prompt, /must not say.*may need a restart/i);
-    assert.match(prompt, /disable\/enable controls for recurring changes/i);
+    assert.match(pointer, /whether the assistant is running, what is running right now, why it messaged them, what is sent or done automatically, whether it is too noisy or what recently failed/);
+    assert.match(pointer, /or wants to turn a routine, reminder or scheduled job on or off, move it or skip it for a day, first run `npm run --silent assistant:status -- guide` and follow it; it starts with the current status/);
+    assert.match(pointer, /Reading is always allowed\. Skipping a routine and changing any other scheduled job need their yes to its exact name first\./);
+    assert.match(prompt, /Actions requiring explicit Telegram approval: the hard stop points, skipping a routine, changing a scheduled job, sensitive memory/);
+    assert.doesNotMatch(prompt, /quiet:|routines:|gateway restart/i);
+    for (const id of ["admin", "health", "research"]) {
+      assert.doesNotMatch(readFileSync(`${agents.find((agent) => agent.id === id).promptDir}/AGENTS.md`, "utf8"), /assistant:status -- guide/, id);
+    }
   });
 
-  it("teaches the personal agent to use read-only assistant status checks", () => {
-    const personalAgent = agents.find((agent) => agent.id === "personal");
-    const prompt = readFileSync(`${personalAgent.promptDir}/AGENTS.md`, "utf8");
+  describe("the guide to automatic messages", () => {
+    const guide = readFileSync("agents/personal/guides/automatic-messages.md", "utf8");
 
-    assert.match(prompt, /Status and control/);
-    assert.match(prompt, /npm run --silent assistant:status -- --json/);
-    assert.match(prompt, /first run `npm run --silent assistant:status -- --json`/i);
-    assert.match(prompt, /what is running right now/i);
-    assert.match(prompt, /Telegram-friendly/);
-    assert.match(prompt, /Read-only status checks are allowed without extra approval/i);
-    assert.match(prompt, /Do not paste raw JSON unless the user asks/i);
-    assert.match(prompt, /Do not say the local status script reports/i);
-  });
+    it("answers questions about status from what was read in this turn", () => {
+      assert.match(guide, /It adds detail to the personal agent's standing orders and never overrides them: the approval rules there still apply/);
+      assert.match(guide, /what is running right now/);
+      assert.match(guide, /Telegram-friendly/);
+      assert.match(guide, /`npm run --silent assistant:status -- --json`\. Do not paste raw JSON unless the user asks/);
+      assert.match(guide, /Do not say the local status script reports a state unless you ran it in the current turn/);
+      assert.match(guide, /which reminders, cron jobs or scheduled jobs are installed: `npm run quiet:status -- --json`/);
+      assert.match(guide, /`You're too noisy`, duplicate reminders, too many scheduled messages: `npm run quiet:audit -- --json`/);
+      assert.match(guide, /`npm run routines:status`.*`npm run routines:skips`/);
+      assert.match(guide, /All of these only read and are allowed without extra approval/);
+    });
 
-  it("teaches the personal agent to approval-gate quiet ops mutations", () => {
-    const personalAgent = agents.find((agent) => agent.id === "personal");
-    const prompt = readFileSync(`${personalAgent.promptDir}/AGENTS.md`, "utf8");
+    it("skips one routine on one date, only after a yes", () => {
+      assert.match(guide, /`npm run routines:skip -- ROUTINE_ID YYYY-MM-DD`/);
+      assert.match(guide, /`npm run routines:unskip -- ROUTINE_ID YYYY-MM-DD` undoes it\. Both only after Telegram approval, with a prompt that names agent, action, target routine id and date, expected effect, risk, and approval options/);
+      assert.match(guide, /temporary and routine-only: it does not skip one-shot reminders, AGM reminders, golf reminders, gym card reminders, or arbitrary cron jobs\. For a lasting change, turn the routine off instead/);
+    });
 
-    assert.match(prompt, /Quiet Ops/);
-    assert.match(prompt, /npm run quiet:status -- --json/);
-    assert.match(prompt, /npm run quiet:audit -- --json/);
-    assert.match(prompt, /Read-only quiet-ops status and audit commands are allowed without extra approval/i);
-    assert.match(prompt, /first show an approval prompt/i);
-    assert.match(prompt, /exact job id or exact job name/i);
-    assert.match(prompt, /Do not use fuzzy job names for mutations/i);
-    assert.match(prompt, /Do not delete scheduled jobs in v1/i);
-    assert.match(prompt, /disable them instead\. Changes apply to the live scheduler at once; no gateway restart\./);
-    assert.match(prompt, /Do not mention a gateway restart for skip\/unskip or scheduler changes unless the command output requires one/);
+    it("turns a routine on or off when asked, and changes any other job only after a yes to its exact name", () => {
+      const schedules = JSON.parse(readFileSync("config/schedules.json", "utf8"));
+      for (const routine of [...schedules.daily, schedules.weekly]) assert.ok(guide.includes(`\`${routine.id}\``), routine.id);
+      assert.match(guide, /when the user asks for it: `npm run routines:disable -- ROUTINE_ID`, `npm run routines:enable -- ROUTINE_ID`, or `npm run routines:set-time -- ROUTINE_ID HH:mm`/);
+      assert.match(guide, /first show an approval prompt with action, exact job id or exact job name, expected effect, risk, and approval options\. Never use a fuzzy job name; if the exact job is unclear, ask one clarifying question/);
+      for (const command of ["disable", "enable", "set-time", "reschedule"]) assert.ok(guide.includes(`npm run quiet:${command} -- "EXACT_ID_OR_NAME"`), command);
+      assert.match(guide, /Do not delete scheduled jobs in v1; disable them instead/);
+      assert.match(guide, /works at once on the live scheduler, a skip at run time\. Say `No gateway restart is required\.` after a skip or an undone skip, and never mention a restart unless a command's output asks for one/);
+    });
+
+    it("names only commands that exist", () => {
+      const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
+      const named = [...guide.matchAll(/npm run (?:--silent )?([a-z:-]+)/g)].map(([, name]) => name);
+      assert.ok(named.length >= 12);
+      for (const name of named) assert.ok(scripts[name], name);
+    });
   });
 
   it("teaches the personal agent risk-tiered approvals", () => {
@@ -823,7 +821,7 @@ describe("on-demand coaching prompts", () => {
     assert.match(coaching, /Coaching is conversation only\. A coaching idea never creates a Todoist task, reminder, workout, routine, or Calendar event, never edits Calendar, and never changes the weekly plan/);
     assert.match(coaching, /You may offer once: `Want me to make that a Todoist task\?` Nothing is created unless the user clearly says yes, and then the normal Todoist rules apply unchanged/);
     assert.match(healthSleep, /It creates no routines, reminders, tasks, or Calendar events/);
-    assert.match(personalPrompt, /Use `answer_only` for status, advice, informational, and coaching requests\. Coaching is conversation, never an action by itself/);
+    assert.match(personalPrompt, /Use `answer_only` for status, advice, informational, and coaching requests\./);
   });
 
   it("stores playbook entries only through the existing explicit memory rules", () => {
@@ -1227,7 +1225,7 @@ describe("travel prompt", () => {
 
   it("keeps the booking boundary in the standing orders themselves", () => {
     assert.match(pointer, /Research only: never book, reserve, pay, sign in or fill in forms; give links instead\./);
-    assert.match(personalPrompt, /Hard stop points: do not send email, edit\/delete\/respond to Calendar events, delete\/reopen\/move\/bulk-edit Todoist tasks, book\/pay\/check in, submit forms, make purchases/);
+    assert.match(personalPrompt, /Hard stop points: do not send, delete, archive, label or move email, edit\/delete\/respond to Calendar events or invite guests, delete\/reopen\/move\/bulk-edit Todoist tasks, book\/pay\/check in\/cancel, book or change Min Golf tee times, submit forms, make purchases, change an account, edit unrelated files, or run state-changing shell commands without explicit approval\./);
   });
 
   it("keeps the travel workflow out of every agent prompt", () => {

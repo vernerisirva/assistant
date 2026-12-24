@@ -1,4 +1,12 @@
 #!/usr/bin/env node
+/**
+ * Is the assistant running, what runs by itself, and what failed lately. Read-only.
+ *
+ *   (none)  a short text; --json, --include-logs, --recent-hours N
+ *   guide   the same text, then how to answer questions about it and how to change
+ *           a routine or scheduled job (agents/personal/guides/automatic-messages.md)
+ */
+import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildAssistantStatus, loadAssistantStatusInputs } from "./lib/assistant-status.mjs";
@@ -11,6 +19,8 @@ import { privateValues, redactSensitiveText, reportCliError } from "./lib/redact
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
 
+export const AUTOMATIC_MESSAGES_GUIDE_PATH = "agents/personal/guides/automatic-messages.md";
+
 export function parseAssistantStatusArgs(argv) {
   const options = {
     json: false,
@@ -20,6 +30,10 @@ export function parseAssistantStatusArgs(argv) {
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
+    if (arg === "guide" && argv.length === 1) {
+      options.guide = true;
+      continue;
+    }
     if (arg === "--json") {
       options.json = true;
       continue;
@@ -76,6 +90,18 @@ export async function runAssistantStatusCli(
       limit: 10,
     }),
   };
+}
+
+/** The guide always prints; a status that can't be read is reported, never hidden. */
+export async function assistantStatusGuide(options = {}) {
+  const guide = readFileSync(projectPath(options.root ?? projectRoot, AUTOMATIC_MESSAGES_GUIDE_PATH), "utf8").trim();
+  let status;
+  try {
+    status = formatAssistantStatus(await runAssistantStatusCli([], options));
+  } catch (error) {
+    reportCliError(error, { write: (text) => (status = `It couldn't be read: ${text}`) });
+  }
+  return `Current status:\n${status}\n\n${guide}`;
 }
 
 async function loadDefaultInputs({ root, env, configPath, stateDir, cron, runOpenClaw }) {
@@ -221,8 +247,12 @@ if (process.argv[1] && currentFile === resolve(process.argv[1])) {
   try {
     const argv = process.argv.slice(2);
     const options = parseAssistantStatusArgs(argv);
-    const status = await runAssistantStatusCli(argv);
-    console.log(options.json ? JSON.stringify(status, null, 2) : formatAssistantStatus(status));
+    if (options.guide) {
+      console.log(await assistantStatusGuide());
+    } else {
+      const status = await runAssistantStatusCli(argv);
+      console.log(options.json ? JSON.stringify(status, null, 2) : formatAssistantStatus(status));
+    }
   } catch (error) {
     reportCliError(error);
     process.exit(1);
