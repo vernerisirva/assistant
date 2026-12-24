@@ -268,7 +268,7 @@ export async function runStocksCli(argv, overrides = {}) {
 }
 
 function createContext(
-  { root = projectRoot, env, stateDir, now = new Date(), stdin = process.stdin, cron, runAgent, policy, schedules, nodePath = process.execPath, fetchImpl = globalThis.fetch, sleep, sources } = {},
+  { root = projectRoot, env, stateDir, now = new Date(), clock = () => new Date(), stdin = process.stdin, cron, runAgent, policy, schedules, nodePath = process.execPath, fetchImpl = globalThis.fetch, sleep, sources } = {},
   { selftest = false } = {},
 ) {
   const resolvedEnv = env ?? mergedEnv(projectPath(root, ".env"));
@@ -315,7 +315,7 @@ function createContext(
       }
       return createSourceFetcher({
         fetchImpl,
-        now: () => new Date(),
+        now: clock,
         ...(sleep ? { sleep } : {}),
         maxRequests: maxRequests ?? limits.maxRequestsPerRun,
         minIntervalMs: limits.minHostIntervalMs,
@@ -420,7 +420,7 @@ function events(options, context) {
     // Every followed source not fully checked is named: what it would have found is unknown, not "nothing new".
     if (record.status === "watching") {
       if (!state && readStateFailed(context.monitorStore, record.id)) gaps.push(`${describeSecurity(record.security)}: its monitor notes can't be read`);
-      for (const gap of sourceGaps(record, state, context.sources())) gaps.push(`${describeSecurity(record.security)}: ${gap.label}, ${gap.problem}`);
+      for (const gap of sourceGaps(record, state, context.sources(), { timezone: context.timezone, unseenAfterMs: since })) gaps.push(`${describeSecurity(record.security)}: ${gap.label}, ${gap.problem}`);
     }
     for (const event of state?.events ?? []) {
       if (event.baseline && !options.all) continue;

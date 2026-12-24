@@ -185,7 +185,7 @@ describe("stock monitor runs", () => {
       assert.equal(notes.lastSuccessAt, "2026-10-22T08:07:00.000Z");
       assert.equal(notes.lastError, "Timed out.");
       const record = h.watchlistStore.listWithIssues().records[0];
-      assert.match(sourceHealthLines(record, h.state(id), h.sources).join("\n"), /exchange announcements: failing lately \(Timed out\.\); last checked 22 Oct/);
+      assert.match(sourceHealthLines(record, h.state(id), h.sources).join("\n"), /exchange announcements: failing since 22 Oct, 11:07 \(Timed out\); last checked 22 Oct, 10:07\./);
       // A first failure is retried at the usual interval; repeated failures back off, doubling each time.
       await h.run("2026-10-22T10:07:00.000Z");
       assert.equal(h.sources[0].calls, 3);
@@ -196,7 +196,7 @@ describe("stock monitor runs", () => {
       notes = h.state(id).sources.exchange;
       assert.equal(notes.consecutiveFailures, 3);
       assert.equal(notes.health, "failing");
-      assert.equal(notes.retryAfter, "2026-10-22T16:07:00.000Z");
+      assert.equal(notes.retryAfter, "2026-10-22T16:05:00.000Z", "four hours, less two minutes: a run may start a little early");
     } finally {
       h.cleanup();
     }
@@ -512,8 +512,8 @@ describe("partly checked sources", () => {
       assert.equal(notes.health, "partial");
       assert.equal(h.state(id).events.length, 1, "what was read is kept");
       const record = h.watchlistStore.listWithIssues().records[0];
-      assert.match(sourceHealthLines(record, h.state(id), h.sources).join("\n"), /checked only in part \(the full feed could not be read/);
-      assert.deepEqual(sourceGaps(record, h.state(id), h.sources).map((gap) => gap.problem), ["checked only in part: the full feed could not be read (HTTP 500.)"]);
+      assert.match(sourceHealthLines(record, h.state(id), h.sources).join("\n"), /checked only in part since 22 Oct, 10:07 \(the full feed could not be read/);
+      assert.deepEqual(sourceGaps(record, h.state(id), h.sources).map((gap) => gap.problem), ["checked only in part since 22 Oct, 10:07: the full feed could not be read (HTTP 500.)"]);
     } finally {
       h.cleanup();
     }

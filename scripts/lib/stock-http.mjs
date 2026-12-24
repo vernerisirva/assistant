@@ -9,7 +9,8 @@
  *
  * Each host's robots.txt is read before its first request (and again after a
  * day) and followed for the source's user agent, as RFC 9309 says: a missing
- * robots.txt allows everything, an unreachable one allows nothing.
+ * robots.txt allows everything, an unreachable one allows nothing. That is an
+ * outage, not a refusal, so it is read again at the next run.
  */
 
 export const DEFAULT_USER_AGENT = "HillaStockWatch/1.0 (personal research assistant; one user; hourly)";
@@ -17,6 +18,7 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 const DEFAULT_MAX_BYTES = 3_000_000;
 const ROBOTS_MAX_BYTES = 500_000;
 const ROBOTS_TTL_MS = 24 * 3_600_000;
+const ROBOTS_RETRY_MS = 30 * 60_000;
 const MAX_REDIRECTS = 3;
 /** A robots.txt Crawl-delay is followed up to this many seconds; a site asking for more is read less often by the scheduler instead. */
 const MAX_CRAWL_DELAY_S = 30;
@@ -72,7 +74,8 @@ export function createSourceFetcher({
   async function robotsAllow(url, userAgent) {
     const origin = url.origin;
     const cached = robots[origin];
-    if (!cached || now().getTime() - Date.parse(cached.fetchedAt) > ROBOTS_TTL_MS) {
+    const keptFor = cached?.status === "unreachable" ? ROBOTS_RETRY_MS : ROBOTS_TTL_MS;
+    if (!cached || now().getTime() - Date.parse(cached.fetchedAt) > keptFor) {
       // RFC 9309: follow up to five redirects, even to another host; whatever answers there is the robots.txt.
       let robotsUrl = new URL("/robots.txt", origin);
       let result;
@@ -88,7 +91,7 @@ export function createSourceFetcher({
         }
         robotsUrl = next;
       }
-      if (result.status === "budget") return { allowed: false, reason: result.reason, budget: true };
+      if (result.status === "budget") return { allowed: false, status: "budget", reason: result.reason };
       let entry;
       if (result.status !== "response") entry = { status: "unreachable" };
       else if (result.response.status >= 200 && result.response.status < 300) entry = { status: "ok", groups: parseRobots(result.body) };
@@ -102,10 +105,10 @@ export function createSourceFetcher({
       if (delay) crawlDelayMs.set(url.host, Math.min(delay, MAX_CRAWL_DELAY_S) * 1000);
     }
     if (entry.status === "missing") return { allowed: true };
-    if (entry.status !== "ok") return { allowed: false, reason: `${url.host}/robots.txt could not be read, so the site is not checked.` };
+    if (entry.status !== "ok") return { allowed: false, status: "error", reason: `${url.host}/robots.txt could not be read, so the site is not checked.` };
     return robotsAllows(entry.groups, userAgent, `${url.pathname}${url.search}`)
       ? { allowed: true }
-      : { allowed: false, reason: `${url.host}/robots.txt does not allow this page.` };
+      : { allowed: false, status: "blocked", reason: `${url.host}/robots.txt does not allow this page.` };
   }
 
   /**
@@ -125,7 +128,7 @@ export function createSourceFetcher({
     if (!hosts.includes(url.host)) return { status: "error", reason: `${url.host} is not one of this source's hosts.` };
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
       const permission = await robotsAllow(url, userAgent);
-      if (!permission.allowed) return { status: permission.budget ? "budget" : "blocked", reason: permission.reason };
+      if (!permission.allowed) return { status: permission.status, reason: permission.reason };
       const conditional = hop === 0 ? { ...(etag ? { "if-none-match": etag } : {}), ...(lastModified ? { "if-modified-since": lastModified } : {}) } : {};
       // `firstBytes` asks for only the start of a document, enough to know it is there and what it is.
       if (firstBytes) conditional.range = `bytes=0-${firstBytes - 1}`;
@@ -189,6 +192,13 @@ async function readLimited(response, maxBytes, { partial = false } = {}) {
     chunks.push(Buffer.from(value));
   }
   return partial ? Buffer.concat(chunks).toString("latin1") : Buffer.concat(chunks).toString("utf8");
+}
+
+/** How long a Retry-After header asks to wait, in seconds or until a time; 0 when it doesn't say. */
+export function retryAfterMs(header, now) {
+  const seconds = Number(header);
+  const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - now.getTime();
+  return ms > 0 ? ms : 0;
 }
 
 function shortError(error) {

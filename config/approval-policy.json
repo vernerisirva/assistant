@@ -323,6 +323,7 @@
     "requestLimits": "config/schedules.json-stockWatch-limits",
     "firstCheckIsHistory": true,
     "failedSourceIs": "reported-as-unchecked-never-as-nothing-new",
+    "sourceOutageMessages": "official-releases-only-after-a-day-once-more-after-a-week-and-when-over-if-something-was-missed",
     "messages": "run-output-announced-by-cron-to-the-allowlisted-telegram-user",
     "alertsFrom": "official-releases-only-news-and-forum-talk-at-most-in-the-digest",
     "digest": "opt-in-daily-or-weekly-never-empty",

@@ -5,7 +5,11 @@
  * Each source is an adapter: its name, the kind of check (disclosures,
  * calendar, news, forums), which monitoring setting switches it on, which
  * securities it can cover, and `check(security, context)`, which fetches
- * through the shared polite fetcher (stock-http.mjs) and returns plain items.
+ * through the shared polite fetcher (stock-http.mjs) and returns plain items,
+ * with `listStartsAt` when its list only holds the latest ones. A source of
+ * disclosures also says what could be missed without it (`atRisk`), where a
+ * person can look instead (`pageFor`), and whose releases it carries, if any:
+ * one `company`'s own, or those of a `country`'s companies that use it.
  * Parsing is pure and tested against samples of the real responses.
  *
  * Only sources whose robots.txt allows this kind of reading, and whose terms
@@ -16,7 +20,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { formatTime } from "./stock-monitor.mjs";
-import { parseFeed, parseIcs } from "./stock-feeds.mjs";
+import { isoDate, parseFeed, parseIcs } from "./stock-feeds.mjs";
 import { cleanExternalText, decodeEntities, detectReport } from "./stock-events.mjs";
 import { EXCHANGES, describeSecurity, isValidIsin, matchListings, nameKey, normalizeCik, normalizeTicker } from "./stock-identity.mjs";
 import { ensurePrivateDir, resolveStockWatchDir } from "./stock-watchlist.mjs";
@@ -78,6 +82,14 @@ export function namesCompany(title, security) {
   return new RegExp(`(?<![\\p{L}\\p{N}])${name}(?![\\p{L}\\p{N}])`, "iu").test(String(title ?? ""));
 }
 
+/** Why a page couldn't be read, to go inside a sentence: the site's answer, or what went wrong. */
+const whyUnread = ({ reason, status }) => /\bHTTP \d{3}\b/.exec(reason)?.[0] ?? (reason ?? status).replace(/\.$/, "");
+
+/** When a list of the latest `size` items starts; null for a shorter one, which holds everything there is. */
+function listStart(dates, size) {
+  return dates.length < size ? null : dates.map(isoDate).filter(Boolean).sort()[0] ?? null;
+}
+
 // --- Nasdaq exchange notices -----------------------------------------------------------------------
 
 /**
@@ -85,12 +97,17 @@ export function namesCompany(title, security) {
  * markets and First North (listed at subscribe.news.eu.nasdaq.com/rss): the
  * exchange's own decisions about listed shares, such as trading halts,
  * observation status and delistings. Each feed holds the latest 20 notices,
- * so on a busy day a notice can scroll off between two hourly checks.
+ * so on a busy day a notice can scroll off between two hourly checks. First
+ * North's is overrun every trading day: warrants are listed there by the
+ * dozen within a minute.
  */
 export const NASDAQ_NOTICE_FEEDS = Object.freeze([
-  "https://api.news.eu.nasdaq.com/news/rss/mainMarketNotices",
-  "https://api.news.eu.nasdaq.com/news/rss/firstNorthNotices",
+  { name: "main market", url: "https://api.news.eu.nasdaq.com/news/rss/mainMarketNotices", exchanges: ["XSTO", "XHEL", "XCSE"] },
+  { name: "First North", url: "https://api.news.eu.nasdaq.com/news/rss/firstNorthNotices", exchanges: ["SSME", "FNSE", "FNFI"] },
 ]);
+const NASDAQ_NOTICE_FEED_SIZE = 20;
+/** The feed with the notices about a stock's own market. */
+const ownNoticeFeed = (security) => NASDAQ_NOTICE_FEEDS.find(({ exchanges }) => exchanges.includes(security.exchange));
 
 export function parseNasdaqNotices(text, { security }) {
   const feed = parseFeed(text);
@@ -119,19 +136,29 @@ function nasdaqNoticesSource() {
     kind: "disclosures",
     name: "Nasdaq exchange notices",
     label: "Nasdaq exchange notices (trading halts, observation status, delistings)",
+    atRisk: "trading halts and delistings of",
+    pageFor: () => "https://www.nasdaq.com/european-market-activity/news/market-notices",
     evidence: "official_disclosure",
     enabledFor: disclosuresOn,
-    coverage: (security) => (NORDIC_EXCHANGES.has(security.exchange) ? available : notApplicable("they cover Nasdaq's Nordic markets")),
+    coverage: (security) => (ownNoticeFeed(security) ? available : notApplicable("they cover Nasdaq's Nordic markets")),
+    /**
+     * Notices about a company come in its own market's list, so that one decides whether the check worked. The other
+     * list is read too, as a company can change market.
+     */
     async check(security, { fetcher }) {
-      const items = [];
-      for (const feedUrl of NASDAQ_NOTICE_FEEDS) {
-        const page = await fetcher.get(feedUrl, { hosts: ["api.news.eu.nasdaq.com"], accept: "application/rss+xml, application/xml", shared: true });
-        if (page.status !== "ok") return page;
-        const parsed = parseNasdaqNotices(page.body, { security });
-        if (!parsed) return { status: "error", reason: "Nasdaq returned something that is not its notice feed." };
-        items.push(...parsed);
+      const lists = [];
+      for (const feed of NASDAQ_NOTICE_FEEDS) {
+        const page = await fetcher.get(feed.url, { hosts: ["api.news.eu.nasdaq.com"], accept: "application/rss+xml, application/xml", shared: true });
+        if (page.status === "budget") return page;
+        const items = page.status === "ok" ? parseNasdaqNotices(page.body, { security }) : null;
+        const failure = items ? null : page.status === "ok" ? { status: "error", reason: "Nasdaq returned something that is not its notice feed." } : page;
+        lists.push({ feed, items, failure, body: page.body });
       }
-      return { status: "ok", items };
+      const items = lists.flatMap((list) => list.items ?? []);
+      const { feed, body, failure } = lists.find((list) => list.feed === ownNoticeFeed(security));
+      if (!failure) return { status: "ok", items, listStartsAt: listStart(parseFeed(body).map((item) => item.publishedAt), NASDAQ_NOTICE_FEED_SIZE) };
+      if (lists.every((list) => list.failure)) return failure;
+      return { status: "ok", items, partial: `the ${feed.name} list, where this stock's notices come, could not be read (${whyUnread(failure)})` };
     },
   };
 }
@@ -217,6 +244,9 @@ function nasdaqCompanyNewsSource() {
     kind: "disclosures",
     name: "Nasdaq company news",
     label: "Nasdaq Nordic company announcements",
+    releasesOf: "company",
+    atRisk: "reports and other releases from",
+    pageFor: () => "https://www.nasdaq.com/european-market-activity/news/company-news",
     evidence: "official_disclosure",
     documentHosts: ["attachment.news.eu.nasdaq.com"],
     enabledFor: disclosuresOn,
@@ -247,6 +277,7 @@ function nasdaqCompanyNewsSource() {
  * an entity id; their company page on mfn.se shows it.
  */
 export const MFN_FEED = "https://feed.mfn.se/v1/feed/";
+const MFN_FEED_SIZE = 30;
 const MFN_DOCUMENT_HOSTS = ["storage.mfn.se"];
 
 /** A report from MFN's tags, or null. The fiscal year comes from the title, else the publication date. */
@@ -326,13 +357,16 @@ function mfnSource() {
     kind: "disclosures",
     name: "MFN",
     label: "Company releases via MFN",
+    releasesOf: "company",
+    atRisk: "reports and other releases from",
+    pageFor: ({ identifiers }) => (identifiers.mfnSlug ? mfnCompanyPageUrl(identifiers.mfnSlug) : null),
     evidence: "company_release",
     documentHosts: MFN_DOCUMENT_HOSTS,
     enabledFor: disclosuresOn,
     coverage: (security) => (security.identifiers?.mfnEntityId ? available : unsupported("the company doesn't publish through MFN, or its MFN id isn't known")),
     async check(security, { fetcher }) {
       const entityId = security.identifiers.mfnEntityId;
-      const page = await fetcher.get(`${MFN_FEED}${entityId}?limit=30`, { hosts: ["feed.mfn.se"], accept: "application/json" });
+      const page = await fetcher.get(`${MFN_FEED}${entityId}?limit=${MFN_FEED_SIZE}`, { hosts: ["feed.mfn.se"], accept: "application/json" });
       if (page.status !== "ok") return page;
       const items = parseMfnFeed(page.body, { entityId });
       if (!items) return { status: "error", reason: "MFN returned something that is not its feed." };
@@ -341,7 +375,7 @@ function mfnSource() {
       if (company && security.isin && company.isins.length > 0 && !company.isins.includes(security.isin)) {
         return { status: "blocked", reason: "MFN's feed for that id belongs to another company; check the MFN id." };
       }
-      return { status: "ok", items };
+      return { status: "ok", items, listStartsAt: listStart(JSON.parse(page.body).items.map((entry) => entry?.content?.publish_date), MFN_FEED_SIZE) };
     },
   };
 }
@@ -487,6 +521,8 @@ export const GLOBENEWSWIRE_COUNTRY_FEEDS = Object.freeze({
   NO: "https://rss.globenewswire.com/RssFeed/country/Norway/feedTitle/GlobeNewswire%20-%20News%20from%20Norway",
 });
 
+const GLOBENEWSWIRE_FEED_SIZE = 20;
+
 /** Items of a GlobeNewswire feed for one ISIN. */
 export function parseGlobeNewswire(text, { isin }) {
   const feed = parseFeed(text);
@@ -522,6 +558,9 @@ function globeNewswireSource() {
     kind: "disclosures",
     name: "GlobeNewswire",
     label: "Company releases via GlobeNewswire",
+    releasesOf: "country",
+    atRisk: "reports and other releases from",
+    pageFor: () => null,
     evidence: "company_release",
     enabledFor: disclosuresOn,
     coverage: (security) => {
@@ -533,7 +572,7 @@ function globeNewswireSource() {
       if (page.status !== "ok") return page;
       const items = parseGlobeNewswire(page.body, { isin: security.isin });
       if (!items) return { status: "error", reason: "GlobeNewswire returned something that is not a feed." };
-      return { status: "ok", items };
+      return { status: "ok", items, listStartsAt: listStart(parseFeed(page.body).map((item) => item.publishedAt), GLOBENEWSWIRE_FEED_SIZE) };
     },
   };
 }
@@ -591,6 +630,9 @@ function cisionSource() {
     kind: "disclosures",
     name: "Cision",
     label: "Company releases via Cision",
+    releasesOf: "company",
+    atRisk: "reports and other releases from",
+    pageFor: ({ identifiers }) => `https://news.cision.com/${encodeURIComponent(identifiers.cisionSlug)}`,
     evidence: "company_release",
     enabledFor: disclosuresOn,
     coverage: (security) => (security.identifiers?.cisionSlug ? available : unsupported("the company's Cision newsroom isn't known")),
@@ -607,7 +649,7 @@ function cisionSource() {
       const officialIds = new Set(official.map((item) => item.documentId));
       const items = [...official, ...(others ?? []).filter((item) => !officialIds.has(item.documentId))];
       // The regulatory releases are kept; the source is only partly checked until the full feed reads again.
-      if (!others) return { status: "ok", items, partial: `the full feed could not be read (${all.status === "ok" ? "not a feed" : all.reason ?? all.status}), so only regulatory releases were checked` };
+      if (!others) return { status: "ok", items, partial: `the full feed could not be read (${all.status === "ok" ? "not a feed" : whyUnread(all)}), so only regulatory releases were checked` };
       return { status: "ok", items };
     },
   };
@@ -733,6 +775,9 @@ function edgarSource({ env }) {
     kind: "disclosures",
     name: "SEC EDGAR",
     label: "SEC filings (EDGAR)",
+    releasesOf: "company",
+    atRisk: "SEC filings by",
+    pageFor: ({ identifiers }) => `https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${identifiers.secCik}`,
     evidence: "official_disclosure",
     documentHosts: ["www.sec.gov"],
     userAgent,
