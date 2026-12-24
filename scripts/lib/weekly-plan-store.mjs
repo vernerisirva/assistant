@@ -469,7 +469,7 @@ export function deliveryErrorText(error) {
 }
 
 /** An error to tell in the middle of a sentence. Some are whole sentences with a full stop of their own. */
-export const errorInSentence = (error) => String(error ?? "").replace(/\.$/, "");
+export const errorInSentence = (error) => String(error ?? "").trimEnd().replace(/\.$/, "");
 
 /**
  * Whether the apply check should send this draft now: a send already failed

@@ -829,7 +829,7 @@ describe("an error in the middle of a sentence", () => {
     assertReadsWell((await week.status()).telegramText);
     // Only the full stop goes: a long error stays whole.
     const long = `${"x".repeat(300)}\nand its last line`;
-    assert.ok((await sending(`${long}.`)).message.includes(`: ${long}. It stays`));
+    for (const end of [".", ". ", ".\n", ""]) assert.ok((await sending(long + end)).message.includes(`: ${long}. It stays`), JSON.stringify(end));
   });
 
   it("a plan that can't be created yet, or still not", async () => {
