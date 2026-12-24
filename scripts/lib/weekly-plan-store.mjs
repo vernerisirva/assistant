@@ -56,6 +56,7 @@ import {
   computeReviewDeadline,
   digestPlan,
   isoWeekId,
+  newerUsual,
 } from "./weekly-plan.mjs";
 import { golfInputStatus } from "./golf-week.mjs";
 
@@ -773,6 +774,24 @@ export function versionEntry(document, version) {
   const entry = document.versions.find((candidate) => candidate.version === version);
   if (!entry) throw new Error(`Weekly plan ${document.planId} has no version ${version}.`);
   return entry;
+}
+
+/**
+ * How many sessions of each activity a week has unless the user says
+ * otherwise, `{ targets, since }`: what they last said should hold from now on.
+ * Every plan keeps it beside its own week's numbers (`inputs.usual`), also one
+ * that was cancelled. Plans stored before it was kept have only their own
+ * numbers, which the next week then started from: the last one's count, without
+ * a session skipped or added just once (`oneOffs`).
+ */
+export function usualCounts(plans) {
+  const current = (plan) => plan.versions.find((entry) => entry.version === plan.currentVersion);
+  const kept = plans.map((plan) => current(plan)?.inputs.usual).filter(Boolean);
+  if (kept.length > 0) return kept.reduce(newerUsual);
+  const last = plans.filter((plan) => current(plan) && !["cancelled", "draft"].includes(plan.status)).map(current).at(-1);
+  if (!last) return null;
+  const oneOffs = last.inputs.oneOffs ?? {};
+  return { targets: Object.fromEntries(Object.entries(last.plan.targets).map(([activity, count]) => [activity, count - (oneOffs[activity] ?? 0)])), since: null };
 }
 
 /** Read-only summary for status questions: pending? when? which version? applied? */

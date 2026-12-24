@@ -52,9 +52,10 @@ import {
   formatRevisionQuestion,
   formatWeekLabel,
   isoWeekId,
+  nameCounts,
   nameTasks,
   nextWeekStart,
-  usualTargets,
+  readUsual,
   weekdayIndex,
 } from "./lib/weekly-plan.mjs";
 import {
@@ -91,6 +92,7 @@ import {
   releaseRevisionHold,
   reopenPlan,
   summarizeWeeklyPlans,
+  usualCounts,
   versionEntry,
 } from "./lib/weekly-plan-store.mjs";
 import { applyWeeklyPlan, createWeeklyPlanTodoistGateway, readOpenTasksWithRetry } from "./lib/weekly-plan-apply.mjs";
@@ -443,9 +445,6 @@ async function propose(options, context) {
     existingUnchecked = Boolean(read.error);
   }
 
-  const previous = plans
-    .filter((plan) => plan.weekStart < weekStart && plan.versions.length > 0 && !["cancelled", "draft"].includes(plan.status))
-    .at(-1);
   let inputs;
   try {
     inputs = buildInitialPlanInputs(
@@ -454,7 +453,7 @@ async function propose(options, context) {
         config,
         food,
         weekStart,
-        previousTargets: previous ? usualTargets(versionEntry(previous, previous.currentVersion)) : null,
+        usual: usualCounts(plans),
         language: savedRecipeLanguage(context.memoryPath),
         asked: Boolean(options.reply),
       },
@@ -577,7 +576,7 @@ async function completeAwaiting(planId, payload, options, context) {
     let plan = buildWeeklyPlan(inputs, { config, food, today });
     if (payload.changes) {
       try {
-        ({ inputs } = applyWeeklyPlanChanges(inputs, plan, payload.changes, { config, food, golfContext }));
+        ({ inputs } = applyWeeklyPlanChanges(inputs, plan, payload.changes, { config, food, golfContext, usual: usualCounts(store.listPlans()), now }));
       } catch (error) {
         if (error instanceof GolfInputError) return clarification(planId, error.problems);
         if (error instanceof RecipeInputError) return recipeClarification(planId, error);
@@ -874,7 +873,7 @@ async function revise(options, context) {
         }
       }
       if (hold?.pendingInputs) previousPlan = buildWeeklyPlan(previousInputs, { config, food, today });
-      const applied = applyClearWeeklyPlanChanges(previousInputs, previousPlan, changes, { config, food, golfContext });
+      const applied = applyClearWeeklyPlanChanges(previousInputs, previousPlan, changes, { config, food, golfContext, usual: usualCounts(store.listPlans()), now });
       const understood = [...(hold?.understood ?? []), ...applied.summary, ...checked];
       const question =
         asked ?? (applied.recipe ? formatRecipeClarification(applied.recipe) : applied.refused.length > 0 ? formatGolfClarification(applied.refused) : null);
@@ -1467,6 +1466,10 @@ async function applyDue(options, context) {
  * be (`replan`, weekly-plan-replan.mjs). It is compared with the plan's tasks
  * as Todoist holds them now, and the exact changes are stored as one proposal
  * for the user's approval. Nothing in Todoist changes here.
+ *
+ * What the user says should hold from now on (`usual`) is saved with it, for
+ * the plans to come: that needs no approval and is the same whatever they
+ * answer. By itself it leaves this week's tasks alone.
  */
 async function reconcile(options, context) {
   const given = await readJsonOption(options.changesJson, options.changesJsonStdin, context.stdin, "changes");
@@ -1479,8 +1482,48 @@ async function reconcile(options, context) {
   if (replan && !asksToReplan(words)) {
     throw new Error("replan holds the user's exact words asking for the rest of the week to be planned again, and these don't ask for that. Leave it out, so only what the user asked for changes.");
   }
-  const planId = options.planId ?? resolveAppliedPlanId(context.store, localDateInTimeZone(context.now(), context.settings().timezone));
+  const today = localDateInTimeZone(context.now(), context.settings().timezone);
+  if (changes.usual !== undefined) {
+    const open = context.store.listPlans().findLast((plan) => ["draft", "pending"].includes(plan.status) || (plan.status === "failed" && plan.weekEnd >= today));
+    if (open) {
+      throw new Error(
+        `The plan for ${formatWeekLabel(open.weekStart)} is still open, and what should hold from now on starts with it: run revise --expect-version ${open.currentVersion} with usual. If they also want tasks of an applied week changed, run reconcile for that without usual.`,
+      );
+    }
+    if (!replan && Object.keys(changes).every((key) => key === "usual" || key === "note")) return saveUsual(changes.usual, context);
+  }
+  const planId = options.planId ?? resolveAppliedPlanId(context.store, today);
   return proposeChanges({ planId, changes, replan }, context);
+}
+
+/** What the user says should hold from now on, with no plan open to change: the next plan starts from it, and no task changes. */
+async function saveUsual(raw, context) {
+  const { store } = context;
+  const now = context.now();
+  const today = localDateInTimeZone(now, context.settings().timezone);
+  const { lasting, unclear } = readUsual(raw, context.planning().config);
+  const last = store.listPlans().findLast((plan) => plan.versions.length > 0);
+  if (!last) throw new Error("There is no weekly plan yet to keep this with, so nothing was saved. Tell the user, and run it again with revise once they have a plan.");
+  const week = last.weekEnd >= today && last.status !== "cancelled" ? formatWeekLabel(last.weekStart) : null;
+  const [said, asked] = [lasting, unclear].map(nameCounts);
+  if (said) {
+    await store.mutatePlan(last.planId, (current) => keepUsual(current, { targets: { ...usualCounts(store.listPlans())?.targets, ...lasting }, since: now.toISOString() }, { said, now }), { waitMs: context.lockWaitMs });
+  }
+  return {
+    status: said ? "saved" : "unclear",
+    planId: last.planId,
+    usual: usualCounts(store.listPlans()).targets,
+    telegramText: [
+      ...(said ? [`Saved: ${said} a week from now on, starting with the next plan.${week && !asked ? ` The tasks for ${week} stay as they are; tell me if you want those changed too.` : ""}`] : []),
+      ...(asked ? [`Is it ${asked} every week from now on${week ? `, or only for ${week}? Say “from now on” or “only this time”.` : "? Say “from now on” if so."} Nothing is changed until then.`] : []),
+    ].join("\n"),
+  };
+}
+
+/** The plan with the user's usual counts as they are now, whatever its own week has. */
+function keepUsual(document, usual, { said, now }) {
+  const { inputs } = versionEntry(document, document.currentVersion);
+  return noteForLaterChanges(document, { inputs: { ...inputs, usual }, changeSummary: [`From now on: ${said}`], now });
 }
 
 /**
@@ -1515,7 +1558,7 @@ async function proposeChanges({ planId, changes, replan = false, retry = false, 
     : { today };
   let changed;
   try {
-    changed = applyWeeklyPlanChanges(base.inputs, base.plan, changes, { config, food, golfContext, applied: { today, replan, retry } });
+    changed = applyWeeklyPlanChanges(base.inputs, base.plan, changes, { config, food, golfContext, applied: { today, replan, retry }, usual: usualCounts(store.listPlans()), now });
   } catch (error) {
     if (error instanceof GolfInputError) return clarification(planId, error.problems);
     if (error instanceof RecipeInputError) return recipeClarification(planId, error);
@@ -1536,11 +1579,13 @@ async function proposeChanges({ planId, changes, replan = false, retry = false, 
   const planned = planReconciliation({ expected: base.expected, target: week.operations, openTasks: read.tasks, closed, named, moves: week.moves, today });
   const asked = [...(replan ? ["The rest of the week, planned again"] : []), ...(retry ? ["The tasks that couldn't be created"] : [])];
   const summary = [...new Set([...changed.summary, ...asked, ...notes, ...week.notes])];
-  const record = createReconciliationRecord(document, { base, summary, targetInputs: week.inputs, targetPlan: week.plan, targetOperations: week.operations, planned, now });
+  const record = createReconciliationRecord(document, { base, summary, usualStays: changed.usualStays, targetInputs: week.inputs, targetPlan: week.plan, targetOperations: week.operations, planned, now });
+  const said = nameCounts(readUsual(changes.usual, config).lasting);
+  const withUsual = (current) => (said ? keepUsual(current, changed.inputs.usual, { said, now }) : current);
   if (record.changes.length === 0) {
     if (changed.summary.length > 0 || retry) {
       const isSame = (current) => isReconcilable(current) && reconciliationBase(current).from === base.from && !cutOff(current);
-      await store.mutatePlan(planId, (current) => (isSame(current) ? finishUnchanged(current, record, { now }) : null), { waitMs: context.lockWaitMs });
+      await store.mutatePlan(planId, (current) => (isSame(current) ? finishUnchanged(withUsual(current), record, { now }) : said ? withUsual(current) : null), { waitMs: context.lockWaitMs });
     }
     return { status: "unchanged", planId, proposalId: null, changes: 0, telegramText: formatReconciliationProposal(document, record) };
   }
@@ -1552,7 +1597,7 @@ async function proposeChanges({ planId, changes, replan = false, retry = false, 
         throw new Error("The plan's tasks changed while I compared them. Nothing was changed; ask again.");
       }
       proposal = { ...record, id: `r${(current.reconciliations ?? []).length + 1}` };
-      return addReconciliation(current, proposal);
+      return addReconciliation(withUsual(current), proposal);
     },
     { waitMs: context.lockWaitMs },
   );
@@ -1795,7 +1840,8 @@ function guide(context) {
     const { text: current, openChanges } = readStatus(context);
     // The answer to a change that waits needs its ids, also in a chat that never showed it.
     const answers = openChanges.filter(({ state }) => state !== "running").map(({ document, record }) => `Their answer to that change goes to reconcile-apply --plan-id ${document.planId} --proposal-id ${record.id}.`);
-    statusText = [current, ...answers].join("\n");
+    const usual = usualCounts(context.store.listPlans());
+    statusText = [current, ...answers, ...(usual ? [`Their usual week, unless they say otherwise: ${nameCounts(usual.targets)}.`] : [])].join("\n");
   } catch (error) {
     statusText = `The weekly plan store could not be read: ${error.message}`;
   }
