@@ -148,8 +148,8 @@ const reportAnalysis = (brief) => {
     importance: { level: "important", reason: "The quarterly report, with a narrower margin" },
     sourcesRead: [{ url, read: true }],
     metrics: [
-      { id: "net_sales", name: "Net sales", unit: "currency", basis: "reported", currency: "SEK", scale: "millions", current: { period: "Q3 2026", value: 1234.5 }, prior: { period: "Q3 2025", value: 1143.0 }, source: { url, location: "summary" } },
-      { id: "operating_margin", name: "Operating margin", unit: "percent", basis: "reported", current: { period: "Q3 2026", value: 12.0 }, prior: { period: "Q3 2025", value: 16.0 }, source: { url, location: "summary" } },
+      { id: "net_sales", name: "Net sales", unit: "currency", basis: "reported", currency: "SEK", scale: "millions", current: { period: "Q3 2026", value: 1234.5 }, prior: { period: "Q3 2025", value: 1143.0 }, source: { url, label: "Net sales" } },
+      { id: "operating_margin", name: "Operating margin", unit: "percent", basis: "reported", current: { period: "Q3 2026", value: 12.0 }, prior: { period: "Q3 2025", value: 16.0 }, source: { url, label: "Operating margin" } },
     ],
     guidance: { status: "maintained", text: "Organic growth of 5–7% for 2026", source: { url, location: "outlook" } },
     keyPoints: ["Sales grew while the operating margin narrowed"],

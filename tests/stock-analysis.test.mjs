@@ -59,7 +59,8 @@ const metric = (overrides = {}) => ({
   scale: "millions",
   current: { period: "Q3 2026", value: 1234.5 },
   prior: { period: "Q3 2025", value: 1143.0 },
-  source: { url: RELEASE, location: "summary" },
+  // The page's own words for the figure: this page is in English, so they are the figure's name.
+  source: { url: RELEASE, label: overrides.name ?? "Net sales" },
   ...overrides,
 });
 const submission = (overrides = {}) => ({
@@ -135,7 +136,7 @@ describe("analysis: units, signs and bases", () => {
     assert.match(noCurrency.problems.join(" "), /currency: must be/);
     // The page writes "SEK 1 234,5 m": the same figure in thousands is not on the page.
     const rescaled = validate(submission({ metrics: [metric({ scale: "thousands", current: { period: "Q3 2026", value: 1234500 }, prior: { period: "Q3 2025", value: 1143000 } })] }));
-    assert.match(rescaled.problems.join(" "), /does not appear on the cited page; give it exactly as that page writes it/);
+    assert.match(rescaled.problems.join(" "), /1234500 isn't beside “Net sales” on the cited page, in the same sentence or table row; give it exactly as that page writes it/);
     assert.equal(metricLine({ ...metric(), currency: "EUR", scale: "billions", current: { period: "Q3 2026", value: 1.2 }, prior: null }), "Net sales, Q3 2026: EUR 1.2bn");
   });
 
@@ -164,6 +165,9 @@ describe("analysis: units, signs and bases", () => {
     assert.equal(line, "Operating margin, Q3 2026: 12% (Q3 2025: 16%), −4.0 percentage points");
     assert.doesNotMatch(line, /25(\.0)?%/, "a fall from 16 to 12 is 4 points, not 25 percent");
     assert.deepEqual(compareMetric({ unit: "percent", current: { period: "Q3 2026", value: 12.4 }, prior: { period: "Q3 2025", value: 15.9 } }).change, -3.5);
+    const small = { ...metric({ name: "Cost ratio", unit: "percent" }), current: { period: "Q3 2026", value: 0.41 }, prior: { period: "Q3 2025", value: 0.45 } };
+    assert.equal(metricLine(small), "Cost ratio, Q3 2026: 0.41% (Q3 2025: 0.45%), −0.04 percentage points", "a small change isn't none");
+    assert.match(metricLine({ ...small, current: { period: "Q3 2026", value: 0.45 } }), /, ±0\.0 percentage points$/);
   });
 
   it("names the basis only when it tells the reader something the figure's name doesn't", () => {
@@ -191,6 +195,8 @@ describe("analysis: guidance, balance sheet and dilution", () => {
     assert.equal(GUIDANCE_TEXT[kept.analysis.guidance.status], "maintained");
     const invented = validate(submission({ guidance: { status: "raised", text: "Organic growth of 9–11% for 2026", source: { url: RELEASE, location: "outlook" } } }));
     assert.match(invented.problems.join(" "), /guidance.text: 9, 11 not on the cited page/);
+    const another = validate(submission({ guidance: { status: "maintained", text: "An operating margin of 28% for 2026", source: { url: RELEASE, location: "outlook" } } }));
+    assert.match(another.problems.join(" "), /guidance.text: 28 not on the cited page/, "28 October is no margin");
     assert.match(validate(submission({ guidance: { status: "better", source: { url: RELEASE, location: "outlook" } } })).problems.join(" "), /guidance.status/);
     const fromPdf = validate(submission({ guidance: { status: "maintained", text: "Organic growth of 5–7% for 2026", source: { url: PDF, location: "outlook" } } }));
     assert.match(fromPdf.problems.join(" "), /guidance.text: the helper couldn't read the cited page/);
@@ -218,7 +224,8 @@ describe("analysis: missing, unreadable and contradictory evidence", () => {
     assert.equal(none.ok, true);
     assert.deepEqual(none.analysis.metrics, []);
     const invented = validate(submission({ metrics: [metric({ id: "ebitda", name: "EBITDA", current: { period: "Q3 2026", value: 311.7 }, prior: null })] }));
-    assert.match(invented.problems.join(" "), /311.7 does not appear on the cited page/);
+    assert.match(invented.problems.join(" "), /“EBITDA” isn't on the cited page/);
+    assert.match(validate(submission({ metrics: [metric({ current: { period: "Q3 2026", value: 311.7 }, prior: null })] })).problems.join(" "), /311.7 isn't beside “Net sales” on the cited page/);
   });
 
   it("says when the report couldn't be read, and then has no figures", () => {
@@ -236,9 +243,9 @@ describe("analysis: missing, unreadable and contradictory evidence", () => {
     assert.match(twice.problems.join(" "), /used twice/);
     // A figure from the PDF cited as if the release page showed it: refused.
     const miscited = validate(submission({ metrics: [metric({ id: "order_intake", name: "Order intake", current: { period: "Q3 2026", value: 1402.3 }, prior: null })] }));
-    assert.match(miscited.problems.join(" "), /1402.3 does not appear on the cited page/);
+    assert.match(miscited.problems.join(" "), /“Order intake” isn't on the cited page/);
     // The PDF itself can't be read by the helper, so its figures can't be checked and are refused.
-    const fromPdf = validate(submission({ sourcesRead: [{ url: RELEASE, read: true }, { url: PDF, read: true }], metrics: [metric({ id: "order_intake", name: "Order intake", current: { period: "Q3 2026", value: 1402.3 }, prior: null, source: { url: PDF, location: "page 4, order intake" } })] }));
+    const fromPdf = validate(submission({ sourcesRead: [{ url: RELEASE, read: true }, { url: PDF, read: true }], metrics: [metric({ id: "order_intake", name: "Order intake", current: { period: "Q3 2026", value: 1402.3 }, prior: null, source: { url: PDF, label: "Order intake" } })] }));
     assert.equal(fromPdf.ok, false);
     assert.match(fromPdf.problems.join(" "), /couldn't read the cited page \(a PDF, or a site that refuses automated reading\), so nothing from it can be checked/);
     const unreachable = validate(submission(), { pages: new Map([[sourceKey(RELEASE), { status: "unreachable", reason: "Timed out." }]]) });
@@ -252,7 +259,7 @@ describe("analysis: missing, unreadable and contradictory evidence", () => {
 
   it("takes sources only from the pages the brief listed, not any page on the same sites", () => {
     assert.deepEqual(SOURCES, [{ url: RELEASE, checkable: true }, { url: PDF, checkable: false }]);
-    const outside = validate(submission({ metrics: [metric({ source: { url: "https://evil.example/numbers", location: "table" } })] }));
+    const outside = validate(submission({ metrics: [metric({ source: { url: "https://evil.example/numbers", label: "Net sales" } })] }));
     assert.match(outside.problems.join(" "), /source.url: must be one of the official pages or documents the brief lists/);
     const sameSite = validate(submission({ sourcesRead: [{ url: "https://mfn.se/a/other-company/other-release", read: true }], metrics: [] }));
     assert.match(sameSite.problems.join(" "), /sourcesRead\[0\].url: must be one of the official pages or documents the brief lists/);
@@ -310,6 +317,7 @@ describe("analysis: deadlines, importance and page reading", () => {
     assert.match(fromPdf.problems.join(" "), /deadlines\[0\].source: the helper couldn't read the cited page, so its date can't be checked/);
     assert.equal(dateOnPage("2026-11-12", "päättyy 12.11.2026"), true);
     assert.equal(dateOnPage("2026-11-12", "ends on November 12, 2026"), true);
+    assert.equal(dateOnPage("2026-11-12", "Last day of subscription\n12 November 2026"), true, "first on its line");
     assert.equal(dateOnPage("2026-11-02", "ends on 12 November 2026"), false);
   });
 
@@ -323,12 +331,12 @@ describe("analysis: deadlines, importance and page reading", () => {
 
   it("reads Swedish, Finnish and English number formats from a page, and only the visible text", () => {
     const numbers = pageNumbers(pageText(RELEASE_HTML));
-    for (const value of [1234.5, 1143, 148, 12, 0.52, -0.1, -56, 2100, 120000000, 3512, 5, 7]) assert.equal(numberOnPage(value, numbers).found, true, String(value));
-    assert.equal(numberOnPage(987654, numbers).found, false, "script contents are not page text");
+    for (const value of [1234.5, 1143, 148, 12, 0.52, -0.1, -56, 2100, 120000000, 3512, 5, 7]) assert.equal(numberOnPage(value, numbers), true, String(value));
+    assert.equal(numberOnPage(987654, numbers), false, "script contents are not page text");
     const english = pageNumbers("Net sales of $1,234.5 million and 1,234 units; margin 12.0%");
-    assert.equal(numberOnPage(1234.5, english).found, true);
-    assert.equal(numberOnPage(1234, english).found, true);
-    assert.equal(numberOnPage(1.234, english).found, true, "an ambiguous separator is read both ways");
+    assert.equal(numberOnPage(1234.5, english), true);
+    assert.equal(numberOnPage(1234, english), true);
+    assert.equal(numberOnPage(1.234, english), true, "an ambiguous separator is read both ways");
     assert.equal(formatNumber(1234567.5), "1 234 567.5");
     assert.equal(formatNumber(-0.25), "−0.25");
   });

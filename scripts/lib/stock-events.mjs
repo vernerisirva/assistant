@@ -68,7 +68,7 @@ function shorten(text, max) {
 }
 
 export function decodeEntities(text) {
-  const named = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "–", mdash: "—", auml: "ä", ouml: "ö", aring: "å", Auml: "Ä", Ouml: "Ö", Aring: "Å", uuml: "ü", eacute: "é", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", hellip: "…" };
+  const named = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "–", mdash: "—", minus: "−", shy: "", thinsp: " ", ensp: " ", emsp: " ", euro: "€", oslash: "ø", Oslash: "Ø", aelig: "æ", AElig: "Æ", auml: "ä", ouml: "ö", aring: "å", Auml: "Ä", Ouml: "Ö", Aring: "Å", uuml: "ü", eacute: "é", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", hellip: "…" };
   return String(text).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity) => {
     if (entity[0] === "#") {
       const code = entity[1].toLowerCase() === "x" ? Number.parseInt(entity.slice(2), 16) : Number.parseInt(entity.slice(1), 10);

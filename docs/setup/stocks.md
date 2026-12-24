@@ -155,10 +155,13 @@ For a critical or important official release that the stock's level would alert,
 `analysis-submit` reads each cited page itself (robots.txt respected, that page's own host only, nothing stored) and refuses the submission, with every problem listed, when:
 
 - a source isn't one of the listed pages (a tracking parameter or fragment aside), even on the same site;
-- a figure's value doesn't appear on the page it cites (in any of the Nordic and English number formats), or a positive figure appears there only as negative;
+- a figure's value doesn't stand beside its name on the page it cites. The submission gives the page's own words for the figure (`source.label`), and the value, in any of the Nordic and English number formats, must be in the same sentence or table row, near those words. A number elsewhere on the page proves nothing ("the last 12 months" is no margin of 12%);
+- the page gives that value as something else: in percent or percentage points, as a length of time or a date, or only as negative when it is submitted as positive;
+- the page doesn't give it in that scale and currency. What counts is what stands beside the number, else in its sentence or row, else in the lines above it (a table's head), else anywhere on the page; a page that names neither has no amounts to give;
+- it is submitted as reported and the page calls it adjusted, or as adjusted or organic and neither its sentence, its row nor the lines above it say so;
 - a figure, a number in quoted guidance or a deadline cites a page the helper can't read: a PDF (there is no PDF reader), or GlobeNewswire's site, which refuses robots. Those releases are analysed in words, with the limitation stated; their figures are never shown unchecked;
-- a figure lacks its unit, scale, currency or basis (reported, adjusted, organic), or its period isn't the report's own quarter or year to date;
-- quoted guidance has a number its page doesn't show, or a deadline is a date its page doesn't state;
+- a figure lacks its unit, scale, currency or basis (reported, adjusted, organic or other), or its period isn't the report's own quarter or year to date;
+- quoted guidance has a number its page doesn't show, or shows only as something else, or a deadline is a date its page doesn't state;
 - free text has a number, a link, instructions, an order or money transfer, buy, sell or hold advice, a price forecast, or a claim about consensus or market expectations;
 - a thesis impact is given without a thesis, or rests on no named figure or guidance.
 
