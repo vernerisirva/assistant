@@ -19,7 +19,7 @@
  * What the user was told is kept with the stock's alert notes, by source:
  * `{ since, at, times, endedAt }`, `at` being the last message.
  */
-import { sourceProblem } from "./stock-monitor.mjs";
+import { hasAppearedIn, hasOwnReleases, notesOn, sourceProblem } from "./stock-monitor.mjs";
 
 const HOUR_MS = 3_600_000;
 const TOLD_AFTER_MS = 24 * HOUR_MS;
@@ -71,7 +71,7 @@ export function outageNews(groups, sources, { now }) {
     const kept = {};
     for (const source of sourcesThatMatter({ record, state }, sources)) {
       const before = outages[source.key] ?? null;
-      const notes = state.sources[source.key];
+      const notes = notesOn(source, record, state);
       const step = outageStep(before, notes, { now });
       if (step.told) kept[source.key] = step.told;
       if (step.news) items.push({ record, source, notes, news: step.news, since: (step.told ?? before).since, unseen: step.news === "over" ? unseenSince(notes, before.since) : null });
@@ -87,9 +87,8 @@ export function outageNews(groups, sources, { now }) {
  */
 function sourcesThatMatter({ record, state }, sources) {
   const read = sources.filter((source) => source.kind === "disclosures" && source.enabledFor(record.monitoring) && source.coverage(record.security).status === "available");
-  const hasOwn = read.some(({ releasesOf }) => releasesOf === "company");
-  const hasAppearedIn = ({ key }) => state.events.some((event) => event.sources.some((source) => source.key === key));
-  return read.filter((source) => source.releasesOf !== "country" || !hasOwn || hasAppearedIn(source));
+  const hasOwn = hasOwnReleases(record, sources);
+  return read.filter((source) => source.releasesOf !== "country" || !hasOwn || hasAppearedIn(state, source));
 }
 
 /** What a message about outages stands for, to be kept with it. */

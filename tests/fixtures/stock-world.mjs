@@ -47,11 +47,23 @@ export function companyFeed(releases, { now, entityId = ENTITY, name = "Example"
   return JSON.stringify({ items });
 }
 
+/** What MFN's search answers: its companies with that ISIN. */
+const companySearch = (companies, query) =>
+  JSON.stringify(companies.filter(({ isins }) => isins.includes(query)).map(({ entityId = ENTITY, slug = "example", name = "Example", isins, leis = [], tickers = ["XSTO:EXAM B"] }) => ({ entity_id: entityId, slug, slugs: [slug], name, isins, leis, tickers })));
+
+/** A newsroom's page at Cision, with the times of its latest releases. */
+const newsroomPage = (name, times) => `<html><head><title>${xml(name)}</title></head><body>${times.map((at) => `<time pubdate="${cisionTime(at)}" datetime="${cisionTime(at)}">then</time>`).join("")}</body></html>`;
+const cisionTime = (iso) => new Date(iso).toISOString().replace("T", " ").replace(/\.\d+/, "");
+
 /** The company's page at MFN, with its calendar: `[date, time, label]`. */
 const companyPage = (calendar, { name = "Example", entityId = ENTITY } = {}) =>
   `<html><head><title>MFN.se &gt; ${name}</title></head><body><script>var entityId = "${entityId}";</script><table class="table-calender">${calendar.map(([date, time, label]) => `<tr><td>${date}</td><td>${time ?? ""}</td><td>${label}</td></tr>`).join("")}</table></body></html>`;
 
-const cisionFeed = (releases, now) => rss(releases.filter(({ at }) => Date.parse(at) <= now.getTime()).map(({ id, title, at }) => `<item><title>${xml(title)}</title><link>https://news.cision.com/other-ab/r/x,c${id}</link><guid>c${id}</guid><pubDate>${new Date(at).toUTCString()}</pubDate></item>`));
+const cisionFeed = (releases, now) => rss(releases.filter(({ at }) => Date.parse(at) <= now.getTime()).map(({ id, title, at, newsroom = "other-ab" }) => `<item><title>${xml(title)}</title><link>https://news.cision.com/${newsroom}/r/x,c${id}</link><guid>c${id}</guid><pubDate>${new Date(at).toUTCString()}</pubDate></item>`));
+
+/** GlobeNewswire's latest releases of a country's companies. */
+const countryFeed = (releases, now) =>
+  rss(releases.filter(({ at }) => Date.parse(at) <= now.getTime()).map(({ id, title, at, isin: share }) => `<item><title>${xml(title)}</title><link>https://www.globenewswire.com/news-release/${id}</link><guid>${id}</guid><category domain="https://www.globenewswire.com/rss/ISIN">${share}</category><pubDate>${new Date(at).toUTCString()}</pubDate><dc:identifier>${id}</dc:identifier><dc:language>en</dc:language></item>`));
 
 /** Bing's latest 12 articles for a search. */
 const newsFeed = (news, now) =>
@@ -89,14 +101,21 @@ export function createStockWorld({ start = "2026-12-14T08:07:00.100Z", policy = 
     notices: { main: [], firstNorth: [] },
     /** How often others' notices come: the list holds 20. */
     noticeEveryMs: HOUR,
-    /** At MFN there is one from long before the user followed the company. */
-    releases: { mfn: [{ id: "earlier", title: "Example AB: invitation to a presentation", at: "2024-10-16T07:00:00Z" }], cision: [] },
-    /** The shares of the company that publishes through MFN. */
+    /** Each company has one from long before the user followed it. */
+    releases: {
+      mfn: [{ id: "earlier", title: "Example AB: invitation to a presentation", at: "2024-10-16T07:00:00Z" }],
+      cision: [{ id: "earlier", title: "Other AB: invitation to a presentation", at: "2024-10-16T07:00:00Z" }],
+      country: [],
+    },
+    /** The shares of the company that publishes through MFN, and how MFN describes it otherwise. */
     isins: [EXAMPLE.isin],
+    atMfn: {},
+    /** The names of the newsrooms at Cision, by address. */
+    newsrooms: { "other-ab": "Other AB" },
     /** The oldest first. */
     news: [],
     calendar: [["2027-02-12", "08:00", "Bokslutskommuniké 2026"]],
-    /** What a site answers instead, by host: a status, "timeout", or `(url) => status | "timeout" | { status, headers } | null`. */
+    /** What a site answers instead, by host: a status, "timeout", or `(url) => status | "timeout" | { status, headers, body } | null`. */
     broken: new Map(),
     robots: new Map(),
     requests: [],
@@ -115,6 +134,7 @@ export function createStockWorld({ start = "2026-12-14T08:07:00.100Z", policy = 
       return saved.security.id;
     },
     state: (id) => createMonitorStore({ stateDir }).read(id),
+    fetch: (url) => answer(world, new URL(url)),
     stocks: (argv, input = null, extra = {}) =>
       runStocksCli(argv, {
         stateDir,
@@ -126,7 +146,7 @@ export function createStockWorld({ start = "2026-12-14T08:07:00.100Z", policy = 
         policy: world.policy,
         cron: { list: async () => [{ id: "job-1", name: STOCK_MONITOR_JOB, enabled: true }], runs: async () => history, redact: (text) => text },
         runAgent: async () => ({ ok: false, error: "no model in this test" }),
-        fetchImpl: (url) => answer(world, new URL(url)),
+        fetchImpl: world.fetch,
         sleep: async () => {},
         ...extra,
       }),
@@ -189,18 +209,28 @@ function answer(world, url) {
   const instead = typeof broken === "function" ? broken(url) : broken;
   if (instead === "timeout") return Promise.reject(Object.assign(new TypeError("fetch failed"), { cause: { code: "ETIMEDOUT" } }));
   if (typeof instead === "number") return Promise.resolve(new Response("", { status: instead }));
-  if (instead) return Promise.resolve(new Response("", instead));
+  if (instead) return Promise.resolve(new Response(instead.body ?? "", instead));
   const body = page(world, url, now);
   return Promise.resolve(body === null ? new Response("Not found", { status: 404 }) : new Response(body));
+}
+
+function cisionPage(world, url, now) {
+  const all = world.releases.cision.map((release) => ({ newsroom: "other-ab", body: "", ...release })).filter(({ at }) => Date.parse(at) <= now.getTime());
+  const words = url.searchParams.get("q");
+  if (words) return cisionFeed(all.filter(({ title, body }) => `${title} ${body}`.includes(words)), now);
+  const [, address, list] = url.pathname.split("/");
+  if (!world.newsrooms[address]) return null;
+  const theirs = all.filter(({ newsroom }) => newsroom === address);
+  return list ? cisionFeed(theirs, now) : newsroomPage(world.newsrooms[address], theirs.map(({ at }) => at));
 }
 
 function page(world, url, now) {
   if (url.pathname === "/robots.txt") return "User-agent: *\nAllow: /";
   if (url.host === NOTICES) return noticeList(url.pathname.endsWith("firstNorthNotices") ? world.notices.firstNorth : world.notices.main, { now, everyMs: world.noticeEveryMs });
-  if (url.host === SITES.mfn) return companyFeed(world.releases.mfn, { now, isins: world.isins });
-  if (url.host === SITES.cision) return url.pathname.endsWith("/ListItems") ? cisionFeed(world.releases.cision, now) : null;
-  if (url.host === SITES.mfnPages) return url.pathname === "/all/a/example" ? companyPage(world.calendar) : null;
+  if (url.host === SITES.mfn) return companyFeed(world.releases.mfn, { now, isins: world.isins, ...world.atMfn });
+  if (url.host === SITES.cision) return cisionPage(world, url, now);
+  if (url.host === SITES.mfnPages) return url.pathname === "/search/companies" ? companySearch([{ isins: world.isins, ...world.atMfn }], url.searchParams.get("query")) : url.pathname === "/all/a/example" ? companyPage(world.calendar) : null;
   if (url.host === SITES.news) return newsFeed(world.news, now);
-  if (url.host === COUNTRY_LIST) return rss([]);
+  if (url.host === COUNTRY_LIST) return countryFeed(world.releases.country, now);
   return null;
 }

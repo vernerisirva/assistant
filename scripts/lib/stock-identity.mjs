@@ -219,7 +219,7 @@ function words(text) {
 }
 
 // Registers put the legal form after a comma in many names: "Volvo, AB", "Latour, Investmentab.", "Tesla, Inc.".
-const beforeComma = (name) => String(name ?? "").split(",")[0].trim();
+const beforeComma = (name) => String(name ?? "").split(",")[0].trim().replace(/\binvestment ab\b/i, "Investmentab");
 
 /** The words of a company name that tell it apart: no "AB", "Oyj", "Inc" or "(publ)". */
 export function nameKey(name) {
@@ -235,7 +235,7 @@ export function isSameCompany(left, right) {
 
 /** The name a company goes by: its listed name without the legal form and a closing "Group" or "& Co". */
 export function commonName(companyName) {
-  const rest = beforeComma(companyName).replace(/^investment ab\b/i, "AB").split(/\s+/);
+  const rest = beforeComma(companyName).split(/\s+/);
   while (rest.length > 1 && (LEGAL_FORM.test(rest.at(-1)) || GENERIC.test(rest.at(-1)) || rest.at(-1) === "&")) rest.pop();
   while (rest.length > 1 && LEGAL_FORM.test(rest[0])) rest.shift();
   return rest.join(" ");

@@ -445,7 +445,7 @@ describe("source settings", () => {
       assert.deepEqual(record.security.identifiers, { cisionSlug: "esimerkki-oyj", inderesTopic: 3248, newsName: "ESIM" });
       assert.equal(run("settings", { target: "Esimerkki", sources: { cisionSlug: null } }).status, "saved");
       [record] = store.listWithIssues().records;
-      assert.deepEqual(record.security.identifiers, { inderesTopic: 3248, newsName: "ESIM" });
+      assert.deepEqual(record.security.identifiers, { cisionSlug: null, inderesTopic: 3248, newsName: "ESIM" }, "that they removed it is kept, so that it isn't found again");
       assert.equal(record.history.at(-1).changes[0].field, "sources");
       const refused = run("settings", { target: "Esimerkki", sources: { secCik: "789019" } });
       assert.equal(refused.status, "invalid", "identity identifiers are not source settings");

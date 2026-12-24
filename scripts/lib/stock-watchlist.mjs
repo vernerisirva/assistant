@@ -510,10 +510,8 @@ function changeSettings(payload, context) {
     const monitoring = normalizeMonitoring(payload.monitoring, record.monitoring);
     if (monitoring.problem) return invalid([monitoring.problem]);
     const identifiers = { ...record.security.identifiers };
-    for (const [key, value] of Object.entries(sources?.value ?? {})) {
-      if (value === null) delete identifiers[key];
-      else identifiers[key] = value;
-    }
+    // A source they removed stays in the record as null, so that it isn't found again.
+    Object.assign(identifiers, sources?.value);
     const next = {
       ...record,
       security: { ...record.security, identifiers },
@@ -531,6 +529,12 @@ function changeSettings(payload, context) {
     context.store.write(saved);
     return { ok: true, status: "saved", action: "settings", security: summarizeWatched(saved), telegramText: formatSettings(saved, context, changes) };
   });
+}
+
+/** The source settings the user has set or removed themselves since they began to follow the stock. */
+export function sourcesSetByUser({ history }) {
+  const changes = history.flatMap(({ changes }) => changes).filter(({ field }) => field === "sources");
+  return new Set(changes.flatMap(({ from, to }) => SOURCE_IDENTIFIERS.filter((key) => from[key] !== to[key])));
 }
 
 /**
@@ -718,9 +722,13 @@ function securityLines(security) {
 
 function sourceLines(sources) {
   if (sources.length === 0) return ["Sources: none of my sources can follow this listing yet."];
+  // A company publishes through one distributor or two, so only having found none is worth saying.
+  const own = sources.filter(({ releasesOf }) => releasesOf === "company");
+  const isUnknown = own.length > 0 && own.every(({ status }) => status === "unsupported");
   return [
     "Sources I'd check:",
-    ...sources.map((source) => `- ${source.label}${source.status === "available" ? "" : ` (${source.note})`}`),
+    ...sources.filter((source) => source.status !== "unsupported" || !own.includes(source)).map((source) => `- ${source.label}${source.status === "available" ? "" : ` (${source.note})`}`),
+    ...(isUnknown ? ["I haven't found where the company publishes its own releases, so I could miss its reports and news."] : []),
   ];
 }
 
