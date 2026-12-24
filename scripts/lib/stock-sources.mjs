@@ -1323,12 +1323,13 @@ export async function findCompanySources(security, { fetcher, now }) {
     // Where the releases carry the share's ISIN, the name may have more to it: "H & M Hennes & Mauritz AB" for "Hennes & Mauritz AB".
     return names.some((own) => own.every((word) => words.includes(word)) && (withIsin.includes(slug) || own.length === words.length));
   };
+  // Per newsroom whether it is the company's and in use; null when its page is gone or empty.
   const newsrooms = new Map();
   const firstInUse = async (slugs) => {
     for (const slug of slugs) {
       if (!slug || newsrooms.has(slug) || newsrooms.size === NEWSROOMS_TRIED) continue;
       const page = parseCisionNewsroom(await read(`https://news.cision.com/${slug}`, "Cision", { hosts: ["news.cision.com"], accept: "text/html", maxResponseBytes: 1_000_000 }));
-      newsrooms.set(slug, page && (isTheirs(slug, page.name) ? isUsed(page.latestAt) : false));
+      newsrooms.set(slug, page ? isTheirs(slug, page.name) && isUsed(page.latestAt) : null);
       if (newsrooms.get(slug)) return slug;
     }
     return null;
