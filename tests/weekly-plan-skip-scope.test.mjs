@@ -86,6 +86,55 @@ describe("a plan that waits: skipping a day, skipping one session and moving one
   });
 });
 
+describe("a plan that waits: every session stays the one they saw", () => {
+  /** The name of each gym session and stretching routine, by activity and day. */
+  const sessions = () => new Map(latest().plan.operations.filter(({ activity }) => ["gym", "stretch"].includes(activity)).map(({ activity, date, payload }) => [`${activity}:${dayOf(date)}`, payload.description.split(/ [–·] /)[0]]));
+  /** A week with four gym and six stretching sessions, as it was first shown. */
+  const full = () => week.propose({ mealPortions: { kyckling: 5 } }, { input: { targets: { gym: 4, stretch: 6 } } });
+
+  for (const [title, change, moved] of [
+    ["one gym session is skipped", { skip: [{ activity: "gym", day: "monday" }] }],
+    ["one stretching session is skipped", { skip: [{ activity: "stretch", day: "wednesday" }] }],
+    ["a session goes to another day", { moves: [{ activity: "gym", from: "thursday", to: "saturday" }] }, ["gym:thu", "gym:sat"]],
+    ["a whole day goes", { skipDays: ["friday"] }],
+    ["there are fewer of them", { targets: { gym: 3, stretch: 5 } }],
+    ["the menu changes", { excludeIngredients: ["lax"] }],
+    ["a round comes that no session is the day before", golf("18 holes on Saturday", { rounds: [{ day: "saturday", holes: 18 }] })],
+  ]) {
+    it(`when ${title}`, async () => {
+      const shown = await full();
+      const before = sessions();
+      assert.equal(before.size, 10);
+      await week.revise(shown.version, change);
+      for (const [day, name] of sessions()) if (before.has(day)) assert.equal(name, before.get(day), day);
+      if (moved) assert.equal(sessions().get(moved[1]), before.get(moved[0]), "with its own exercises");
+    });
+  }
+
+  it("but gym the day before a new round has less leg work, for which two sessions trade places", async () => {
+    const shown = await full();
+    const before = sessions();
+    await week.revise(shown.version, golf("18 holes on Friday", { rounds: [{ day: "friday", holes: 18 }] }));
+    const after = sessions();
+    assert.deepEqual([before.get("gym:thu"), after.get("gym:thu")], ["Helkropp A", "Helkropp B"]);
+    const other = [...after].filter(([day, name]) => day !== "gym:thu" && before.has(day) && before.get(day) !== name);
+    assert.deepEqual(other, [["gym:tue", "Helkropp A"]]);
+    assert.match(latest().plan.operations.find(({ opId }) => opId.startsWith("gym:") && opId.endsWith(week.dates()[3])).payload.description, /\nGolfrunda i morgon: /);
+  });
+
+  it("and what comes on top isn't the same as the day before or after", async () => {
+    const shown = await say({ skip: [{ activity: "gym", day: "saturday" }] });
+    const before = sessions();
+    await week.revise(shown.version, { targets: { gym: 4, stretch: 7 } });
+    const after = sessions();
+    for (const [day, name] of before) assert.equal(after.get(day), name, day);
+    for (const activity of ["gym", "stretch"]) {
+      const names = DAYS.map((day) => after.get(`${activity}:${day}`));
+      names.forEach((name, index) => name && assert.notEqual(name, names[index + 1], `${activity} on ${DAYS[index]} and the day after`));
+    }
+  });
+});
+
 describe("a plan that waits: groceries for a day that is off", () => {
   const shopping = () => latest().plan.operations.filter((operation) => operation.activity === "shopping").map((operation) => dayOf(operation.date));
 

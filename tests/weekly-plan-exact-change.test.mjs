@@ -99,6 +99,18 @@ describe("weekly plan: a change to an applied plan changes only what it says", (
     assert.equal(week.task("gym:sat").description, description);
   });
 
+  it("keeps them the day before a round too, with a set less for the legs, as the other session is a task already", async () => {
+    await week.apply({ revise: golf("18 holes on Saturday", { addRounds: [{ day: "saturday", holes: 18 }] }) });
+    const [monday, thursday] = [week.task("gym:mon"), week.task("gym:thu")].map(({ id, content, description }) => ({ id, content, description }));
+    assert.match(monday.content, /Helkropp A/);
+    week.on("tue");
+    await week.approve(await week.reconcile({ moves: [{ activity: "gym", from: "monday", to: "friday" }] }));
+    const moved = week.task("gym:fri");
+    assert.deepEqual([moved.id, moved.content], [monday.id, "Gym – Helkropp A, fredag"]);
+    assert.match(moved.description, /\nGolfrunda i morgon: benövningarna \(knäböj, rumänska marklyft med hantlar\) har ett set mindre/);
+    assert.equal(week.task("gym:thu").description, thursday.description);
+  });
+
   it("gives a new session exercises that differ from the ones next to it, without renaming those", async () => {
     await week.apply();
     week.on("tue");
