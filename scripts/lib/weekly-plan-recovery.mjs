@@ -24,7 +24,7 @@ import { evaluateExisting } from "./weekly-plan-apply.mjs";
 import { weekdayList } from "./weekly-plan-dates.mjs";
 import { groceryLists, taskIds } from "./weekly-plan-exact.mjs";
 import { isReconcilable, reconciliationBase } from "./weekly-plan-reconcile.mjs";
-import { isAsShown, versionEntry } from "./weekly-plan-store.mjs";
+import { asMade, finishApply, isAsShown, recordOutcome, versionEntry } from "./weekly-plan-store.mjs";
 import { buildWeeklyPlan, classifyExistingTask, countTodoistTasks, isWeeklyPlanAcceptance, keepShownWeek, normalizeExistingTasks } from "./weekly-plan.mjs";
 
 // What a go-ahead is made of, in English, Swedish and Finnish: something to create or try again, and around it only
@@ -145,6 +145,24 @@ export function missingTasks(document, today) {
 const byDate = (a, b) => String(a.date ?? "").localeCompare(String(b.date ?? ""));
 
 /**
+ * A partly created plan whose grocery list is in Todoist after all: its add
+ * failed, but got through. On the list's own day a second try sees that
+ * (weekly-plan-apply.mjs). After it the list would be made again on another
+ * day, so it is looked for first.
+ *
+ * @returns the plan with the list as created, or null
+ */
+export function withFoundList(document, tasks, { now }) {
+  const shown = versionEntry(document, document.apply.version).plan.operations.find((operation) => operation.activity === "shopping");
+  const outcome = document.apply.outcomes[shown?.opId];
+  if (document.status !== "applied_with_errors" || outcome?.status !== "failed" || !(outcome.attempts > 0)) return null;
+  const { kind, taskId } = evaluateExisting(asMade(shown, outcome), tasks);
+  if (kind !== "exists") return null;
+  const { error, ...rest } = outcome;
+  return finishApply(recordOutcome(document, shown.opId, { ...rest, status: "created", taskId, recovered: true }, now), now);
+}
+
+/**
  * The user's last change to an applied week, when part of it couldn't be
  * made. The plan goes on without that part, so it isn't missing: asking for
  * the same change again proposes what is left of it.
@@ -199,7 +217,7 @@ export function planDaysLeft(document, { tasks, own = false, today, config, food
 export function canCreateAsShown(document, { missing, tasks, today }) {
   const { version, outcomes } = document.apply;
   const { inputs, plan } = versionEntry(document, version);
-  const failed = plan.operations.filter((operation) => outcomes[operation.opId]?.status === "failed" && operation.date >= today);
+  const failed = plan.operations.filter((operation) => outcomes[operation.opId]?.status === "failed").map((operation) => asMade(operation, outcomes[operation.opId])).filter((operation) => operation.date >= today);
   const isFailed = ({ activity, date }) => failed.some((operation) => operation.activity === activity && operation.date === date);
   const known = new Set(Object.values(outcomes).map((outcome) => String(outcome.taskId ?? "")));
   const isOwn = (task) => failed.some((operation) => evaluateExisting(operation, [task]).kind === "exists");

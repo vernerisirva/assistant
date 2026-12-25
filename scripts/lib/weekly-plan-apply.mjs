@@ -17,12 +17,14 @@ import {
   checkWeeklyPlanOperation,
   formatApplyHold,
   formatApplySummary,
+  lateGroceries,
   normalizeExistingTasks,
   operationRequestId,
 } from "./weekly-plan.mjs";
 import {
   FINAL_STATUSES,
   abandonApply,
+  asMade,
   assertUnchangedSinceDisplay,
   beginApply,
   beginRetry,
@@ -120,7 +122,8 @@ export async function applyWeeklyPlan({
       return { applied: false, reason: "changed-after-display", document, summary: summaryOf(document) };
     }
 
-    const operations = versionEntry(document, version).plan.operations;
+    const entry = versionEntry(document, version);
+    const operations = entry.plan.operations;
     let openTasks = [];
     if (retry || operations.some((operation) => !isOutcomeDone(document.apply?.outcomes?.[operation.opId]))) {
       const read = await readOpenTasksWithRetry(todoist, { sleep, retryDelaysMs });
@@ -153,38 +156,44 @@ export async function applyWeeklyPlan({
 
     document = store.writePlan(retry ? beginRetry(document, { now: now() }) : beginApply(document, { trigger, now: now() }));
     const today = localDateInTimeZone(now(), timezone);
-    const save = (opId, outcome) => {
+    const record = (opId, outcome) => {
       document = store.writePlan(recordOutcome(document, opId, outcome, now()));
     };
 
-    for (const operation of operations) {
-      const previous = document.apply.outcomes[operation.opId];
+    for (const shown of operations) {
+      const previous = document.apply.outcomes[shown.opId];
       if (isOutcomeDone(previous)) continue;
+
+      // A day that has passed gets no task, but the cooking that is left still needs its groceries.
+      const passed = shown.date < today;
+      const late = passed && shown.activity === "shopping" ? lateGroceries(entry, today) : null;
+      const operation = late ? { ...shown, opId: late.opId, date: late.date, payload: late.payload } : shown;
+      const save = (outcome) => record(shown.opId, late ? { ...outcome, instead: late } : outcome);
 
       const authorization = checkWeeklyPlanOperation(operation);
       if (!authorization.allowed) {
-        save(operation.opId, { status: "failed", error: `Not authorized: ${authorization.reason}`, attempts: 0 });
+        save({ status: "failed", error: `Not authorized: ${authorization.reason}`, attempts: 0 });
         continue;
       }
-      if (operation.date < today) {
-        save(operation.opId, { status: "skipped_past_date", attempts: previous?.attempts ?? 0 });
+      // An interrupted create that did reach Todoist is recognized here, on the
+      // day it was for then, and recorded as created, not created a second time.
+      const tried = previous?.status === "in_progress" ? evaluateExisting(asMade(shown, previous), openTasks) : null;
+      if (tried?.kind === "exists") {
+        record(shown.opId, { status: "created", taskId: tried.taskId, recovered: true, attempts: previous.attempts ?? 0, ...(previous.instead ? { instead: previous.instead } : {}) });
+        continue;
+      }
+      if (passed && !late) {
+        save({ status: "skipped_past_date", attempts: previous?.attempts ?? 0 });
         continue;
       }
 
       const existing = evaluateExisting(operation, openTasks);
       if (existing.kind === "exists") {
-        // An interrupted create that did reach Todoist is recognized here and
-        // recorded as created, not created a second time.
-        save(
-          operation.opId,
-          previous?.status === "in_progress"
-            ? { status: "created", taskId: existing.taskId, recovered: true, attempts: previous.attempts ?? 0 }
-            : { status: "already_exists", taskId: existing.taskId, attempts: 0 },
-        );
+        save({ status: "already_exists", taskId: existing.taskId, attempts: 0 });
         continue;
       }
-      if (existing.kind === "unreadable") {
-        save(operation.opId, {
+      if ([tried?.kind, existing.kind].includes("unreadable")) {
+        save({
           status: "failed",
           error: "Part of the Todoist task list could not be read, so a duplicate could not be ruled out.",
           attempts: previous?.attempts ?? 0,
@@ -197,7 +206,7 @@ export async function applyWeeklyPlan({
       let outcome = null;
       for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
         attempts += 1;
-        save(operation.opId, { status: "in_progress", requestId, attempts });
+        save({ status: "in_progress", requestId, attempts });
         try {
           const task = await todoist.addTask(operation.payload, { requestId });
           outcome = { status: "created", taskId: task?.id ?? null, attempts };
@@ -221,7 +230,7 @@ export async function applyWeeklyPlan({
           }
         }
       }
-      save(operation.opId, outcome);
+      save(outcome);
     }
 
     document = store.writePlan(finishApply(document, now()));

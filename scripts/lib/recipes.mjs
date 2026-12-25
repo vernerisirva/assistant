@@ -857,7 +857,7 @@ function exact(value) {
 /** The single grocery task: which dishes it is for, the list by store section, then staples to check. */
 export function shoppingTask(shopping, { weekdayOf, extra = false }) {
   const labels = LABELS[shopping.language];
-  const lines = extra && shopping.dishes.length === 0 ? [] : [labels.dishesHeading];
+  const lines = shopping.dishes.length === 0 ? [] : [labels.dishesHeading];
   for (const dish of shopping.dishes) lines.push(`- ${labels.dishLine(dish.name, dish.portions, weekdayOf(dish.date, shopping.language))}`);
   for (const section of shopping.sections) {
     lines.push("", section.label, ...section.items.map((item) => `- ${item.name}${item.quantity ? ` – ${item.quantity}` : ""}`));

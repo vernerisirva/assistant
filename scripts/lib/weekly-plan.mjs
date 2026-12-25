@@ -451,8 +451,9 @@ export function buildWeeklyPlan(inputs, { config, food: foodConfig, today = null
   const { food: foodPlan, recipes } = planFood({ placements, menu, notes, target: inputs.targets.mealPrep });
   const shopping = planShopping({ inputs, foodPlan, recipes });
   const existingShopping = inputs.existing.find((entry) => entry.activity === "shopping");
-  const shoppingDate = shopping.itemCount > 0 ? shoppingDay({ dates, inputs, cooking: mealPrepDates[0], today }) : null;
+  const shoppingDate = shopping.itemCount > 0 ? shoppingDay({ dates, inputs, golf, cooking: mealPrepDates[0], today }) : null;
   shopping.date = shoppingDate;
+  if (shoppingDate && !existingShopping) shopping.later = listsForLater({ inputs, foodPlan, recipes });
   if (shoppingDate && existingShopping) {
     notes.push(`A grocery task is already in Todoist (${existingShopping.title}), so no new one is added.`);
   }
@@ -514,6 +515,7 @@ export function golfWeekOf(inputs, { config, today = null }) {
 }
 
 function schedulePlacements({ dates, inputs, notes, golfDays, today, newFrom, menu }) {
+  const shopDays = shoppingDays({ dates, inputs, from: newFrom ?? today });
   const occupancy = new Map(dates.map((date) => [date, new Set()]));
   for (const entry of inputs.existing) {
     if (entry.activity !== "shopping") occupancy.get(entry.date)?.add(entry.activity);
@@ -561,7 +563,7 @@ function schedulePlacements({ dates, inputs, notes, golfDays, today, newFrom, me
         .filter((date) => !blocked(activity, date))
         .map((date) => ({
           date,
-          cost: placementCost(activity, date, { dates, inputs, occupancy, golfDays }),
+          cost: placementCost(activity, date, { dates, inputs, occupancy, golfDays, shopDays }),
           preferenceRank: rankOf(inputs.preferences[activity]?.preferredDays ?? [], date),
         }))
         .filter((candidate) => Number.isFinite(candidate.cost))
@@ -611,8 +613,9 @@ export const keepsOff = (inputs, activity, date) =>
  *
  * @param occupancy date → the activities planned that day so far
  * @param golfDays date → the golf week's day
+ * @param shopDays the days the groceries can be bought on
  */
-export function placementCost(activity, date, { dates, inputs, occupancy, golfDays }) {
+export function placementCost(activity, date, { dates, inputs, occupancy, golfDays, shopDays = null }) {
   const index = weekdayIndex(date);
   const on = (offset, type) => occupancy.get(addDays(date, offset))?.has(type) ?? false;
   const golf = (offset) => golfLoad(addDays(date, offset), { golfDays, occupancy });
@@ -650,6 +653,8 @@ export function placementCost(activity, date, { dates, inputs, occupancy, golfDa
       // Spread sessions evenly with the first one early in the week.
       const ideal = Math.round((sameTypeGaps.length * 7) / Math.max(1, inputs.targets.mealPrep));
       cost += 0.75 * Math.abs(index - ideal);
+      // The groceries are bought the day before, unless the user likes to cook on just this day.
+      if (shopDays && !shopDays.some((day) => day < date) && !inputs.preferences.mealPrep?.preferredDays.includes(date)) cost += 5;
       break;
     }
     case "stretch":
@@ -698,14 +703,26 @@ function golfLoad(date, { golfDays, occupancy }) {
   }
 }
 
+/** The days the week's groceries can be bought on: the day of the user's own grocery task, or every one that isn't off. */
+function shoppingDays({ dates, inputs, from }) {
+  const own = inputs.existing.filter((entry) => entry.activity === "shopping").map((entry) => entry.date);
+  return own.length > 0 ? own : dates.filter((date) => (!from || date >= from) && !keepsOff(inputs, "shopping", date));
+}
+
 /**
- * The day to shop: the first cooking's, or the last free one before it when the
- * user only cooks on a day that is off. Without cooking, the first free day.
+ * The day to shop: in time for the first cooking, so the last good day before
+ * it. A busy day, or one with a full round or a competition, is taken only
+ * when the cooking's own day is no better; one that is off never is. Without
+ * cooking, the first free day.
  */
-export function shoppingDay({ dates, inputs, cooking, today }) {
+export function shoppingDay({ dates, inputs, golf, cooking, today }) {
   const open = dates.filter((date) => !today || date >= today);
   const free = open.filter((date) => !keepsOff(inputs, "shopping", date));
-  return cooking ? free.findLast((date) => date <= cooking) ?? cooking : free[0] ?? open[0] ?? dates[6];
+  if (!cooking) return free[0] ?? open[0] ?? dates[6];
+  const golfDays = new Map((golf?.days ?? []).map((day) => [day.date, day]));
+  const isFull = (date) => inputs.days[date]?.load === "heavy" || golfLoad(date, { golfDays, occupancy: new Map() }).load === "high";
+  const good = free.filter((date) => date <= cooking && !isFull(date));
+  return good.findLast((date) => date < cooking) ?? good[0] ?? free.findLast((date) => date < cooking) ?? cooking;
 }
 
 /**
@@ -908,13 +925,48 @@ function allowFood(food, term, meals) {
 const foodIn = (meals, term) => meals.flatMap((meal) => meal.ingredients ?? []).filter((ingredient) => isFood(term, namesOfIngredient(ingredient)));
 
 /** The week's one grocery list: the scaled recipes, the user's additions, minus what they already have. */
-function planShopping({ inputs, foodPlan, recipes }) {
+function planShopping({ inputs, foodPlan, recipes, sessions = foodPlan.prep }) {
   return buildShoppingList({
-    dishes: foodPlan.prep.map((session) => ({ mealId: session.mealId, date: session.date, recipe: recipes.get(session.date) })),
+    dishes: sessions.map((session) => ({ mealId: session.mealId, date: session.date, recipe: recipes.get(session.date) })),
     extras: inputs.food.extraShopping,
     removed: inputs.food.removedShopping,
     language: foodPlan.language,
   });
+}
+
+/**
+ * The same list for a plan that is only created once some of its days have
+ * passed: from each cooking on (`cooking`), and the user's own items alone
+ * (null). They are stored with the plan, so what is created late is as fixed
+ * as the rest of it.
+ */
+function listsForLater({ inputs, foodPlan, recipes }) {
+  const { prep, language } = foodPlan;
+  const items = inputs.food.extraShopping.map((item) => item.name);
+  const from = [...prep.map((session) => session.date).sort(), ...(items.length > 0 ? [null] : [])];
+  return from.map((cooking) => {
+    const sessions = cooking ? prep.filter((session) => session.date >= cooking) : [];
+    const task = shoppingTask(planShopping({ inputs, foodPlan, recipes, sessions }), { weekdayOf: (date) => localWeekday(weekdayIndex(date), language) });
+    return { cooking, ...task, dishes: Object.fromEntries(sessions.map(({ mealId, portions }) => [mealId, portions])), items };
+  });
+}
+
+/**
+ * The grocery list of a plan whose day for it has passed: what the cooking
+ * that is left needs, on a day in time for that. Null while the list isn't
+ * late, and when nothing is left to buy.
+ *
+ * @returns `{ opId, date, payload, dishes, items }`
+ */
+export function lateGroceries({ plan, inputs }, today) {
+  const { date: shown, later = [] } = plan.shopping;
+  if (!shown || shown >= today || today > plan.weekEnd) return null;
+  const cooking = plan.food.prep.map((session) => session.date).filter((date) => date >= today).sort()[0] ?? null;
+  const list = later.find((entry) => entry.cooking === cooking);
+  if (!list) return null;
+  const { content, description, dishes, items } = list;
+  const date = shoppingDay({ dates: weekDates(plan.weekStart), inputs, golf: plan.golf, cooking, today });
+  return { opId: `shopping:${date}`, date, payload: buildTodoistCreatePlan({ content, description, dueString: date }).payload, dishes, items };
 }
 
 /**
@@ -1793,7 +1845,12 @@ export function formatPlanMessage(document, { version, deadline, changeSummary =
   // Shown late in a day, the window ends after that day: its tasks would be overdue then.
   const deadlineDate = localDateInTimeZone(new Date(deadline), timezone);
   const lateDate = plan.operations.map((operation) => operation.date).filter((date) => date < deadlineDate).sort()[0];
-  if (lateDate) lines.push(`${weekdayName(lateDate)}'s tasks would be overdue by then, so they are only created if you reply OK before ${weekdayName(lateDate)} ends.`);
+  if (lateDate) {
+    const list = lateGroceries(entry, deadlineDate);
+    lines.push(
+      `${weekdayName(lateDate)}'s tasks would be overdue by then, so they are only created if you reply OK before ${weekdayName(lateDate)} ends.${list ? ` The grocery list comes anyway, on ${weekdayName(list.date)}.` : ""}`,
+    );
+  }
   lines.push(
     revised
       ? `The 12-hour review window restarted with this change. Reply OK to ${count > 0 ? "create them" : "close it"} now, or tell me what else to change.`
@@ -1894,6 +1951,10 @@ export function formatApplySummary(document, { only = null, offer = true } = {})
   const counts = [`Created: ${created.length}`, `Already existed: ${existing.length}`, `Failed: ${failed.length}`];
   if (past.length > 0) counts.push(`Skipped (date passed): ${past.length}`);
   const lines = [`${title} · ${formatWeekLabel(document.weekStart)} · v${document.apply.version}`, counts.join(" · ")];
+  for (const operation of created) {
+    const { instead } = outcomes[operation.opId];
+    if (instead) lines.push(`The grocery list is on ${weekdayName(instead.date)}, since ${weekdayName(operation.date)} has passed.`);
+  }
   if (others > 0) lines.push(`The plan's other ${others} task${others === 1 ? " stays as it is" : "s stay as they are"}.`);
   const errors = new Set(failed.map((operation) => outcomes[operation.opId].error));
   const shared = failed.length > 1 && errors.size === 1;
@@ -1901,7 +1962,7 @@ export function formatApplySummary(document, { only = null, offer = true } = {})
   const nothing = document.status === "failed";
   if (failed.length > 0 && !(nothing && shared)) {
     lines.push("", "Not created:");
-    for (const operation of failed) lines.push(`- ${shortWeekday(operation.date)} ${operation.payload.content}${shared ? "" : `: ${outcomes[operation.opId].error}`}`);
+    for (const operation of failed) lines.push(`- ${shortWeekday(outcomes[operation.opId].instead?.date ?? operation.date)} ${operation.payload.content}${shared ? "" : `: ${outcomes[operation.opId].error}`}`);
   }
   if (shared) lines.push(...(nothing ? [""] : []), `Reason: ${[...errors][0]}`);
   else if (failed.length === 0 && document.failureReason) lines.push("", `Reason: ${document.failureReason}`);

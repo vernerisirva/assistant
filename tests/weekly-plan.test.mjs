@@ -264,7 +264,7 @@ describe("weekly plan generation", () => {
     const chicken = items.find((item) => item.name === "Kycklingfilé");
 
     assert.equal(chicken.quantity, "450 g");
-    assert.equal(plan.shopping.date, plan.food.prep[0].date);
+    assert.equal(plan.shopping.date, addDays(plan.food.prep[0].date, -1), "the day before the first cooking");
     const description = opsOf(plan, "shopping")[0].payload.description;
     assert.match(description, /^Till veckans matlagning\n- Kyckling med ris och grönsaker – 3 portioner \(tisdag\)\n/);
     assert.match(description, /\n\nKött, fågel och fisk\n- Kycklingfilé – 450 g\n/);

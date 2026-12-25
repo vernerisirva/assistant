@@ -117,7 +117,10 @@ describe("weekly plan food: cooking tasks and the grocery list come from the sam
     assertFoodInvariants(plan);
     const tuesday = opsOf(plan, "mealPrep")[0];
     assert.equal(tuesday.payload.content, "Matlagning – Kyckling med ris och grönsaker");
-    assert.match(tuesday.payload.description, /^Kyckling med ris och grönsaker\nPortioner: 3\nTillagningstid: cirka 35 minuter\n\nHandla först: /);
+    assert.match(tuesday.payload.description, /^Kyckling med ris och grönsaker\nPortioner: 3\nTillagningstid: cirka 35 minuter\n\nIngredienser\n/);
+    // The shopping is done the day before. Only cooking on the shopping day itself says that it comes first.
+    const monday = opsOf(revise(planFor(), { activityDays: { mealPrep: ["monday"] } }).plan, "mealPrep")[0];
+    assert.match(monday.payload.description, /minuter\n\nHandla först: /);
   });
 
   it("derives one consolidated grocery list only from the planned dishes, with nothing bought just in case", () => {

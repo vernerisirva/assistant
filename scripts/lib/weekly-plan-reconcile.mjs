@@ -49,7 +49,7 @@ import { readOpenTasksWithRetry } from "./weekly-plan-apply.mjs";
 import { freeOpId, groceryLists } from "./weekly-plan-exact.mjs";
 import { WEEKLY_PLAN_TIMEZONE, classifyExistingTask, formatLocalDateTime, formatWeekLabel, operationRequestId, usualStaysLine } from "./weekly-plan.mjs";
 import { MONTHS, resolvePlanDay, shortWeekday } from "./weekly-plan-dates.mjs";
-import { versionEntry } from "./weekly-plan-store.mjs";
+import { asMade, versionEntry } from "./weekly-plan-store.mjs";
 
 const RECONCILABLE_STATUSES = Object.freeze(["applied", "applied_with_errors"]);
 const ACTION_ORDER = Object.freeze(["create", "update", "delete"]);
@@ -113,13 +113,20 @@ export function reconciliationBase(document) {
   }
   const entry = versionEntry(document, document.apply.version);
   const expected = {};
-  for (const operation of entry.plan.operations) {
-    const outcome = document.apply.outcomes?.[operation.opId];
+  let { plan } = entry;
+  for (const shown of plan.operations) {
+    const outcome = document.apply.outcomes?.[shown.opId];
+    // The groceries of a plan that was created late are the plan's list from then on, for the cooking that was left.
+    if (outcome?.instead) {
+      const { opId, date, dishes, items } = outcome.instead;
+      plan = { ...plan, shopping: { ...plan.shopping, date, lists: [{ opId, date, dishes, items }] } };
+    }
     if (!outcome?.taskId || !["created", "already_exists"].includes(outcome.status)) continue;
     const owner = outcome.status !== "created" ? USERS : outcome.recovered ? UNCONFIRMED : OWNED;
+    const operation = asMade(shown, outcome);
     expected[operation.opId] = { taskId: String(outcome.taskId), ...taskState(operation.payload), ...owner };
   }
-  return { from: null, inputs: entry.inputs, plan: entry.plan, operations: Object.entries(expected).map(operationOf), expected };
+  return { from: null, inputs: entry.inputs, plan, operations: Object.entries(expected).map(operationOf), expected };
 }
 
 /**
@@ -196,14 +203,15 @@ export function changeableOperations({ operations, expected }, openTasks) {
  *   the user removed comes back for these, or when the change alters it
  * @param moves the sessions that go to another day, as `{ from, to, needs }`
  *   operation ids; one with `needs` only makes room for that move
+ * @param dropped tasks of a day that has passed which nothing needs any more
  * @param today nothing before this local date is added, changed or removed,
- *   except that a session missed before it may be moved
+ *   except that a session missed before it may be moved, and a dropped one
  * @returns `{ changes, kept, leftAlone, covered, gone }`; `covered` names the
  *   operations another task for the same activity stands in for that day,
  *   also when `leftAlone` lists that task for another reason; `gone` the plan's
  *   tasks the user removed that the wanted week doesn't have, or has afresh
  */
-export function planReconciliation({ expected, target, openTasks, closed = new Map(), named = new Set(), moves = [], today }) {
+export function planReconciliation({ expected, target, openTasks, closed = new Map(), named = new Set(), moves = [], dropped = [], today }) {
   const open = byId(openTasks);
   const parents = parentsOf(open.values());
   const targetIds = new Set(target.map((operation) => operation.opId));
@@ -290,7 +298,7 @@ export function planReconciliation({ expected, target, openTasks, closed = new M
   const departures = new Set(moves.map((move) => move.from));
   for (const [opId, before] of Object.entries(expected)) {
     const [activity, date] = splitOpId(opId);
-    if (targetIds.has(opId) || departures.has(opId) || (today && date < today)) continue;
+    if (targetIds.has(opId) || departures.has(opId) || (today && date < today && !dropped.includes(opId))) continue;
     const task = open.get(before.taskId);
     if (!task) continue;
     const reason = heldBack(before);
@@ -332,7 +340,7 @@ export function planReconciliation({ expected, target, openTasks, closed = new M
     changes.push({ action: "create", opId: operation.opId, activity: operation.activity, date: operation.date, payload: structuredClone(operation.payload) });
   }
   for (const entry of obsolete.filter((candidate) => !candidate.used)) {
-    changes.push({ action: "delete", opId: entry.opId, activity: entry.activity, date: entry.date, taskId: entry.taskId, before: taskState(entry.task) });
+    changes.push({ action: "delete", opId: entry.opId, activity: entry.activity, date: entry.date, taskId: entry.taskId, before: taskState(entry.task), ...(dropped.includes(entry.opId) ? { overdue: true } : {}) });
   }
 
   const ordered = changes
@@ -765,7 +773,8 @@ export function describeOpenReconciliation({ document, record, state }, { timezo
 
 /** The day that rules a change out by now: its own, or the one it moves from, unless that had passed when it was proposed. */
 function passedDay(change, todayDate) {
-  return [change.date, change.overdue ? null : change.before?.due].filter((date) => date && todayDate && date < todayDate).sort()[0] ?? null;
+  const days = change.overdue ? (change.action === "delete" ? [] : [change.date]) : [change.date, change.before?.due];
+  return days.filter((date) => date && todayDate && date < todayDate).sort()[0] ?? null;
 }
 
 /**
