@@ -26,6 +26,8 @@ npm run memory -- list --category food
 npm run memory -- list --all
 ```
 
+Hilla runs the plain `list` before it suggests, plans or judges something personal in the chat, such as a dinner or a training session. When a sensitive memory may rule out a food, that list says so without saying which, and Hilla tells the user to look at the ingredients instead of calling a dish safe for them.
+
 Forget a memory:
 
 ```bash

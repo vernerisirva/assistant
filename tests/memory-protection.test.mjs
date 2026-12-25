@@ -391,6 +391,20 @@ describe("listing memories", () => {
     assert.equal(all.sensitiveHidden, undefined);
   });
 
+  memoryTest("says when what stays out is about food, and not which one, so that no dinner is called safe", async (memory) => {
+    await memory.remember({ category: "food", key: "spice", value: "not too spicy", avoid: ["other"] });
+    await memory.approve({ ...KNEE, value: "synthetic knee pain" });
+    assert.equal((await memory.cli(["list"])).sensitiveHidden.food, undefined, "the spice is in the list, and a knee says nothing about dinner");
+
+    await memory.approve({ category: "health", key: "allergy", value: "allergic to synthetic nuts", avoid: ["nuts"] });
+    const { sensitiveHidden } = await memory.cli(["list"]);
+    assert.match(sensitiveHidden.food, /never call it safe or suitable for them/);
+    assert.match(sensitiveHidden.food, /look at the ingredients/);
+    assert.doesNotMatch(JSON.stringify(sensitiveHidden), /synthetic|allerg|nuts/);
+    // Somebody who asks for golf only gets golf only.
+    assert.equal((await memory.cli(["list", "--category", "golf"])).sensitiveHidden, undefined);
+  });
+
   memoryTest("forgetting a sensitive one doesn't repeat it", async (memory) => {
     await memory.approve({ ...KNEE, value: "synthetic knee pain" });
     const forgotten = await memory.cli(["forget", "--id", "mem-1"]);

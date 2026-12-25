@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { CAPABILITIES } from "../scripts/lib/capabilities.mjs";
 import { isFood, namesOfIngredient } from "../scripts/lib/food-words.mjs";
 import { nameOf } from "../scripts/lib/memory-names.mjs";
@@ -108,8 +109,39 @@ describe("agent configuration", () => {
       assert.match(prompt, /Allowed read-only actions:/);
       assert.match(prompt, /Actions requiring explicit Telegram approval:/);
       assert.match(prompt, /Hard stop points:/);
-      assert.match(prompt, /Good routing examples:/);
+      if (specialistAgentIds.includes(agent.id)) assert.match(prompt, /Good routing examples:/);
     }
+  });
+
+  it("has the personal agent do the work itself: OpenClaw lets it reach no other agent, and what a copy of it reports can take the answer's place", () => {
+    const prompt = readFileSync("agents/personal/AGENTS.md", "utf8");
+    const section = prompt.split("\nDoing the work:\n")[1].split("\n\n")[0];
+
+    assert.match(section, /Never hand a question to another agent or to a copy of yourself/);
+    assert.doesNotMatch(prompt, /Use the \w+ agent|[Rr]oute work|[Rr]outing|specialist/);
+    assert.doesNotMatch(readFileSync("agents/personal/SOUL.md", "utf8"), /specialist/);
+
+    // Where another agent's orders hold the details, it reads them there.
+    const named = section.match(/`\.\.\/\.\.\/agents\/\w+\/AGENTS\.md`/g);
+    assert.deepEqual(named, ["`../../agents/admin/AGENTS.md`"]);
+    const orders = readFileSync(resolve(".openclaw/workspace-personal", named[0].slice(1, -1)), "utf8");
+    for (const heading of ["Calendar planning:", "Calendar creation preview:", "Min Golf:"]) {
+      assert.ok(orders.includes(`\n${heading}\n`), heading);
+      assert.ok(section.includes(`\`${heading.slice(0, -1)}\``), heading);
+    }
+  });
+
+  it("has the personal agent look at what is saved before it suggests something personal, and stay out of what a professional should judge", () => {
+    const prompt = readFileSync("agents/personal/AGENTS.md", "utf8");
+    const section = prompt.split("\nDoing the work:\n")[1].split("\n\n")[0];
+
+    assert.match(section, /Before you suggest, plan or judge anything personal, such as food, training, golf, shopping, travel or their day, run `npm run --silent memory -- list`/);
+    // Not again and again, and not where a helper does it.
+    assert.match(section, /unless it is already in this conversation or the weekly plan answers, which goes by it itself/);
+    assert.match(section, /mention it only where it explains your answer/);
+    assert.match(section, /Don't diagnose/);
+    assert.match(section, /injury, a medicine, an illness or an eating disorder/);
+    assert.ok(Buffer.byteLength(section) < 1100, `the section is ${Buffer.byteLength(section)} bytes`);
   });
 
   it("keeps specialist agents hidden behind personal handoffs", () => {
@@ -756,7 +788,7 @@ describe("on-demand coaching prompts", () => {
     assert.match(coaching, /No scheduled or proactive coaching: no daily motivation, mindfulness prompts, morning coaching, or unsolicited assessments/);
     assert.match(healthSleep, /Coach only when the user asks/);
     assert.match(healthSleep, /Scheduled check-ins keep their existing scope/);
-    assert.match(personalPrompt, /keep on-demand golf and work performance coaching here/);
+    assert.match(personalPrompt, /Never hand a question to another agent or to a copy of yourself/);
     assert.match(coaching, /Never show mode names, labels, or JSON/);
   });
 

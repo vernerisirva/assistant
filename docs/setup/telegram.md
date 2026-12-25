@@ -11,7 +11,7 @@
 
 Secret handling: `.env` is the local secret source for `HILLA_TELEGRAM_BOT_TOKEN`. The Hilla-specific name prevents updated OpenClaw versions from also creating an implicit `default` Telegram account from `TELEGRAM_BOT_TOKEN`. The rendered `.openclaw/openclaw.json` references the Hilla-specific environment variable and `.openclaw/` also contains generated local workspaces. Both paths are gitignored; do not share them, commit them, force-add them, or paste their contents into tickets, issues, chats, or logs.
 
-The first version uses one Telegram bot. Specialist agents are hidden behind the personal agent.
+There is one Telegram bot, and the personal agent answers in it.
 
 ## Variable Name
 
