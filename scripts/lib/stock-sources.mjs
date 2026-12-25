@@ -1028,6 +1028,8 @@ export const TYPE_TEXT = {
   report_date_changed: "report date moved",
   report_missing: "report not found",
   trading_suspension: "trading halt",
+  trading_resumed: "trading resumes",
+  observation_status: "observation status",
   delisting: "delisting",
   insolvency: "insolvency",
   profit_warning: "profit warning",
@@ -1138,7 +1140,7 @@ export function parseSecTickers(text) {
  * venue, currency, full name and LEI, but no exchange ticker.
  */
 export const FIRDS_SELECT = "https://registers.esma.europa.eu/solr/esma_registers_firds/select";
-const FIRDS_VENUES = { XSTO: "XSTO", MSTO: "XSTO", SSME: "SSME", FNSE: "SSME", XHEL: "XHEL", FNFI: "FNFI", XCSE: "XCSE", DSME: "XCSE" };
+const FIRDS_VENUES = { XSTO: "XSTO", MSTO: "XSTO", SSME: "SSME", FNSE: "SSME", XHEL: "XHEL", FSME: "FNFI", FNFI: "FNFI", XCSE: "XCSE", DSME: "XCSE" };
 const FIRDS_FIELDS = "isin,mic,gnr_full_name,gnr_short_name,gnr_cfi_code,gnr_notional_curr_code,lei,mrkt_trdng_trmination_date,status";
 
 export function firdsUrl(query) {
@@ -1197,7 +1199,9 @@ export function parseFirds(text, { now = new Date() } = {}) {
     const key = `${listing.isin}:${exchange}`;
     const termination = doc.mrkt_trdng_trmination_date ? Date.parse(doc.mrkt_trdng_trmination_date) : null;
     if (doc.status === "TERM" || (Number.isFinite(termination) && termination < now.getTime())) {
-      ended.set(key, { ...listing, endedOn: doc.mrkt_trdng_trmination_date ? String(doc.mrkt_trdng_trmination_date).slice(0, 10) : null });
+      const endedOn = doc.mrkt_trdng_trmination_date ? String(doc.mrkt_trdng_trmination_date).slice(0, 10) : null;
+      // First North's shares have a record under its code until May 2019 and one under its present code.
+      if (!ended.has(key) || endedOn > (ended.get(key).endedOn ?? "")) ended.set(key, { ...listing, endedOn });
       continue;
     }
     listings.set(key, listing);

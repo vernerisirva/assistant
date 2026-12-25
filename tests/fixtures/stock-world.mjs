@@ -12,7 +12,8 @@ import { createWatchlistStore, runStockAction } from "../../scripts/lib/stock-wa
 fs.fsyncSync = () => {};
 syncBuiltinESMExports();
 
-export const HOUR = 3_600_000;
+export const MINUTE = 60_000;
+export const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
 export const TIMES = JSON.parse(readFileSync("config/schedules.json", "utf8"));
 export const isin = (first11) => `${first11}${isinCheckDigit(first11)}`;

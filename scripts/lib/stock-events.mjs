@@ -48,7 +48,8 @@ const LANGUAGE_TWIN_MS = 10 * 60_000;
 const REPEAT_WINDOW_MS = 2 * 86_400_000;
 const CHANNEL_WINDOW_MS = 30 * 60_000;
 const SAME_REPORT_MS = 180 * 86_400_000;
-const SENT_TWICE_MS = 86_400_000;
+const DAY_MS = 86_400_000;
+const SENT_TWICE_MS = DAY_MS;
 const COVERAGE_WINDOW_MS = 3 * 86_400_000;
 
 // --- Text ------------------------------------------------------------------------------
@@ -405,13 +406,67 @@ export function noticeDate(title, { publishedAt = null } = {}) {
 // --- Corporate event types ---------------------------------------------------------------
 
 /**
+ * What an exchange decides about a share, in its own words or in the company's: "Nasdaq Stockholm decides to halt
+ * trading in the shares of Example". The company's name, or anything else in the same part of the headline, can stand
+ * between the words that say it. What stops or goes on has to be the trading in the share: a study can be halted too,
+ * a company can resume its dividend in a trading update, and "handeln" is also what shops do.
+ */
+const BETWEEN_THEM = String.raw`(?:\S*[^\s;:–—] ){0,12}?`;
+const TRADING = String.raw`trading (?:(?:in|of|with|for) (?!(?:\S+ ){0,3}?(?:quarter|half|year|period|line|q[1-4]|h[12])\b)|(?=(?:is|was|has|will|to|temporarily|resum|re-?open|re-?start|starts? again|halted|suspended|stopped|paused)))`;
+const HANDELN = String.raw`(?<!-)handeln?(?! med (?!.*aktie))`;
+// "Trading in Example resumes at 16:00", never "resumes growth".
+const AND_NOTHING_MORE = String.raw`(?=$|[^\p{L}\p{N}\s]| (?:at|on|in|from|for|after|following|with|as|when|once|today|tomorrow|\p{N}|\())`;
+const anyOf = (...patterns) => words(new RegExp(String.raw`\b(?:${patterns.join("|")})`));
+const MARKET_DECISIONS = [
+  // First, as the end of a halt is told with the word for a halt.
+  [
+    "trading_resumed",
+    "important",
+    anyOf(
+      String.raw`trading halt ${BETWEEN_THEM}(?:lifted|ended|ends|removed|over)\b`,
+      String.raw`(?:lifts?|ends?|removes?) (?:the )?(?:trading halt|halt|suspension) `,
+      String.raw`${TRADING}${BETWEEN_THEM}(?:resum(?:es?|ed|ing)|re-?open(?:s|ed)?|re-?start(?:s|ed)?|starts? again)${AND_NOTHING_MORE}`,
+      String.raw`resum(?:es?|ed|ing|ption of) (?:the )?trading\b`,
+      String.raw`handelsstopp\p{L}* ${BETWEEN_THEM}(?:häv|upphäv|upphör|avsluta|lyft|släpp)`,
+      String.raw`(?:häver|upphäver|lyfter|avslutar) ${BETWEEN_THEM}handelsstopp`,
+      String.raw`${HANDELN} ${BETWEEN_THEM}(?:återuppt|återstart|(?:öppnar?|startar?|släpps) (?:på )?igen)`,
+      String.raw`återuppt\p{L}* (?:av )?${HANDELN}\b`,
+      String.raw`kaupankäyn\p{L}* (?:(?!keskeyt)\S*[^\s;:–—] ){0,12}?(?:jatku|jatket|(?:käynnist|alka|avata)\p{L}* uudelleen)`,
+      String.raw`keskeyty\p{L}* ${BETWEEN_THEM}päätty`,
+    ),
+  ],
+  [
+    "trading_suspension",
+    "critical",
+    anyOf(
+      "trading halt",
+      String.raw`(?:halt(?:s|ed|ing)?|suspen(?:ds?|ded|ding|sion of)) (?:all |the )?trading\b`,
+      "suspended from trading",
+      String.raw`${TRADING}${BETWEEN_THEM}(?:halted|suspended|stopped|paused)`,
+      String.raw`shares?(?: (?:in|of) (?:\S+ ){1,8}?| )(?:is|are|was|were|has been|have been) (?:temporarily )?(?:halted|suspended)`,
+      "handelsstopp|börsstopp",
+      String.raw`${HANDELN} ${BETWEEN_THEM}(?:stoppa[dst]|pausa[dst]|avbryts|avbruten|suspender)`,
+      String.raw`stoppa(?:r|de|t)? (?:tillfälligt )?(?:all )?${HANDELN}\b`,
+      String.raw`kaupankäyn\p{L}* ${BETWEEN_THEM}keskeyt`,
+      String.raw`keskeyt\p{L}* ${BETWEEN_THEM}kaupankäyn`,
+    ),
+  ],
+  ["delisting", "critical", anyOf("delist", "avnoter|avlist|avregistrer", "(?:pörssi)?listalta poist", String.raw`poist\p{L}* ${BETWEEN_THEM}pörssilistalta`)],
+  ["observation_status", "critical", anyOf("observation (?:status|list|segment)", "observations(?:status|list|avdelning|segment)|obs-?lista", "tarkkailu(?:list|luettelo|merkin)")],
+];
+const MARKET_DECISION_TYPES = new Set(MARKET_DECISIONS.map(([type]) => type));
+const UNDONE_BY = { trading_suspension: "trading_resumed", trading_resumed: "trading_suspension" };
+
+/** Whether a headline about observation status says that it is over. */
+export const isObservationOver = (title) => /(?:remov|lift|no longer|häv[sdt]|tas bort|borttag|upphör|poist|päätty)/i.test(title);
+
+/**
  * Event types from fixed words, most specific first. The prefilter level is a
  * first guess that only orders work: a report is "important", a trading halt
  * "critical", a routine notice "informational". Context decides later.
  */
 const TYPE_RULES = [
-  ["trading_suspension", "critical", words(/\b(?:trading halt|halted|suspension of trading|suspended from trading|handelsstopp|observation status|observationsstatus|kaupankäynnin keskeyt|kaupankäynti keskeyte|tarkkailulistal|tarkkailuluettelo)/)],
-  ["delisting", "critical", words(/\b(?:delist|avnoter|avregistrer|listalta poist|pörssilistalta poist|poistetaan pörssilistalta)/)],
+  ...MARKET_DECISIONS,
   ["insolvency", "critical", words(/\b(?:bankruptcy|insolvency|konkurs|rekonstruktion|företagsrekonstruktion|yrityssaneerau|chapter 11|administration proceedings)/)],
   ["profit_warning", "critical", words(/\b(?:profit warning|vinstvarning|tulosvaroitu|negativ resultatavvikelse|lowers? (?:its )?(?:full[- ]year )?(?:outlook|guidance|forecast)|cuts? (?:its )?(?:outlook|guidance|forecast)|sänker (?:sin |sina )?(?:prognos|utsikter)|laskee (?:tulos)?ohjeistu|heikentää (?:tulos)?ohjeistu|alentaa (?:tulos)?ohjeistu|downgrades? (?:its )?(?:outlook|guidance))/)],
   ["takeover_offer", "critical", words(/\b(?:public (?:cash |tender )?offer|tender offer|takeover bid|offentligt uppköpserbjudande|uppköpserbjudande|julkinen ostotarjou|julkinen vaihtotarjou|ostotarjou)/)],
@@ -631,6 +686,7 @@ function findTwin(events, candidate) {
     const eventOfficial = event.evidence === "official_disclosure" || event.evidence === "company_release";
     if (official && eventOfficial && candidate.type === event.type && candidate.language && event.language && candidate.language !== event.language && close(LANGUAGE_TWIN_MS) && (candidate.type !== "report" || maybeSameReport(candidate.report, event.report))) return event;
     if (official && eventOfficial && isFromAnother(candidate, event) && close(CHANNEL_WINDOW_MS) && maybeSameReport(candidate.report, event.report)) return event;
+    if (official && eventOfficial && isFromAnother(candidate, event) && close(DAY_MS) && isSameDecision(candidate, event, events)) return event;
     if (!candidate.titleKey || candidate.titleKey !== event.titleKey || official !== eventOfficial) continue;
     // The same headline proves the same item only in narrow cases. An official release is the same one
     // when another channel (the exchange, a distributor) carries it within half an hour; from the same
@@ -640,6 +696,17 @@ function findTwin(events, candidate) {
     if (!official && close(REPEAT_WINDOW_MS) && differentPublisher(candidate, event)) return event;
   }
   return null;
+}
+
+/**
+ * Whether two items close in time tell of one decision about the share, as the exchange does and, some hours before or
+ * after, the company. A halt after trading had started again is another one, and so is the end of observation status.
+ */
+function isSameDecision(candidate, event, events) {
+  if (!MARKET_DECISION_TYPES.has(candidate.type) || candidate.type !== event.type) return false;
+  if (candidate.type === "observation_status" && isObservationOver(candidate.title) !== isObservationOver(event.title)) return false;
+  const [first, second] = [candidate.publishedAt, event.publishedAt].map((at) => Date.parse(at)).sort((one, other) => one - other);
+  return !events.some(({ type, publishedAt }) => type === UNDONE_BY[candidate.type] && Date.parse(publishedAt) > first && Date.parse(publishedAt) < second);
 }
 
 /** Whether two reports of one name are two after all: a year apart, or sent by one source in one language more than 24 hours apart. */
