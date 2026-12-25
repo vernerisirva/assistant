@@ -72,7 +72,18 @@ function fakeEcb() {
   return { impl, calls };
 }
 
-const run = (argv, overrides = {}) => runTravelCli(argv, { env: ENV, now: NOW, pause: async () => {}, ...overrides });
+const PUBLIC = async () => [{ address: "93.184.216.34" }];
+const run = (argv, overrides = {}) => runTravelCli(argv, { env: ENV, now: NOW, pause: async () => {}, lookup: PUBLIC, ...overrides });
+const input = (value) => Readable.from([JSON.stringify(value)]);
+/** Public pages by address, and their robots.txt; anything else isn't there. */
+function fakePages(pages) {
+  const calls = [];
+  const impl = async (url, init) => {
+    calls.push({ url, init });
+    return new Response(pages[url] ?? "", { status: pages[url] === undefined ? 404 : 200, headers: { "content-type": "text/html" } });
+  };
+  return { impl, calls };
+}
 
 describe("travel-deals SKILL.md", () => {
   it("is a valid OpenClaw skill named after its folder", () => {
@@ -130,6 +141,18 @@ describe("travel-deals SKILL.md", () => {
     assert.doesNotMatch(skill, /"Nonstop flight"/, "the example claims nothing about the return flight");
   });
 
+  it("lets only the helper call a price verified, and only the source say there is none", () => {
+    for (const rule of [
+      /compare refuses a verified price without it, and any line changed after it was read/,
+      /Only the status `no_results` means Google lists no flights for a search\./,
+      /means you don't know: never say there are none/,
+      /`unreadable` never means there is no price/,
+      /copy it into compare's `costs` unchanged/,
+    ]) {
+      assert.match(skill, rule);
+    }
+  });
+
   it("keeps flight times, travel times and daylight to the helper and the sources", () => {
     for (const rule of [
       /Each flights cost line carries `flight`: the one flight Google listed, in local time at each airport/,
@@ -165,27 +188,12 @@ describe("travel-deals SKILL.md", () => {
         /Example of the structure, one option for a solo golf week\. Every amount and link in it is a placeholder, never a price:\n\n```json\n([\s\S]*?)\n```/,
       )[1],
     );
-    const flights = await run(["flights", "--from", "CPH", "--to", "AGP", "--depart", "2027-01-12", "--return", "2027-01-19"], {
-      fetchImpl: fakeGoogle().impl,
-    });
-    // The fake page describes Helsinki; only the cost line's shape matters here.
-    assert.equal(flights.lookups[0].status, "mismatch", "a page for other dates yields no price");
-    const line = {
-      item: "flights",
-      label: "CPH–AGP round trip, outbound Finnair nonstop",
-      amount: 1626,
-      currency: "SEK",
-      per: "trip",
-      status: "verified",
-      source: flights.lookups[0].url,
-      checkedAt: "2026-10-15T10:00:00Z",
-      forDates: ["2027-01-12", "2027-01-19"],
-      forParty: { adults: 1 },
-      includes: ["economy seats", "taxes and required fees"],
-      returnFlight: "not_seen",
-    };
-    example.options[0].costs[0] = line;
+    const search = ["flights", "--from", "CPH", "--to", "AGP", "--depart", "2027-01-12", "--return", "2027-01-19"];
+    const flights = await run(search, { fetchImpl: fakeGoogle([], { followDates: true }).impl });
+    assert.equal(flights.lookups[0].status, "unreadable");
+    assert.equal((await run(search, { fetchImpl: fakeGoogle().impl })).lookups[0].status, "mismatch", "a page for other dates yields no price");
     for (const cost of example.options[0].costs) if (cost.checkedAt) cost.checkedAt = "2026-10-15T10:00:00Z";
+    example.options[0].costs[0] = (await run(search, { fetchImpl: fakeGoogle(["1626"], { followDates: true }).impl })).costLines[0];
     // The example's placeholder hosts end in .example, which compare refuses,
     // so a placeholder copied as it is can never reach the user.
     assert.equal(example.fx, "ecb", "the example lets the helper fetch rates");
@@ -419,7 +427,7 @@ describe("travel CLI", () => {
       result.telegramText,
       /Flights \(local times\): Out Fri 13 Nov, CPH 06:05 → HEL 08:40, Finnair, nonstop, 1 h 35 min\. Home Sun 15 Nov, HEL 06:05 → CPH 08:40, Finnair, nonstop, 1 h 35 min\. Separate tickets: yes, two bookings\./,
     );
-    assert.match(result.telegramText, /Travel: Outbound leaves 06:05, an early start; flight home leaves 06:05, an early start: leave for the airport by about 03:35; 1 full day there; airport transfer about 30 min/);
+    assert.match(result.telegramText, /Travel: Outbound leaves 06:05, an early start; flight home leaves 06:05, an early start: leave for the airport by about 03:35; 1 full day there, plus about 12 h of the arrival day and none of the last day; airport transfer about 30 min/);
     assert.equal(result.options[0].travel.separateTickets, "yes");
   });
 
@@ -525,6 +533,59 @@ describe("travel CLI", () => {
     assert.match(down.problems[0], /ECB rates are unavailable: Request failed: offline/);
   });
 
+  it("takes no exchange rate from the agent, whatever it looks like", async () => {
+    const typed = { date: "2026-10-14", source: "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml", sekPerUnit: { EUR: 9 } };
+    for (const fx of [typed, "ECB rates", null, { EUR: 9 }]) {
+      const result = await run(["compare", "--json-stdin"], { stdin: input({ request: { title: "Trip", kind: "flights", travellers: 1 }, fx, options: [] }) });
+      assert.equal(result.ok, false);
+      assert.match(result.problems.join("\n"), /fx must be "ecb": the helper fetches the ECB rates itself/);
+    }
+  });
+
+  it("finds prices on their pages, and gives lines compare takes as they are", async () => {
+    const club = "https://club.example.com/green-fees";
+    const bags = "https://airline.example.com/bags";
+    const filler = "<p>Welcome to the course by the sea. Eighteen holes among old pines, a driving range and a putting green for guests.</p>".repeat(3);
+    const pages = fakePages({ [club]: `<html><body>${filler}<table><tr><td>Green fee 18 holes</td><td>95 €</td></tr></table></body></html>` });
+    const looked = await run(["prices", "--json-stdin"], {
+      fetchImpl: pages.impl,
+      stdin: input({ prices: [{ source: club, amount: 95, currency: "EUR", beside: "Green fee 18 holes" }, { source: bags, amount: 60, currency: "EUR", beside: "Golf bag" }] }),
+    });
+    assert.deepEqual(looked.prices.map(({ status }) => status), ["found", "unreadable"]);
+    assert.match(looked.guidance, /never means there is no price/);
+    const [fee, bag] = looked.prices.map(({ line }) => line);
+    const google = fakeGoogle(["1626"], { followDates: true });
+    const flights = await run(["flights", "--from", "CPH", "--to", "AGP", "--depart", "2027-01-12", "--return", "2027-01-19"], { fetchImpl: google.impl });
+    const option = {
+      id: "A", title: "Costa del Sol", depart: "2027-01-12", return: "2027-01-19", from: ["CPH"], to: ["AGP"], why: "Good courses close together.",
+      advantages: ["Close to the airport"], tradeOffs: ["Early start"],
+      costs: [flights.costLines[0], { ...fee, item: "green_fees", label: "Five rounds", per: "round", rounds: 5 }, { ...bag, item: "golf_bag" }],
+      golf: { rounds: 5, courses: [{ name: "Seaside", source: club }], teeTimes: { status: "not_checked" } },
+    };
+    const compare = (costs) => run(["compare", "--json-stdin"], { fetchImpl: fakeEcb().impl, stdin: input({ request: { title: "Golf week", kind: "golf", travellers: 1, rooms: 1, rounds: 5 }, fx: "ecb", options: [{ ...option, costs }] }) });
+    const result = await compare(option.costs);
+    assert.equal(result.ok, true, result.problems?.join("\n"));
+    assert.match(result.telegramText, /golf bag fees unknown \(its page couldn't be read, which doesn't mean there is none\)/);
+    const slipped = await compare([flights.costLines[0], { ...option.costs[1], amount: 59 }, option.costs[2]]);
+    assert.match(slipped.problems.join("\n"), /green_fees\)\.evidence doesn't fit this line/);
+
+    const nothing = await run(["prices", "--json-stdin"], { fetchImpl: pages.impl, stdin: input({ prices: [{ source: club }] }) });
+    assert.equal(nothing.ok, false);
+    assert.match(nothing.guidance, /Nothing was looked up/);
+    await assert.rejects(run(["prices"]), /prices needs --json-stdin/);
+  });
+
+  it("says why a search has no price, in a line of its own", async () => {
+    const search = ["flights", "--from", "CPH", "--to", "HEL", "--depart", "2026-11-13", "--return", "2026-11-15"];
+    const check = await run(search, { fetchImpl: async () => ({ status: 200, ok: true, url: "https://www.google.com/sgsync?continue=x", text: async () => "Verifying your request" }) });
+    assert.equal(check.lookups[0].status, "blocked");
+    assert.deepEqual([check.lookups[0].costLine.status, check.lookups[0].costLine.cause], ["unavailable", "unreadable"]);
+    assert.deepEqual(check.costLines, []);
+    assert.match(check.telegramText, /not checked \(the page asked to check the visitor first, which Hilla doesn't answer\)/);
+    assert.match(check.telegramText, /which doesn't mean there are none/);
+    assert.match(check.guidance, /never say there are no flights/);
+  });
+
   it("returns compare problems with no reply to send", async () => {
     const result = await run(["compare", "--json-stdin"], { stdin: Readable.from(['{"request": {"kind": "golf"}, "options": []}']) });
     assert.equal(result.ok, false);
@@ -559,11 +620,20 @@ describe("travel safety boundaries", () => {
       "./lib/config.mjs",
       "./lib/env.mjs",
       "./lib/travel-deals.mjs",
+      "./lib/travel-prices.mjs",
       "./lib/travel-sources.mjs",
       "./lib/redact.mjs",
     ]);
     assert.deepEqual(imports("scripts/lib/redact.mjs"), ["node:path", "node:url", "./config.mjs", "./env.mjs"], "masking an error only reads the settings");
-    assert.deepEqual(imports("scripts/lib/travel-deals.mjs"), ["./text-safety.mjs"], "pure: only the shared text checks");
+    assert.deepEqual(imports("scripts/lib/travel-deals.mjs"), ["./text-safety.mjs", "./travel-evidence.mjs"], "pure: only the shared text checks and the evidence");
+    assert.deepEqual(imports("scripts/lib/travel-evidence.mjs"), ["node:crypto"], "pure: a digest of what was read");
+    // Reading a price's page uses the stock watch's fetcher and page reader, and those only.
+    const readers = ["travel-prices", "stock-http", "stock-analysis", "stock-events", "stock-identity"];
+    assert.deepEqual(imports("scripts/lib/travel-prices.mjs"), ["node:dns/promises", "node:net", "./stock-analysis.mjs", "./stock-http.mjs", "./text-safety.mjs", "./travel-deals.mjs", "./travel-evidence.mjs"]);
+    for (const name of readers) {
+      for (const from of imports(`scripts/lib/${name}.mjs`)) assert.match(from, /^(?:node:(?:crypto|net|dns\/promises)|\.\/(?:stock-(?:http|analysis|events|identity)|text-safety|travel-(?:deals|evidence))\.mjs)$/, `${name} imports ${from}`);
+      assert.doesNotMatch(code(`scripts/lib/${name}.mjs`), /\bimport\(|require\(|process\.env|writeFile|appendFile|unlink|child_process/, name);
+    }
     assert.deepEqual(imports("scripts/lib/text-safety.mjs"), [], "pure: no imports at all");
     assert.deepEqual(imports("scripts/lib/travel-sources.mjs"), [], "network only through the injected fetch");
     assert.doesNotMatch(code("scripts/lib/redact.mjs") + code("scripts/lib/config.mjs") + code("scripts/lib/env.mjs"), /\bimport\(|require\(|writeFile|appendFile|unlink|child_process|\bfetch\b/);
@@ -573,7 +643,7 @@ describe("travel safety boundaries", () => {
     assert.doesNotMatch(code("scripts/lib/travel-deals.mjs") + code("scripts/lib/text-safety.mjs"), /\bfetch\b/, "compare, dates and links never touch the network");
   });
 
-  it("only reads two fixed public hosts, with GET and no credentials", () => {
+  it("reads the flights and rates from two fixed public hosts, with GET and no credentials", () => {
     const sourcesModule = code("scripts/lib/travel-sources.mjs");
     assert.deepEqual([...sourcesModule.matchAll(/"(https:\/\/[^"/]+)/g)].map((match) => match[1]).sort(), [
       "https://www.ecb.europa.eu",
@@ -604,7 +674,8 @@ describe("travel safety boundaries", () => {
     assert.equal(travel.skill, "travel-deals");
     assert.equal(travel.readOnly, true);
     assert.deepEqual(travel.priceLabels, ["verified", "indicative", "estimate", "unavailable"]);
-    assert.deepEqual(travel.verifiedRequires, ["source", "checked-at", "dates", "party", "inclusions"]);
+    assert.deepEqual(travel.verifiedRequires, ["read-by-the-helper", "source", "checked-at", "dates", "party", "inclusions"]);
+    assert.equal(travel.noneFoundOnlyWhen, "the-source-itself-says-so");
     for (const never of [
       "book",
       "reserve-tee-times",

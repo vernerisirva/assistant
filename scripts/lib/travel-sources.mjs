@@ -15,7 +15,9 @@
  * A fare is kept only when the page confirms that its prices include taxes
  * and fees, and when the page's own passenger count, departure and return
  * dates, and the fare's trip type match the request, so a page Google
- * interpreted differently never yields a price.
+ * interpreted differently never yields a price. And that there are no flights
+ * is said only when the page itself says so for this search: one that is still
+ * loading, worded in a new way or not a results page at all is unreadable.
  *
  * A round-trip page lists departing flights only. Each fare is "From N ...
  * round trip total": that outbound flight plus the cheapest return Google
@@ -59,9 +61,12 @@ export function googleFlightsUrl(search, { language = "en" } = {}) {
 /**
  * Fares from one Google Flights results page.
  *
- * Status: `ok` with at least one fare; `no_listings` when the page lists
- * none; `mismatch` when it lists fares, but for another date, trip type or
- * passenger count; `unreadable` when the page is not a results page.
+ * Status: `ok` with at least one fare, and `unread` when the page has others
+ * that couldn't be read (`count`, and `lower`, the lowest price below every
+ * one that was); `no_results` when the page says it has no flights;
+ * `no_price` when it lists flights without prices; `mismatch` when it is for
+ * another date, trip type or passenger count; `unreadable` when it shows none
+ * of these, which says nothing about whether there are flights.
  */
 export function parseGoogleFlightsPage(html, { depart, returnDate = null, adults = 1 }) {
   const page = String(html ?? "");
@@ -72,7 +77,7 @@ export function parseGoogleFlightsPage(html, { depart, returnDate = null, adults
   if (!/Google Flights/.test(page)) return { status: "unreadable", title, offers: [], reason: "The page is not a Google Flights results page." };
 
   const labels = [...new Set([...page.matchAll(/aria-label="(From [^"]*)"/g)].map((match) => decodeEntities(match[1])))];
-  if (labels.length === 0) return { status: "no_listings", title, offers: [], reason: "The page listed no fares for this search." };
+  if (labels.length === 0) return { title, offers: [], ...withoutFares(page, { depart, returnDate, adults }) };
 
   // Verified means taxes, party and both dates are confirmed by the page itself.
   if (!/Prices include required taxes \+ fees for \d+ adults?\./.test(page)) {
@@ -113,7 +118,31 @@ export function parseGoogleFlightsPage(html, { depart, returnDate = null, adults
       reason: parsed.length === 0 ? "The fares on the page could not be read." : "The listed fares are for another date or trip type.",
     };
   }
-  return { status: "ok", title, offers, taxesIncluded: true };
+  // The lowest fare is only the lowest of those that could be read.
+  const unread = labels.filter((label) => !parseFareLabel(label)).map((label) => Number(label.match(/^From (\d[\d,]*) Swedish kronor/)?.[1].replace(/,/g, "") ?? Infinity));
+  const lower = Math.min(...unread);
+  return { status: "ok", title, offers, taxesIncluded: true, ...(unread.length > 0 ? { unread: { count: unread.length, lower: lower < offers[0].priceSek ? lower : null } } : {}) };
+}
+
+const SAYS_NONE = /\b(?:no (?:results|flights|matching flights|options)(?: were| was)? (?:returned|found|available|match)|no matching flights|there are no (?:results|flights|options)|we (?:couldn't|could not|didn't) find any flights)\b/i;
+
+/** What a page without a readable fare says: no flights for this search, flights without a price, or nothing that can be relied on. */
+function withoutFares(page, { depart, returnDate, adults }) {
+  const priced = pageDates(page);
+  const travellers = pagePassengers(page);
+  const unreadable = (reason) => ({ status: "unreadable", reason });
+  if (priced.depart === null || travellers === null) return unreadable("The page doesn't show results for a search.");
+  if (travellers !== adults || !dateLabelMatches(priced.depart, depart) || (returnDate ? !dateLabelMatches(priced.return, returnDate) : priced.return !== null)) {
+    return { status: "mismatch", reason: `The page is for ${[priced.depart, priced.return].filter(Boolean).join(" – ")} and ${travellers} passenger(s), not the search asked for.` };
+  }
+  // A flight's label describes it all the same: "Price unavailable. Nonstop flight with …".
+  const flights = [...page.matchAll(/aria-label="([^"]*\bflight with\b[^"]*\bLeaves\b[^"]*)"/g)].map((match) => decodeEntities(match[1]));
+  if (flights.length > 0 && flights.every((label) => /\bprices? (?:is |are )?(?:currently )?(?:unavailable|not available)\b/i.test(label))) {
+    return { status: "no_price", reason: "The page lists flights, but without a price." };
+  }
+  const text = decodeEntities(page.replace(/<(script|style|noscript|template)\b[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ");
+  if (flights.length === 0 && SAYS_NONE.test(text)) return { status: "no_results", reason: "The page says it has no flights for this search." };
+  return unreadable(/\bLoading results\b/i.test(text) ? "The page was still loading its results." : "The page shows neither fares nor that there are none.");
 }
 
 /**
@@ -245,6 +274,9 @@ async function fetchPage(url, fetchImpl, { expectHost = "www.google.com", expect
     const finalUrl = new URL(response.url || url);
     if (response.status === 429 || response.status === 403 || response.status === 503) {
       return { status: "blocked", reason: `Refused with HTTP ${response.status}.` };
+    }
+    if (finalUrl.hostname === expectHost && finalUrl.pathname === "/sgsync") {
+      return { status: "blocked", reason: "The page asked to check the visitor first, which Hilla doesn't answer." };
     }
     if (finalUrl.hostname !== expectHost || finalUrl.pathname !== expectPath) {
       return { status: "blocked", reason: `Redirected to ${finalUrl.hostname}${finalUrl.pathname}, which Hilla does not read.` };

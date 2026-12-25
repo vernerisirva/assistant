@@ -9,6 +9,11 @@
  *   night, per round...), and how sure it is: `verified` (a concrete price for
  *   these dates, this party and stated inclusions, with source and time),
  *   `indicative`, `estimate` (with its basis) or `unavailable` (no price).
+ * - A verified price is one the helper read itself: the line still carries its
+ *   evidence, and the evidence still fits (travel-evidence.mjs).
+ * - Why there is no price comes from the helper too: none listed, listed
+ *   without a price, or a page that couldn't be read, which never means none.
+ * - A "from" price is a starting price, and the total that rests on it says so.
  * - A required component that is missing or unpriced makes the total
  *   incomplete ("at least ..."), never zero.
  * - Airfare pays for each direction once: a round-trip fare, or one one-way
@@ -31,6 +36,7 @@
  * reads only the JSON it is given and never touches the network.
  */
 import { cleanLine, comparableText, namesCredential, readsLikeInstructions } from "./text-safety.mjs";
+import { CAUSES, evidenceKind, withEvidence } from "./travel-evidence.mjs";
 
 export const PRICE_STATUSES = Object.freeze(["verified", "indicative", "estimate", "unavailable"]);
 export const TRIP_KINDS = Object.freeze(["flights", "hotel", "trip", "golf"]);
@@ -124,6 +130,9 @@ const COST_KEYS = [
   "covers",
   "board",
   "optional",
+  "from",
+  "cause",
+  "evidence",
   "returnFlight",
   "flight",
 ];
@@ -285,7 +294,7 @@ export function searchLinks({ from = [], to = [], depart, returnDate = null, adu
 }
 
 /** Whether a link is a Google Flights page, whatever its search. */
-function isGoogleFlightsLink(link) {
+export function isGoogleFlightsLink(link) {
   try {
     const url = new URL(link);
     return /^(?:www\.)?google\.[a-z.]+$/.test(url.hostname) && url.pathname.startsWith("/travel/flights");
@@ -399,6 +408,10 @@ export function summarizeFlightLookups(results, { adults = 1, timezone = DEFAULT
     lines.push(`${route}${dates}: ${listed ? "from " : ""}${formatInt(cheapest.priceSek)} SEK`);
     lines.push(`  ${listed ? "Outbound: " : ""}${describeOffer(cheapest)}`);
     if (nonstop) lines.push(`  Nonstop ${listed ? "outbound " : ""}from ${formatInt(nonstop.priceSek)} SEK: ${describeOffer(nonstop)}`);
+    if (result.unread) {
+      const { count, lower } = result.unread;
+      lines.push(`  ${count} more ${count === 1 ? "fare" : "fares"} there couldn't be read${lower === null ? "" : `, from ${formatInt(lower)} SEK`}.`);
+    }
     if (!lowest || cheapest.priceSek < lowest.offer.priceSek) lowest = { result, offer: cheapest };
     costLines.push(flightCostLine(result, cheapest, adults));
   }
@@ -412,13 +425,17 @@ export function summarizeFlightLookups(results, { adults = 1, timezone = DEFAULT
     lines.push(
       `Lowest${listed ? " listed" : ""}: ${route}${dates}, ${listed ? "from " : ""}${formatInt(offer.priceSek)} SEK for ${adults === 1 ? "1 adult" : `${adults} adults`} (${offer.airlines}${listed ? " outbound" : ""}).`,
     );
+    const failed = results.filter((other) => !WAS_READ.includes(other.status)).length;
+    if (failed > 0) lines.push(`That is the lowest of what I could read: ${failed} of the ${results.length} searches couldn't be read, so there may be lower fares.`);
     lines.push(
       listings
         ? "These are Google Flights' listed round-trip prices: the outbound flight shown plus the cheapest return Google pairs with it. Return flight details not verified: I can't see that flight, which may be another airline, a long layover or a separate ticket, and another return can cost more. Times are local at each airport. Taxes and required fees are included. Checked bags and golf bags are extra unless stated. Check the whole itinerary before you buy. Prices can change; nothing is held or booked."
         : "One-way prices with taxes and required fees. Times are local at each airport. Checked bags and golf bags are extra unless stated. Prices can change; nothing is held or booked.",
     );
+  } else if (results.every((result) => result.status === "no_results")) {
+    lines.push("Google lists no flights for these dates. Other dates or airports may have some, and the links show other sites.");
   } else {
-    lines.push("No fare could be read, so there is no verified flight price. The links show live prices.");
+    lines.push("No fare could be read, which doesn't mean there are none. The links show live prices.");
   }
   const linkSource = lowest?.result ?? first;
   const links = searchLinks({ from: [linkSource.from], to: [linkSource.to], depart: linkSource.depart, returnDate: linkSource.returnDate, adults });
@@ -472,11 +489,27 @@ export function cleanFlightResults(results) {
   });
 }
 
+/** The lookups whose page answered, whether or not with a price. Any other says nothing about what there is. */
+const WAS_READ = ["ok", "no_results", "no_price"];
+
 function lookupProblem(result) {
-  if (result.status === "no_listings") return "no fares listed for this search.";
-  if (result.status === "blocked") return `not checked (${lowerFirst(result.reason ?? "blocked").replace(/\.$/, "")}).`;
+  if (result.status === "no_results") return "Google lists no flights for this search.";
+  if (result.status === "no_price") return "flights listed, but without a price.";
   if (result.status === "skipped") return "not checked (stopped after an earlier block).";
-  return `not checked (${lowerFirst(result.reason ?? "the page could not be read").replace(/\.$/, "")}).`;
+  const reason = lowerFirst(result.reason ?? "the page could not be read").replace(/\.$/, "");
+  return result.status === "unreadable" ? `not read (${reason}), so there may be flights.` : `not checked (${reason}).`;
+}
+
+/** The line for a search without a price. It says why, so a page that couldn't be read never passes for "no flights". */
+export function unpricedFlightLine(result) {
+  return withEvidence({
+    item: "flights",
+    status: "unavailable",
+    cause: WAS_READ.includes(result.status) && CAUSES[result.status] ? result.status : "unreadable",
+    source: result.url,
+    ...(result.checkedAt ? { checkedAt: result.checkedAt } : {}),
+    forDates: result.returnDate ? [result.depart, result.returnDate] : [result.depart],
+  });
 }
 
 function describeOffer(offer) {
@@ -520,14 +553,15 @@ function formatMinutes(total) {
  * round-trip listing, where only the outbound flight is known. `flight` is
  * that one flight as the page gives it, in local time at each airport; a
  * round trip's return stays unknown. Every listed offer gets one, so a
- * later or nonstop flight is copied, never written by hand.
+ * later or nonstop flight is copied, never written by hand, and compare
+ * takes it only as it was read (`evidence`).
  */
 export function flightCostLine(result, offer, adults) {
   const route = `${result.from}–${result.to}`;
   const stops = offer.stops === 0 ? "nonstop" : `${offer.stops} stop${offer.stops === 1 ? "" : "s"}`;
   const excludes = ["checked bags"];
   if (offer.fareNote && /overhead bin/i.test(offer.fareNote)) excludes.unshift("cabin bag (overhead bin)");
-  return {
+  return withEvidence({
     item: "flights",
     label: (result.returnDate ? `${route} round trip, outbound ${offer.airlines} ${stops}` : `${offer.airlines} ${route} one way, ${stops}`).slice(0, 60),
     amount: offer.priceSek,
@@ -554,7 +588,7 @@ export function flightCostLine(result, offer, adults) {
       airline: offer.airlines,
       separateTickets: offer.separateTickets === true,
     },
-  };
+  });
 }
 
 // --- Compare -------------------------------------------------------------------------
@@ -635,6 +669,7 @@ export function buildComparison(input, { now = new Date(), timezone = DEFAULT_TI
             return: option.travel.home ?? (option.travel.homeUnknown ? "not_verified" : null),
             separateTickets: option.travel.separate,
             fullDays: option.travel.fullDays,
+            usableHours: option.travel.usable,
             notes: option.travel.notes,
             ...(option.travel.golf ? { golfDays: { arrival: option.travel.golf.arrival, lastDay: option.travel.golf.lastDay } } : {}),
           }
@@ -646,10 +681,14 @@ export function buildComparison(input, { now = new Date(), timezone = DEFAULT_TI
         approximate: line.approximate,
         optional: line.optional,
         ...(line.returnFlight ? { returnFlight: line.returnFlight } : {}),
+        ...(line.from ? { from: true } : {}),
+        ...(line.cause ? { cause: line.cause } : {}),
       })),
     })),
     comparisons,
-    recommendation: recommended ? { option: recommended.option.id, cheapestComplete: recommended.cheapestComplete } : null,
+    recommendation: recommended
+      ? { option: recommended.option.id, cheapestComplete: recommended.cheapestComplete, cheapestVerified: recommended.cheapestVerified?.id ?? null }
+      : null,
     warnings,
   };
 }
@@ -751,7 +790,7 @@ function validateRequest(request, fail) {
 function validateFx(fx, { now, fail, warnings }) {
   if (fx === undefined) return null;
   if (!isPlainObject(fx) || !isIsoDate(fx.date) || !isPlainObject(fx.sekPerUnit)) {
-    fail("fx", 'must be "ecb" (the helper fetches the ECB rates) or the fx object from `travel -- fx`.');
+    fail("fx", 'must be "ecb": the helper fetches the ECB rates itself, so no rate is ever typed.');
     return null;
   }
   unknownKeys(fx, ["date", "source", "publisher", "sekPerUnit"], "fx", fail);
@@ -941,6 +980,7 @@ function validateCost(line, index, { at, option, request, now, hasSupplement, fa
     fail(`${named}.board`, `applies to hotel or package lines: ${BOARD_TYPES.join(", ")}.`);
   }
   if (line.optional !== undefined && typeof line.optional !== "boolean") fail(`${named}.optional`, "must be true or false.");
+  if (line.from !== undefined && (line.from !== true || status !== "indicative")) fail(`${named}.from`, 'can only be true, on an indicative price: a "from" price, where these dates can cost more.');
 
   const evidence = status === "verified" || status === "indicative";
   let source = null;
@@ -1017,9 +1057,10 @@ function validateCost(line, index, { at, option, request, now, hasSupplement, fa
       fail(`${named}.returnFlight`, 'can only be "not_seen", on a round-trip flights price whose return flight wasn\'t seen.');
     } else returnFlight = "not_seen";
   }
-  const google = item === "flights" && amount !== null && typeof source === "string" && isGoogleFlightsLink(source);
-  const search = google ? googleFlightsSearch(source) : null;
-  if (google) {
+  const isGoogle = item === "flights" && typeof source === "string" && isGoogleFlightsLink(source);
+  const search = isGoogle ? googleFlightsSearch(source) : null;
+  if (isGoogle && line.cause !== undefined && search) checkGoogleSearch(search, { forDates, forParty, option, named, fail });
+  if (isGoogle && amount !== null) {
     if (!search && status === "verified") {
       fail(
         `${named}.source`,
@@ -1034,10 +1075,11 @@ function validateCost(line, index, { at, option, request, now, hasSupplement, fa
     }
     if (search) checkGoogleSearch(search, { forDates, forParty, option, named, fail });
   }
+  const cause = checkEvidence(line, { isGoogle, named, fail });
   // Flight times come only from the flights command, for the search in the line's own link.
   let flight = null;
   if (line.flight !== undefined) {
-    if (!search) fail(`${named}.flight`, "comes only with a flights command cost line and its Google Flights link; copy that entry unchanged.");
+    if (!search || amount === null) fail(`${named}.flight`, "comes only with a flights command cost line and its Google Flights link; copy that entry unchanged.");
     else flight = validateFlight(line.flight, search, `${named}.flight`, fail);
   }
 
@@ -1082,6 +1124,8 @@ function validateCost(line, index, { at, option, request, now, hasSupplement, fa
     covers: [...new Set([item, ...(covers ?? []), ...(roomPriced && taxesIncluded(includes, excludes) ? ["taxes_fees"] : [])])],
     board: line.board ?? null,
     optional: line.optional === true,
+    from: line.from === true,
+    cause,
     returnFlight,
     legs,
     flight,
@@ -1093,6 +1137,32 @@ function validateCost(line, index, { at, option, request, now, hasSupplement, fa
     normalized.check = check;
   }
   return normalized;
+}
+
+/**
+ * What stands behind a line. A verified price is one the helper read, and the
+ * line is still what it read. An id that doesn't fit is a slip whatever the
+ * label says. And only the helper knows why there is no price, so the reason
+ * a line gives is one it found. Returns that reason, or `null`.
+ */
+function checkEvidence(line, { isGoogle, named, fail }) {
+  const read = evidenceKind(line);
+  if (read === false) {
+    fail(`${named}.evidence`, "doesn't fit this line: its price, page, time, dates or flight isn't what the helper read. Copy the line unchanged from the flights or prices command.");
+    return null;
+  }
+  if (line.status === "verified" && line.source !== "user" && read !== (isGoogle ? "fare" : "page")) {
+    fail(
+      `${named}.evidence`,
+      isGoogle
+        ? "is missing: a verified fare is one the flights command read. Copy its costLines entry unchanged."
+        : "is missing: a verified price is one the prices command found on its page. Run it for this price, or label the price indicative.",
+    );
+  }
+  if (line.cause === undefined) return null;
+  if (read && line.status === "unavailable" && CAUSES[line.cause]) return line.cause;
+  fail(`${named}.cause`, "comes only with a line from the flights or prices command, for a price it didn't find; leave it out otherwise.");
+  return null;
 }
 
 /**
@@ -1515,6 +1585,7 @@ function priceOption(option, request, fx) {
     approximate,
     confidence: confidenceOf(counted, complete),
     listedAirfare: counted.some((line) => line.returnFlight === "not_seen"),
+    starting: [...new Set(counted.filter((line) => line.from).map((line) => ITEM_NAME[line.item]))],
     travel: travelFacts(option, counted, request),
     optionalLines: request.allInclusive ? [] : lines.filter((line) => line.optional),
     notes: optionNotes(option, counted),
@@ -1591,9 +1662,13 @@ function describeRecommendation(recommendation, options, request) {
   const option = options.find((candidate) => candidate.id === recommendation.option);
   const complete = options.filter((candidate) => candidate.complete);
   const cheapest = complete.length > 0 ? complete.reduce((low, candidate) => (candidate.total < low.total ? candidate : low)) : null;
-  // A listed airfare is a starting price whose return flight isn't seen, so a
-  // ranking that rests on one says so and never calls that total complete.
-  const lowest = (candidate) => (candidate.listedAirfare ? "the lowest listed total" : "the lowest complete total");
+  // Every price in it was read for these dates and this party, and both flights were seen.
+  const verified = options.filter((candidate) => candidate.confidence === "verified");
+  const cheapestVerified = verified.length > 0 ? verified.reduce((low, candidate) => (candidate.total < low.total ? candidate : low)) : null;
+  // A listed airfare is a starting price whose return flight isn't seen, and a "from" price is one too, so a
+  // ranking that rests on either says so and never calls that total complete.
+  const lowest = (candidate) => (candidate.listedAirfare || candidate.starting.length > 0 ? "the lowest listed total" : "the lowest complete total");
+  const startsAt = (candidate) => `a starting price (${joinWords(candidate.starting)}), which can be more for these dates`;
   let note;
   if (!option.complete) {
     note = `Its total isn't complete yet: ${[...option.missing, ...option.unknown].join(", ")} still unpriced.`;
@@ -1612,9 +1687,11 @@ function describeRecommendation(recommendation, options, request) {
     const pending = [option.listedAirfare ? "Its" : null, cheapest.listedAirfare ? `${cheapest.id}'s` : null].filter(Boolean);
     if (pending.length === 2) note += " Both final airfares still need confirming: their return flights aren't seen yet.";
     else if (pending.length === 1) note += ` ${pending[0]} final airfare still needs confirming: the return flight isn't seen yet.`;
+    for (const [candidate, whose] of [[option, "Its"], [cheapest, `${cheapest.id}'s`]]) if (candidate.starting.length > 0) note += ` ${whose} total has ${startsAt(candidate)}.`;
   } else if (complete.length > 1) {
-    note = option.listedAirfare
-      ? "It also has the lowest listed total, but its final airfare still needs confirming: the return flight isn't seen yet."
+    const caveats = [option.listedAirfare ? "its final airfare still needs confirming: the return flight isn't seen yet" : null, option.starting.length > 0 ? `it has ${startsAt(option)}` : null].filter(Boolean);
+    note = caveats.length > 0
+      ? `It also has the lowest listed total, but ${caveats.join(". Also, ")}.`
       : `It is also the lowest complete total${complete.some((candidate) => candidate.listedAirfare) ? "; the other options' listed airfares can still change" : ""}.`;
     // What paying more would buy instead: the cheapest alternative whose schedule is better.
     const better = complete
@@ -1625,7 +1702,7 @@ function describeRecommendation(recommendation, options, request) {
       note += ` ${better.id} costs ${formatInt(better.total - option.total)} ${request.currency} more for: ${scheduleGains(better, option).join("; ")}.`;
     }
   } else note = null;
-  return { option, why: recommendation.why, note, cheapestComplete: cheapest?.id ?? null };
+  return { option, why: recommendation.why, note, cheapestComplete: cheapest?.id ?? null, cheapestVerified };
 }
 
 // --- Schedules and convenience ------------------------------------------------------
@@ -1634,6 +1711,9 @@ function describeRecommendation(recommendation, options, request) {
 const ROUND_MINUTES = 270; // an 18-hole round with a short warm-up
 const AIRPORT_BEFORE_MINUTES = 120; // at the airport before a flight
 const AIRPORT_AFTER_MINUTES = 30; // out of the airport after landing
+// The hours of a travel day that count as time there.
+const DAY_START_MINUTES = 8 * 60;
+const DAY_END_MINUTES = 22 * 60;
 // What counts as early, late or long when the user stated no preference.
 const EARLY_DEPARTURE = "07:00";
 const LATE_ARRIVAL = "22:00";
@@ -1704,7 +1784,38 @@ function travelFacts(option, counted, request) {
 
   const fullDays = out && isIsoDate(option.return) ? Math.max(0, dayDiff(out.arriveDate, option.return) - 1) : null;
   const golf = request.kind === "golf" ? golfWindows(out, home, times, option.golf?.sun ?? null) : null;
-  return { out, home, homeUnknown: Boolean(homeLine) && !home, separate, notes, fullDays, airport: times.airport ?? null, course: times.course ?? null, golf };
+  return {
+    out,
+    home,
+    homeUnknown: Boolean(homeLine) && !home,
+    separate,
+    notes,
+    fullDays,
+    usable: usableTime(out, home, airport),
+    airport: times.airport ?? null,
+    course: times.course ?? null,
+    golf,
+  };
+}
+
+/** The whole hours left of the arrival day and of the last day, of the flights that are known; the transfers count where they are. */
+function usableTime(out, home, transfer) {
+  // Landing on the day of the flight home leaves no two travel days to count.
+  if ((!out && !home) || (out && home && out.arriveDate >= home.departDate)) return null;
+  const hours = (from, to) => Math.max(0, Math.floor((Math.min(to, DAY_END_MINUTES) - Math.max(from, DAY_START_MINUTES)) / 60));
+  return {
+    arrivalDay: out ? hours(clockMinutes(out.arriveTime) + AIRPORT_AFTER_MINUTES + (transfer ?? 0), DAY_END_MINUTES) : null,
+    lastDay: home ? hours(DAY_START_MINUTES, clockMinutes(home.departTime) - AIRPORT_BEFORE_MINUTES - (transfer ?? 0)) : null,
+    transfersKnown: transfer !== null,
+  };
+}
+
+/** ", plus about 5 h of the arrival day and 7 h of the last day". */
+function usableText({ arrivalDay, lastDay }) {
+  const known = [[arrivalDay, "the arrival day"], [lastDay, "the last day"]].filter(([hours]) => hours !== null);
+  const some = known.filter(([hours]) => hours > 0).map(([hours, day], index) => `${index === 0 ? "about " : ""}${hours} h of ${day}`);
+  const none = known.filter(([hours]) => hours === 0).map(([, day]) => day);
+  return `${some.length > 0 ? `, plus ${some.join(" and ")}` : ","}${none.length > 0 ? ` and none of ${none.join(" or ")}` : ""}`;
 }
 
 /**
@@ -1774,17 +1885,19 @@ function travelLines(option, request) {
     lines.push(`Flights (local times): ${parts.join(" ")}`);
   }
   const points = [...travel.notes];
-  if (travel.fullDays !== null) points.push(`${travel.fullDays} full ${travel.fullDays === 1 ? "day" : "days"} there`);
+  if (travel.fullDays !== null) points.push(`${travel.fullDays} full ${travel.fullDays === 1 ? "day" : "days"} there${travel.usable ? usableText(travel.usable) : ""}`);
   const timed = (label, entry) => `${label} ${entry.minutes === 0 ? "none" : `about ${formatMinutes(entry.minutes)}`} ([source](${entry.source}))`;
   if (travel.airport) points.push(timed("airport transfer", travel.airport));
   else if (request.rooms) points.push("airport transfer time not checked");
   if (travel.course) points.push(timed("drive to the course", travel.course));
   if (points.length > 0) lines.push(`Travel: ${capitalize(points.join("; "))}.`);
   if (travel.golf) {
-    const days = [travel.golf.arrival.text, travel.golf.lastDay.text];
-    const roundDays =
-      travel.fullDays === null ? null : travel.fullDays + [travel.golf.arrival, travel.golf.lastDay].filter((day) => day.fits === true).length;
-    if (roundDays !== null && request.rounds > roundDays) days.push(`${request.rounds} rounds but ${roundDays} golf ${roundDays === 1 ? "day" : "days"}`);
+    const travelDays = [travel.golf.arrival, travel.golf.lastDay];
+    const days = travelDays.map((day) => day.text);
+    const roundDays = travel.fullDays === null ? null : travel.fullDays + travelDays.filter((day) => day.fits === true).length;
+    const golfDays = `${roundDays} golf ${roundDays === 1 ? "day" : "days"}`;
+    if (roundDays !== null && request.rounds > roundDays) days.push(`${request.rounds} rounds but ${golfDays}`);
+    else if (roundDays !== null && travelDays.every((day) => day.fits !== null)) days.push(`up to ${golfDays} in all`);
     lines.push(`Golf days: ${capitalize(days.join("; "))}.`);
   }
   return lines;
@@ -1868,6 +1981,7 @@ function formatComparison({ request, options, fx, comparisons, recommended, limi
       "",
       `Best overall value: ${recommended.option.id}, ${recommended.option.title}. ${recommended.why}${/[.!?]$/.test(recommended.why) ? "" : "."}${recommended.note ? ` ${recommended.note}` : ""}`,
     );
+    if (options.length > 1) lines.push(`Cheapest verified option: ${verifiedText(recommended, cur)}`);
   }
   for (const comparison of comparisons) {
     if (comparison.likeForLike) {
@@ -1892,15 +2006,17 @@ function formatComparison({ request, options, fx, comparisons, recommended, limi
     .filter(Boolean)
     .sort()
     .at(-1);
-  lines.push(`Prices checked ${formatDateTime(checked ?? now.toISOString(), timezone)}.${fxSentence(options, request, fx)}`);
+  const atLeast = options.every(isWhole) ? "" : " Amounts marked ≥ are at least that much.";
+  lines.push(`Prices checked ${formatDateTime(checked ?? now.toISOString(), timezone)}.${fxSentence(options, request, fx)}${atLeast}`);
   if (request.kind === "golf") {
     lines.push(`Per round = the ${request.travellers > 1 ? "trip cost per person" : "whole trip cost"} divided by the rounds played, not the green fee.`);
   }
+  const hours = options.some((option) => option.travel?.usable && option.travel.fullDays !== null) ? "Hours of a travel day count 08:00–22:00" : null;
   if (options.some((option) => option.travel?.golf)) {
     lines.push(
-      "Golf days assume about 4 h 30 min per round, 2 h at the airport before a flight, 30 min to leave it after landing, and each drive taking as long either way, via the accommodation.",
+      `Golf days assume about 4 h 30 min per round, 2 h at the airport before a flight, 30 min to leave it after landing, and each drive taking as long either way, via the accommodation.${hours ? ` ${hours}, on the same terms.` : ""}`,
     );
-  }
+  } else if (hours) lines.push(`${hours}, from 30 min after landing until 2 h before the flight home, less the airport transfer where it is known.`);
   if (options.some((option) => option.listedAirfare)) {
     lines.push(
       "Listed flights: Google Flights' round-trip price for the outbound flight shown plus the cheapest return Google pairs with it. I can't see that return flight (it may be another airline, a long layover or a separate ticket), and another return can cost more, so check the whole itinerary before you buy.",
@@ -1910,6 +2026,13 @@ function formatComparison({ request, options, fx, comparisons, recommended, limi
   if (limits) lines.push(`Limits: ${limits}`);
   lines.push("Nothing is booked or held, and prices can change. I can't book or pay; use the links to book yourself.");
   return lines.join("\n");
+}
+
+/** The cheapest option with every price verified, which may be neither the lowest total nor the best value. */
+function verifiedText({ option, cheapestVerified: cheapest }, currency) {
+  if (!cheapest) return "none, as no option has every price verified.";
+  if (cheapest.id === option.id) return `also ${option.id}.`;
+  return `${cheapest.id}, ${cheapest.title}, ${cheapest.approximate ? "≈" : ""}${formatInt(cheapest.total)} ${currency} in all.`;
 }
 
 /** Notes shared by every option once, then each option's own, then the general ones. */
@@ -1938,12 +2061,11 @@ function costTable(options, request) {
   for (const item of COST_ITEMS.filter((candidate) => present.includes(candidate) || missingRows.includes(candidate) || taxRow.includes(candidate))) {
     rows.push(`${ROW_LABEL[item].padEnd(width)}${options.map((option) => cell(itemCell(option, item))).join("")}`);
   }
-  const total = (option) => (option.complete ? formatInt(option.total) : option.total > 0 ? `≥${formatInt(option.total)}` : "?");
-  rows.push(`${"Total".padEnd(width)}${options.map((option) => cell(`${option.complete && option.approximate ? "≈" : ""}${total(option)}`)).join("")}`);
+  rows.push(`${"Total".padEnd(width)}${options.map((option) => cell(totalCell(option, option.total))).join("")}`);
   if (request.travellers > 1) {
-    rows.push(`${"Per pers.".padEnd(width)}${options.map((option) => cell(perCell(option, option.perPerson))).join("")}`);
+    rows.push(`${"Per pers.".padEnd(width)}${options.map((option) => cell(totalCell(option, option.perPerson))).join("")}`);
   }
-  if (request.kind === "golf") rows.push(`${"Per round".padEnd(width)}${options.map((option) => cell(perCell(option, option.perRound))).join("")}`);
+  if (request.kind === "golf") rows.push(`${"Per round".padEnd(width)}${options.map((option) => cell(totalCell(option, option.perRound))).join("")}`);
   return rows.map((row) => row.trimEnd());
 }
 
@@ -1952,17 +2074,19 @@ function itemCell(option, item) {
   if (own.length > 0) {
     if (own.some((line) => line.display === null)) return "?";
     const sum = own.reduce((total, line) => total + line.display, 0);
-    return `${sum !== 0 && own.some((line) => line.approximate) ? "≈" : ""}${formatInt(sum)}`;
+    return `${own.some((line) => line.from) ? "≥" : sum !== 0 && own.some((line) => line.approximate) ? "≈" : ""}${formatInt(sum)}`;
   }
   if (option.lines.some((line) => !line.optional && line.covers.includes(item))) return "incl.";
   return option.missing.includes(ITEM_NAME[item]) ? "?" : "–";
 }
 
-function perCell(option, value) {
+/** A total, or a share of it: "at least" when something in it is unpriced or a starting price. */
+function totalCell(option, value) {
   if (value === null) return "–";
-  if (!option.complete) return option.total > 0 ? `≥${formatInt(value)}` : "?";
-  return `${option.approximate ? "≈" : ""}${formatInt(value)}`;
+  if (!option.complete && option.total === 0) return "?";
+  return `${!isWhole(option) ? "≥" : option.approximate ? "≈" : ""}${formatInt(value)}`;
 }
+const isWhole = (option) => option.complete && option.starting.length === 0;
 
 function golfLine(golf, request, timezone) {
   const courses = golf.courses.map((course) => `[${course.name}](${course.source})${course.note ? ` (${course.note})` : ""}`).join(", ");
@@ -1979,7 +2103,8 @@ function budgetLine(option, request) {
   const limit = request.budget.per === "person" ? request.budget.amount * request.travellers : request.budget.amount;
   const label = `${formatInt(request.budget.amount)} ${request.currency}${request.budget.per === "person" ? " per person" : ""}`;
   if (option.total > limit)
-    return `${option.complete ? "Over" : "Already over"} your ${label} budget by ${option.complete ? "" : "at least "}${formatInt(option.total - limit)} ${request.currency}.`;
+    return `${option.complete ? "Over" : "Already over"} your ${label} budget by ${isWhole(option) ? "" : "at least "}${formatInt(option.total - limit)} ${request.currency}.`;
+  if (option.complete && !isWhole(option)) return `Within your ${label} budget at the starting ${option.starting.length === 1 ? "price" : "prices"}, which can be more for these dates.`;
   return option.complete
     ? `Within your ${label} budget.`
     : `Within your ${label} budget so far, but ${[...option.missing, ...option.unknown].join(", ")} still unpriced.`;
@@ -1994,9 +2119,11 @@ function confidenceText(option) {
   const parts = [
     ["verified", byStatus("verified", (line) => !listed(line))],
     ["listed (return flight not seen)", byStatus("verified", listed)],
-    ["indicative", byStatus("indicative")],
+    ["indicative", byStatus("indicative", (line) => !line.from)],
+    ["starting price only (can be more for these dates)", byStatus("indicative", (line) => line.from)],
     ["estimated", byStatus("estimate")],
-    ["unknown", [...byStatus("unavailable"), ...option.missing]],
+    ["unknown", [...byStatus("unavailable", (line) => !line.cause), ...option.missing]],
+    ...Object.entries(CAUSES).map(([cause, why]) => [`unknown (${why})`, byStatus("unavailable", (line) => line.cause === cause)]),
   ]
     .filter(([, items]) => items.length > 0)
     .map(([status, items]) => `${joinWords(items)} ${status}`);

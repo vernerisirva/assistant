@@ -48,7 +48,7 @@ function fareLabel({
   ].join("");
 }
 
-function flightsPage({ adults = 1, labels = [], title = "Copenhagen to Helsinki", taxes = true, button = true, dates = ["Fri, Nov 13", "Sun, Nov 15"] } = {}) {
+function flightsPage({ adults = 1, labels = [], title = "Copenhagen to Helsinki", taxes = true, button = true, dates = ["Fri, Nov 13", "Sun, Nov 15"], says = "" } = {}) {
   const escape = (text) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   const [departLabel, returnLabel] = dates;
   return [
@@ -57,6 +57,7 @@ function flightsPage({ adults = 1, labels = [], title = "Copenhagen to Helsinki"
     returnLabel ? `<input type="text" class="TP4Lpb" value="${returnLabel}" placeholder="Return" aria-label="Return" />` : "",
     button ? `<button aria-label="${adults} passenger${adults === 1 ? "" : "s"}, change number of passengers."></button>` : "",
     ...labels.map((label) => `<li><div aria-label="${escape(label)}"></div></li>`),
+    says ? `<div><p>${says}</p></div>` : "",
     taxes ? `<span>Prices include required taxes + fees for ${adults} adult${adults === 1 ? "" : "s"}.</span>` : "",
     "</body></html>",
   ].join("\n");
@@ -236,11 +237,54 @@ describe("parseGoogleFlightsPage", () => {
     assert.equal(parseGoogleFlightsPage(oneWay, { ...search, returnDate: null }).status, "ok");
   });
 
-  it("says when a page lists no fares, or is not a results page at all", () => {
-    assert.equal(parseGoogleFlightsPage(flightsPage({ labels: [] }), search).status, "no_listings");
-    assert.equal(parseGoogleFlightsPage("<html><title>Before you continue</title></html>", search).status, "unreadable");
-    const garbled = flightsPage({ labels: ["From 1626 Swedish kronor round trip total. Something else entirely."] });
-    assert.equal(parseGoogleFlightsPage(garbled, search).status, "unreadable");
+  it("says there are none only when the page says so, for this very search", () => {
+    for (const says of ["No results returned.", "No flights found", "No matching flights. Try other dates.", "There are no flights for these dates."]) {
+      const result = parseGoogleFlightsPage(flightsPage({ says }), search);
+      assert.equal(result.status, "no_results", says);
+      assert.match(result.reason, /says it has no flights/);
+    }
+    assert.equal(parseGoogleFlightsPage(flightsPage({ says: "No results returned.", dates: ["Sat, Nov 14", "Sun, Nov 15"] }), search).status, "mismatch");
+    assert.equal(parseGoogleFlightsPage(flightsPage({ says: "No results returned.", adults: 2, taxes: false }), search).status, "mismatch");
+    assert.equal(parseGoogleFlightsPage(flightsPage({ says: "No results returned.", dates: [null, null] }), search).status, "unreadable");
+  });
+
+  it("is unreadable when it shows neither fares nor that there are none", () => {
+    for (const [title, page] of [
+      ["still loading", flightsPage({ says: "Loading results" })],
+      ["empty", flightsPage()],
+      ["the start page", flightsPage({ title: "Find Cheap Flights Worldwide &amp; Book Your Ticket - Google Flights", dates: [null, null] })],
+      ["another site", "<html><title>Before you continue</title></html>"],
+      ["only hidden in a script", flightsPage().replace("</body>", '<script>var texts = ["No results returned."];</script></body>')],
+      ["a filter's own words", flightsPage({ says: "Nonstop: no results filter" })],
+      ["fares in another wording", flightsPage({ labels: ["1,626 Swedish kronor round trip total. Nonstop flight with Norwegian."] })],
+      ["in Swedish", flightsPage({ labels: ["Från 1 626 svenska kronor tur och retur. Direktflyg med Norwegian. Avgår från Köpenhamn 06:05."] })],
+      ["in Finnish", flightsPage({ labels: ["Alkaen 1 626 Ruotsin kruunua meno-paluu. Suoralento, Norwegian. Lähtee Kööpenhaminasta klo 6.05."] })],
+      ["a fare without its flight", flightsPage({ labels: ["From 1626 Swedish kronor round trip total. Something else entirely."] })],
+    ]) {
+      const result = parseGoogleFlightsPage(page, search);
+      assert.equal(result.status, "unreadable", title);
+      assert.deepEqual(result.offers, [], title);
+      assert.ok(result.reason, title);
+    }
+  });
+
+  it("tells flights without a price from no flights", () => {
+    const unpriced = (label) => fareLabel({ price: "1" }).replace("From 1 Swedish kronor round trip total.", label);
+    for (const label of ["Price unavailable.", "Price is not available."]) {
+      const result = parseGoogleFlightsPage(flightsPage({ labels: [unpriced(label)] }), search);
+      assert.equal(result.status, "no_price", label);
+      assert.match(result.reason, /without a price/);
+    }
+    const mixed = parseGoogleFlightsPage(flightsPage({ labels: [unpriced("Price unavailable."), fareLabel({ price: "1626" })] }), search);
+    assert.deepEqual([mixed.status, mixed.unread], ["ok", undefined], "one with a price is enough");
+  });
+
+  it("counts the fares it couldn't read, and says when one of them is lower", () => {
+    const garbled = (price) => `From ${price} Swedish kronor round trip total. A flight in words I don't know.`;
+    const read = (...labels) => parseGoogleFlightsPage(flightsPage({ labels: [fareLabel({ price: "1626" }), ...labels] }), search);
+    assert.equal(read().unread, undefined);
+    assert.deepEqual(read(garbled("1,900"), garbled("2100")).unread, { count: 2, lower: null });
+    assert.deepEqual(read(garbled("1,200"), garbled("2100")).unread, { count: 2, lower: 1200 });
   });
 
   it("reads a round-trip page as outbound flights with round-trip totals, and nothing about the return", () => {
@@ -278,7 +322,7 @@ describe("parseGoogleFlightsPage", () => {
 
   it("yields no price when Google changes its fare layout", () => {
     const reworded = flightsPage({ labels: ["Round trip from SEK 1,492. Nonstop flight with Finnair. Leaves Copenhagen Airport at 6:05 AM on Friday, November 13."] });
-    assert.equal(parseGoogleFlightsPage(reworded, search).status, "no_listings", "fares in another format are never guessed at");
+    assert.equal(parseGoogleFlightsPage(reworded, search).status, "unreadable", "fares in another format are never guessed at, nor called none");
     const renamed = flightsPage({ labels: [fareLabel({ price: "1626" }).replace("Swedish kronor", "SEK")] });
     const result = parseGoogleFlightsPage(renamed, search);
     assert.equal(result.status, "unreadable");
@@ -338,6 +382,8 @@ describe("lookUpFlights", () => {
       ["blocked", "skipped", "skipped"],
     );
     assert.match(results[0].reason, /consent\.google\.com/);
+    const check = await lookUpFlights([search], { fetchImpl: fakeFetch(() => ({ url: "https://www.google.com/sgsync?continue=x", body: "<h1>Verifying your request...</h1>" })).impl, now: fixedNow, pause: noPause });
+    assert.deepEqual([check[0].status, check[0].reason], ["blocked", "The page asked to check the visitor first, which Hilla doesn't answer."]);
     assert.match(results[1].reason, /earlier lookup was redirected/);
     for (const result of results) assert.deepEqual(result.offers, []);
   });

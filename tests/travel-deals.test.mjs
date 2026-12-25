@@ -10,7 +10,9 @@ import {
   sampleDepartureDates,
   searchLinks,
   summarizeFlightLookups,
+  unpricedFlightLine,
 } from "../scripts/lib/travel-deals.mjs";
+import { withEvidence } from "../scripts/lib/travel-evidence.mjs";
 
 const NOW = new Date("2026-10-15T12:00:00Z");
 const CHECKED = "2026-10-15T10:00:00Z";
@@ -46,8 +48,10 @@ const flights = ({ route = ["CPH", "AGP"], ...overrides } = {}) => {
   };
   const dates = line.forDates ?? ["2027-01-12", "2027-01-19"];
   const [from, to] = dates.length === 1 && dates[0] === "2027-01-19" ? [route[1], route[0]] : route;
-  return { source: googleLink({ from, to, dates, adults: line.forParty?.adults ?? 1 }), ...line };
+  return read({ source: googleLink({ from, to, dates, adults: line.forParty?.adults ?? 1 }), ...line });
 };
+// A line as the helper gives it: a verified price carries the evidence that it was read.
+const read = (line) => (line.status !== "verified" ? line : withEvidence(line, line.item === "flights" && line.source?.includes("google") ? "fare" : "page"));
 // A one-way fare: one direction, with that flight known.
 const oneWay = (date, overrides = {}) =>
   flights({
@@ -66,16 +70,18 @@ const indicative = (item, overrides = {}) => ({
 });
 const golfBag = (overrides = {}) => indicative("golf_bag", { amount: 60, currency: "EUR", per: "golfer_direction", ...overrides });
 const hotel = (overrides = {}) =>
-  indicative("hotel", {
-    label: "Hotel Sol",
-    amount: 95,
-    currency: "EUR",
-    per: "room_night",
-    forParty: { adults: 1, rooms: 1 },
-    board: "breakfast",
-    includes: ["breakfast", "taxes"],
-    ...overrides,
-  });
+  read(
+    indicative("hotel", {
+      label: "Hotel Sol",
+      amount: 95,
+      currency: "EUR",
+      per: "room_night",
+      forParty: { adults: 1, rooms: 1 },
+      board: "breakfast",
+      includes: ["breakfast", "taxes"],
+      ...overrides,
+    }),
+  );
 const greenFees = (overrides = {}) => indicative("green_fees", { amount: 85, currency: "EUR", per: "round", rounds: 5, ...overrides });
 const car = (overrides = {}) => ({
   item: "car_rental",
@@ -264,16 +270,17 @@ describe("price labels", () => {
     assert.doesNotMatch(result.telegramText, /Price: verified/);
   });
 
-  const verified = (line) => ({
-    ...line,
-    status: "verified",
-    forDates: ["2027-01-12", "2027-01-19"],
-    forParty: line.forParty ?? { adults: 1 },
-    includes: line.includes ?? ["as quoted"],
-    basis: undefined,
-    source: line.source ?? "https://cars.example.com/quote",
-    checkedAt: CHECKED,
-  });
+  const verified = (line) =>
+    read({
+      ...line,
+      status: "verified",
+      forDates: ["2027-01-12", "2027-01-19"],
+      forParty: line.forParty ?? { adults: 1 },
+      includes: line.includes ?? ["as quoted"],
+      basis: undefined,
+      source: line.source ?? "https://cars.example.com/quote",
+      checkedAt: CHECKED,
+    });
   const verifiedRest = () => [verified(golfBag()), verified(hotel()), verified(greenFees()), verified(car())];
 
   it("calls an option verified only when every cost is a verified quote and both flights were seen", () => {
@@ -378,6 +385,123 @@ describe("price labels", () => {
       withCosts([flights(), golfBag(), hotel({ includes: ["breakfast"] }), { item: "taxes_fees", status: "unavailable" }, greenFees(), car()]),
     );
     assert.deepEqual(optionA(unknown).unknown, ["hotel taxes and fees"]);
+  });
+});
+
+describe("what stands behind a price", () => {
+  const rest = () => [golfBag(), hotel(), greenFees(), car()];
+  const quoted = (overrides = {}) =>
+    hotel({ status: "verified", forDates: ["2027-01-12", "2027-01-19"], forParty: { adults: 1, rooms: 1 }, includes: ["breakfast", "taxes"], ...overrides });
+
+  it("refuses a fare the flights command never read, however good its link looks", () => {
+    const line = flights();
+    for (const [change, title] of [
+      [{ amount: 900 }, "another amount"],
+      [{ checkedAt: "2026-10-15T11:00:00Z" }, "another time"],
+      [{ label: "CPH–AGP nonstop both ways" }, "another description"],
+      [{ excludes: [] }, "bags left out of what is excluded"],
+      [{ evidence: "fare-0123456789abcdef" }, "an id made up"],
+    ]) {
+      assert.match(problemsOf(withCosts([{ ...line, ...change }, ...rest()])), /flights\)\.evidence doesn't fit this line: .*Copy the line unchanged/, title);
+    }
+    assert.match(problemsOf(withCosts([{ ...line, evidence: undefined }, ...rest()])), /flights\)\.evidence is missing: a verified fare is one the flights command read/);
+    // Nor does a lower label get a typed number through: an id that doesn't fit never does.
+    assert.match(problemsOf(withCosts([{ ...line, status: "indicative", amount: 900 }, ...rest()])), /doesn't fit this line/);
+    assert.equal(okResult(withCosts([line, ...rest()])).ok, true);
+  });
+
+  it("calls a price verified only when the prices command found it on its page, for these dates and this party", () => {
+    const line = quoted();
+    assert.match(optionA(okResult(withCosts([flights(), golfBag(), line, greenFees(), car()]))).lines.find(({ item }) => item === "hotel").status, /^verified$/);
+    const missing = problemsOf(withCosts([flights(), golfBag(), { ...line, evidence: undefined }, greenFees(), car()]));
+    assert.match(missing, /hotel\)\.evidence is missing: a verified price is one the prices command found on its page\. Run it for this price, or label the price indicative/);
+    for (const change of [{ amount: 90 }, { source: "https://other.example.com/" }, { forDates: ["2027-01-12", "2027-01-18"] }, { forParty: { adults: 1, rooms: 2 } }]) {
+      assert.match(problemsOf(withCosts([flights(), golfBag(), { ...line, ...change }, greenFees(), car()])), /hotel\)\.evidence doesn't fit this line/, JSON.stringify(change));
+    }
+    // What the agent adds itself, such as what the price is per, is its own reading of the page.
+    assert.equal(okResult(withCosts([flights(), golfBag(), { ...line, label: "Sea view" }, greenFees(), car()])).ok, true);
+    // A flight's evidence says nothing about a hotel, nor the other way round.
+    const swapped = { ...line, evidence: withEvidence(line, "fare").evidence };
+    assert.match(problemsOf(withCosts([flights(), golfBag(), swapped, greenFees(), car()])), /hotel\)\.evidence is missing/);
+    const other = flights();
+    assert.match(problemsOf(withCosts([{ ...other, evidence: withEvidence(other, "page").evidence }, ...rest()])), /flights\)\.evidence is missing/);
+  });
+
+  it("tells a price that wasn't found from a page that couldn't be read, and from none listed", () => {
+    const unpriced = (cause, line = {}) => withEvidence({ status: "unavailable", cause, source: "https://bags.example.com/fees", checkedAt: CHECKED, ...line }, "page");
+    const text = (...lines) => okResult(withCosts([flights(), ...lines, hotel(), greenFees(), car()])).telegramText;
+    assert.match(text({ item: "golf_bag", ...unpriced("unreadable") }), /golf bag fees unknown \(its page couldn't be read, which doesn't mean there is none\)/);
+    assert.match(text({ item: "golf_bag", ...unpriced("no_price") }), /golf bag fees unknown \(listed without a price\)/);
+    assert.match(text({ item: "golf_bag", status: "unavailable" }), /golf bag fees unknown(?: |;|\n)/);
+    const [none] = [unpricedFlightLine({ from: "CPH", to: "AGP", depart: "2027-01-12", returnDate: "2027-01-19", status: "no_results", url: flights().source, checkedAt: CHECKED })];
+    const noFlights = okResult(withCosts([none, ...rest()]));
+    assert.match(noFlights.telegramText, /flights unknown \(none listed for this search\)/);
+    assert.equal(optionA(noFlights).complete, false);
+    assert.equal(optionA(noFlights).lines[0].cause, "no_results");
+    for (const status of ["unreadable", "blocked", "skipped", "error", "mismatch"]) {
+      const line = unpricedFlightLine({ from: "CPH", to: "AGP", depart: "2027-01-12", returnDate: "2027-01-19", status, url: flights().source });
+      assert.equal(line.cause, "unreadable", `${status} never says there are no flights`);
+      assert.match(okResult(withCosts([line, ...rest()])).telegramText, /flights unknown \(its page couldn't be read, which doesn't mean there is none\)/);
+    }
+  });
+
+  it("takes why there is no price from the helper only", () => {
+    const line = withEvidence({ status: "unavailable", cause: "unreadable", source: "https://bags.example.com/fees", checkedAt: CHECKED }, "page");
+    const problem = (bag) => problemsOf(withCosts([flights(), { item: "golf_bag", ...bag }, hotel(), greenFees(), car()]));
+    assert.match(problem({ ...line, cause: "no_results" }), /golf_bag\)\.evidence doesn't fit this line/);
+    assert.match(problem({ status: "unavailable", cause: "no_results" }), /golf_bag\)\.cause comes only with a line from the flights or prices command/);
+    assert.match(problem({ ...golfBag(), cause: "no_price" }), /golf_bag\)\.cause comes only with/);
+    // "None listed" is for the search that said so, not for another trip.
+    const other = unpricedFlightLine({ from: "CPH", to: "FAO", depart: "2027-01-12", returnDate: "2027-01-19", status: "no_results", url: flights({ route: ["CPH", "FAO"] }).source, checkedAt: CHECKED });
+    assert.match(problemsOf(withCosts([other, ...rest()])), /search from CPH to FAO, not this trip's outbound route/);
+    const { cause, evidence, ...plain } = other;
+    assert.equal(okResult(withCosts([plain, ...rest()])).ok, true, "a link to look further says nothing about this trip");
+  });
+
+  it("marks a starting price, and what rests on it", () => {
+    const from = hotel({ from: true });
+    const result = okResult(withCosts([flights(), golfBag(), from, greenFees(), car()], {}, { request: { ...golfInput().request, budget: { amount: 20000, per: "trip" } } }));
+    assert.match(result.telegramText, /; hotel starting price only \(can be more for these dates\)/);
+    assert.match(result.telegramText, /Hotel\s+≥7 420\n[\s\S]*Total\s+≥\d/, "both the price and the total are at least that");
+    assert.match(result.telegramText, /amounts marked ≈ are approximate\. Amounts marked ≥ are at least that much\.\n/);
+    assert.doesNotMatch(okResult(golfInput()).telegramText, /≥/);
+    assert.match(result.telegramText, /Within your 20 000 SEK budget at the starting price, which can be more for these dates\./);
+    assert.equal(optionA(result).lines.find(({ item }) => item === "hotel").from, true);
+    assert.match(problemsOf(withCosts([flights(), golfBag(), hotel({ from: "yes" }), greenFees(), car()])), /hotel\)\.from can only be true, on an indicative price/);
+    assert.match(problemsOf(withCosts([flights(), golfBag(), greenFees(), hotel(), { ...car(), from: true }])), /car_rental\)\.from can only be true, on an indicative price/);
+  });
+});
+
+describe("the cheapest verified option beside the best value", () => {
+  const verified = (line) => read({ ...line, status: "verified", forDates: ["2027-01-12", "2027-01-19"], forParty: line.forParty ?? { adults: 1 }, includes: line.includes ?? ["as quoted"], basis: undefined, source: line.source ?? "https://cars.example.com/quote", checkedAt: CHECKED });
+  const sure = () => [golfBag(), hotel(), greenFees(), car()].map(verified);
+  const oneWays = (home) => [oneWay("2027-01-12"), oneWay("2027-01-19", { amount: home })];
+  const two = (a, b, option) =>
+    okResult(golfInput({ options: [golfOption({ costs: a }), golfOption({ id: "B", title: "Same coast", costs: b })], recommendation: { option, why: "Better flight times" } })).telegramText;
+  const lineOf = (text) => text.split("\n").find((line) => line.startsWith("Cheapest verified option")) ?? null;
+
+  it("shows both when they differ", () => {
+    const text = two([...oneWays(700), ...sure()], [...oneWays(900), ...sure()], "B");
+    assert.match(text, /Best overall value: B, Same coast\. Better flight times\. It costs 200 SEK more than A, the lowest complete total\./);
+    assert.match(lineOf(text), /^Cheapest verified option: A, Costa del Sol, ≈\d+ \d{3} SEK in all\.$/);
+    // A listing is cheaper, but its return flight isn't seen: it is no verified price.
+    const listed = two([flights({ amount: 1200 }), ...sure()], [...oneWays(900), ...sure()], "A");
+    assert.match(listed, /Best overall value: A, .*its final airfare still needs confirming/);
+    assert.match(lineOf(listed), /^Cheapest verified option: B, Same coast, ≈\d+ \d{3} SEK in all\.$/);
+  });
+
+  it("says when they are the same, and when no option is verified throughout", () => {
+    assert.equal(lineOf(two([...oneWays(700), ...sure()], [...oneWays(900), ...sure()], "A")), "Cheapest verified option: also A.");
+    assert.equal(lineOf(two([flights(), ...sure()], [...oneWays(900), golfBag(), hotel(), greenFees(), car()], "A")), "Cheapest verified option: none, as no option has every price verified.");
+    assert.equal(lineOf(okResult(golfInput()).telegramText), null, "one option needs no ranking");
+  });
+
+  it("never ranks on a starting price as if it were final", () => {
+    const text = two([...oneWays(700), golfBag(), hotel({ amount: 80, from: true }), greenFees(), car()], [...oneWays(900), golfBag(), hotel(), greenFees(), car()], "B");
+    assert.match(text, /more than A, the lowest listed total\. A's total has a starting price \(hotel\), which can be more for these dates\./);
+    assert.doesNotMatch(text, /lowest complete total/);
+    const picked = two([...oneWays(700), golfBag(), hotel({ amount: 80, from: true }), greenFees(), car()], [...oneWays(900), golfBag(), hotel(), greenFees(), car()], "A");
+    assert.match(picked, /It also has the lowest listed total, but it has a starting price \(hotel\), which can be more for these dates\./);
   });
 });
 
@@ -594,7 +718,33 @@ describe("flight schedules and convenience", () => {
   it("states plain facts for an ordinary schedule, with no inconvenience claimed", () => {
     const result = okResult(withCosts([outLeg(), homeLeg(), ...rest()]));
     assert.deepEqual(optionA(result).travel.notes, []);
-    assert.equal(lineOf(result.telegramText, "Travel:"), "Travel: 6 full days there; airport transfer time not checked.");
+    // Lands 14:50, leaves 18:45: 15:20–22:00 and 08:00–16:45, before any transfer.
+    assert.equal(
+      lineOf(result.telegramText, "Travel:"),
+      "Travel: 6 full days there, plus about 6 h of the arrival day and 8 h of the last day; airport transfer time not checked.",
+    );
+  });
+
+  it("counts the usable time on the travel days, less the transfers it knows, and never for a flight it hasn't seen", () => {
+    const travel = (result) => optionA(result).travel;
+    const known = okResult(golfWith([outLeg(), homeLeg()]));
+    assert.match(lineOf(known.telegramText, "Travel:"), /^Travel: 6 full days there, plus about 5 h of the arrival day and 7 h of the last day;/, "an hour's transfer each way");
+    assert.deepEqual(travel(known).usableHours, { arrivalDay: 5, lastDay: 7, transfersKnown: true });
+    assert.match(known.telegramText, /each drive taking as long either way, via the accommodation\. Hours of a travel day count 08:00–22:00, on the same terms\.\n/);
+    const city = okResult(withCosts([outLeg(), homeLeg(), hotel(), car()], { golf: undefined }, { request: { title: "City week", kind: "trip", travellers: 1, rooms: 1 } }));
+    assert.match(city.telegramText, /\nHours of a travel day count 08:00–22:00, from 30 min after landing until 2 h before the flight home, less the airport transfer where it is known\.\n/);
+    const early = okResult(golfWith([outLeg({ departTime: "19:40", arriveTime: "23:10" }), homeLeg({ departTime: "06:55", arriveTime: "10:35" })]));
+    assert.match(lineOf(early.telegramText, "Travel:"), /6 full days there, and none of the arrival day or the last day;/);
+    const half = okResult(golfWith([outLeg({ departTime: "19:40", arriveTime: "23:10" }), homeLeg()]));
+    assert.match(lineOf(half.telegramText, "Travel:"), /6 full days there, plus about 7 h of the last day and none of the arrival day;/);
+    const lateListing = okResult(golfWith([flights({ flight: outFlight({ departTime: "19:40", arriveTime: "23:10" }) })]));
+    assert.match(lineOf(lateListing.telegramText, "Travel:"), /6 full days there, and none of the arrival day;/);
+    const listing = okResult(golfWith([flights({ flight: outFlight() })]));
+    assert.match(lineOf(listing.telegramText, "Travel:"), /^Travel: 6 full days there, plus about 5 h of the arrival day;/);
+    assert.deepEqual(travel(listing).usableHours, { arrivalDay: 5, lastDay: null, transfersKnown: true });
+    // Landing the next morning, that is the arrival day.
+    const overnight = okResult(golfWith([outLeg({ departTime: "20:10", arriveDate: "2027-01-13", arriveTime: "08:20" }), homeLeg()]));
+    assert.match(lineOf(overnight.telegramText, "Travel:"), /5 full days there, plus about 12 h of the arrival day and 7 h of the last day/);
   });
 
   it("flags early starts, late and next-day arrivals, and long or overnight stops", () => {
@@ -687,7 +837,7 @@ describe("flight schedules and convenience", () => {
     const full = okResult(golfWith([outLeg({ departTime: "07:00", arriveTime: "10:30" }), homeLeg()]));
     assert.equal(
       lineOf(full.telegramText, "Golf days"),
-      "Golf days: A round may fit on arrival day, starting about 12:10; a round may fit on the last day, finishing by 15:35.",
+      "Golf days: A round may fit on arrival day, starting about 12:10; a round may fit on the last day, finishing by 15:35; up to 8 golf days in all.",
     );
     assert.match(
       full.telegramText,
@@ -780,7 +930,7 @@ describe("flight schedules and convenience", () => {
       pickA.telegramText,
       /It is also the lowest complete total\. B costs 500 SEK more for: flight home at 18:45 \(A: 06:55\); a round may fit on the last day \(A: none\)\./,
     );
-    assert.equal(lineOf(pickA.telegramText, "Golf days"), "Golf days: No round on arrival day (lands 14:50, dark by 18:24); no round on the last day (at the airport by 04:55, light from 08:28).");
+    assert.equal(lineOf(pickA.telegramText, "Golf days"), "Golf days: No round on arrival day (lands 14:50, dark by 18:24); no round on the last day (at the airport by 04:55, light from 08:28); up to 6 golf days in all.");
   });
 
   it("still lists what a better schedule gives when the totals are incomplete, with no price claim", () => {
@@ -835,16 +985,17 @@ describe("flight schedules and convenience", () => {
 
   // Every non-flight cost verified, so the flights decide the option's confidence.
   function verifiedRestFor() {
-    const verified = (line) => ({
-      ...line,
-      status: "verified",
-      forDates: ["2027-01-12", "2027-01-19"],
-      forParty: line.forParty ?? { adults: 1 },
-      includes: line.includes ?? ["as quoted"],
-      basis: undefined,
-      source: line.source ?? "https://cars.example.com/quote",
-      checkedAt: CHECKED,
-    });
+    const verified = (line) =>
+      read({
+        ...line,
+        status: "verified",
+        forDates: ["2027-01-12", "2027-01-19"],
+        forParty: line.forParty ?? { adults: 1 },
+        includes: line.includes ?? ["as quoted"],
+        basis: undefined,
+        source: line.source ?? "https://cars.example.com/quote",
+        checkedAt: CHECKED,
+      });
     return rest().map(verified);
   }
 
@@ -964,7 +1115,7 @@ describe("room sharing and party size", () => {
     const forTwo = [flights({ forParty: { adults: 2 } }), golfBag(), hotel({ forParty: { adults: 2, rooms: 1 } }), greenFees()];
     const bus = indicative("local_transport", { amount: 30, currency: "EUR", per: "trip", forParty: { adults: 1 } });
     assert.match(problemsOf(withCosts([...forTwo, bus, car()], {}, party)), /local_transport\) is a whole-trip price for 1 person, but 2 people are going/);
-    const verifiedTaxi = {
+    const verifiedTaxi = read({
       item: "airport_transfer",
       amount: 60,
       currency: "EUR",
@@ -975,7 +1126,7 @@ describe("room sharing and party size", () => {
       forDates: ["2027-01-12"],
       forParty: { adults: 1 },
       includes: ["both ways"],
-    };
+    });
     assert.match(
       problemsOf(withCosts([...forTwo, verifiedTaxi, indicative("course_transport", { amount: 100, currency: "EUR", per: "trip" })], {}, party)),
       /airport_transfer\) is a whole-trip price for 1 person/,
@@ -1529,7 +1680,7 @@ describe("flight lookups summary", () => {
     const summary = summarizeFlightLookups(
       [
         lookup(),
-        lookup({ from: "MMX", status: "no_listings", offers: [] }),
+        lookup({ from: "MMX", status: "no_results", offers: [] }),
         lookup({
           depart: "2026-11-20",
           returnDate: "2026-11-22",
@@ -1549,7 +1700,7 @@ describe("flight lookups summary", () => {
     const text = summary.telegramText;
     assert.match(text, /^Flights · 1 adult · round trip\nGoogle Flights, checked 15 Oct 2026, 14:00\n/);
     assert.match(text, /CPH → HEL, Fri 13 Nov – Sun 15 Nov: from 1 626 SEK\n  Outbound: Finnair, nonstop, 06:05–08:40 · 1 h 35 min/);
-    assert.match(text, /MMX → HEL, Fri 13 Nov – Sun 15 Nov: no fares listed for this search\./);
+    assert.match(text, /MMX → HEL, Fri 13 Nov – Sun 15 Nov: Google lists no flights for this search\./);
     assert.match(text, /CPH → HEL, Fri 20 Nov – Sun 22 Nov: from 1 480 SEK\n  Outbound: airBaltic, 1 stop via Riga/);
     assert.match(text, /  Nonstop outbound from 1 700 SEK: Finnair, nonstop/);
     assert.match(text, /Lowest listed: CPH → HEL, Fri 20 Nov – Sun 22 Nov, from 1 480 SEK for 1 adult \(airBaltic outbound\)\./);
@@ -1705,8 +1856,49 @@ describe("flight lookups summary", () => {
       adults: 1,
     }).telegramText;
     assert.match(text, /not checked \(redirected to consent\.google\.com\/m, which Hilla does not read\)/);
-    assert.match(text, /No fare could be read, so there is no verified flight price\. The links show live prices\./);
+    assert.match(text, /No fare could be read, which doesn't mean there are none\. The links show live prices\./);
     assert.match(text, /Search: \[Google Flights\]/);
+  });
+
+  it("never lets a page that couldn't be read, or has no prices, pass for no flights", () => {
+    const text = (...lookups) => summarizeFlightLookups(lookups, { adults: 1 }).telegramText;
+    const none = lookup({ status: "no_results", offers: [], reason: "The page says it has no flights for this search." });
+    const unreadable = lookup({ depart: "2026-11-20", returnDate: "2026-11-22", status: "unreadable", offers: [], reason: "The page was still loading its results." });
+    const unpriced = lookup({ status: "no_price", offers: [], reason: "The page lists flights, but without a price." });
+
+    assert.match(text(none), /: Google lists no flights for this search\.\n\nGoogle lists no flights for these dates\. Other dates or airports may have some, and the links show other sites\./);
+    assert.match(text(unpriced), /: flights listed, but without a price\.\n\nNo fare could be read, which doesn't mean there are none\./);
+    const mixed = text(none, unreadable);
+    assert.match(mixed, /Fri 20 Nov – Sun 22 Nov: not read \(the page was still loading its results\), so there may be flights\./);
+    assert.match(mixed, /No fare could be read, which doesn't mean there are none\./, "one search with none says nothing about the other");
+    for (const each of [none, unreadable, unpriced]) assert.doesNotMatch(text(each), /SEK for|verified/);
+    for (const status of ["blocked", "skipped", "error", "mismatch"]) assert.doesNotMatch(text(lookup({ status, offers: [], reason: "x" })), /no flights/i, status);
+  });
+
+  it("says what the lowest fare is the lowest of", () => {
+    const failed = lookup({ from: "MMX", status: "blocked", offers: [], reason: "Redirected to consent.google.com/m, which Hilla does not read." });
+    assert.match(summarizeFlightLookups([lookup(), failed], { adults: 1 }).telegramText, /\nLowest listed: .*\nThat is the lowest of what I could read: 1 of the 2 searches couldn't be read, so there may be lower fares\.\n/);
+    assert.doesNotMatch(summarizeFlightLookups([lookup(), lookup({ from: "MMX", status: "no_results", offers: [] })], { adults: 1 }).telegramText, /lowest of what I could read/, "that one was read");
+    const some = (unread) => summarizeFlightLookups([lookup({ unread })], { adults: 1 }).telegramText;
+    assert.match(some({ count: 3, lower: null }), /\n {2}3 more fares there couldn't be read\.\n/);
+    assert.match(some({ count: 1, lower: 1200 }), /\n {2}1 more fare there couldn't be read, from 1 200 SEK\.\n/);
+  });
+
+  it("gives every search a line for compare, with why it has no price", () => {
+    const results = [lookup(), lookup({ status: "no_results", offers: [] })];
+    const [priced] = summarizeFlightLookups(results, { adults: 1 }).costLines;
+    assert.match(priced.evidence, /^fare-[0-9a-f]{16}$/);
+    const none = unpricedFlightLine(results[1]);
+    assert.deepEqual({ ...none, evidence: undefined }, {
+      item: "flights",
+      status: "unavailable",
+      cause: "no_results",
+      source: results[1].url,
+      checkedAt: results[1].checkedAt,
+      forDates: ["2026-11-13", "2026-11-15"],
+      evidence: undefined,
+    });
+    assert.match(none.evidence, /^fare-[0-9a-f]{16}$/);
   });
 
   it("drops fares whose names carry links or instructions", () => {

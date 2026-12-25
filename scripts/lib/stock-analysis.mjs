@@ -328,7 +328,7 @@ export function numberOnPage(value, numbers, unit = null) {
   return Boolean(units) && (unit === null || units.has(null) || units.has(unit));
 }
 
-const DATE_MONTHS = {
+export const DATE_MONTHS = {
   en: ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"],
   sv: ["januari", "februari", "mars", "april", "maj", "juni", "juli", "augusti", "september", "oktober", "november", "december"],
   fi: ["tammikuuta", "helmikuuta", "maaliskuuta", "huhtikuuta", "toukokuuta", "kesäkuuta", "heinäkuuta", "elokuuta", "syyskuuta", "lokakuuta", "marraskuuta", "joulukuuta"],
@@ -429,7 +429,7 @@ const wordsOf = (name) => name.normalize("NFC").match(/\p{L}+|\p{N}+/gu) ?? [];
  * The numbers beside a figure's name on a page, in the same sentence or table row and near it: those after it, or
  * those before it when none comes after. Null when the page doesn't have the name.
  */
-function numbersBeside(label, text) {
+export function numbersBeside(label, text) {
   // A long word may have another ending: "nettoomsättning", "Nettoomsättningen".
   const words = wordsOf(label).map((word) => (word.length < 5 ? word : `${word}\\p{L}{0,3}`));
   const name = new RegExp(`(?<![\\p{L}\\p{N}])${words.join("[^\\p{L}\\p{N}]*")}(?![\\p{L}\\p{N}])`, "giu");
