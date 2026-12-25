@@ -2,6 +2,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { CAPABILITIES } from "../scripts/lib/capabilities.mjs";
+import { isFood, namesOfIngredient } from "../scripts/lib/food-words.mjs";
+import { nameOf } from "../scripts/lib/memory-names.mjs";
 import { memoryCategories } from "../scripts/lib/memory.mjs";
 
 const agents = JSON.parse(readFileSync("config/agents.json", "utf8"));
@@ -518,6 +520,27 @@ describe("agent configuration", () => {
     }
   });
 
+  it("asks before a dish with wine or beer in it is planned", () => {
+    const guide = readFileSync("agents/personal/guides/weekly-plan.md", "utf8");
+    assert.match(guide, /- A recipe with wine, beer or spirits in it, also one the user sends: ask whether such dishes are fine for them before it goes in, unless they or a memory have said so\./);
+    const { weeklyMealPlan } = JSON.parse(readFileSync("config/food-planning.json", "utf8"));
+    for (const meal of weeklyMealPlan.meals) assert.deepEqual(meal.ingredients.filter((ingredient) => isFood("alcohol", namesOfIngredient(ingredient))), [], `${meal.id} is planned without asking`);
+  });
+
+  it("writes to the user in their own language, whatever a helper's is", () => {
+    const { promptDir } = agents.find((agent) => agent.id === "personal");
+    const prompt = readFileSync(`${promptDir}/AGENTS.md`, "utf8");
+    const section = prompt.slice(prompt.indexOf("Language:"), prompt.indexOf("Todoist task writing:"));
+
+    assert.match(section, /in the language of their latest message, English, Swedish or Finnish, unless they asked for another/);
+    assert.match(section, /questions, approval prompts, errors and status as much as for answers/);
+    assert.match(section, /goes to memory as `tone\/message-language`/);
+    assert.match(section, /all of it, in its order, with the same names, amounts, dates, links, commands and quotes from sources/);
+    assert.match(section, /`Word for word`, `exactly` and `unchanged` then mean that nothing else is added, left out or reworded/);
+    assert.ok(Buffer.byteLength(section) < 700, `language section is ${Buffer.byteLength(section)} bytes`);
+    assert.deepEqual(nameOf({ category: "tone", key: "message-language" }), { category: "tone", key: "message-language" });
+  });
+
   it("keeps the health agent out of weekly plan task creation", () => {
     const healthAgent = agents.find((agent) => agent.id === "health");
     const prompt = readFileSync(`${healthAgent.promptDir}/AGENTS.md`, "utf8");
@@ -532,7 +555,7 @@ describe("agent configuration", () => {
     // Personal answers every Telegram message itself, so it carries the short form.
     assert.match(personal, /A workout or mobility session names every exercise with sets × reps or hold time, rest, side and total minutes, never just `stretch 15 minutes`; a plain reminder stays plain\./);
     assert.match(personal, /A recipe is in Swedish \(Finnish if asked\) whatever the source's language, with portions, every amount in g, dl, msk, tsk, st or °C \(convert cups, oz, lb and °F; ask when an amount is missing\) and numbered steps\./);
-    assert.match(personal, /A grocery list holds only what planned dishes need plus items the user names, never top-ups or backup food\./);
+    assert.match(personal, /A grocery list holds only what planned dishes need plus items the user names, never top-ups, backup food or alcoholic drinks\./);
 
     assert.match(health, /names each exercise or movement with sets × repetitions or hold time, rest where useful, which side, a short warm-up and the total minutes/);
     assert.match(health, /Never invent weights or medical restrictions\. Keep leg work light the day before a golf round or competition\./);
@@ -541,7 +564,7 @@ describe("agent configuration", () => {
     assert.match(health, /cups to dl \(never a cup of flour to grams\)/);
     assert.match(health, /If an amount or step is missing or cannot be converted reliably, ask instead of guessing\./);
     assert.match(health, /Build a grocery list only from the meals actually planned, scaled to their portions, plus items the user names\./);
-    assert.match(health, /Never add optional top-ups, backup meals, snacks or extra shopping "just in case"\./);
+    assert.match(health, /Never add optional top-ups, backup meals, snacks, alcoholic drinks or extra shopping "just in case"\./);
     assert.doesNotMatch(health, /backup meals\.\n|Keep healthy convenience foods available|Include easy backup options/);
   });
 

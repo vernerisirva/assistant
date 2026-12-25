@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { copyAgentSkills, prepareAgentWorkspaces } from "../scripts/render-openclaw-config.mjs";
@@ -634,10 +634,15 @@ describe("travel safety boundaries", () => {
       for (const from of imports(`scripts/lib/${name}.mjs`)) assert.match(from, /^(?:node:(?:crypto|net|dns\/promises)|\.\/(?:stock-(?:http|analysis|events|identity)|date-words|text-safety|travel-(?:deals|evidence))\.mjs)$/, `${name} imports ${from}`);
       assert.doesNotMatch(code(`scripts/lib/${name}.mjs`), /\bimport\(|require\(|process\.env|writeFile|appendFile|unlink|child_process/, name);
     }
-    for (const name of ["text-safety", "date-words"]) assert.deepEqual(imports(`scripts/lib/${name}.mjs`), [], `${name} is pure: no imports at all`);
+    assert.deepEqual(imports("scripts/lib/text-safety.mjs"), [], "pure: no imports at all");
+    // The names of months and days, and how a text is worded in the user's language: words, and no more than that.
+    assert.deepEqual(imports("scripts/lib/date-words.mjs"), ["./wording.mjs"]);
+    assert.deepEqual(imports("scripts/lib/wording.mjs"), ["node:async_hooks", "./texts/index.mjs"]);
+    const texts = readdirSync("scripts/lib/texts").map((name) => `scripts/lib/texts/${name}`);
+    for (const path of texts) for (const from of imports(path)) assert.ok(texts.includes(join("scripts/lib/texts", from)), `${path} imports ${from}`);
     assert.deepEqual(imports("scripts/lib/travel-sources.mjs"), [], "network only through the injected fetch");
     assert.doesNotMatch(code("scripts/lib/redact.mjs") + code("scripts/lib/config.mjs") + code("scripts/lib/env.mjs"), /\bimport\(|require\(|writeFile|appendFile|unlink|child_process|\bfetch\b/);
-    for (const path of ["scripts/travel.mjs", "scripts/lib/travel-deals.mjs", "scripts/lib/travel-sources.mjs", "scripts/lib/text-safety.mjs", "scripts/lib/date-words.mjs"]) {
+    for (const path of ["scripts/travel.mjs", "scripts/lib/travel-deals.mjs", "scripts/lib/travel-sources.mjs", "scripts/lib/text-safety.mjs", "scripts/lib/date-words.mjs", "scripts/lib/wording.mjs", ...texts]) {
       assert.doesNotMatch(code(path), /\bimport\(|require\(|process\.env|writeFile|appendFile|unlink|child_process/, path);
     }
     assert.doesNotMatch(code("scripts/lib/travel-deals.mjs") + code("scripts/lib/text-safety.mjs"), /\bfetch\b/, "compare, dates and links never touch the network");

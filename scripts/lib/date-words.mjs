@@ -1,9 +1,12 @@
 /**
- * The names of months and weekdays in the user's languages: English, Swedish and Finnish.
+ * The names of months and weekdays in the user's languages: English, Swedish and Finnish, and how a text for the user
+ * writes a day in each (`dayText`, `momentText`).
  *
  * A Finnish month is in the form a date has, "12. tammikuuta". A word is read in any case, whole or short as calendars
  * write it, and one that only begins like a name ("decimeters", "junior") is none.
  */
+import { capital, currentLanguage } from "./wording.mjs";
+
 export const MONTH_NAMES = Object.freeze({
   en: ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"],
   sv: ["januari", "februari", "mars", "april", "maj", "juni", "juli", "augusti", "september", "oktober", "november", "december"],
@@ -35,4 +38,44 @@ export function monthOf(word, { isWhole = false } = {}) {
 export function weekdayOf(word) {
   const index = WEEKDAYS.findIndex((name) => name.test(word));
   return index < 0 ? null : index;
+}
+
+const SHORT_MONTHS = MONTH_NAMES.en.map((name) => capital(name.slice(0, 3)));
+const SHORT_WEEKDAYS = {
+  en: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+  sv: ["mån", "tis", "ons", "tors", "fre", "lör", "sön"],
+  fi: ["ma", "ti", "ke", "to", "pe", "la", "su"],
+};
+
+/** A YYYY-MM-DD day: "1 Mar 2027", "1 mars 2027", "1.3.2027". */
+export function dayText(date, { withYear = true } = {}) {
+  const [year, month, day] = date.split("-").map(Number);
+  const language = currentLanguage();
+  if (language === "fi") return `${day}.${month}.${withYear ? year : ""}`;
+  return `${day} ${language === "sv" ? MONTH_NAMES.sv[month - 1] : SHORT_MONTHS[month - 1]}${withYear ? ` ${year}` : ""}`;
+}
+
+/** The days from one to another: "28 Sep–4 Oct", "28 september–4 oktober", "28.9.–4.10." */
+export const daysText = (from, to) => [from, to].map((date) => dayText(date, { withYear: false })).join("–");
+
+/** "Thu", "tors", "to" for a YYYY-MM-DD day. */
+export const weekdayText = (date) => SHORT_WEEKDAYS[currentLanguage()][(new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7];
+
+/** A day with its weekday, and an HH:mm time when there is one: "Thu 31 Dec 2026, 12:00", "tors 31 december 2026 kl. 12.00", "to 31.12.2026 klo 12.00". */
+export function deadlineText({ day, time }) {
+  const clock = time && { en: `, ${time}`, sv: ` kl. ${time.replace(":", ".")}`, fi: ` klo ${time.replace(":", ".")}` }[currentLanguage()];
+  return `${weekdayText(day)} ${dayText(day)}${clock || ""}`;
+}
+
+/** When something happens, as a sentence says it: "21:00 on Saturday 26 Sep", "lördag 26 september kl. 21.00", "lauantaina 26.9. klo 21.00". */
+export function momentText(iso, { timezone }) {
+  const format = new Intl.DateTimeFormat("en-US", { timeZone: timezone, weekday: "long", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const { weekday, year, month, day, hour, minute } = Object.fromEntries(format.formatToParts(new Date(iso)).map(({ type, value }) => [type, value]));
+  const date = dayText(`${year}-${month}-${day}`, { withYear: false });
+  const index = weekdayOf(weekday);
+  return {
+    en: `${hour}:${minute} on ${weekday} ${date}`,
+    sv: `${WEEKDAY_NAMES.sv[index]} ${date} kl. ${hour}.${minute}`,
+    fi: `${WEEKDAY_NAMES.fi[index]}na ${date} klo ${hour}.${minute}`,
+  }[currentLanguage()];
 }

@@ -16,9 +16,11 @@
  * with a source outside Todoist, still passes: that judgement is the
  * assistant's.
  */
-import { daysBetween, formatDeadline, localDay, readDeadline } from "./notice-deadline.mjs";
+import { deadlineText } from "./date-words.mjs";
+import { daysBetween, localDay, readDeadline } from "./notice-deadline.mjs";
 import { maskCredentialShapes } from "./redact.mjs";
 import { cleanLine, comparableText } from "./text-safety.mjs";
+import { inLanguage, t } from "./wording.mjs";
 
 /** What may make a scheduled routine write to the user. A plan already in Todoist is none of these. */
 export const ATTENTION_KINDS = Object.freeze(["decision", "change", "deadline", "approval", "conflict", "failure", "opportunity", "risk"]);
@@ -42,10 +44,11 @@ const LONG_PASSED_DAYS = 60;
  * @param owed what Hilla itself waits for, which is added to the findings: `{ whatChanged, whyItMatters, decision }`, or
  *   null when that isn't known
  * @param final the assistant has had its chance to correct this
+ * @param language the one the user reads
  * @returns `text` to send; `problems`, what to correct first, as lines (empty when `final`); `included`, `dropped` with
  *   reasons, and `findings`, what the text holds, for the log
  */
-export function buildRoutineNotice(routineId, findings, { timezone, now = new Date(), sent = [], owed = null, final = false }) {
+export function buildRoutineNotice(routineId, findings, { timezone, now = new Date(), sent = [], owed = null, final = false, language }) {
   if (!findings || typeof findings !== "object" || !Array.isArray(findings.items)) {
     throw new Error('Findings must be a JSON object like {"items": []}.');
   }
@@ -67,7 +70,7 @@ export function buildRoutineNotice(routineId, findings, { timezone, now = new Da
 
   return {
     routineId,
-    text: included.length > 0 ? noticeText(included) : "NO_REPLY",
+    text: included.length > 0 ? inLanguage(language, () => noticeText(included)) : "NO_REPLY",
     included: included.length,
     dropped,
     problems: final ? [] : problems.map(({ index, item, fixes }) => `Finding ${index + 1}${item?.kind ? ` (${item.kind})` : ""}: ${fixes.map(({ text }) => text).join("; ")}.`),
@@ -141,7 +144,7 @@ function checkFinding(raw, { now, timezone, today, owed, final }) {
   }
   if (item.deadline?.passed && ENDS_WITH_DEADLINE.has(item.kind)) {
     if (final || daysBetween(item.deadline.day, today) <= LONG_PASSED_DAYS) return leftOut("passed", "the deadline has passed");
-    fix("deadline", `${formatDeadline(item.deadline)} passed long ago: check the year, or leave the finding out`);
+    fix("deadline", `${deadlineText(item.deadline)} passed long ago: check the year, or leave the finding out`);
   }
   return { item, leftOut: null, fixes };
 }
@@ -185,21 +188,26 @@ const wordsOf = (text) => [...new Set(comparableText(text).split(/[^\p{L}\p{N}]+
 function noticeText(items) {
   const full = items.slice(0, NOTICE_LIMITS.items).map((item) =>
     [
-      `What changed: ${item.whatChanged}`,
-      ...(item.whyItMatters ? [`Why it matters: ${item.whyItMatters}`] : []),
-      ...(item.decision ? [`Decision needed: ${item.decision}`] : []),
-      ...deadlineLine(item).map((line) => `Deadline: ${line}`),
-      ...(item.source ? [`Source: ${item.source}`] : item.reasons.includes("source") ? ["Source: not given, so check it first"] : []),
-    ].join("\n"),
+      t`What changed: ${item.whatChanged}`,
+      item.whyItMatters && t`Why it matters: ${item.whyItMatters}`,
+      item.decision && t`Decision needed: ${item.decision}`,
+      deadlineLine(item),
+      item.source ? t`Source: ${item.source}` : item.reasons.includes("source") && t`Source: not given, so check it first`,
+    ]
+      .filter(Boolean)
+      .join("\n"),
   );
-  const rest = items.slice(NOTICE_LIMITS.items).map((item) => `- ${item.whatChanged}${deadlineLine(item).map((line) => ` Deadline: ${line}.`).join("")}`);
-  return [...full, ...(rest.length > 0 ? [["Also:", ...rest].join("\n")] : [])].join("\n\n");
+  const rest = items.slice(NOTICE_LIMITS.items).map((item) => {
+    const deadline = deadlineLine(item);
+    return `- ${item.whatChanged}${deadline ? ` ${deadline}.` : ""}`;
+  });
+  return [...full, ...(rest.length > 0 ? [[t`Also:`, ...rest].join("\n")] : [])].join("\n\n");
 }
 
 function deadlineLine({ kind, deadline }) {
-  if (!deadline) return kind === "deadline" ? ["not known, so check it"] : [];
-  if (deadline.words) return [`“${deadline.words}” as it was written, so check the date`];
-  return [`${formatDeadline(deadline)}${deadline.passed ? " (passed)" : ""}`];
+  if (!deadline) return kind === "deadline" ? t`Deadline: not known, so check it` : null;
+  if (deadline.words) return t`Deadline: “${deadline.words}” as it was written, so check the date`;
+  return deadline.passed ? t`Deadline: ${deadlineText(deadline)} (passed)` : t`Deadline: ${deadlineText(deadline)}`;
 }
 
 function shortened(text, limit) {

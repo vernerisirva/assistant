@@ -11,6 +11,12 @@ import { isSameKey } from "./memory-guard.mjs";
 import { cleanLine, comparableText } from "./text-safety.mjs";
 
 const NORMAL = "(?:normal|usual|regular|typical|vanliga?|ordinarie|normala?|normaali|tavallinen)";
+// What Hilla writes to the user.
+const MESSAGES = {
+  en: "messages?|repl(?:y|ies)|responses?|answers?|conversations?|chats?|communications?",
+  sv: "meddelande|svar|chatt?|konversation|kommunikation",
+  fi: "viesti(?:en|nnan)?|vastau(?:s|sten)|keskustelu(?:n|jen)?|chatin",
+};
 // The preferences that code reads, and what else they are called: "<category> <key>" in plain letters. One filed in another
 // category counts only when its key says enough by itself.
 const SETTINGS = [
@@ -19,6 +25,7 @@ const SETTINGS = [
   ["golf", "cue-word", "(?:golf|\\w+ golf) (?:swing )?(?:cue(?: ?word)?|cue ?ord|nyckelord|avainsana)"],
   ["work", "deep-work-block", "work (?:deep ?work blocks?|djupt? ?arbet(?:e|s)? ?(?:block|pass)|syvan? ?tyon? ?(?:jakso|blokki))"],
   ["sleep", "target-wake-time", "sleep (?:(?:target|goal|mal|tavoite) ?)?(?:wake ?(?:up )?time|(?:upp)?vac?kningstid|heraamisaika|heratysaika)"],
+  ["tone", "message-language", `tone (?:(?:preferred|default|standard) ?)?(?:language|sprak|kieli)|\\w+ (?:${MESSAGES.en}) languages?|\\w+ languages? (?:of|for|in) (?:all )?(?:${MESSAGES.en})|\\w+ (?:${MESSAGES.sv})s? ?sprak(?:et)?|\\w+ sprak(?:et)? (?:i|for|pa) (?:alla )?(?:${MESSAGES.sv})(?:en|et|n|na)?|\\w+ (?:${MESSAGES.fi}) ?kieli`],
 ].map(([category, key, called]) => ({ name: { category, key }, called: new RegExp(`^(?:${called})$`) }));
 // "My normal golf week" is the normal golf week.
 const MINE = new Set(["my", "the", "min", "mitt", "mina", "minun", "oma", "omat"]);

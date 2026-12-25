@@ -57,6 +57,7 @@ import { EVIDENCE_TEXT, TYPE_TEXT } from "./stock-sources.mjs";
 import { WATCH_ID_PATTERN, assertPlainDir, checkStockText, ensurePrivateDir, isLink, resolveStockWatchDir, resolveWatched } from "./stock-watchlist.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
 import { isUnsettled, reconcileOutbox, tellOfLastDay } from "./watch-messages.mjs";
+import { t } from "./wording.mjs";
 
 export const ALERTS_SCHEMA_VERSION = 1;
 export const ALERT_REQUEST_PATTERN = /^rq-[0-9a-f]{8}$/;
@@ -1044,6 +1045,13 @@ function alertPlan(item, { now, settings, ignoreAge = false }) {
 
 // --- The run ---------------------------------------------------------------------------------------
 
+const lastDayWords = () => ({
+  over: t`Stock alerts have stopped`,
+  soon: t`Stock alerts end soon`,
+  noLonger: t`I no longer check your stocks for news`,
+  afterwards: t`After that I won't check your stocks for news.`,
+});
+
 /**
  * The alert phase of one scheduled run. Returns the text to print (NO_REPLY
  * when nothing is due) and a report in counts. `scheduled: false` previews
@@ -1120,7 +1128,7 @@ export async function runStockAlerts({
   const lastDay =
     paused || quiet
       ? { told: global.notices.lastDay ?? null, text: null }
-      : tellOfLastDay(global.notices.lastDay, { entry: policy.stockMonitoring, today, now, runs, maxAttempts: settings.delivery.maxAttempts, messages: "Stock alerts", work: "check your stocks for news" });
+      : tellOfLastDay(global.notices.lastDay, { entry: policy.stockMonitoring, today, now, runs, maxAttempts: settings.delivery.maxAttempts, words: lastDayWords });
   if (!authorization.authorized) {
     if (scheduled) alertStore.mutateGlobal((current) => ({ ...current, notices: { ...current.notices, lastDay: lastDay.told } }));
     return { text: lastDay.text ?? "NO_REPLY", report, sections: [] };

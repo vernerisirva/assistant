@@ -30,6 +30,7 @@ import { owedApprovals } from "./lib/pending.mjs";
 import { waitsForMorning } from "./lib/quiet-hours.mjs";
 import { privateValues, reportCliError } from "./lib/redact.mjs";
 import { routineJobName } from "./lib/routine-cron.mjs";
+import { userLanguage } from "./lib/user-language.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -83,6 +84,7 @@ export async function runRoutineCli(
     outbox = NO_OUTBOX,
     jobs = NO_JOBS,
     owed = () => null,
+    language = () => "en",
   } = {},
 ) {
   const parsed = parseRoutineArgs(argv);
@@ -121,7 +123,7 @@ export async function runRoutineCli(
     const findings = await readFindings(stdin);
     const run = { from: routineJobName(routineId), now: at, runMs: ONE_RUN_MS };
     const waiting = outbox.read().filter(({ from }) => from === run.from).map((message) => message.at);
-    const context = { timezone, now: at, sent: log.sentBefore({ routineId, now: at, timezone, waiting }), owed: owed({ now: at, timezone }) };
+    const context = { timezone, now: at, sent: log.sentBefore({ routineId, now: at, timezone, waiting }), owed: owed({ now: at, timezone }), language: language() };
     const submitted = Array.isArray(findings?.items) ? findings.items.length : 0;
     const keep = (status, { text }) => (text === "NO_REPLY" ? outbox.forget(run) : outbox.keep({ ...run, text, status }));
     let notice = buildRoutineNotice(routineId, findings, { ...context, final: log.isCorrection({ routineId, now: at }) });
@@ -148,6 +150,7 @@ export async function runRoutineCli(
     now: routineNow ?? new Date().toISOString(),
     scheduled,
     sent: scheduled ? log.sentBefore({ routineId, now: at, timezone }) : [],
+    ...(scheduled ? { language: language() } : {}),
   });
 }
 
@@ -170,6 +173,7 @@ function live() {
     outbox: createOutbox({ stateDir }),
     jobs: createJobLookup(createGatewayCron({ root: projectRoot, env })),
     owed: ({ now, timezone }) => owedApprovals({ stateDir, now, timezone, secrets: privateValues({ env }) }),
+    language: () => userLanguage({ stateDir, memoryPath: process.env.ASSISTANT_MEMORY_PATH || defaultMemoryPath }),
   };
 }
 

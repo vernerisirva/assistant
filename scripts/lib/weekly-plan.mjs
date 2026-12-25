@@ -57,8 +57,8 @@ import {
   setOptional,
   withoutRefusedGolfChanges,
 } from "./golf-week.mjs";
+import { momentText } from "./date-words.mjs";
 import {
-  MONTHS,
   addDays,
   assertIsoDate,
   formatWeekLabel,
@@ -143,21 +143,7 @@ export function computeReviewDeadline(
 
 /** "21:00 on Saturday 26 Sep" in the plan timezone. */
 export function formatLocalDateTime(iso, timezone = WEEKLY_PLAN_TIMEZONE) {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: timezone,
-      weekday: "long",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    })
-      .formatToParts(new Date(iso))
-      .map((part) => [part.type, part.value]),
-  );
-  return `${parts.hour}:${parts.minute} on ${parts.weekday} ${Number(parts.day)} ${MONTHS[Number(parts.month) - 1]}`;
+  return momentText(iso, { timezone });
 }
 
 // ---------------------------------------------------------------------------

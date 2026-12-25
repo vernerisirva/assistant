@@ -76,6 +76,8 @@ import { changedJobs, createGatewayCron, createProjectOpenClawRunner, publicCron
 import { withOutcome } from "./lib/approval-log.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
 import { reportCliError } from "./lib/redact.mjs";
+import { userLanguage } from "./lib/user-language.mjs";
+import { inLanguage } from "./lib/wording.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -201,10 +203,10 @@ export async function runContractsCli(argv, overrides = {}) {
     case "research-brief":
       return brief(options, context);
     case "research-submit":
-      return submitResearch({ store, watchStore: context.watchStore, input: await readJsonInput(context.stdin), now, today });
+      return submitResearch({ store, watchStore: context.watchStore, input: await readJsonInput(context.stdin), now, today, language: context.language() });
     case "offers": {
       const record = store.read(options.id);
-      return { contractId: record.id, ...latestComparison({ record, state: context.watchStore.read(record.id), today }) };
+      return { contractId: record.id, ...inLanguage(context.language(), () => latestComparison({ record, state: context.watchStore.read(record.id), today })) };
     }
     case "alerts":
       return { alerts: recentAlerts({ store, watchStore: context.watchStore, now, days: options.days ?? 30 }), guidance: "Match the user's reply to the alert it answers; ask if more than one could fit." };
@@ -232,6 +234,7 @@ function createContext(
   const timezone = resolvedEnv.ASSISTANT_TIMEZONE || CONTRACT_TIMEZONE;
   const watchStore = createWatchStore({ stateDir: registerDir });
   let cronCache;
+  let language;
   const loadedSchedules = () => schedules ?? readJson(projectPath(root, "config/schedules.json"));
   return {
     root,
@@ -245,6 +248,7 @@ function createContext(
     store: createContractStore({ stateDir: registerDir }),
     watchStore,
     questions: liveQuestions({ root, env: resolvedEnv, stateDir: baseStateDir }),
+    language: () => (language ??= userLanguage({ stateDir: baseStateDir, memoryPath: resolvedEnv.ASSISTANT_MEMORY_PATH || join(baseStateDir, "memory/preferences.json") })),
     policy: () => policy ?? readJson(projectPath(root, "config/approval-policy.json")),
     schedules: loadedSchedules,
     settings: () => contractWatchSettings(loadedSchedules()),
@@ -297,6 +301,7 @@ async function watch(options, context) {
     watchStore: context.watchStore,
     settings: context.settings(),
     policy: context.policy(),
+    language: context.language(),
     now: context.now,
     runAgent: context.runAgent,
     scheduled,
@@ -398,6 +403,7 @@ async function watchSelftest(options, context) {
     watchStore,
     settings: context.settings(),
     policy: context.policy(),
+    language: context.language(),
     now,
     runAgent: context.runAgent,
     scheduled: true,
@@ -421,7 +427,7 @@ function brief(options, context) {
     if (state?.research?.requestId !== options.request) continue;
     if (state.research.status !== "requested") return { ok: false, status: "closed", message: `Research request ${options.request} is no longer open. Reply exactly NO_REPLY.` };
     const record = context.store.read(contractId);
-    return { ok: true, ...researchBrief(record, state, { today: context.today }), submit: `npm run --silent contracts -- research-submit${options.selftest ? " --selftest" : ""} --json-stdin` };
+    return { ok: true, ...researchBrief(record, state, { today: context.today, language: context.language() }), submit: `npm run --silent contracts -- research-submit${options.selftest ? " --selftest" : ""} --json-stdin` };
   }
   return { ok: false, status: "not_found", message: `No research request ${options.request} is open. Reply exactly NO_REPLY.` };
 }

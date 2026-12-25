@@ -10,8 +10,6 @@
  * notice shows the words as they were written.
  */
 const DAY_MS = 86_400_000;
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 // English, Swedish and Finnish, each month whole or cut short, and Finnish with its endings: "joulukuuta".
 const MONTH_WORDS = [
@@ -87,12 +85,6 @@ export function readDeadline(value, { now = new Date(), timezone }) {
     return atLocalTime(date, time.clock, timezone);
   }
   return null;
-}
-
-/** "Thu 31 Dec 2026, 12:00" */
-export function formatDeadline({ day, time }) {
-  const date = new Date(`${day}T00:00:00Z`);
-  return `${WEEKDAYS[date.getUTCDay()]} ${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}${time ? `, ${time}` : ""}`;
 }
 
 /** The user's calendar day at an instant. */

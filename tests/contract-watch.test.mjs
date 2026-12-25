@@ -14,6 +14,8 @@ import {
   contractWatchJobMismatches,
   contractWatchSettings,
   createWatchStore,
+  emptyWatchState,
+  evaluateContract,
   planContractWatchInstall,
   recentAlerts,
   researchBrief,
@@ -27,6 +29,8 @@ import { reconcileOutbox } from "../scripts/lib/watch-messages.mjs";
 import { classifyQuietJob } from "../scripts/lib/quiet-ops.mjs";
 import { createLiveCron, normalizeCronRun } from "../scripts/lib/live-cron.mjs";
 import { parseContractsArgs, runContractsCli } from "../scripts/contracts.mjs";
+import { chatRecord } from "./fixtures/chat-record.mjs";
+import { englishIn } from "./fixtures/english-left.mjs";
 
 const SCHEDULES = JSON.parse(readFileSync("config/schedules.json", "utf8"));
 const POLICY = Object.freeze({ contractRenewalWatch: { enabled: true } });
@@ -723,14 +727,165 @@ describe("renewal watch: security", () => {
 
   it("reaches nothing but its own folder, the injected research turn and the scheduler's history", () => {
     const allowed = {
-      "contract-watch": ["./contract-dates.mjs", "./contract-offers.mjs", "./contracts.mjs", "./state-file.mjs", "./watch-messages.mjs", "node:crypto", "node:fs", "node:path"],
-      "watch-messages": ["./contract-dates.mjs"],
+      "contract-watch": ["./contract-dates.mjs", "./contract-offers.mjs", "./contracts.mjs", "./state-file.mjs", "./watch-messages.mjs", "./wording.mjs", "node:crypto", "node:fs", "node:path"],
+      "watch-messages": ["./contract-dates.mjs", "./wording.mjs"],
+      wording: ["./texts/index.mjs", "node:async_hooks"],
     };
     for (const [name, modules] of Object.entries(allowed)) {
       const source = readFileSync(`scripts/lib/${name}.mjs`, "utf8");
       const imports = [...source.matchAll(/^import [\s\S]*? from "([^"]+)";$/gm)].map((match) => match[1]).sort();
       assert.deepEqual(imports, modules, name);
       assert.doesNotMatch(source, /createTodoistClient|todoist\.mjs|memory\.mjs|preferences\.json|gmail|fetch\(|"message", "send"|"--deliver"/, name);
+    }
+  });
+});
+
+describe("renewal watch: in the user's language", () => {
+  const CONTRACTS = [
+    { ...carInsurance, nextPrice: sek(6300) },
+    {
+      category: "broadband", provider: "Fiberbolaget", currentPrice: sek(449, "month"), nextPrice: sek(549, "month"), discountEndDate: "2027-02-01", renewalDate: "none", bindingEndDate: "2027-02-01",
+      noticePeriod: { value: 1, unit: "months", verified: false }, terms: { downloadMbps: 250, uploadMbps: 250 }, monitor: true,
+    },
+    {
+      category: "electricity", provider: "Elbolaget", bindingEndDate: "2027-02-10", noticePeriod: { value: 14, unit: "days", verified: true },
+      terms: { priceModel: "spot", markupOrePerKwh: 6, monthlyFeeSek: 45 }, monitor: true,
+    },
+    { category: "mobile", provider: "Mobilbolaget", currentPrice: sek(249, "month"), renewalDate: "2027-04-01", autoRenewal: "unknown", monitor: true },
+    { category: "gym", provider: "Gymmet", currentPrice: sek(399, "month"), priceGuaranteeEndDate: "2027-03-15", cancellationDeadline: "2027-02-20", renewalDate: "2027-03-20", autoRenewal: "no", monitor: true },
+  ];
+
+  const SEASON = Array.from({ length: 170 }, (_, index) => addDays("2026-11-05", index));
+
+  /** What the watch sends on these days, as `[day, text]`. One alert is put off on the way. */
+  async function season(language, days) {
+    const h = harness();
+    try {
+      for (const contract of CONTRACTS) h.add(contract, morning("2026-09-01"));
+      const sent = [];
+      const hasEvent = (record, today) => evaluateContract(record, h.watchStore.read(record.id) ?? emptyWatchState(record.id), { today, settings: SETTINGS }).event;
+      for (const day of days) {
+        if (!h.store.listWithIssues().records.some((record) => hasEvent(record, day))) continue;
+        const { text } = await h.watchAt(day, { language });
+        if (text === "NO_REPLY") continue;
+        sent.push([day, text]);
+        h.recordRun(day, { delivered: true });
+        if (/Mobilbolaget/.test(text) && day < "2027-02-10") h.ack({ target: "Mobilbolaget", decision: "snooze", until: "2027-02-12", replyText: "påminn mig den 12 februari" }, day);
+      }
+      submittedCleanly(h);
+      return sent;
+    } finally {
+      h.cleanup();
+    }
+  }
+
+  it("sends every alert of a season in Swedish or Finnish, on the same days and with nothing left in English", async () => {
+    const english = await season("en", SEASON);
+    assert.ok(english.length >= 25, `${english.length} alerts`);
+    for (const sent of await Promise.all(["sv", "fi"].map((language) => season(language, english.map(([day]) => day))))) {
+      assert.deepEqual(sent.map(([day]) => day), english.map(([day]) => day));
+      sent.forEach(([day, text], index) => {
+        assert.deepEqual(englishIn(text), [], `${day}: ${text}`);
+        assert.equal(text.split("\n").length, english[index][1].split("\n").length, `${day}: ${text}`);
+        assert.deepEqual(text.match(/https?:[^)\s]+/g), english[index][1].match(/https?:[^)\s]+/g), day);
+      });
+    }
+  });
+
+  it("reads as a person would write it", async () => {
+    const h = harness();
+    try {
+      h.add({ ...carInsurance, nextPrice: sek(6300) }, morning("2026-11-20"));
+      assert.equal(
+        (await h.watchAt("2026-12-01", { language: "sv" })).text,
+        `**Bilförsäkring (Example Försäkring) — sista dag för uppsägning närmar sig**
+Sista dag för uppsägning är 30 januari 2027, om 60 dagar (30 dagars uppsägningstid).
+Avtalet förnyas 1 mars 2027.
+Längre fram: rabatten upphör 1 mars 2027.
+
+Nu 5 400 SEK om året; efter rabatten 6 300 SEK om året.
+
+Alternativ (kontrollerade 1 december):
+Allt är inte bekräftat:
+- Provider A, Helförsäkring: ungefär 5 100 SEK på 12 månader (vägledande, ingen offert). Inte bekräftat: självrisk; skydd eller innehåll inte bekräftat. [provider-a.se](https://provider-a.se/offert)
+Inget av detta är en personlig offert: försäkringsbolagen sätter priset efter dina uppgifter, och dem skickar jag inte någonstans. Kontrollera skydd och självrisk innan du bestämmer dig.
+
+Min rekommendation: be Provider A om en offert, och fråga sedan Example Försäkring om de kan matcha den.
+Bestäm dig före 30 januari 2027.
+
+Svara ”behåll det”, ”jag har förnyat det” eller ”påminn mig om två veckor”. Säg ”lägg till en uppgift” så lägger jag in en påminnelse i Todoist om att ta hand om det före 30 januari 2027.`,
+      );
+      h.recordRun("2026-12-01", { delivered: true });
+      // The user has gone over to Finnish since: what was found in December is told in that.
+      assert.equal(
+        (await h.watchAt("2026-12-31", { language: "fi" })).text,
+        `**Autovakuutus (Example Försäkring) — muistutus**
+Irtisanomisilmoitus on tehtävä viimeistään 30.1.2027, 30 päivän päästä (30 päivän irtisanomisaika).
+Sopimus uusiutuu 1.3.2027.
+Myös edessä: alennus päättyy 1.3.2027.
+Suositukseni (1.12.): pyydä tarjous yhtiöltä Provider A ja kysy sitten yhtiöltä Example Försäkring, pystyykö se samaan.
+
+Vastaa ”pidä se”, ”olen uusinut sen” tai ”muistuta kahden viikon päästä”. Sano ”lisää tehtävä”, niin lisään Todoistiin muistutuksen hoitaa asia ennen 30.1.2027.`,
+      );
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it("is the language of the chat, and what it finds is written in that too", async () => {
+    const h = harness();
+    try {
+      h.add(CONTRACTS[1], morning("2026-11-20"));
+      chatRecord(h.stateDir, [["Vad händer med mitt bredband?"]]);
+      let brief;
+      const runAgent = async ({ requestId }) => {
+        brief = await runContractsCli(["research-brief", "--request", requestId], options);
+        const [record] = h.store.listWithIssues().records;
+        const found = { request: requestId, checkedAt: "2026-12-03T08:20:00Z", offers: offersFor(record, options.now), limitations: ["Priset kan variera mellan adresser."] };
+        const { ok, problems } = await runContractsCli(["research-submit", "--json-stdin"], { ...options, stdin: Readable.from([JSON.stringify(found)]) });
+        return { ok, error: problems?.join() };
+      };
+      const options = { env: {}, stateDir: h.stateDir, now: morning("2026-12-03"), policy: POLICY, schedules: SCHEDULES, runAgent, cron: { list: async () => [], runs: async () => [] } };
+      const { text } = await runContractsCli(["watch", "--scheduled"], options);
+      assert.match(text, /^\*\*Bredband \(Fiberbolaget\) — rabatten tar slut\*\*\nDin rabatt upphör 1 februari 2027, om 60 dagar\./);
+      assert.deepEqual(englishIn(text), []);
+      assert.match(text, /\nBegränsningar: Priset kan variera mellan adresser\.\n/);
+      assert.ok(brief.rules.some((rule) => /limitations, differences, .* write those in Swedish\.$/.test(rule)), brief.rules.join("\n"));
+
+      const [record] = h.store.listWithIssues().records;
+      const input = { contractId: record.id, checkedAt: "2026-12-03T08:20:00Z", offers: offersFor(record, options.now) };
+      const asked = await runContractsCli(["research-submit", "--json-stdin"], { ...options, stdin: Readable.from([JSON.stringify(input)]) });
+      assert.match(asked.telegramText, /^Bredband \(Fiberbolaget\): finns det bättre erbjudanden\?\nNu 449 SEK i månaden/);
+      assert.deepEqual(englishIn(asked.telegramText), []);
+
+      const kept = async (id) => (await runContractsCli(["offers", "--id", id], options)).telegramText;
+      assert.match(await kept(record.id), /^Bredband \(Fiberbolaget\): erbjudanden jag kollade den 3 december\.\nNu 449 SEK i månaden/);
+      h.change("update", { id: record.id, changes: { currentPrice: sek(459, "month") } }, morning("2026-12-04"));
+      assert.match(await kept(record.id), /^Bredband \(Fiberbolaget\): erbjudanden jag kollade den 3 december, innan dina uppgifter ändrades, så det kan vara inaktuellt\.\n/);
+      assert.deepEqual(englishIn(await kept(record.id)), []);
+      assert.equal(await kept(h.add(CONTRACTS[3], morning("2026-12-03"))), "Jag har inte jämfört erbjudanden än: Mobilabonnemang (Mobilbolaget). Vill du att jag kollar nu?");
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it("tells the end of its permission, and records it can't read, in that language too", async () => {
+    const h = harness({ policy: { contractRenewalWatch: { enabled: true, authorizedUntil: "2026-11-30" } } });
+    try {
+      h.add(CONTRACTS[0], morning("2026-09-01"));
+      const [soon, over] = [await h.watchAt("2026-11-17", { language: "sv" }), await h.watchAt("2026-12-02", { language: "fi" })];
+      assert.match(soon.text, /\*\*Avtalspåminnelserna upphör snart\*\*\nDitt tillstånd för dem går ut den 30 november\. Därefter varnar jag dig inte för förnyelser och tidsgränser\. För att fortsätta behöver de ett nytt datum i Hillas godkännandepolicy/);
+      assert.match(over.text, /^\*\*Sopimusmuistutukset ovat päättyneet\*\*\nLupasi niihin päättyi 30\.11\., joten en enää varoita sinua uusiutumisista ja määräpäivistä\. Jatkuakseen/);
+    } finally {
+      h.cleanup();
+    }
+    const broken = harness();
+    try {
+      const id = broken.add(CONTRACTS[0], morning("2026-09-01"));
+      writeFileSync(join(broken.store.recordsDir, `${id}.json`), "{");
+      assert.equal((await broken.watchAt("2026-09-02", { language: "sv" })).text, "Ett avtal i registret gick inte att läsa, så jag bevakar det inte. Be mig kontrollera avtalsregistret.");
+    } finally {
+      broken.cleanup();
     }
   });
 });

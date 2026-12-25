@@ -20,6 +20,8 @@ import { projectPath, readJson, safeGeneratedPath } from "./lib/config.mjs";
 import { mergedEnv, requiredEnvReport, REQUIRED_ENV_KEYS } from "./lib/env.mjs";
 import { namedCredentials } from "./lib/redact.mjs";
 import { todoistTokenStatus } from "./lib/todoist.mjs";
+import { readUserLanguage } from "./lib/user-language.mjs";
+import { LANGUAGES } from "./lib/wording.mjs";
 import { codexAppServer } from "./render-openclaw-config.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
@@ -79,6 +81,14 @@ try {
   accessCheck = ["agent-access", false, error.message];
 }
 
+let languageCheck;
+try {
+  const { language, from, problem } = readUserLanguage({ stateDir: resolveOpenClawStateDir(env, projectRoot), memoryPath: env.ASSISTANT_MEMORY_PATH || projectPath(projectRoot, ".openclaw/state/memory/preferences.json") });
+  languageCheck = ["message-language", !problem, problem ? `Hilla's own messages go out in ${LANGUAGES[language]}, since what the user said can't be read: ${problem}` : `${LANGUAGES[language]} (${{ memory: "asked for", chat: "as in the chat", default: "nothing to go by yet" }[from]})`];
+} catch (error) {
+  languageCheck = ["message-language", false, error.message];
+}
+
 const checks = [
   ["node", commandExists("node")],
   ["npm", commandExists("npm") || commandExists("/opt/homebrew/bin/npm")],
@@ -93,6 +103,7 @@ const checks = [
   savedShellsCheck,
   accessCheck,
   commandsCheck,
+  languageCheck,
 ];
 
 for (const [name, ok, detail] of checks) {

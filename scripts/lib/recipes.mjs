@@ -14,7 +14,8 @@
  * reads as English or uses imperial units.
  */
 
-import { clausesOf, saysNo, word } from "./plan-words.mjs";
+import { languagesNamed, parseLanguage } from "./language-names.mjs";
+import { word } from "./plan-words.mjs";
 
 export const RECIPE_LANGUAGES = Object.freeze(["sv", "fi"]);
 export const DEFAULT_RECIPE_LANGUAGE = "sv";
@@ -33,23 +34,12 @@ export class RecipeInputError extends Error {
   }
 }
 
-const LANGUAGES_NAMED = Object.entries({
-  fi: "fi|fi[-_]fi|finnish|finska|finsk(?:språkig\\p{L}*)?|suom(?:i|en|ea|eksi)|suomenkieli\\p{L}*",
-  sv: "sv|sv[-_]se|swe|swedish|svenska|svensk(?:språkig\\p{L}*)?|ruots(?:i|in|ia|iksi)|ruotsinkieli\\p{L}*",
-  other: "(?:english|engelsk|englan(?:ti|ni)|norwegian|norsk|norja|danish|dansk|tanska|german|tysk|saksa|french|fransk|ranska|spanish|spansk|espanja|italian|italiensk|italia|estonian|estnisk|viro)\\p{L}*",
-}).map(([language, names]) => [language, word(names)]);
-
 /** "fi", "Finnish.", "recept på finska", "suomeksi kiitos" → "fi"; the same for Swedish. Another language, more than one or a "not" → null. */
-export function parseRecipeLanguage(value) {
-  const text = String(value ?? "").normalize("NFC").trim();
-  if (/^fin\.?$/i.test(text)) return "fi";
-  const named = LANGUAGES_NAMED.filter(([, names]) => names.test(text)).map(([language]) => language);
-  return named.length === 1 && named[0] !== "other" && !clausesOf(text).some((clause) => saysNo(clause)) ? named[0] : null;
-}
+export const parseRecipeLanguage = (value) => parseLanguage(value, RECIPE_LANGUAGES);
 
 const RECIPES = word("recipes?|(?:mat)?recept\\p{L}*|(?:ruoka)?resept\\p{L}*|ruokaohje\\p{L}*");
 /** Whether a text says something about recipes and a language: "recipes in Finnish please". */
-export const isAboutRecipeLanguage = (text) => RECIPES.test(text) && LANGUAGES_NAMED.some(([, names]) => names.test(text));
+export const isAboutRecipeLanguage = (text) => RECIPES.test(text) && languagesNamed(text).length > 0;
 
 /** What the assistant is told when a language to remember is none of these. */
 export const RECIPE_LANGUAGE_HELP =

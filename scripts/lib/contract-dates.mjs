@@ -23,13 +23,14 @@
  * deadline, and a deadline worked out from a notice period the user has not
  * checked, or a renewal whose notice period is unknown, is marked provisional.
  */
+import { dayText } from "./date-words.mjs";
+import { t } from "./wording.mjs";
 
 export const CONTRACT_TIMEZONE = "Europe/Stockholm";
 export const NOTICE_UNITS = Object.freeze(["days", "months", "calendar_months"]);
 
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DAY_MS = 86_400_000;
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** Key date kinds in the order they are listed when two fall on the same day. */
 export const KEY_DATE_KINDS = Object.freeze([
@@ -189,8 +190,10 @@ export function nextKeyDate(record, { today }) {
 /** "30 days' notice", "1 month's notice", "2 calendar months' notice". */
 export function describeNoticePeriod(noticePeriod) {
   if (!noticePeriod) return null;
-  const length = describeNoticeLength(noticePeriod);
-  return `${length}${noticePeriod.value === 1 ? "'s" : "'"} notice`;
+  const { value, unit } = noticePeriod;
+  if (unit === "days") return value === 1 ? t`1 day's notice` : t`${value} days' notice`;
+  if (unit === "months") return value === 1 ? t`1 month's notice` : t`${value} months' notice`;
+  return value === 1 ? t`1 calendar month's notice` : t`${value} calendar months' notice`;
 }
 
 /** "30 days", "1 month", "2 calendar months". */
@@ -201,9 +204,8 @@ export function describeNoticeLength({ value, unit }) {
 
 /** "1 Mar 2027", or "1 Mar" in the year `today` falls in. */
 export function formatContractDate(date, { today } = {}) {
-  const [year, month, day] = parts(date);
-  const sameYear = today && Number(today.slice(0, 4)) === year;
-  return `${day} ${MONTHS[month - 1]}${sameYear ? "" : ` ${year}`}`;
+  const [year] = parts(date);
+  return dayText(date, { withYear: !(today && Number(today.slice(0, 4)) === year) });
 }
 
 function firstOfMonth(date) {
