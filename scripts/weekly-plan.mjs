@@ -60,6 +60,7 @@ import {
   nextWeekStart,
   readUsual,
   weekdayIndex,
+  withSessionNames,
 } from "./lib/weekly-plan.mjs";
 import {
   GolfInputError,
@@ -101,7 +102,7 @@ import {
   versionEntry,
 } from "./lib/weekly-plan-store.mjs";
 import { applyWeeklyPlan, createWeeklyPlanTodoistGateway, describeError, putOffApply, readOpenTasksWithRetry } from "./lib/weekly-plan-apply.mjs";
-import { exactWeek, withSessionNames } from "./lib/weekly-plan-exact.mjs";
+import { exactWeek } from "./lib/weekly-plan-exact.mjs";
 import { asksToCreate, canCreateAsShown, lastFailedChange, missingTasks, namesMissing, planDaysLeft, recoverablePlans, withFoundList } from "./lib/weekly-plan-recovery.mjs";
 import { asksToReplan } from "./lib/weekly-plan-replan.mjs";
 import {
@@ -1692,7 +1693,7 @@ async function proposeChanges({ planId, changes, replan = false, retry = false, 
   // As it was made, so without what a memory says since.
   base.plan ??= buildWeeklyPlan(base.inputs, { config, food: context.planning().food, today: localDateInTimeZone(new Date(base.plannedAt), timezone) });
   // A session that was never created keeps the workout it was shown with.
-  base.plan = withSessionNames(base.plan, [...versionEntry(document, document.apply.version).plan.operations, ...base.operations], config);
+  base.plan = withSessionNames(base.plan, [...versionEntry(document, document.apply.version).plan.operations, ...base.operations]);
   const routines = changes.golf ? readSavedGolfRoutines(context.memoryPath, { day: document.weekStart }) : null;
   const golfContext = routines
     ? { today, previousWeek: previousGolfWeek(store.listPlans(), document.weekStart), normalWeekText: routines.normalWeek, unreadable: routines.unreadable, saved: routines.saved }

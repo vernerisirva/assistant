@@ -37,23 +37,6 @@ const PLAYING = new Set(["round", "competition", "lesson"]);
 const dateOf = (entry) => (typeof entry === "string" ? entry : entry.date);
 
 /**
- * The plan with each gym and stretching session's exercises by name, read from
- * its task, so it stays the same session when others come, go or move.
- */
-export function withSessionNames(plan, operations, { activities }) {
-  const names = { gym: activities.gym.sessions, stretch: activities.stretch.routines };
-  const details = new Map(operations.map((operation) => [operation.opId, String(operation.payload.description ?? "")]));
-  return {
-    ...plan,
-    placements: plan.placements.map((entry) => {
-      const text = details.get(`${entry.activity}:${entry.date}`) ?? "";
-      const session = names[entry.activity]?.find((candidate) => text.startsWith(`${candidate.name} `))?.name;
-      return session ? { ...entry, session } : entry;
-    }),
-  };
-}
-
-/**
  * The golf days a change is about. Days that have passed never are, except
  * that a session missed on one can still move to a day that hasn't.
  *

@@ -84,37 +84,44 @@ export function estimateGymMinutes(session, { beforeGolf = false } = {}) {
 }
 
 /**
- * Which configured session each gym day gets. Sessions alternate through the
- * week, but the day before a round or competition gets the session with the
- * least leg work: swapped with another gym day when possible, otherwise
- * replaced by it.
- * @param golfTomorrow `(date) => "round" | "competition" | null`
- * @param kept the sessions that are already tasks, by date and name: they stay
- *   what they are, and a new one differs from the ones next to it
+ * Which configured session each day gets: the one the week has there already,
+ * and for another day the one the week doesn't have yet or has furthest from
+ * it. So a new week goes through them in turn.
+ * @param kept the sessions the week has, their names by date
  */
-export function assignGymSessions(dates, sessions, { golfTomorrow, kept = new Map() }) {
+export function assignSessions(dates, sessions, kept = new Map()) {
+  const chosen = new Map(dates.map((date) => [date, sessions.find((session) => session.name === kept.get(date)) ?? null]));
+  const daysApart = (date, other) => (Date.parse(date) - Date.parse(other)) / 86_400_000;
+  for (const date of dates) {
+    if (chosen.get(date)) continue;
+    const nearness = (session) => dates.filter((other) => chosen.get(other) === session).reduce((total, other) => total + 1 / daysApart(date, other) ** 2, 0);
+    chosen.set(date, [...sessions].sort((a, b) => nearness(a) - nearness(b))[0]);
+  }
+  return chosen;
+}
+
+/**
+ * The same for gym days, except that the day before a round or competition gets
+ * the session with the least leg work: swapped with another gym day when
+ * possible, otherwise replaced by it.
+ * @param golfTomorrow `(date) => "round" | "competition" | null`
+ * @param areTasks the sessions in `kept` are tasks already, so they stay what
+ *   they are
+ */
+export function assignGymSessions(dates, sessions, { golfTomorrow, kept = new Map(), areTasks = false }) {
   const legSets = (session) => session.exercises.filter((exercise) => exercise.legs).reduce((total, exercise) => total + exercise.sets, 0);
   const lightest = [...sessions].sort((a, b) => legSets(a) - legSets(b))[0];
-  if (kept.size > 0) {
-    const chosen = dates.map((date) => sessions.find((session) => session.name === kept.get(date)) ?? null);
-    dates.forEach((date, index) => {
-      if (chosen[index]) return;
-      const beside = [chosen[index - 1], chosen[index + 1]].filter(Boolean);
-      const cost = (session) => 10 * beside.filter((other) => other === session).length + chosen.filter((other) => other === session).length;
-      chosen[index] = golfTomorrow(date) ? lightest : [...sessions].sort((a, b) => cost(a) - cost(b))[0];
-    });
-    return new Map(dates.map((date, index) => [date, chosen[index]]));
+  const assigned = assignSessions(dates, sessions, kept);
+  const legsOn = (date) => legSets(assigned.get(date));
+  const open = dates.filter((date) => !(areTasks && kept.has(date)));
+  for (const date of open.filter(golfTomorrow)) {
+    if (legsOn(date) === legSets(lightest)) continue;
+    const other = open.find((candidate) => !golfTomorrow(candidate) && legsOn(candidate) < legsOn(date));
+    const session = assigned.get(date);
+    assigned.set(date, other ? assigned.get(other) : lightest);
+    if (other) assigned.set(other, session);
   }
-  const assignment = dates.map((_, index) => sessions[index % sessions.length]);
-  dates.forEach((date, index) => {
-    if (!golfTomorrow(date) || legSets(assignment[index]) === legSets(lightest)) return;
-    const swap = dates.findIndex(
-      (other, candidate) => candidate !== index && !golfTomorrow(other) && legSets(assignment[candidate]) < legSets(assignment[index]),
-    );
-    if (swap >= 0) [assignment[index], assignment[swap]] = [assignment[swap], assignment[index]];
-    else assignment[index] = lightest;
-  });
-  return new Map(dates.map((date, index) => [date, assignment[index]]));
+  return assigned;
 }
 
 // ---------------------------------------------------------------------------

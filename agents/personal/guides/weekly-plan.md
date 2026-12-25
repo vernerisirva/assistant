@@ -96,7 +96,7 @@ JSON
 ## Gym And Stretching
 
 - Each gym task holds a whole session: a warm-up, every exercise with sets × repetitions and rest, load as repetitions in reserve, and the total time. Each stretching task holds a 15-minute routine of named movements with hold times or repetitions per side. Each exercise and movement is a link to a page that shows it. They come from config; never add weights, medical advice or restrictions in chat, and never copy exercises or their links into a message nobody asked for.
-- The day before a round or competition the plan picks the session with less leg work and takes a set off each leg exercise, and the task says so.
+- The day before a round or competition the plan picks the session with less leg work and takes a set off each leg exercise, and the task says so. Otherwise a change leaves the other sessions' exercises as they were shown.
 
 ## Accepting And Cancelling
 

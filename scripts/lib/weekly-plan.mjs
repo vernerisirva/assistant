@@ -39,7 +39,7 @@ import {
   shoppingTask,
   termMatches,
 } from "./recipes.mjs";
-import { assignGymSessions, gymTask, stretchTask } from "./workouts.mjs";
+import { assignGymSessions, assignSessions, gymTask, stretchTask } from "./workouts.mjs";
 import {
   GOLF_ROLES_WITH_TASKS,
   GolfInputError,
@@ -482,6 +482,7 @@ export function buildWeeklyPlan(inputs, { config, food: foodConfig, today = null
     recipes,
     shopping,
     createShoppingTask: Boolean(shoppingDate && !existingShopping),
+    areTasks: Boolean(newFrom),
   });
 
   return {
@@ -1002,20 +1003,14 @@ function golfEventOn(date, { golfDays, inputs }) {
   return entry?.golfKind ?? null;
 }
 
-function buildOperations({ inputs, config, placements, golf, golfDays, recipes, shopping, createShoppingTask }) {
+function buildOperations({ inputs, config, placements, golf, golfDays, recipes, shopping, createShoppingTask, areTasks }) {
   const activities = config.activities;
   const operations = [];
-  let stretchCount = 0;
   const golfTomorrow = (date) => golfEventOn(addDays(date, 1), { golfDays, inputs });
-  const gym = placements.filter((entry) => entry.activity === "gym");
-  const gymSessions = assignGymSessions(
-    gym.map((entry) => entry.date),
-    activities.gym.sessions,
-    { golfTomorrow, kept: new Map(gym.filter((entry) => entry.session).map((entry) => [entry.date, entry.session])) },
-  );
-
-  // Next to stretching that is already a task, a new session gets a routine the week doesn't have yet.
-  const routinesTaken = new Set(placements.filter((entry) => entry.activity === "stretch" && entry.session).map((entry) => entry.session));
+  const daysOf = (activity) => placements.filter((entry) => entry.activity === activity).map((entry) => entry.date);
+  const keptOf = (activity) => new Map(placements.filter((entry) => entry.activity === activity && entry.session).map((entry) => [entry.date, entry.session]));
+  const gymSessions = assignGymSessions(daysOf("gym"), activities.gym.sessions, { golfTomorrow, kept: keptOf("gym"), areTasks });
+  const routines = assignSessions(daysOf("stretch"), activities.stretch.routines, keptOf("stretch"));
 
   const add = (activity, date, content, description) => {
     const plan = buildTodoistCreatePlan({ content, description, dueString: date });
@@ -1049,14 +1044,7 @@ function buildOperations({ inputs, config, placements, golf, golfDays, recipes, 
         break;
       }
       case "stretch": {
-        const routines = activities.stretch.routines;
-        const routine =
-          routines.find((candidate) => candidate.name === entry.session) ??
-          (routinesTaken.size > 0 ? routines.find((candidate) => !routinesTaken.has(candidate.name)) : null) ??
-          routines[stretchCount % routines.length];
-        if (routinesTaken.size > 0) routinesTaken.add(routine.name);
-        const task = stretchTask(routine, activities.stretch, { weekdayIndex: weekdayIndex(date) });
-        stretchCount += 1;
+        const task = stretchTask(routines.get(date), activities.stretch, { weekdayIndex: weekdayIndex(date) });
         add(activity, date, task.content, task.description);
         break;
       }
@@ -1560,10 +1548,25 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
   };
 }
 
-/** The inputs with every session of a plan, golf included, on the day it has there. */
+/**
+ * The plan with each gym and stretching session's exercises by name, read from
+ * its task, so it stays the same session when others come, go or move.
+ */
+export function withSessionNames(plan, operations) {
+  const names = sessionNames(operations);
+  return {
+    ...plan,
+    placements: plan.placements.map((entry) => {
+      const session = names.get(`${entry.activity}:${entry.date}`);
+      return session ? { ...entry, session } : entry;
+    }),
+  };
+}
+
+/** The inputs with every session of a plan, golf included, on the day it has there and with its own exercises. */
 export function keepShownWeek(inputs, plan) {
   const dishOn = (date) => plan.food?.prep?.find((session) => session.date === date)?.mealId;
-  const pins = plan.placements.map((entry) => {
+  const pins = withSessionNames(plan, plan.operations ?? []).placements.map((entry) => {
     const mealId = entry.activity === "mealPrep" ? entry.mealId ?? dishOn(entry.date) : null;
     return { ...entry, ...(mealId ? { mealId } : {}) };
   });
