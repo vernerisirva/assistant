@@ -211,6 +211,12 @@ export function saysItLasts(text, { activity = null, none = false } = {}) {
   );
 }
 
+/** Whether a text can be about an activity: it names it, or none at all, as an answer does. */
+export function canBeAbout(text, activity) {
+  const named = new Set(read(plainly(text)).flat().flatMap((clause) => clause.marks.map((mark) => mark.kind)).filter((kind) => ACTIVITIES.includes(kind)));
+  return named.size === 0 || named.has(activity);
+}
+
 /**
  * Whether the user's words keep an activity off some weekdays for good: they
  * say so ("from now on"), or speak of such days in general ("no stretching on

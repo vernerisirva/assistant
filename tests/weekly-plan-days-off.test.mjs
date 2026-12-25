@@ -187,6 +187,10 @@ describe("words for a day off", () => {
     for (const [replyText, daysOff] of [
       ["No stretching on Mondays", { stretch: ["monday", "sunday"] }],
       ["Less stretching from now on", { stretch: ["monday"] }],
+      ["No gym on Mondays", { stretch: ["monday"] }],
+      ["Ei venyttelyä maanantaisin", { stretch: ["monday"], gym: ["monday"] }],
+      ["Inget gym på måndagar", { mealPrep: ["monday"] }],
+      ["No golf on Mondays", { gym: ["monday"] }],
       ["No stretching on Mondays", { stretch: ["someday"] }],
       ["No stretching on Mondays", { stretch: "monday" }],
       ["No golf on Mondays", { golf: ["monday"] }],
@@ -196,5 +200,8 @@ describe("words for a day off", () => {
       await assert.rejects(week.propose({ usual: { replyText, daysOff } }), Error, `${replyText} ${JSON.stringify(daysOff)}`);
       await week.cancel();
     }
+    // An answer that names no activity is about the one that was talked about.
+    await week.propose({ usual: { replyText: "Yes, keep Mondays free from now on", daysOff: { stretch: ["monday"], gym: ["monday"] } } });
+    assert.deepEqual(latest().inputs.usual.daysOff, { stretch: ["monday"], gym: ["monday"] });
   });
 });

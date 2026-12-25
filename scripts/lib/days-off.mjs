@@ -8,7 +8,7 @@
  * or a number that needs it.
  */
 import { dayMentioned } from "./golf-words.mjs";
-import { saysDaysOffLast } from "./lasting-words.mjs";
+import { canBeAbout, saysDaysOffLast } from "./lasting-words.mjs";
 import { resolvePlanDay } from "./weekly-plan-dates.mjs";
 
 const WEEKDAYS = Object.freeze(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]);
@@ -19,7 +19,7 @@ const SOME_WEEK = "2026-10-26";
 
 /**
  * The days off in the user's message: `lasting` when it says so (lasting-words.mjs), else `unclear`.
- * @throws for a day the message doesn't name, so none is made up
+ * @throws for a day the message doesn't name, or an activity when it names another, so nothing is made up
  */
 export function readDaysOff(raw, replyText) {
   if (raw === undefined) return { lasting: {}, unclear: {} };
@@ -30,6 +30,7 @@ export function readDaysOff(raw, replyText) {
     if (!Array.isArray(days) || days.some((day) => !WEEKDAYS.includes(day))) throw new Error(HELP);
     const unnamed = days.filter((day) => !dayMentioned(resolvePlanDay(day, SOME_WEEK), [replyText]));
     if (unnamed.length > 0) throw new Error(`The user's words don't name ${unnamed.join(" or ")}. Pass only the days they said. ${HELP}`);
+    if (!canBeAbout(replyText, activity)) throw new Error(`The user's words are not about ${NAMES[activity]}. Pass only the activity they said. ${HELP}`);
     return [activity, WEEKDAYS.filter((day) => days.includes(day))];
   });
   const lasts = ([activity]) => saysDaysOffLast(replyText, activity);
