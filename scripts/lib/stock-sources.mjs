@@ -8,7 +8,7 @@
  * through the shared polite fetcher (stock-http.mjs) and returns plain items,
  * with `listStartsAt` when its list only holds the latest ones. One that has
  * a page or feed per company names the `identifier` that leads to it. A source of
- * disclosures also says what could be missed without it (`atRisk`), where a
+ * disclosures also says what of which companies could be missed without it (`atRisk(names)`), where a
  * person can look instead (`pageFor`), and whose releases it carries, if any:
  * one `company`'s own, or those of a `country`'s companies that use it.
  * Parsing is pure and tested against samples of the real responses.
@@ -20,12 +20,14 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { problemText } from "./stock-http.mjs";
 import { formatTime } from "./stock-monitor.mjs";
 import { isoDate, parseFeed, parseIcs } from "./stock-feeds.mjs";
 import { MONITOR_NOTES, cleanExternalText, decodeEntities, detectReport, reportPeriod } from "./stock-events.mjs";
 import { EXCHANGES, commonName, describeSecurity, fullName, isValidIsin, matchListings, nameKey, normalizeCik, normalizeIdentifiers, normalizeTicker } from "./stock-identity.mjs";
 import { ensurePrivateDir, resolveStockWatchDir } from "./stock-watchlist.mjs";
 import { writeFileAtomicSync } from "./state-file.mjs";
+import { t } from "./wording.mjs";
 
 /** Sources that were checked and are not read, with why (research of 2026-10-22). */
 export const SOURCES_NOT_USED = Object.freeze({
@@ -104,8 +106,10 @@ function noticeIsAbout(title, { companyName, identifiers }) {
   return [commonName(companyName), identifiers?.newsName].filter(Boolean).some((name) => afterMentions(String(title ?? ""), name).some(isOwn));
 }
 
+const releasesFrom = (names) => t`reports and other releases from ${names}`;
+
 /** Why a page couldn't be read, to go inside a sentence: the site's answer, or what went wrong. */
-const whyUnread = ({ reason, status }) => /\bHTTP \d{3}\b/.exec(reason)?.[0] ?? (reason ?? status).replace(/\.$/, "");
+const whyUnread = ({ reason, status }) => /\bHTTP \d{3}\b/.exec(reason)?.[0] ?? problemText(reason ?? status);
 
 /** When a list of the latest `size` items starts; null for a shorter one, which holds everything there is. */
 function listStart(dates, size) {
@@ -124,7 +128,7 @@ function listStart(dates, size) {
  * dozen within a minute.
  */
 export const NASDAQ_NOTICE_FEEDS = Object.freeze([
-  { name: "main market", url: "https://api.news.eu.nasdaq.com/news/rss/mainMarketNotices", exchanges: ["XSTO", "XHEL", "XCSE"] },
+  { name: t`main market`, url: "https://api.news.eu.nasdaq.com/news/rss/mainMarketNotices", exchanges: ["XSTO", "XHEL", "XCSE"] },
   { name: "First North", url: "https://api.news.eu.nasdaq.com/news/rss/firstNorthNotices", exchanges: ["SSME", "FNSE", "FNFI"] },
 ]);
 const NASDAQ_NOTICE_FEED_SIZE = 20;
@@ -156,9 +160,9 @@ function nasdaqNoticesSource() {
   return {
     key: "nasdaq-notices",
     kind: "disclosures",
-    name: "Nasdaq exchange notices",
-    label: "Nasdaq exchange notices (trading halts, observation status, delistings)",
-    atRisk: "trading halts and delistings of",
+    name: t`Nasdaq exchange notices`,
+    label: t`Nasdaq exchange notices (trading halts, observation status, delistings)`,
+    atRisk: (names) => t`trading halts and delistings of ${names}`,
     pageFor: () => "https://www.nasdaq.com/european-market-activity/news/market-notices",
     evidence: "official_disclosure",
     enabledFor: disclosuresOn,
@@ -180,7 +184,7 @@ function nasdaqNoticesSource() {
       const { feed, body, failure } = lists.find((list) => list.feed === ownNoticeFeed(security));
       if (!failure) return { status: "ok", items, listStartsAt: listStart(parseFeed(body).map((item) => item.publishedAt), NASDAQ_NOTICE_FEED_SIZE) };
       if (lists.every((list) => list.failure)) return failure;
-      return { status: "ok", items, partial: `the ${feed.name} list, where this stock's notices come, could not be read (${whyUnread(failure)})` };
+      return { status: "ok", items, partial: t`the ${feed.name} list, where this stock's notices come, could not be read (${whyUnread(failure)})` };
     },
   };
 }
@@ -264,10 +268,10 @@ function nasdaqCompanyNewsSource() {
     key: "nasdaq-company-news",
     identifier: "nasdaqCompany",
     kind: "disclosures",
-    name: "Nasdaq company news",
-    label: "Nasdaq Nordic company announcements",
+    name: t`Nasdaq company news`,
+    label: t`Nasdaq Nordic company announcements`,
     releasesOf: "company",
-    atRisk: "reports and other releases from",
+    atRisk: releasesFrom,
     pageFor: () => "https://www.nasdaq.com/european-market-activity/news/company-news",
     evidence: "official_disclosure",
     documentHosts: ["attachment.news.eu.nasdaq.com"],
@@ -411,9 +415,9 @@ function mfnSource() {
     identifier: "mfnEntityId",
     kind: "disclosures",
     name: "MFN",
-    label: "Company releases via MFN",
+    label: t`Company releases via MFN`,
     releasesOf: "company",
-    atRisk: "reports and other releases from",
+    atRisk: releasesFrom,
     pageFor: ({ identifiers }) => (identifiers.mfnSlug ? mfnCompanyPageUrl(identifiers.mfnSlug) : null),
     evidence: "company_release",
     documentHosts: MFN_DOCUMENT_HOSTS,
@@ -476,8 +480,8 @@ function mfnCalendarSource() {
     key: "mfn-calendar",
     identifier: "mfnSlug",
     kind: "calendar",
-    name: "MFN's financial calendar",
-    label: "Report dates from MFN's calendar (estimated)",
+    name: t`MFN's financial calendar`,
+    label: t`Report dates from MFN's calendar (estimated)`,
     evidence: "news",
     enabledFor: (monitoring) => monitoring.reports,
     coverage: (security) => (security.identifiers?.mfnSlug ? available : unsupported("the company's MFN page isn't known")),
@@ -539,8 +543,8 @@ function eurolandSource() {
     key: "euroland-calendar",
     identifier: "eurolandCode",
     kind: "calendar",
-    name: "the company's financial calendar (Euroland)",
-    label: "Report dates from the company's own calendar",
+    name: t`the company's financial calendar (Euroland)`,
+    label: t`Report dates from the company's own calendar`,
     evidence: "official_disclosure",
     enabledFor: (monitoring) => monitoring.reports,
     coverage: (security) => (security.identifiers?.eurolandCode ? available : unsupported("the company's calendar file isn't known")),
@@ -607,9 +611,9 @@ function globeNewswireSource() {
     key: "globenewswire",
     kind: "disclosures",
     name: "GlobeNewswire",
-    label: "Company releases via GlobeNewswire",
+    label: t`Company releases via GlobeNewswire`,
     releasesOf: "country",
-    atRisk: "reports and other releases from",
+    atRisk: releasesFrom,
     pageFor: () => null,
     evidence: "company_release",
     enabledFor: disclosuresOn,
@@ -682,9 +686,9 @@ function cisionSource() {
     identifier: "cisionSlug",
     kind: "disclosures",
     name: "Cision",
-    label: "Company releases via Cision",
+    label: t`Company releases via Cision`,
     releasesOf: "company",
-    atRisk: "reports and other releases from",
+    atRisk: releasesFrom,
     pageFor: ({ identifiers }) => `https://news.cision.com/${encodeURIComponent(identifiers.cisionSlug)}`,
     evidence: "company_release",
     enabledFor: disclosuresOn,
@@ -702,7 +706,7 @@ function cisionSource() {
       const officialIds = new Set(official.map((item) => item.documentId));
       const items = [...official, ...(others ?? []).filter((item) => !officialIds.has(item.documentId))];
       // The regulatory releases are kept; the source is only partly checked until the full feed reads again.
-      if (!others) return { status: "ok", items, partial: `the full feed could not be read (${all.status === "ok" ? "not a feed" : whyUnread(all)}), so only regulatory releases were checked` };
+      if (!others) return { status: "ok", items, partial: t`the full feed could not be read (${all.status === "ok" ? t`not a feed` : whyUnread(all)}), so only regulatory releases were checked` };
       if (items.length === 0) return { status: "error", reason: "That Cision newsroom has no releases; check its name." };
       return { status: "ok", items };
     },
@@ -829,9 +833,9 @@ function edgarSource({ env }) {
     identifier: "secCik",
     kind: "disclosures",
     name: "SEC EDGAR",
-    label: "SEC filings (EDGAR)",
+    label: t`SEC filings (EDGAR)`,
     releasesOf: "company",
-    atRisk: "SEC filings by",
+    atRisk: (names) => t`SEC filings by ${names}`,
     pageFor: ({ identifiers }) => `https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${identifiers.secCik}`,
     evidence: "official_disclosure",
     documentHosts: ["www.sec.gov"],
@@ -917,7 +921,7 @@ function bingNewsSource() {
     key: "bing-news",
     kind: "news",
     name: "Bing News",
-    label: "News (Bing News search)",
+    label: t`News (Bing News search)`,
     evidence: "news",
     enabledFor: (monitoring) => monitoring.generalNews,
     coverage: () => available,
@@ -962,8 +966,8 @@ function inderesForumSource() {
     key: "inderes-forum",
     identifier: "inderesTopic",
     kind: "forums",
-    name: "Inderes forum",
-    label: "Investor discussion (Inderes forum)",
+    name: t`Inderes forum`,
+    label: t`Investor discussion (Inderes forum)`,
     evidence: "forum",
     enabledFor: (monitoring) => monitoring.forums,
     coverage: (security) => (security.identifiers?.inderesTopic ? available : unsupported("no Inderes forum thread is known for the company")),
@@ -1023,38 +1027,38 @@ export function sourceCoverage(security, monitoring, sources) {
 // --- Text for people ----------------------------------------------------------------------------------
 
 export const TYPE_TEXT = {
-  report: "report",
-  report_notice: "report date notice",
-  report_date_changed: "report date moved",
-  report_missing: "report not found",
-  trading_suspension: "trading halt",
-  trading_resumed: "trading resumes",
-  observation_status: "observation status",
-  delisting: "delisting",
-  insolvency: "insolvency",
-  profit_warning: "profit warning",
-  takeover_offer: "takeover offer",
-  rights_issue: "rights issue",
-  guidance_upgrade: "guidance raised",
-  guidance_change: "guidance change",
-  preliminary_results: "preliminary figures",
-  share_issue: "share issue",
-  acquisition: "acquisition",
-  divestment: "divestment",
-  management_change: "management change",
-  major_order: "order",
-  litigation: "legal",
-  regulatory: "regulatory",
-  dividend: "dividend",
-  buyback: "buyback",
-  shareholder_meeting: "shareholder meeting",
-  board_change: "board",
-  insider_transaction: "insider transaction",
-  major_holding: "major holding",
-  capital_markets_day: "capital markets day",
-  other_disclosure: "announcement",
-  news_article: "news",
-  forum_discussion: "forum talk",
+  report: t`report`,
+  report_notice: t`report date notice`,
+  report_date_changed: t`report date moved`,
+  report_missing: t`report not found`,
+  trading_suspension: t`trading halt`,
+  trading_resumed: t`trading resumes`,
+  observation_status: t`observation status`,
+  delisting: t`delisting`,
+  insolvency: t`insolvency`,
+  profit_warning: t`profit warning`,
+  takeover_offer: t`takeover offer`,
+  rights_issue: t`rights issue`,
+  guidance_upgrade: t`guidance raised`,
+  guidance_change: t`guidance change`,
+  preliminary_results: t`preliminary figures`,
+  share_issue: t`share issue`,
+  acquisition: t`acquisition`,
+  divestment: t`divestment`,
+  management_change: t`management change`,
+  major_order: t`order`,
+  litigation: t`legal`,
+  regulatory: t`regulatory`,
+  dividend: t`dividend`,
+  buyback: t`buyback`,
+  shareholder_meeting: t`shareholder meeting`,
+  board_change: t`board`,
+  insider_transaction: t`insider transaction`,
+  major_holding: t`major holding`,
+  capital_markets_day: t`capital markets day`,
+  other_disclosure: t`announcement`,
+  news_article: t`news`,
+  forum_discussion: t`forum talk`,
 };
 
 export const EVIDENCE_TEXT = {

@@ -149,6 +149,7 @@ What the run sends depends on each stock's `notificationLevel`:
 - At most three alerts per run (`maxAlertsPerRun`), critical first; the rest go out with the next run.
 - Two followed shares of one company (A and B) have the same releases. Each release is told and analysed once: for the share whose messages the user wants most of, or else the one followed first. If that one is paused before its message goes out, it is told for the other.
 - An alert carries the official headline, its source and time, the checked figures with their changes, the outlook, what stands out and why it matters, deadlines and whom they concern, the thesis impact, up to three things worth reviewing, a next step to read, verify or decide, and the official links. A corporate action adds whether it may concern the user: "You haven't told me whether you own shares" unless they said, and that subscribing or accepting is done through their bank or broker.
+- Messages, summaries and analyses are in the user's language, English, Swedish or Finnish ([Languages](../architecture/project-structure.md#languages)). Headlines and the outlook's own words stay as the source wrote them.
 - Releases found days late (the computer slept, or a source was late) are listed once under "Found late", without analysis; a critical one still gets its own short alert.
 
 ## Analysis

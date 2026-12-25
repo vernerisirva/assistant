@@ -43,10 +43,10 @@ export const keyOf = (parts) => parts.reduce((key, part, index) => `${key}{${ind
 
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const ownLength = (key) => key.replace(/\{\d+\}/g, "").length;
-/** Each text as a pattern for what it becomes, the ones with the most words of their own first. */
+/** Each text as a pattern for what it becomes, the ones with the most words of their own first; "{0}bn" is too little to tell by. */
 const patterns = () =>
   Object.keys(TEXTS)
-    .filter((key) => ownLength(key) > 1)
+    .filter((key) => ownLength(key) > 2)
     .sort((left, right) => ownLength(right) - ownLength(left))
     .map((key) => ({ key, pattern: new RegExp(`^${key.split(/\{\d+\}/).map(escaped).join("([^]+?)")}$`) }));
 let known;

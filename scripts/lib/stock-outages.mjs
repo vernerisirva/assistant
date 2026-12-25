@@ -19,7 +19,10 @@
  * What the user was told is kept with the stock's alert notes, by source:
  * `{ since, at, times, endedAt }`, `at` being the last message.
  */
+import { timeText } from "./date-words.mjs";
+import { problemText } from "./stock-http.mjs";
 import { hasAppearedIn, hasOwnReleases, notesOn, sourceProblem } from "./stock-monitor.mjs";
+import { currentLanguage, retell, t } from "./wording.mjs";
 
 const HOUR_MS = 3_600_000;
 const TOLD_AFTER_MS = 24 * HOUR_MS;
@@ -106,30 +109,31 @@ export function outagesStand(refs, groups) {
 
 /** What to say, with one block for the sources that stopped working, one for those that still don't and one for those that work again. */
 export function renderOutages(items, { timezone }) {
-  const when = (iso) => new Intl.DateTimeFormat("en-GB", { timeZone: timezone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
-  const block = (news, { title, line, end }) => {
+  const when = (iso) => timeText(iso, { timezone, withWeekday: true });
+  const block = (news, { title, line, end = () => null }) => {
     const groups = Object.values(Object.groupBy(items.filter((item) => item.news === news), ({ source }) => source.key));
     if (groups.length === 0) return null;
-    const lines = groups.map((group) => `${groups.length > 1 ? "- " : ""}${group[0].source.name}: ${line(group, group[0])}`);
-    return [`**Stock watch: ${title(groups.length)}**`, ...lines, end?.(groups.length === 1 ? "it works" : "they work")].filter(Boolean).join("\n");
+    const lines = groups.map((group) => `${groups.length > 1 ? "- " : ""}${retell(group[0].source.name)}: ${line(group, group[0])}`);
+    return [`**${title(groups.length)}**`, ...lines, end(groups.length)].filter(Boolean).join("\n");
   };
   return [
     block("began", {
-      title: (count) => (count === 1 ? "a source isn't working" : `${count} sources aren't working`),
-      line: (group, { notes, since }) => `${notes.health === "partial" ? "only partly readable" : "not working"} since ${when(since)}, as ${problemText(notes)}. I could miss ${atRisk(group)}.`,
-      end: (again) => `I keep trying, and tell you what I missed when ${again} again.`,
+      title: (count) => (count === 1 ? t`Stock watch: a source isn't working` : t`Stock watch: ${count} sources aren't working`),
+      line: (group, { notes, since }) =>
+        `${notes.health === "partial" ? t`only partly readable since ${when(since)}, as ${why(notes)}.` : t`not working since ${when(since)}, as ${why(notes)}.`} ${t`I could miss ${atRisk(group)}.`}`,
+      end: (count) => (count === 1 ? t`I keep trying, and tell you what I missed when it works again.` : t`I keep trying, and tell you what I missed when they work again.`),
     }),
     block("lasts", {
-      title: (count) => (count === 1 ? "a source still isn't working" : `${count} sources still aren't working`),
-      line: (group, { notes, since }) => `trouble since ${when(since)}, as ${problemText(notes)}. It may not come back by itself, so look for ${atRisk(group)} yourself${pages(group)}`,
-      end: (again) => `I keep trying, and won't bring this up again until ${again}.`,
+      title: (count) => (count === 1 ? t`Stock watch: a source still isn't working` : t`Stock watch: ${count} sources still aren't working`),
+      line: (group, { notes, since }) => `${t`trouble since ${when(since)}, as ${why(notes)}.`} ${t`It may not come back by itself, so look for ${atRisk(group)} yourself`}${pages(group)}`,
+      end: (count) => (count === 1 ? t`I keep trying, and won't bring this up again until it works.` : t`I keep trying, and won't bring this up again until they work.`),
     }),
     block("over", {
-      title: (count) => (count === 1 ? "a source works again" : `${count} sources work again`),
+      title: (count) => (count === 1 ? t`Stock watch: a source works again` : t`Stock watch: ${count} sources work again`),
       line: (group, { unseen }) =>
         unseen
-          ? `its list doesn't reach back far enough, so I haven't seen what came out between ${when(unseen.from)} and ${when(unseen.to)}. Look for ${atRisk(group)} from that time yourself${pages(group)}`
-          : "I've caught up with what came out while it didn't work.",
+          ? `${t`its list doesn't reach back far enough, so I haven't seen what came out between ${when(unseen.from)} and ${when(unseen.to)}.`} ${t`Look for ${atRisk(group)} from that time yourself`}${pages(group)}`
+          : t`I've caught up with what came out while it didn't work.`,
     }),
   ]
     .filter(Boolean)
@@ -137,24 +141,13 @@ export function renderOutages(items, { timezone }) {
 }
 
 /** "reports and other releases from Example AB and Other AB" */
-function atRisk(group) {
-  const names = group.map(({ record }) => record.security.companyName);
-  return `${group[0].source.atRisk} ${new Intl.ListFormat("en-GB", { type: "conjunction" }).format(names)}`;
-}
+const atRisk = (group) => group[0].source.atRisk(new Intl.ListFormat(currentLanguage() === "en" ? "en-GB" : currentLanguage()).format(group.map(({ record }) => record.security.companyName)));
 
-/** Why, in words the user can do something with; the code tells a refusal from a breakdown. */
-function problemText(notes) {
-  const problem = sourceProblem(notes);
-  if (notes.health === "partial") return problem;
-  const code = /\bHTTP (\d{3})\b/.exec(problem)?.[1];
-  if (!code) return `the check ends with “${problem}”`;
-  const what = { 401: "it refuses my requests", 403: "it refuses my requests", 451: "it refuses my requests", 404: "the page is gone", 410: "the page is gone", 429: "it says I ask too often" }[code];
-  return `${what ?? (code >= "500" ? "the site is out of order" : "it doesn't answer as it should")} (HTTP ${code})`;
-}
+const why = (notes) => (notes.health === "partial" ? retell(sourceProblem(notes)) : problemText(sourceProblem(notes)));
 
 /** Where to look: a page or, for several stocks, one each; the company's own site when no page is known. */
 function pages(group) {
   const links = [...new Set(group.map(({ record, source }) => source.pageFor(record.security)))].filter(Boolean);
-  if (links.length === 0) return ", for example on the company's own site.";
+  if (links.length === 0) return t`, for example on the company's own site.`;
   return links.length === 1 ? `: ${links[0]}` : `:\n${links.join("\n")}`;
 }
