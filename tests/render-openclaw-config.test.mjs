@@ -36,7 +36,7 @@ const renderScriptUrl = pathToFileURL(resolve("scripts/render-openclaw-config.mj
 function createTempProjectRoot() {
   const root = mkdtempSync(join(tmpdir(), "openclaw-config-"));
   mkdirSync(join(root, "config"), { recursive: true });
-  copyFileSync("config/command-policy.json", join(root, "config/command-policy.json"));
+  for (const file of ["config/command-policy.json", "config/agent-access.json"]) copyFileSync(file, join(root, file));
   writeFileSync(
     join(root, "config", "agents.json"),
     `${JSON.stringify(
@@ -160,18 +160,61 @@ describe("buildOpenClawConfig", () => {
     assert.throws(() => buildOpenClawConfig(env, root), /agents\/personal\/skills\/renamed\/SKILL\.md.*name: renamed/);
   });
 
-  it("starts Codex without its own list of the skills on this Mac or the programmers' guide, and its commands without the shell's startup files", () => {
+  it("starts Codex without the skills on this Mac, the programmers' guide and the services of the ChatGPT account, and its commands without the shell's startup files", () => {
     const { appServer } = buildOpenClawConfig(env, projectRoot).plugins.entries.codex.config;
 
     // A startup file such as ~/.zshrc can load a key of its own. Codex would keep
     // it in a saved shell and give it to every command, whatever clearEnv removes.
-    assert.deepEqual(appServer.args.slice(0, 11), [
+    assert.deepEqual(appServer.args.slice(0, 13), [
       ...["app-server", "--listen", "stdio://"],
       ...["-c", "skills.include_instructions=false"],
       ...["-c", "project_root_markers=[]"],
       ...["-c", "features.shell_snapshot=false"],
       ...["-c", "allow_login_shell=false"],
+      ...["-c", "features.apps=false"],
     ]);
+  });
+
+  it("leaves out the tools Hilla has no use for, and none of those it works with", () => {
+    const { tools } = buildOpenClawConfig(env, projectRoot);
+
+    assert.deepEqual(tools, {
+      deny: [
+        "gateway",
+        "nodes", "canvas", "node_inference", "file_fetch", "file_write", "dir_fetch", "dir_list",
+        "skill_workshop",
+        "image_generate", "music_generate", "video_generate", "tts",
+      ],
+    });
+    for (const needed of [
+      "cron", "message", "heartbeat_respond", "session_status",
+      "browser", "web_search", "web_fetch", "image", "pdf",
+      "memory_search", "memory_get", "sessions_send", "sessions_spawn", "sessions_history", "sessions_list",
+    ]) assert.ok(!tools.deny.includes(needed), needed);
+  });
+
+  it("gives the connected services or a tool back when config/agent-access.json says so, and changes nothing else", () => {
+    const root = createTempProjectRoot();
+    const file = join(root, "config/agent-access.json");
+    const access = JSON.parse(readFileSync(file, "utf8"));
+    const rendered = (changes) => {
+      writeFileSync(file, JSON.stringify({ ...access, ...changes }));
+      return buildOpenClawConfig(env, root);
+    };
+    const now = rendered({});
+    const before = structuredClone(now);
+    const { appServer } = before.plugins.entries.codex.config;
+    appServer.args.splice(appServer.args.indexOf("features.apps=false") - 1, 2);
+    assert.deepEqual(rendered({ connectedServices: "on" }), before);
+
+    before.tools.deny = [];
+    assert.deepEqual(rendered({ connectedServices: "on", toolsLeftOut: [] }), before);
+    assert.deepEqual(rendered({ toolsLeftOut: access.toolsLeftOut.map(({ tools, because }) => ({ tools: tools.filter((tool) => tool !== "tts"), because })) }).tools.deny, now.tools.deny.filter((tool) => tool !== "tts"));
+
+    assert.throws(() => rendered({ connectedServices: "yes" }), /"connectedServices" has to be "on" or "off"/);
+    for (const toolsLeftOut of [undefined, "tts", ["tts"], [{ tools: "tts" }], [{ tools: ["TTS!"] }]]) {
+      assert.throws(() => rendered({ toolsLeftOut }), /"toolsLeftOut" has to be a list/, JSON.stringify(toolsLeftOut));
+    }
   });
 
   it("keeps every credential in .env out of the environment of what the agents run", () => {

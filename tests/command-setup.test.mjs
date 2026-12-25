@@ -31,9 +31,9 @@ describe("npm run render:config and npm run doctor", () => {
   let root;
   const ON = "PASS command-check: on. Commands in the last 7 days: 0, not on the list: 0";
   const home = (agent) => join(root, `.openclaw/agents/${agent}/agent/codex-home`);
-  const doctor = () => {
+  const doctor = (check = "command-check") => {
     const { stdout } = spawnSync(process.execPath, ["scripts/doctor.mjs"], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH, HOME: join(root, "home") } });
-    return /^(?:PASS|WARN) command-check.*$/m.exec(stdout)?.[0];
+    return new RegExp(`^(?:PASS|WARN) ${check}.*$`, "m").exec(stdout)?.[0];
   };
   before(() => {
     root = realpathSync(mkdtempSync(join(tmpdir(), "command-setup-")));
@@ -43,6 +43,23 @@ describe("npm run render:config and npm run doctor", () => {
     writeFileSync(join(home("personal"), "config.toml"), OWN);
   });
   after(() => rmSync(root, { recursive: true, force: true }));
+
+  it("say what the agents can reach besides the helpers, and when a change of it isn't in use yet", () => {
+    const file = join(root, "config/agent-access.json");
+    const access = JSON.parse(readFileSync(file, "utf8"));
+    writeOpenClawConfig(ENV, root);
+    assert.equal(doctor("agent-access"), "PASS agent-access: services connected to the ChatGPT account are off, 13 tools are left out");
+
+    writeFileSync(file, JSON.stringify({ ...access, connectedServices: "on", toolsLeftOut: [] }));
+    assert.match(doctor("agent-access"), /^WARN agent-access: config\/agent-access\.json has changed\. Run npm run render:config and restart the Gateway/);
+    writeOpenClawConfig(ENV, root);
+    assert.equal(doctor("agent-access"), "PASS agent-access: services connected to the ChatGPT account are on, 0 tools are left out");
+
+    writeFileSync(file, JSON.stringify({ ...access, connectedServices: "yes" }));
+    assert.match(doctor("agent-access"), /^WARN agent-access: .*has to be "on" or "off"/);
+    writeFileSync(file, JSON.stringify(access));
+    rmSync(join(root, ".openclaw/openclaw.json"));
+  });
 
   it("give every agent the check of commands, leave Codex's own settings alone, and notice when it is gone or changed", () => {
     assert.match(doctor(), /^WARN command-check: /);

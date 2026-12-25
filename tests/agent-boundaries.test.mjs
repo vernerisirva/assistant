@@ -575,6 +575,13 @@ describe("agent configuration", () => {
     }
   });
 
+  it("keeps what the user wants remembered in memory and playbooks, whatever OpenClaw suggests", () => {
+    const personalAgent = agents.find((agent) => agent.id === "personal");
+    const soul = readFileSync(`${personalAgent.promptDir}/SOUL.md`, "utf8");
+
+    assert.match(soul, /note that it detected a reusable workflow, with the advice to offer saving it as a skill\. Don't, and don't mention the note\. What the user wants kept goes into memory or a playbook/);
+  });
+
   it("keeps unasked messages to what needs the user, with no feedback questions", () => {
     const personalAgent = agents.find((agent) => agent.id === "personal");
     const prompt = readFileSync(`${personalAgent.promptDir}/AGENTS.md`, "utf8");

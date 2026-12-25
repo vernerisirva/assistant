@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { loadAgentAccess } from "./lib/agent-access.mjs";
 import { mergedEnv, requiredEnvReport, REQUIRED_ENV_KEYS } from "./lib/env.mjs";
 import { codexHomeFiles } from "./lib/codex-home.mjs";
 import { loadCommandPolicy } from "./lib/command-policy.mjs";
@@ -29,10 +30,11 @@ const SHARED_SKILLS = ["browser-automation", "gog", "weather"];
 // this Mac by itself and would show the coding skills again, so its own list is
 // off. It also looks for AGENTS.md files from the top of the repository down, and
 // the one at the top is the guide for people who program Hilla; with no marker for
-// "the top", an agent gets only its own from its workspace. The helpers read credentials from .env; in the environment of a turn they
-// would only end up in what `env` prints and in saved shells. ~/.zprofile and
-// ~/.zshrc can load one as well, so commands run without them, with the programs
-// the Gateway's own PATH finds.
+// "the top", an agent gets only its own from its workspace. The helpers read
+// credentials from .env; in the environment of a turn they would only end up in
+// what `env` prints and in saved shells. ~/.zprofile and ~/.zshrc can load one as
+// well, so commands run without them, with the programs the Gateway's own PATH
+// finds.
 const CODEX_APP_SERVER = {
   args: [
     ...["app-server", "--listen", "stdio://"],
@@ -45,15 +47,19 @@ const CODEX_APP_SERVER = {
 };
 
 /**
+ * Codex's "apps" are the services connected to the ChatGPT account, which act past
+ * Hilla's helpers and their checks (config/agent-access.json).
+ *
  * With the check of commands on, Codex asks about each one ("untrusted") and
  * scripts/command-check.mjs answers. Codex's own words to the agent on that are
  * left out: they say that the user has to agree to most commands.
  */
 export function codexAppServer(root = projectRoot) {
-  if (loadCommandPolicy(root).stage.now === "off") return CODEX_APP_SERVER;
+  const args = [...CODEX_APP_SERVER.args, ...(loadAgentAccess(root).hasServices ? [] : ["-c", "features.apps=false"])];
+  if (loadCommandPolicy(root).stage.now === "off") return { ...CODEX_APP_SERVER, args };
   return {
     ...CODEX_APP_SERVER,
-    args: [...CODEX_APP_SERVER.args, "-c", "include_permissions_instructions=false"],
+    args: [...args, "-c", "include_permissions_instructions=false"],
     approvalPolicy: "untrusted",
     approvalsReviewer: "user",
     sandbox: "danger-full-access",
@@ -104,6 +110,9 @@ export function buildOpenClawConfig(env, root = projectRoot) {
         maxAttempts: RETRY_AFTER_MINUTES.length,
         backoffMs: RETRY_AFTER_MINUTES.map((minutes) => minutes * 60_000),
       },
+    },
+    tools: {
+      deny: loadAgentAccess(root).toolsLeftOut,
     },
     plugins: {
       ...(codexPluginPath

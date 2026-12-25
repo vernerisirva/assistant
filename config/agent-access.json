@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "connectedServices": "off",
+  "toolsLeftOut": [
+    { "tools": ["gateway"], "because": "changes the Gateway's own configuration" },
+    { "tools": ["nodes", "canvas", "node_inference", "file_fetch", "file_write", "dir_fetch", "dir_list"], "because": "works on other paired devices" },
+    { "tools": ["skill_workshop"], "because": "writes new skills for the agents themselves" },
+    { "tools": ["image_generate", "music_generate", "video_generate", "tts"], "because": "makes pictures, music, video or speech" }
+  ]
+}
