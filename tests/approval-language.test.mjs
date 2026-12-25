@@ -6,6 +6,7 @@ import {
   approvalLanguagePolicy,
   isApprovalMessage,
   isPlainYes,
+  readYes,
 } from "../scripts/lib/approval-language.mjs";
 import { isRequest } from "../scripts/lib/consent-words.mjs";
 
@@ -86,6 +87,15 @@ describe("approval language", () => {
   it("accepts plain Swedish and Finnish approvals", () => {
     for (const phrase of ["ja", "Ja tack", "japp", "okej", "kör", "Kör på!", "visst", "absolut", "låter bra", "Ser bra ut", "godkänt", "gör det", "joo", "kyllä", "selvä", "käy", "sopii", "näyttää hyvältä", "hyväksyn"]) {
       assert.equal(isApprovalMessage(phrase, { hasPendingApproval: true }), true, phrase);
+    }
+  });
+
+  it("reads approve in each language, by itself and of what it is about", () => {
+    for (const phrase of ["Approve", "Godkänn", "godkänn det", "Godkann", "Hyväksyn", "Hyväksy", "hyvaksy se"]) assert.deepEqual(readYes(phrase, YES_TO.change), { named: false, count: 1 }, phrase);
+    for (const phrase of ["Approve the changes", "Godkänn ändringarna", "Hyväksy muutokset"]) assert.deepEqual([readYes(phrase, YES_TO.change)?.named, readYes(phrase, YES_TO.create)], [true, null], phrase);
+    for (const phrase of ["Approve the plan", "Godkänn planen", "Hyväksy suunnitelma"]) assert.deepEqual([readYes(phrase, YES_TO.create)?.named, readYes(phrase, YES_TO.change)], [true, null], phrase);
+    for (const phrase of ["Godkänn inte", "Godkänn?", "Godkänn bara gymmet", "Godkänn allt utom fredag", "Älä hyväksy", "Hyväksy?", "Hyväksy vain kuntosali", "Approve only the gym"]) {
+      assert.equal(readYes(phrase, [...YES_TO.change, ...YES_TO.create]), null, phrase);
     }
   });
 

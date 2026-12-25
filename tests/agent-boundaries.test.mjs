@@ -471,7 +471,7 @@ describe("agent configuration", () => {
     assert.match(guide, /`Gym on Tuesday and Thursday` → `\{"activityDays":\{"gym":\["tuesday","thursday"\]\}\}`/);
     // An open change: the answer, keep, or the rest; an OK is not acceptance.
     assert.match(guide, /If `revise` returns `clarify` with `held: true`, the change isn't finished and the shown version is on hold/);
-    assert.match(guide, /`Keep the plan` or `Forget the change`: `npm run --silent weekly-plan -- keep --version N`/);
+    assert.match(guide, /`Keep the plan` \(`Behåll planen`, `Pidä suunnitelma`\) or `Forget the change`: `npm run --silent weekly-plan -- keep --version N`/);
     assert.match(guide, /An `OK` now answers your question, so `accept` refuses it\. After `keep`, an OK applies the shown version\./);
     assert.match(guide, /If `revise` reports an error, the change is still open and the plan stays on hold/);
     // After a plan was applied: honest, reuse what fits, one approval for the whole proposal, no new authorization.

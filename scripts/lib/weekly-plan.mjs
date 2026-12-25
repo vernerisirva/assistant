@@ -53,8 +53,8 @@ import {
   giveBackGolf,
   golfTask,
   keepCurrentGolfWeek,
-  offText,
   setOptional,
+  withOff,
   withoutRefusedGolfChanges,
 } from "./golf-week.mjs";
 import { momentText } from "./date-words.mjs";
@@ -68,6 +68,7 @@ import {
   weekdayIndex,
   weekdayName,
 } from "./weekly-plan-dates.mjs";
+import { capital, retell, retellIfOurs, t } from "./wording.mjs";
 
 export { addDays, formatWeekLabel, resolvePlanDay, weekDates, weekdayIndex, weekdayName };
 
@@ -88,22 +89,25 @@ export const PLACEMENT_ORDER = Object.freeze(["gym", "mealPrep", "stretch"]);
 /** Order of activities inside one day and of operations inside one date. */
 const DAY_ORDER = Object.freeze(["shopping", "mealPrep", "gym", "golf", "golfPractice", "golfRound", "stretch"]);
 const DEMANDING = new Set(["gym", "mealPrep"]);
+// What the plan stores is in English, its notes and what changed too; a message words it in the user's language (wording.mjs).
 const TARGET_LABELS = Object.freeze({
-  gym: "Gym",
-  stretch: "Stretch",
-  mealPrep: "Meal prep",
+  gym: t`Gym`,
+  stretch: t`Stretch`,
+  mealPrep: t`Meal prep`,
 });
 const SCHEDULE_LABELS = Object.freeze({
-  shopping: "Shop",
-  mealPrep: "Meal prep",
-  gym: "Gym",
-  golf: "Golf",
-  golfPractice: "Golf practice",
-  golfRound: "Golf round",
-  stretch: "Stretch",
+  shopping: t`Shop`,
+  mealPrep: t`Meal prep`,
+  gym: t`Gym`,
+  golf: t`Golf`,
+  golfPractice: t`Golf practice`,
+  golfRound: t`Golf round`,
+  stretch: t`Stretch`,
 });
-const DAY_LOADS = new Set(["light", "normal", "heavy", "unavailable"]);
-const LANGUAGE_NAMES = Object.freeze({ sv: "Swedish", fi: "Finnish" });
+/** What a day says of a session that wasn't planned there and is ruled out all the same. */
+const NONE_ON = Object.freeze({ gym: (day) => t`No gym ${day}`, stretch: (day) => t`No stretch ${day}`, mealPrep: (day) => t`No meal prep ${day}` });
+const DAY_LOADS = Object.freeze({ light: t`light`, normal: t`normal`, heavy: t`heavy`, unavailable: t`unavailable` });
+const LANGUAGE_NAMES = Object.freeze({ sv: t`Swedish`, fi: t`Finnish` });
 const MAX_MEAL_PORTIONS = 8;
 
 // ---------------------------------------------------------------------------
@@ -238,7 +242,7 @@ function normalizeDayLoads(days, weekStart) {
     const entry = typeof value === "string" ? { load: value } : requireObject(value, `days.${ref}`);
     rejectUnknownKeys(entry, ["load", "note"], `days.${ref}`);
     const load = String(entry.load ?? "normal").toLowerCase();
-    if (!DAY_LOADS.has(load)) throw new Error(`Unknown day load for ${ref}: ${entry.load}`);
+    if (!Object.hasOwn(DAY_LOADS, load)) throw new Error(`Unknown day load for ${ref}: ${entry.load}`);
     result[date] = { load, ...(entry.note ? { note: normalizeOptionalText(entry.note, "day note", 120) } : {}) };
   }
   return result;
@@ -316,9 +320,9 @@ export function normalizeExistingTasks(tasks, weekStart) {
 }
 
 const TODOIST_UNREADABLE_NOTE =
-  "I couldn't retrieve your Todoist tasks, so I can't safely rule out duplicates. I'll check again before creating anything, and ask you first if that week already has tasks this plan didn't account for.";
+  t`I couldn't retrieve your Todoist tasks, so I can't safely rule out duplicates. I'll check again before creating anything, and ask you first if that week already has tasks this plan didn't account for.`;
 /** Earlier wordings of the same note, still in stored plans. */
-const TODOIST_UNREADABLE_NOTES = Object.freeze([TODOIST_UNREADABLE_NOTE, "I couldn't read Todoist just now; duplicates are re-checked before anything is created."]);
+const TODOIST_UNREADABLE_NOTES = Object.freeze([TODOIST_UNREADABLE_NOTE, t`I couldn't read Todoist just now; duplicates are re-checked before anything is created.`]);
 
 /**
  * Has these inputs planned around the user's open Todoist tasks. When those
@@ -428,9 +432,8 @@ export function buildWeeklyPlan(inputs, { config, food: foodConfig, today = null
   const menu = planMenu(inputs, foodConfig, { newFrom, keepDishes });
   const wantedMealPrep = Math.max(0, inputs.targets.mealPrep - inputs.existing.filter((entry) => entry.activity === "mealPrep").length);
   if (wantedMealPrep > menu.dishes) {
-    notes.push(
-      `Only ${menu.dishes} dish${menu.dishes === 1 ? "" : "es"} with a complete recipe ${menu.dishes === 1 ? "is" : "are"} left${menu.unfit.size > 0 ? "" : " after your changes"}, so meal prep is ${menu.dishes} instead of ${wantedMealPrep}. Name a dish or send me a recipe to add one.`,
-    );
+    const left = menu.dishes === 1 ? t`Only ${menu.dishes} dish with a complete recipe is left` : t`Only ${menu.dishes} dishes with a complete recipe are left`;
+    notes.push(t`${menu.unfit.size > 0 ? left : t`${left} after your changes`}, so meal prep is ${menu.dishes} instead of ${wantedMealPrep}. Name a dish or send me a recipe to add one.`);
   }
   const placements = schedulePlacements({ dates, inputs, notes, golfDays, today, newFrom, menu });
   const mealPrepDates = placements.filter((entry) => entry.activity === "mealPrep").map((entry) => entry.date).sort();
@@ -441,7 +444,7 @@ export function buildWeeklyPlan(inputs, { config, food: foodConfig, today = null
   shopping.date = shoppingDate;
   if (shoppingDate && !existingShopping) shopping.later = listsForLater({ inputs, foodPlan, recipes });
   if (shoppingDate && existingShopping) {
-    notes.push(`A grocery task is already in Todoist (${existingShopping.title}), so no new one is added.`);
+    notes.push(t`A grocery task is already in Todoist (${existingShopping.title}), so no new one is added.`);
   }
 
   const schedule = dates.map((date) => ({
@@ -563,8 +566,12 @@ function schedulePlacements({ dates, inputs, notes, golfDays, today, newFrom, me
       if (candidates.length === 0) {
         const placed = placements.filter((entry) => entry.activity === activity).length;
         const skipped = dates.filter((date) => !occupancy.get(date).has(activity) && isSkipped(inputs, activity, date));
-        const why = skipped.length > 0 ? `, as you skip ${skipped.map(shortWeekday).join(", ")}` : "";
-        notes.push(`Only room for ${placed + existingCount} of ${target} ${SCHEDULE_LABELS[activity].toLowerCase()} sessions${why}.`);
+        const label = SCHEDULE_LABELS[activity].toLowerCase();
+        notes.push(
+          skipped.length > 0
+            ? t`Only room for ${placed + existingCount} of ${target} ${label} sessions, as you skip ${skipped.map(shortWeekday).join(", ")}.`
+            : t`Only room for ${placed + existingCount} of ${target} ${label} sessions.`,
+        );
         break;
       }
       const { date } = candidates[0];
@@ -573,7 +580,7 @@ function schedulePlacements({ dates, inputs, notes, golfDays, today, newFrom, me
       need -= 1;
     }
     if (reluctant.length > 0) {
-      notes.push(`${SCHEDULE_LABELS[activity]} is on ${reluctant.sort().map(shortWeekday).join(", ")} too, which you usually avoid: ${target} sessions don't fit otherwise.`);
+      notes.push(t`${SCHEDULE_LABELS[activity]} is on ${reluctant.sort().map(shortWeekday).join(", ")} too, which you usually avoid: ${target} sessions don't fit otherwise.`);
     }
   }
 
@@ -733,7 +740,7 @@ function planMenu(inputs, foodConfig, { newFrom = null, keepDishes = false } = {
   const ruledOut = foodConfig.limits?.unfitAmong(known) ?? [];
   const unfit = new Set(ruledOut.filter((id) => !wantedAnyway.includes(id)));
   const nameOf = (id) => localizedMealName(byId.get(id), language);
-  const unfitNote = (id) => `${nameOf(id)} isn't planned: it has a food you've asked me to leave out. Say "Cook ${nameOf(id)} anyway" to have it.`;
+  const unfitNote = (id) => t`${nameOf(id)} isn't planned: it has a food you've asked me to leave out. Say "Cook ${nameOf(id)} anyway" to have it.`;
   const isWanted = (id) => !removed.has(id) && !exclusionOf(byId.get(id), inputs.food) && recipeIssues(byId.get(id), language).length === 0;
 
   const added = [];
@@ -743,13 +750,18 @@ function planMenu(inputs, foodConfig, { newFrom = null, keepDishes = false } = {
     if (removed.has(meal.id) || added.includes(meal.id)) continue;
     const problems = recipeIssues(meal, language);
     if (problems.length > 0) {
-      issues.push(`${problems[0]} Send me the whole recipe (ingredients with amounts and the steps) to cook it.`);
+      issues.push(t`${problems[0]} Send me the whole recipe (ingredients with amounts and the steps) to cook it.`);
       continue;
     }
     const exclusion = exclusionOf(meal, inputs.food);
     if (exclusion) {
-      const contents = exclusion.ingredient ? `it has ${localizedIngredientName(exclusion.ingredient, language)}, and ` : "";
-      issues.push(`${localizedMealName(meal, language)} isn't planned: ${contents}you said no ${exclusion.term}. Say "Allow ${exclusion.term}" to cook it.`);
+      const { term, ingredient } = exclusion;
+      const name = localizedMealName(meal, language);
+      issues.push(
+        ingredient
+          ? t`${name} isn't planned: it has ${localizedIngredientName(ingredient, language)}, and you said no ${term}. Say "Allow ${term}" to cook it.`
+          : t`${name} isn't planned: you said no ${term}. Say "Allow ${term}" to cook it.`,
+      );
       continue;
     }
     if (unfit.has(meal.id)) {
@@ -762,7 +774,7 @@ function planMenu(inputs, foodConfig, { newFrom = null, keepDishes = false } = {
   for (const id of preferred) {
     const meal = byId.get(id);
     if (meal.custom === undefined && typeof meal.name === "string" && !removed.has(id)) {
-      issues.push(`${recipeIssues(meal, language)[0]} Send me the whole recipe to cook it.`);
+      issues.push(t`${recipeIssues(meal, language)[0]} Send me the whole recipe to cook it.`);
     }
   }
   const queue = [...new Set([...added, ...preferred, ...catalog.map((meal) => meal.id)])].filter((id) => isWanted(id) && !unfit.has(id));
@@ -772,7 +784,7 @@ function planMenu(inputs, foodConfig, { newFrom = null, keepDishes = false } = {
   const cooking = (inputs.pins ?? []).filter((pin) => pin.activity === "mealPrep");
   const kept = cooking.filter(keeps).map((pin) => pin.mealId);
   for (const { mealId } of cooking.filter((pin) => unfit.has(pin.mealId) && isWanted(pin.mealId) && !(newFrom && pin.date < newFrom))) {
-    issues.push(newFrom ? `${nameOf(mealId)} has a food you've asked me to leave out, but its task is already there. Say "Swap ${nameOf(mealId)}" for another dish.` : unfitNote(mealId));
+    issues.push(newFrom ? t`${nameOf(mealId)} has a food you've asked me to leave out, but its task is already there. Say "Swap ${nameOf(mealId)}" for another dish.` : unfitNote(mealId));
   }
   return {
     language,
@@ -834,11 +846,11 @@ function planFood({ placements, menu, notes, target }) {
 
   for (const id of menu.added) {
     if (!used.has(id)) {
-      notes.push(`${localizedMealName(menu.byId.get(id), menu.language)} isn't planned: there's no free meal-prep session. Say "Meal prep ${target + 1} times" to cook it too.`);
+      notes.push(t`${localizedMealName(menu.byId.get(id), menu.language)} isn't planned: there's no free meal-prep session. Say "Meal prep ${target + 1} times" to cook it too.`);
     }
   }
   notes.push(...menu.issues);
-  for (const { mealId, name } of prep) if (menu.anyway.includes(mealId)) notes.push(`${name} has a food you've asked me to leave out. It's here because you want it anyway.`);
+  for (const { mealId, name } of prep) if (menu.anyway.includes(mealId)) notes.push(t`${name} has a food you've asked me to leave out. It's here because you want it anyway.`);
   if (prep.length > 0 && menu.limitsNote) notes.push(menu.limitsNote);
   return { food: { language: menu.language, prep }, recipes };
 }
@@ -1153,7 +1165,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
 
   const over = (date) => Boolean(applied) && date < applied.today;
   const passed = (date) => {
-    if (over(date)) summary.push(`${shortWeekday(date)} has passed, so it stays as it is`);
+    if (over(date)) summary.push(t`${shortWeekday(date)} has passed, so it stays as it is`);
     return over(date);
   };
   const existingOf = (activity) => inputs.existing.filter((entry) => entry.activity === activity).length;
@@ -1183,7 +1195,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     if (golfStays && golfStays.role === "practice") setOptional(inputs.golf, "practiceDays", [...new Set([...(inputs.golf.practiceDays ?? []), date])].sort());
     if (inputs.golf && !golfStays) offWithDay.push({ date, at: summary.length, off: callOffGolf(inputs.golf, date) });
     const kept = [...(golfStays ? ["golf"] : []), ...stays.map((pin) => SCHEDULE_LABELS[pin.activity].toLowerCase())];
-    summary.push(`${line}${kept.length > 0 ? ` except ${kept.join(" and ")}` : ""}`);
+    summary.push(kept.length > 0 ? t`${line} except ${kept.join(" and ")}` : line);
   };
   const isOff = (date) => inputs.skipDays.includes(date) || inputs.days[date]?.load === "unavailable";
   // A day that is back has its round or lesson again, unless its golf was off by itself. In an applied plan nothing comes back by itself.
@@ -1205,8 +1217,8 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     inputs.daysOffOnce = once;
     if (Object.keys(once).length === 0) delete inputs.daysOffOnce;
     if (changes.targets?.[activity] === undefined && (targets[activity] ?? inputs.targets[activity]) > roomIn(offNow, activity)) targets[activity] = roomIn(offNow, activity);
-    const said = nameDaysOff({ [activity]: days }, { once: !lasts });
-    summary.push(`${said[0].toUpperCase()}${said.slice(1)}${lasts ? " from now on" : ""}`);
+    const said = capital(nameDaysOff({ [activity]: days }, { once: !lasts }));
+    summary.push(lasts ? t`${said} from now on` : said);
   }
 
   for (const [key, value] of Object.entries(targets)) {
@@ -1218,7 +1230,9 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     if (next === before) continue;
     inputs.targets[activity] = next;
     const lasts = !applied && (lasting[activity] !== undefined || daysOff.lasting[activity] !== undefined) && inputs.usual.targets[activity] === next;
-    summary.push(`${TARGET_LABELS[activity]} ${before} → ${next}${lasts ? ` from now on${daysBack(known, inputs.usual, activity)}` : ""}`);
+    const line = `${TARGET_LABELS[activity]} ${before} → ${next}`;
+    const back = daysBack(known, inputs.usual, activity);
+    summary.push(!lasts ? line : back ? t`${line} from now on, ${back} too` : t`${line} from now on`);
     if (lasts) delete lasting[activity];
     if (next < before) {
       // Sessions cooking a dish the user asked for go last.
@@ -1278,7 +1292,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
 
   // The rest of what should last. The tasks of an applied week wait for their own approval; this doesn't.
   const kept = [nameCounts(lasting), applied ? nameDaysOff(daysOff.lasting) : ""].filter(Boolean).join(", ");
-  if (kept) summary.push(applied ? `Saved for the weeks after: ${kept}` : `${kept[0].toUpperCase()}${kept.slice(1)} from now on`);
+  if (kept) summary.push(applied ? t`Saved for the weeks after: ${kept}` : t`${capital(kept)} from now on`);
 
   // "Gym on Tuesday and Thursday": that activity's sessions go exactly on the
   // named days, whatever the planner chose, and a session already in Todoist
@@ -1337,7 +1351,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     }
     const session = sessionOn(activity, date);
     inputs.skipped = { ...inputs.skipped, [activity]: [...new Set([...(inputs.skipped?.[activity] ?? []), date])].sort() };
-    summary.push(session ? `${label} ${shortWeekday(date)} skipped` : `No ${label.toLowerCase()} ${shortWeekday(date)}`);
+    summary.push(session ? t`${`${label} ${shortWeekday(date)}`} skipped` : NONE_ON[activity](shortWeekday(date)));
     if (!session) continue;
     pins = pins.filter((pin) => pin !== session);
     if (session.mealId) inputs.food.addedMeals = inputs.food.addedMeals.filter((meal) => (typeof meal === "string" ? meal : meal.id) !== session.mealId);
@@ -1352,7 +1366,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     noLongerSkipped(activity, [date]);
     const own = inputs.existing.filter((task) => isOn(task, activity, date));
     if (own.length > 0 && !applied) {
-      summary.push(`${named} is already in Todoist`);
+      summary.push(t`${named} is already in Todoist`);
       continue;
     }
     const session = sessionOn(activity, date) ?? { activity, date };
@@ -1360,9 +1374,9 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
       pins.push(session);
       inputs.existing = inputs.existing.filter((task) => !own.includes(task));
       countAgain(activity, Math.max);
-      summary.push(`${named} added`);
+      summary.push(t`${named} added`);
     } else {
-      summary.push(applied ? named : `${named} stays`);
+      summary.push(applied ? named : t`${named} stays`);
     }
     session.explicit = true;
     comingNow.add(session);
@@ -1377,7 +1391,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     const kept = except.map((activity) => (activity === "golf" ? activity : requireTargetKey(activity)));
     if (passed(date)) continue;
     if (!inputs.skipDays.includes(date)) inputs.skipDays.push(date);
-    clearDay(date, `Nothing planned on ${shortWeekday(date)}`, kept);
+    clearDay(date, t`Nothing planned on ${shortWeekday(date)}`, kept);
   }
   for (const ref of changes.unskipDays ?? []) {
     const date = resolvePlanDay(ref, weekStart);
@@ -1385,7 +1399,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     if (inputs.golf && !isOff(date)) allowGolf(inputs.golf, date);
     inputs.skipDays = inputs.skipDays.filter((candidate) => candidate !== date);
     reopenDay(date);
-    summary.push(`${shortWeekday(date)} available again${applied && !applied.replan ? ", with nothing added by itself" : ""}`);
+    summary.push(applied && !applied.replan ? t`${shortWeekday(date)} available again, with nothing added by itself` : t`${shortWeekday(date)} available again`);
   }
   inputs.skipDays.sort();
 
@@ -1394,8 +1408,9 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     for (const [date, entry] of Object.entries(loads)) {
       if (passed(date)) continue;
       inputs.days[date] = entry;
-      if (entry.load === "unavailable") clearDay(date, `${shortWeekday(date)}: unavailable`);
-      else summary.push(`${shortWeekday(date)}: ${entry.load}`);
+      const line = `${shortWeekday(date)}: ${DAY_LOADS[entry.load]}`;
+      if (entry.load === "unavailable") clearDay(date, line);
+      else summary.push(line);
       reopenDay(date);
     }
   }
@@ -1406,11 +1421,11 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     excludeFood(inputs.food, lower, knownMeals());
     // Said, not silently ignored: it may be a word the recipes don't use.
     const isKnown = knownMeals().some((meal) => exclusionOf(meal, { excludeIngredients: [lower] }));
-    summary.push(`No ${lower}${isKnown ? "" : " (no dish lists it)"}`);
+    summary.push(isKnown ? t`No ${lower}` : t`No ${lower} (no dish lists it)`);
   }
   for (const term of normalizeTextList(changes.allowIngredients, "allowIngredients", { max: 20 })) {
     const lower = term.toLowerCase();
-    if (allowFood(inputs.food, lower, knownMeals())) summary.push(`${capitalize(lower)} allowed again`);
+    if (allowFood(inputs.food, lower, knownMeals())) summary.push(t`${capitalize(lower)} allowed again`);
   }
   const resolveMealId = (ref) => {
     const meals = knownMeals();
@@ -1433,7 +1448,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
         );
       }
       inputs.food.language = next;
-      summary.push(`Recipes in ${LANGUAGE_NAMES[next]}`);
+      summary.push(t`Recipes in ${LANGUAGE_NAMES[next]}`);
     }
   }
 
@@ -1455,7 +1470,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     wantByName(inputs.food, knownMeals().find((entry) => entry.id === id));
     if (cookAnyway.includes(ref)) inputs.food.anywayMealIds = [...new Set([...(inputs.food.anywayMealIds ?? []), id])];
     newlyAdded.push(id);
-    summary.push(`Added ${mealName(id)}`);
+    summary.push(t`Added ${mealName(id)}`);
   }
   for (const ref of normalizeTextList(changes.removeMeals, "removeMeals", { max: 10 })) {
     const id = resolveMealId(ref);
@@ -1463,7 +1478,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     const name = mealName(id);
     if (!inputs.food.removedMealIds.includes(id)) inputs.food.removedMealIds.push(id);
     inputs.food.addedMeals = inputs.food.addedMeals.filter((meal) => (typeof meal === "string" ? meal : meal.id) !== id);
-    summary.push(`Removed ${name}`);
+    summary.push(t`Removed ${name}`);
   }
   if (changes.mealPortions !== undefined) {
     for (const [ref, count] of Object.entries(requireObject(changes.mealPortions, "mealPortions"))) {
@@ -1479,14 +1494,14 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     inputs.food.removedShopping = inputs.food.removedShopping.filter(
       (name) => name.toLowerCase() !== normalized.name.toLowerCase(),
     );
-    summary.push(`Shopping + ${normalized.name}`);
+    summary.push(t`Shopping + ${normalized.name}`);
   }
   for (const name of normalizeTextList(changes.removeShopping, "removeShopping", { max: 20 })) {
     inputs.food.removedShopping.push(name);
     inputs.food.extraShopping = inputs.food.extraShopping.filter(
       (item) => item.name.toLowerCase() !== name.toLowerCase(),
     );
-    summary.push(`Shopping − ${capitalize(name)}`);
+    summary.push(t`Shopping − ${capitalize(name)}`);
   }
 
   let golfLeftOut = [];
@@ -1500,7 +1515,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     summary.push(...result.summary);
   }
   // A round the same change moves or names again says so itself.
-  for (const { date, at, off } of offWithDay) if (inputs.golf.calledOff?.some(({ entry }) => entry.date === date)) summary[at] += offText(off);
+  for (const { date, at, off } of offWithDay) if (inputs.golf.calledOff?.some(({ entry }) => entry.date === date)) summary[at] = withOff(summary[at], off);
 
   // A dish added before every dish needed its own session (a plan's "extras")
   // gets one now, as if it had just been added.
@@ -1593,11 +1608,11 @@ export function readUsual(raw, config) {
 const usualBesides = (counts, activities, usual) =>
   Object.fromEntries(TARGET_KEYS.filter((key) => usual && activities.includes(key) && counts[key] !== usual.targets[key]).map((key) => [key, usual.targets[key]]));
 
-/** "gym 4, stretch 5" */
-export const nameCounts = (counts) => TARGET_KEYS.filter((key) => counts[key] !== undefined).map((key) => `${TARGET_LABELS[key].toLowerCase()} ${counts[key]}`).join(", ");
+/** "gym 4, stretch 5", in the language of now. */
+export const nameCounts = (counts) => TARGET_KEYS.filter((key) => counts[key] !== undefined).map((key) => `${retell(TARGET_LABELS[key]).toLowerCase()} ${counts[key]}`).join(", ");
 
 /** What to say when a number holds for one week and their usual one is another. */
-export const usualStaysLine = (counts) => `Your usual stays ${nameCounts(counts)}; say “from now on” to change it.`;
+export const usualStaysLine = (counts) => t`Your usual stays ${nameCounts(counts)}; say “from now on” to change it.`;
 
 /** The newer of two notes of the usual counts. One without a date is from before the user said anything about them. */
 export const newerUsual = (one, other) => (!one || (other && String(other.since ?? "") > String(one.since ?? "")) ? other : one);
@@ -1754,15 +1769,14 @@ export function formatPlanMessage(document, { version, deadline, changeSummary =
   if (!entry) throw new Error(`Plan ${document.planId} has no version ${version}.`);
   const plan = entry.plan;
   const started = Boolean(today) && today >= plan.weekStart;
-  const lines = [
-    `${version === 1 ? (started ? "This week's plan" : "Next week's plan") : "Updated plan"} · ${formatWeekLabel(plan.weekStart)} · v${version}`,
-  ];
-  if (changeSummary.length > 0) lines.push(`Changes: ${changeSummary.join(" · ")}`, ...forThisPlanOnly(entry));
-  else if (version === 1) lines.push("Here is your plan. I've used your existing tasks, preferences and sensible defaults.");
+  const title = version > 1 ? t`Updated plan` : started ? t`This week's plan` : t`Next week's plan`;
+  const lines = [`${title} · ${formatWeekLabel(plan.weekStart)} · v${version}`];
+  if (changeSummary.length > 0) lines.push(t`Changes: ${changeSummary.map(retell).join(" · ")}`, ...forThisPlanOnly(entry));
+  else if (version === 1) lines.push(t`Here is your plan. I've used your existing tasks, preferences and sensible defaults.`);
   // Plans stored before recipes were required have no food language; they
   // show their extras, breakfast and backup lines exactly as before.
   const recipePlan = Boolean(plan.food.language);
-  const targets = TARGET_KEYS.map((key) => `${TARGET_LABELS[key]} ${plan.targets[key]}`).join(" · ");
+  const targets = TARGET_KEYS.map((key) => `${retell(TARGET_LABELS[key])} ${plan.targets[key]}`).join(" · ");
   // Which gym session and mobility routine each day gets, read from the tasks themselves.
   const sessions = recipePlan ? sessionNames(plan.operations) : new Map();
   const labelsOf = (day, { withGolf }) =>
@@ -1770,81 +1784,77 @@ export function formatPlanMessage(document, { version, deadline, changeSummary =
       .filter((activity) => withGolf || activity.activity !== "golf")
       .map((activity) => {
         const session = activity.status === "new" ? sessions.get(`${activity.activity}:${day.date}`) : null;
-        return `${SCHEDULE_LABELS[activity.activity]}${session ? ` (${session})` : ""}${activity.status === "existing" ? " (in Todoist)" : ""}`;
+        const label = `${retell(SCHEDULE_LABELS[activity.activity])}${session ? ` (${session})` : ""}`;
+        return activity.status === "existing" ? t`${label} (in Todoist)` : label;
       });
+  const dayLine = (day, labels) => `${capital(shortWeekday(day.date))} — ${labels.join(" · ")}`;
 
   if (plan.golf) {
     // The golf week has its own section; the schedule below lists the rest.
     lines.push("", ...formatGolfSection(plan.golf));
-    lines.push("", "Gym, stretching and meal prep", targets);
+    lines.push("", t`Gym, stretching and meal prep`, targets);
     for (const day of plan.schedule) {
       const labels = labelsOf(day, { withGolf: false });
-      if (labels.length > 0) lines.push(`${day.weekday.slice(0, 3)} — ${labels.join(" · ")}`);
+      if (labels.length > 0) lines.push(dayLine(day, labels));
     }
   } else {
-    lines.push("", "Targets", targets, "", "Schedule");
+    lines.push("", t`Targets`, targets, "", t`Schedule`);
     for (const day of plan.schedule) {
       const labels = labelsOf(day, { withGolf: true });
-      lines.push(`${day.weekday.slice(0, 3)} — ${labels.length > 0 ? labels.join(" · ") : "Rest"}`);
+      lines.push(dayLine(day, labels.length > 0 ? labels : [t`Rest`]));
     }
   }
 
-  lines.push("", "Food");
+  lines.push("", t`Food`);
   for (const session of plan.food.prep) {
-    lines.push(
-      session.mealId
-        ? `• ${session.name} ×${session.portions} (prep ${weekdayName(session.date).slice(0, 3)})`
-        : `• Meal of your choice (prep ${weekdayName(session.date).slice(0, 3)})`,
-    );
+    const dish = session.mealId ? `${session.name} ×${session.portions}` : t`Meal of your choice`;
+    lines.push(t`• ${dish} (prep ${shortWeekday(session.date)})`);
   }
   for (const extra of plan.food.extras ?? []) lines.push(`• ${extra.name} ×${extra.portions}`);
-  if (plan.food.breakfast?.length > 0) lines.push(`• Breakfast: ${plan.food.breakfast.join(" / ")}`);
-  if (plan.food.backup) lines.push(`• Backup: ${plan.food.backup}`);
-  if (recipePlan && plan.food.prep.length === 0) lines.push("• No meal prep this week");
-  if (recipePlan && plan.food.language !== DEFAULT_RECIPE_LANGUAGE) lines.push(`• Recipes in ${LANGUAGE_NAMES[plan.food.language]}`);
+  if (plan.food.breakfast?.length > 0) lines.push(t`• Breakfast: ${plan.food.breakfast.join(" / ")}`);
+  if (plan.food.backup) lines.push(t`• Backup: ${plan.food.backup}`);
+  if (recipePlan && plan.food.prep.length === 0) lines.push(t`• No meal prep this week`);
+  if (recipePlan && plan.food.language !== DEFAULT_RECIPE_LANGUAGE) lines.push(`• ${t`Recipes in ${retell(LANGUAGE_NAMES[plan.food.language])}`}`);
 
   if (plan.shopping.sections.length > 0) {
     const names = (sections) => sections.flatMap((section) => section.items.map((item) => item.name));
     const toBuy = recipePlan ? names(plan.shopping.sections.filter((section) => section.id !== "staples")) : names(plan.shopping.sections);
     const staples = recipePlan ? names(plan.shopping.sections.filter((section) => section.id === "staples")) : [];
-    lines.push("", `Shopping${plan.shopping.date ? ` (${weekdayName(plan.shopping.date).slice(0, 3)})` : ""}`);
+    lines.push("", `${t`Shopping`}${plan.shopping.date ? ` (${shortWeekday(plan.shopping.date)})` : ""}`);
     if (toBuy.length > 0) lines.push(toBuy.join(", "));
-    if (staples.length > 0) lines.push(`Check you have: ${staples.join(", ")}`);
+    if (staples.length > 0) lines.push(t`Check you have: ${staples.join(", ")}`);
   }
 
-  if (plan.notes.length > 0) lines.push("", ...plan.notes.map((note) => `Note: ${note}`));
-  if (plan.question) lines.push("", `Question: ${plan.question}`);
+  if (plan.notes.length > 0) {
+    // One that came with the input is in the words of whoever wrote it.
+    const given = new Set(entry.inputs?.notes ?? []);
+    lines.push("", ...plan.notes.map((note) => t`Note: ${given.has(note) ? retellIfOurs(note) : retell(note)}`));
+  }
+  if (plan.question) lines.push("", t`Question: ${plan.question}`);
   const revised = changeSummary.length > 0;
   if (version === 1 && !revised && plan.golf?.assumed?.length > 0) lines.push("", ...formatGolfRefinements(plan.golf.assumed));
 
   const count = plan.operations.length;
   if (held) {
-    lines.push("", "Nothing is created on its own while the change you asked for is open. Answer my question, say Keep the plan to keep this version, or Skip this week.");
+    lines.push("", t`Nothing is created on its own while the change you asked for is open. Answer my question, say Keep the plan to keep this version, or Skip this week.`);
     return lines.join("\n");
   }
   const when = formatLocalDateTime(deadline, timezone);
-  lines.push(
-    "",
-    count === 0
-      ? `Nothing new to add to Todoist; I'll close this plan at ${when} unless you change it.`
-      : revised
-        ? `I'll create ${count} Todoist task${count === 1 ? "" : "s"} at ${when} unless you change or cancel the plan.`
-        : `If you don't reply, that's fine: I'll create ${count} Todoist task${count === 1 ? "" : "s"} at ${when}.`,
-  );
+  lines.push("");
+  if (count === 0) lines.push(t`Nothing new to add to Todoist; I'll close this plan at ${when} unless you change it.`);
+  else if (revised) lines.push(count === 1 ? t`I'll create ${count} Todoist task at ${when} unless you change or cancel the plan.` : t`I'll create ${count} Todoist tasks at ${when} unless you change or cancel the plan.`);
+  else lines.push(count === 1 ? t`If you don't reply, that's fine: I'll create ${count} Todoist task at ${when}.` : t`If you don't reply, that's fine: I'll create ${count} Todoist tasks at ${when}.`);
   // Shown late in a day, the window ends after that day: its tasks would be overdue then.
   const deadlineDate = localDateInTimeZone(new Date(deadline), timezone);
   const lateDate = plan.operations.map((operation) => operation.date).filter((date) => date < deadlineDate).sort()[0];
   if (lateDate) {
     const list = lateGroceries(entry, deadlineDate);
-    lines.push(
-      `${weekdayName(lateDate)}'s tasks would be overdue by then, so they are only created if you reply OK before ${weekdayName(lateDate)} ends.${list ? ` The grocery list comes anyway, on ${weekdayName(list.date)}.` : ""}`,
-    );
+    const late = capital(t`${weekdayName(lateDate)}'s tasks would be overdue by then, so they are only created if you reply OK before ${weekdayName(lateDate)} ends.`);
+    lines.push(list ? `${late} ${t`The grocery list comes anyway, on ${weekdayName(list.date)}.`}` : late);
   }
-  lines.push(
-    revised
-      ? `The 12-hour review window restarted with this change. Reply OK to ${count > 0 ? "create them" : "close it"} now, or tell me what else to change.`
-      : "Reply with changes, OK to apply now, or Skip this week to cancel.",
-  );
+  if (!revised) lines.push(t`Reply with changes, OK to apply now, or Skip this week to cancel.`);
+  else if (count > 0) lines.push(t`The 12-hour review window restarted with this change. Reply OK to create them now, or tell me what else to change.`);
+  else lines.push(t`The 12-hour review window restarted with this change. Reply OK to close it now, or tell me what else to change.`);
 
   return lines.join("\n");
 }
@@ -1855,13 +1865,13 @@ function forThisPlanOnly({ inputs, plan }) {
   for (const activity of Object.keys(inputs.daysOffOnce ?? {})) delete usual[activity];
   const own = Object.fromEntries(Object.keys(usual).map((key) => [key, plan.targets[key]]));
   return [
-    ...(Object.keys(usual).length > 0 ? [`For this plan only: ${nameCounts(own)}. ${usualStaysLine(usual)}`] : []),
+    ...(Object.keys(usual).length > 0 ? [`${t`For this plan only: ${nameCounts(own)}.`} ${usualStaysLine(usual)}`] : []),
     ...daysOffOnceLine(inputs),
   ];
 }
 
 /** The days off that hold for this week alone, and how to make them last. */
-export const daysOffOnceLine = ({ daysOffOnce }) => (daysOffOnce ? [`For this plan only: ${nameDaysOff(daysOffOnce, { once: true })}. Say “from now on” if that should hold every week.`] : []);
+export const daysOffOnceLine = ({ daysOffOnce }) => (daysOffOnce ? [`${t`For this plan only: ${nameDaysOff(daysOffOnce, { once: true })}.`} ${t`Say “from now on” if that should hold every week.`}`] : []);
 
 /** "Helkropp A" for each new gym task and the routine's name for each mobility task, by `activity:date`. */
 function sessionNames(operations) {
@@ -1881,36 +1891,42 @@ function sessionNames(operations) {
  */
 export function formatRevisionQuestion({ question, understood = [] }) {
   const lines = [];
-  if (understood.length > 0) lines.push(`Got it: ${understood.join(" · ")}.`, "");
-  lines.push(question, "", "Until you answer, your plan is on hold and nothing is created. Say Keep the plan to leave it as it was, or Skip this week.");
+  if (understood.length > 0) lines.push(t`Got it: ${understood.map(retell).join(" · ")}.`, "");
+  lines.push(retellIfOurs(question), "", t`Until you answer, your plan is on hold and nothing is created. Say Keep the plan to leave it as it was, or Skip this week.`);
   return lines.join("\n");
 }
 
 /** The one message when a change the user asked for kept the shown version from applying at its deadline. */
 export function formatRevisionHold(document, { timezone = WEEKLY_PLAN_TIMEZONE } = {}) {
   const hold = document.revisionHold;
-  const question = hold.question ? hold.question.replace(/\s+/g, " ").trim() : null;
+  const question = hold.question ? retellIfOurs(hold.question).replace(/\s+/g, " ").trim() : null;
   const quoted = question && question.length > 160 ? `${question.slice(0, 157)}…` : question;
+  const asked = formatLocalDateTime(hold.requestedAt, timezone);
+  const due = formatLocalDateTime(document.reviewDeadline, timezone);
   return [
-    `Weekly plan · ${formatWeekLabel(document.weekStart)} · v${document.currentVersion}: nothing created yet`,
-    `You asked to change this plan at ${formatLocalDateTime(hold.requestedAt, timezone)}, and that change isn't finished${quoted ? `: I still need your answer to “${quoted}”` : ""}. So its tasks weren't created at ${formatLocalDateTime(document.reviewDeadline, timezone)}.`,
-    "Answer, tell me the change again, say Keep the plan to create it as shown, or Skip this week to cancel.",
+    nothingYet(document),
+    quoted
+      ? t`You asked to change this plan at ${asked}, and that change isn't finished: I still need your answer to “${quoted}”. So its tasks weren't created at ${due}.`
+      : t`You asked to change this plan at ${asked}, and that change isn't finished. So its tasks weren't created at ${due}.`,
+    t`Answer, tell me the change again, say Keep the plan to create it as shown, or Skip this week to cancel.`,
   ].join("\n");
 }
 
-const TASK_LABELS = Object.freeze({ shopping: "groceries", mealPrep: "cooking", gym: "gym", golf: "golf", stretch: "stretching" });
+const nothingYet = (document) => t`Weekly plan · ${formatWeekLabel(document.weekStart)} · v${document.currentVersion}: nothing created yet`;
 
-/** "groceries Tue, gym Thu", for tasks given as `{ activity, date }`; one without a date is named without a day. */
+const TASK_LABELS = Object.freeze({ shopping: t`groceries`, mealPrep: t`cooking`, gym: "gym", golf: "golf", stretch: t`stretching` });
+
+/** "groceries Tue, gym Thu", for tasks given as `{ activity, date }`; one without a date is named without a day. In the language of now. */
 export function nameTasks(tasks) {
-  return [...new Set(tasks.map(({ activity, date }) => `${TASK_LABELS[activity] ?? activity}${date ? ` ${shortWeekday(date)}` : ""}`))].join(", ");
+  return [...new Set(tasks.map(({ activity, date }) => `${retell(TASK_LABELS[activity] ?? activity)}${date ? ` ${shortWeekday(date)}` : ""}`))].join(", ");
 }
 
 /** The one message for a plan held at its deadline: it was built without Todoist, and that week has tasks it didn't count. */
 export function formatApplyHold(document) {
   return [
-    `Weekly plan · ${formatWeekLabel(document.weekStart)} · v${document.currentVersion}: nothing created yet`,
-    `I couldn't read Todoist when I made this plan, and that week already has tasks it didn't account for (${nameTasks(document.applyHold?.unaccounted ?? [])}). To avoid doubling up, I didn't create anything automatically.`,
-    "Reply OK to create the plan as shown anyway, tell me what to change, or Skip this week to cancel.",
+    nothingYet(document),
+    t`I couldn't read Todoist when I made this plan, and that week already has tasks it didn't account for (${nameTasks(document.applyHold?.unaccounted ?? [])}). To avoid doubling up, I didn't create anything automatically.`,
+    t`Reply OK to create the plan as shown anyway, tell me what to change, or Skip this week to cancel.`,
   ].join("\n");
 }
 
@@ -1933,31 +1949,34 @@ export function formatApplySummary(document, { only = null, offer = true } = {})
   const failed = byStatus("failed");
   const past = byStatus("skipped_past_date");
   const title = {
-    applied: others > 0 ? "Created what was missing" : "Applied weekly plan",
-    applied_with_errors: others > 0 ? "Created what was missing, but not all" : "Applied weekly plan, with errors",
-  }[document.status] ?? "Weekly plan could not be applied";
+    applied: others > 0 ? t`Created what was missing` : t`Applied weekly plan`,
+    applied_with_errors: others > 0 ? t`Created what was missing, but not all` : t`Applied weekly plan, with errors`,
+  }[document.status] ?? t`Weekly plan could not be applied`;
 
-  const counts = [`Created: ${created.length}`, `Already existed: ${existing.length}`, `Failed: ${failed.length}`];
-  if (past.length > 0) counts.push(`Skipped (date passed): ${past.length}`);
+  const counts = [t`Created: ${created.length}`, t`Already existed: ${existing.length}`, t`Failed: ${failed.length}`];
+  if (past.length > 0) counts.push(t`Skipped (date passed): ${past.length}`);
   const lines = [`${title} · ${formatWeekLabel(document.weekStart)} · v${document.apply.version}`, counts.join(" · ")];
   for (const operation of created) {
     const { instead } = outcomes[operation.opId];
-    if (instead) lines.push(`The grocery list is on ${weekdayName(instead.date)}, since ${weekdayName(operation.date)} has passed.`);
+    if (instead) lines.push(t`The grocery list is on ${weekdayName(instead.date)}, since ${weekdayName(operation.date)} has passed.`);
   }
-  if (others > 0) lines.push(`The plan's other ${others} task${others === 1 ? " stays as it is" : "s stay as they are"}.`);
+  if (others > 0) lines.push(others === 1 ? t`The plan's other ${others} task stays as it is.` : t`The plan's other ${others} tasks stay as they are.`);
   const errors = new Set(failed.map((operation) => outcomes[operation.opId].error));
   const shared = failed.length > 1 && errors.size === 1;
   // When nothing was created, what is missing is the plan itself.
   const nothing = document.status === "failed";
   if (failed.length > 0 && !(nothing && shared)) {
-    lines.push("", "Not created:");
-    for (const operation of failed) lines.push(`- ${shortWeekday(outcomes[operation.opId].instead?.date ?? operation.date)} ${operation.payload.content}${shared ? "" : `: ${outcomes[operation.opId].error}`}`);
+    lines.push("", t`Not created:`);
+    for (const operation of failed) {
+      const { instead, error } = outcomes[operation.opId];
+      lines.push(`- ${capital(shortWeekday(instead?.date ?? operation.date))} ${operation.payload.content}${shared ? "" : `: ${retell(error)}`}`);
+    }
   }
-  if (shared) lines.push(...(nothing ? [""] : []), `Reason: ${[...errors][0]}`);
-  else if (failed.length === 0 && document.failureReason) lines.push("", `Reason: ${document.failureReason}`);
+  if (shared) lines.push(...(nothing ? [""] : []), t`Reason: ${retell([...errors][0])}`);
+  else if (failed.length === 0 && document.failureReason) lines.push("", t`Reason: ${retell(document.failureReason)}`);
   if (failed.length > 0 && offer) {
-    const reply = nothing ? "Reply OK and I'll create it now, tell me what to change, or Skip this week." : `Reply OK and I'll create the missing one${failed.length === 1 ? "" : "s"} now.`;
-    lines.push("", `Nothing is tried again by itself. ${reply}`);
+    const missing = failed.length === 1 ? t`Reply OK and I'll create the missing one now.` : t`Reply OK and I'll create the missing ones now.`;
+    lines.push("", `${t`Nothing is tried again by itself.`} ${nothing ? t`Reply OK and I'll create it now, tell me what to change, or Skip this week.` : missing}`);
   }
   return lines.join("\n");
 }

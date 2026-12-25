@@ -16,6 +16,7 @@
 
 import { languagesNamed, parseLanguage } from "./language-names.mjs";
 import { word } from "./plan-words.mjs";
+import { retell, t } from "./wording.mjs";
 
 export const RECIPE_LANGUAGES = Object.freeze(["sv", "fi"]);
 export const DEFAULT_RECIPE_LANGUAGE = "sv";
@@ -362,7 +363,7 @@ export function detectRecipeLanguage(text) {
   return null;
 }
 
-const LANGUAGE_NAMES = Object.freeze({ sv: "Swedish", fi: "Finnish", en: "English" });
+const LANGUAGE_NAMES = Object.freeze({ sv: t`Swedish`, fi: t`Finnish`, en: "English" });
 
 // ---------------------------------------------------------------------------
 // Recipes the user supplies.
@@ -398,14 +399,14 @@ export function normalizeCustomRecipe(raw, { language = DEFAULT_RECIPE_LANGUAGE 
 
   const servings = raw.servings ?? raw.portions;
   if (!Number.isInteger(servings) || servings < 1 || servings > MAX_SERVINGS) {
-    problems.push(servings === undefined ? "How many portions does the recipe make?" : `Servings must be a whole number from 1 to ${MAX_SERVINGS}.`);
+    problems.push(servings === undefined ? t`How many portions does the recipe make?` : t`Servings must be a whole number from 1 to ${MAX_SERVINGS}.`);
   }
   const portions = raw.portions === undefined ? servings : raw.portions;
   if (raw.portions !== undefined && (!Number.isInteger(portions) || portions < 1 || portions > MAX_PORTIONS)) {
-    problems.push(`Portions must be a whole number from 1 to ${MAX_PORTIONS}.`);
+    problems.push(t`Portions must be a whole number from 1 to ${MAX_PORTIONS}.`);
   }
   if (raw.minutes !== undefined && (!Number.isInteger(raw.minutes) || raw.minutes < 1 || raw.minutes > 600)) {
-    problems.push("The cooking time must be whole minutes.");
+    problems.push(t`The cooking time must be whole minutes.`);
   }
 
   const oven = normalizeOven(raw.oven, problems);
@@ -416,7 +417,7 @@ export function normalizeCustomRecipe(raw, { language = DEFAULT_RECIPE_LANGUAGE 
     ? raw.steps.map((step) => (typeof step === "string" ? step.replace(/\s+/g, " ").trim() : "")).filter(Boolean)
     : [];
   if (steps.length < 2) {
-    problems.push("The cooking steps are missing: send the method as numbered steps.");
+    problems.push(t`The cooking steps are missing: send the method as numbered steps.`);
   } else if (steps.length > MAX_RECIPE_STEPS) {
     problems.push(`The recipe has ${steps.length} steps; the limit is ${MAX_RECIPE_STEPS}.`);
   }
@@ -474,7 +475,7 @@ function normalizeOven(raw, problems) {
     return null;
   }
   const celsius = unit === "F" ? fahrenheitToCelsius(value) : Math.round(value);
-  if (celsius < 50 || celsius > 300) problems.push(`An oven at ${celsius} °C looks wrong; check the temperature.`);
+  if (celsius < 50 || celsius > 300) problems.push(t`An oven at ${celsius} °C looks wrong; check the temperature.`);
   if (raw.mode !== undefined && raw.mode !== null && !OVEN_MODES.includes(raw.mode)) {
     problems.push(`The oven mode must be fan or conventional, or left out when the recipe does not say.`);
   }
@@ -483,7 +484,7 @@ function normalizeOven(raw, problems) {
 
 function normalizeCustomIngredients(raw, problems) {
   if (!Array.isArray(raw) || raw.length === 0) {
-    problems.push("The ingredients are missing.");
+    problems.push(t`The ingredients are missing.`);
     return [];
   }
   if (raw.length > MAX_RECIPE_INGREDIENTS) {
@@ -503,7 +504,7 @@ function normalizeCustomIngredients(raw, problems) {
     const id = entry.id ? slugify(entry.id) : slugify(forms[0]);
     const label = forms[0];
     if (seen.has(id)) {
-      problems.push(`${capitalize(label)} is listed twice; give it once with the total amount.`);
+      problems.push(t`${capitalize(label)} is listed twice; give it once with the total amount.`);
       continue;
     }
     seen.add(id);
@@ -514,26 +515,26 @@ function normalizeCustomIngredients(raw, problems) {
       ...(entry.staple === true ? { staple: true } : {}),
     };
     if (entry.toTaste === true) {
-      if (entry.amount !== undefined) problems.push(`${capitalize(label)} has both an amount and "to taste"; keep one.`);
-      else if (!isSeasoning(forms)) problems.push(`How much ${label} is needed? "To taste" is only for seasoning such as salt, pepper or herbs.`);
+      if (entry.amount !== undefined) problems.push(t`${capitalize(label)} has both an amount and "to taste"; keep one.`);
+      else if (!isSeasoning(forms)) problems.push(t`How much ${label} is needed? "To taste" is only for seasoning such as salt, pepper or herbs.`);
       result.push({ ...ingredient, toTaste: true });
       continue;
     }
     const amount = typeof entry.amount === "string" ? parseAmountText(entry.amount) : Number(entry.amount);
     if (entry.amount === undefined || entry.amount === null || entry.amount === "") {
-      problems.push(`How much ${label} is needed? Give an amount, or mark it as to taste if the recipe says so.`);
+      problems.push(t`How much ${label} is needed? Give an amount, or mark it as to taste if the recipe says so.`);
       continue;
     }
     if (!Number.isFinite(amount) || amount <= 0) {
-      problems.push(`The amount for ${label} is not a number.`);
+      problems.push(t`The amount for ${label} is not a number.`);
       continue;
     }
     const converted = convertSourceAmount(amount, entry.unit);
     if (!converted) {
       problems.push(
         entry.unit
-          ? `"${entry.unit}" for ${label} can't be converted reliably; give it in g, dl, msk, tsk or pieces.`
-          : `Give a unit for ${label} (g, dl, msk, tsk, st).`,
+          ? t`"${entry.unit}" for ${label} can't be converted reliably; give it in g, dl, msk, tsk or pieces.`
+          : t`Give a unit for ${label} (g, dl, msk, tsk, st).`,
       );
       continue;
     }
@@ -554,8 +555,8 @@ function parseAmountText(text) {
 
 /** One reply asking for exactly what a supplied recipe is missing. */
 export function formatRecipeClarification(error) {
-  const dish = error.recipeName ? `“${error.recipeName}”` : "that dish";
-  return [`To plan ${dish} I need:`, ...error.problems.map((problem) => `- ${problem}`), "", "Send what's missing, or tell me to use one of my recipes instead."].join("\n");
+  const need = error.recipeName ? t`To plan “${error.recipeName}” I need:` : t`To plan that dish I need:`;
+  return [need, ...error.problems.map((problem) => `- ${retell(problem)}`), "", t`Send what's missing, or tell me to use one of my recipes instead.`].join("\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -570,18 +571,18 @@ export function recipeIssues(meal, language) {
   const view = languageView(meal, language);
   if (!view) {
     return meal.custom && meal.language && meal.language !== language
-      ? [`${capitalize(meal.name)} is written in ${LANGUAGE_NAMES[meal.language]}.`]
-      : [`${capitalize(localizedMealName(meal, language))} has no complete recipe.`];
+      ? [t`${capitalize(meal.name)} is written in ${LANGUAGE_NAMES[meal.language]}.`]
+      : [t`${capitalize(localizedMealName(meal, language))} has no complete recipe.`];
   }
   const issues = [];
-  if (!Number.isInteger(meal.servings) || meal.servings < 1) issues.push("no portion count");
-  if (!Array.isArray(view.steps) || view.steps.length < 2) issues.push("no cooking steps");
-  if (!Array.isArray(meal.ingredients) || meal.ingredients.length === 0) issues.push("no ingredients");
+  if (!Number.isInteger(meal.servings) || meal.servings < 1) issues.push(t`no portion count`);
+  if (!Array.isArray(view.steps) || view.steps.length < 2) issues.push(t`no cooking steps`);
+  if (!Array.isArray(meal.ingredients) || meal.ingredients.length === 0) issues.push(t`no ingredients`);
   for (const ingredient of meal.ingredients ?? []) {
     if (ingredient.toTaste) continue;
-    if (!(ingredient.amount > 0) || !UNITS[ingredient.unit]) issues.push(`no amount for ${nameForms(ingredientName(ingredient, language))[0]}`);
+    if (!(ingredient.amount > 0) || !UNITS[ingredient.unit]) issues.push(t`no amount for ${nameForms(ingredientName(ingredient, language))[0]}`);
   }
-  return issues.length > 0 ? [`${capitalize(view.name)} has no complete recipe (${issues.join(", ")}).`] : [];
+  return issues.length > 0 ? [t`${capitalize(view.name)} has no complete recipe (${issues.join(", ")}).`] : [];
 }
 
 /** The meal's text in one language, or null when the meal has none. */

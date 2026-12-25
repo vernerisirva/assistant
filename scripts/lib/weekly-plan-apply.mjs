@@ -12,6 +12,7 @@
 import { findTodoistDuplicates } from "./todoist-duplicates.mjs";
 import { canComeFrom, getTasksWithOwner } from "./todoist-own.mjs";
 import { localDateInTimeZone } from "./routine-skips.mjs";
+import { inLanguage, t } from "./wording.mjs";
 import {
   WEEKLY_PLAN_TIMEZONE,
   checkWeeklyPlanOperation,
@@ -69,6 +70,7 @@ export function createWeeklyPlanTodoistGateway(client) {
  *   version: an OK then most likely answers the open question, so it comes
  *   back as `change-open`.
  * @param lockWaitMs how long an OK in chat waits for a check that holds the plan
+ * @param language the one the user reads, for `summary`; what the plan keeps is in English
  * @returns `{ applied, reason, document, summary }`
  */
 export async function applyWeeklyPlan({
@@ -83,6 +85,7 @@ export async function applyWeeklyPlan({
   maxDeferrals = MAX_APPLY_DEFERRALS,
   timezone = WEEKLY_PLAN_TIMEZONE,
   lockWaitMs = 0,
+  language = "en",
 }) {
   if (!["deadline", "accepted", "retry"].includes(trigger)) throw new Error(`Unknown apply trigger: ${trigger}`);
 
@@ -119,7 +122,7 @@ export async function applyWeeklyPlan({
     } catch (error) {
       // Final and reported once; a tampered plan is never retried.
       document = store.writePlan(abandonApply(document, { reason: error.message, trigger, now: now() }));
-      return { applied: false, reason: "changed-after-display", document, summary: summaryOf(document) };
+      return { applied: false, reason: "changed-after-display", document, summary: summaryOf(document, language) };
     }
 
     const entry = versionEntry(document, version);
@@ -134,8 +137,8 @@ export async function applyWeeklyPlan({
           store.writePlan(recordAcceptanceFailure(document, { now: now() }));
           throw new Error(`Could not reach Todoist, so nothing was created and the plan stays pending: ${message}`);
         }
-        const reason = (checks) => `Todoist could not be reached after ${checks} checks: ${message}`;
-        return { applied: false, reason: "todoist-unavailable", ...putOff(document, { store, error: message, reason, trigger, now: now(), maxDeferrals }) };
+        const reason = (checks) => t`Todoist could not be reached after ${checks} checks: ${message}`;
+        return { applied: false, reason: "todoist-unavailable", ...putOff(document, { store, error: message, reason, trigger, now: now(), maxDeferrals, language }) };
       }
       openTasks = read.tasks;
     }
@@ -150,7 +153,7 @@ export async function applyWeeklyPlan({
         .map(({ activity, date }) => ({ activity, date }));
       if (unaccounted.length > 0) {
         document = store.writePlan(recordApplyHold(document, { unaccounted, now: now() }));
-        return { applied: false, reason: "needs-ok", document, summary: formatApplyHold(document) };
+        return { applied: false, reason: "needs-ok", document, summary: inLanguage(language, () => formatApplyHold(document)) };
       }
     }
 
@@ -172,7 +175,7 @@ export async function applyWeeklyPlan({
 
       const authorization = checkWeeklyPlanOperation(operation);
       if (!authorization.allowed) {
-        save({ status: "failed", error: `Not authorized: ${authorization.reason}`, attempts: 0 });
+        save({ status: "failed", error: t`Not authorized: ${authorization.reason}`, attempts: 0 });
         continue;
       }
       // An interrupted create that did reach Todoist is recognized here, on the
@@ -195,7 +198,7 @@ export async function applyWeeklyPlan({
       if ([tried?.kind, existing.kind].includes("unreadable")) {
         save({
           status: "failed",
-          error: "Part of the Todoist task list could not be read, so a duplicate could not be ruled out.",
+          error: t`Part of the Todoist task list could not be read, so a duplicate could not be ruled out.`,
           attempts: previous?.attempts ?? 0,
         });
         continue;
@@ -219,7 +222,7 @@ export async function applyWeeklyPlan({
           // The failed call may still have created the task. Look before retrying.
           const reread = await readOpenTasks(todoist);
           if (reread.error) {
-            outcome = { ...outcome, error: `${outcome.error}; could not re-check before retrying` };
+            outcome = { ...outcome, error: t`${outcome.error}; could not re-check before retrying` };
             break;
           }
           openTasks = reread.tasks;
@@ -234,7 +237,7 @@ export async function applyWeeklyPlan({
     }
 
     document = store.writePlan(finishApply(document, now()));
-    return { applied: true, reason: null, document, summary: summaryOf(document) };
+    return { applied: true, reason: null, document, summary: summaryOf(document, language) };
   }, { waitMs: lockWaitMs });
 }
 
@@ -245,25 +248,25 @@ export async function applyWeeklyPlan({
  *
  * @returns the same as `applyWeeklyPlan`
  */
-export async function putOffApply({ store, planId, error, now = () => new Date(), maxDeferrals = MAX_APPLY_DEFERRALS }) {
+export async function putOffApply({ store, planId, error, now = () => new Date(), maxDeferrals = MAX_APPLY_DEFERRALS, language = "en" }) {
   return store.withPlanLock(planId, async () => {
     const document = store.readPlan(planId);
     if (document.status !== "applying" && !isPlanDue(document, now())) return { applied: false, reason: "not due", document, summary: null };
     const message = describeError(error);
-    const reason = (checks) => `It went wrong at ${checks} checks: ${message}`;
-    return { applied: false, reason: "error", ...putOff(document, { store, error: message, reason, trigger: "deadline", now: now(), maxDeferrals }) };
+    const reason = (checks) => t`It went wrong at ${checks} checks: ${message}`;
+    return { applied: false, reason: "error", ...putOff(document, { store, error: message, reason, trigger: "deadline", now: now(), maxDeferrals, language }) };
   });
 }
 
-function putOff(document, { store, error, reason, trigger, now, maxDeferrals }) {
+function putOff(document, { store, error, reason, trigger, now, maxDeferrals, language }) {
   const checks = (document.applyDeferrals?.count ?? 0) + 1;
   if (checks < maxDeferrals) return { deferred: true, document: store.writePlan(recordApplyDeferral(document, { error, now })), summary: null };
   const ended = store.writePlan(abandonApply(document, { reason: reason(checks), trigger, now }));
-  return { document: ended, summary: summaryOf(ended) };
+  return { document: ended, summary: summaryOf(ended, language) };
 }
 
 /** What this run did: a second try for what was missing says nothing about the tasks that were there. */
-const summaryOf = (document) => formatApplySummary(document, { only: document.apply.retried });
+const summaryOf = (document, language) => inLanguage(language, () => formatApplySummary(document, { only: document.apply.retried }));
 
 /**
  * Reuses the shared duplicate guard. An exact title match with the same due
@@ -297,7 +300,7 @@ export async function readOpenTasksWithRetry(todoist, { sleep = defaultSleep, re
 async function readOpenTasks(todoist) {
   try {
     const tasks = await todoist.getTasks();
-    if (!Array.isArray(tasks)) throw new Error("Todoist did not return a task list.");
+    if (!Array.isArray(tasks)) throw new Error(t`Todoist did not return a task list.`);
     return { tasks: [...tasks], error: null };
   } catch (error) {
     return { tasks: null, error };
@@ -318,6 +321,8 @@ const NETWORK_ERROR_CODES = new Set([
   "UND_ERR_BODY_TIMEOUT",
   "UND_ERR_SOCKET",
 ]);
+/** What Node says of a request that never got anywhere. */
+const NO_CONNECTION = t`fetch failed`;
 
 /**
  * Rate limits, server errors and network failures are worth a bounded retry.
@@ -331,7 +336,7 @@ export function isTransient(error) {
   const code = error?.code ?? error?.cause?.code;
   if (code && NETWORK_ERROR_CODES.has(code)) return true;
   if (error?.name === "AbortError" || error?.name === "TimeoutError") return true;
-  return error?.name === "TypeError" && /fetch failed/i.test(message);
+  return error?.name === "TypeError" && message.toLowerCase().includes(NO_CONNECTION);
 }
 
 /** What went wrong, in one line, without the path of a file: a new version is written under a new name every time. */

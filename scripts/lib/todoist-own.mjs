@@ -5,6 +5,8 @@
  * to do there, and what nobody has taken. Of those only the tasks assigned to
  * the user are theirs to do. In the projects only they have, every task is.
  */
+import { t } from "./wording.mjs";
+
 const SOMEONE_ELSES = "It is assigned to someone else.";
 const NOBODYS = "It is in a project others share, and nobody has it.";
 
@@ -17,13 +19,13 @@ export async function getTasksWithOwner(client, options = {}) {
   const tasks = await client.getTasks(options);
   if (!Array.isArray(tasks) || tasks.length === 0) return tasks;
   const projects = await client.getProjects();
-  if (!Array.isArray(projects)) throw new Error("Todoist did not return a list of projects, so it isn't known whose the tasks are.");
+  if (!Array.isArray(projects)) throw new Error(t`Todoist did not return a list of projects, so it isn't known whose the tasks are.`);
   const shared = new Map(projects.map((project) => [String(project?.id), project?.is_shared]));
   const user = tasks.some((task) => task?.responsible_uid) ? await client.getUser() : null;
   const reasonFor = (task) => {
     if (task?.responsible_uid) return String(task.responsible_uid) === String(user.id) ? null : SOMEONE_ELSES;
     const isShared = shared.get(String(task?.project_id));
-    if (typeof isShared !== "boolean") throw new Error("Todoist doesn't say whether others share the project of one of the tasks, so it isn't known whose it is.");
+    if (typeof isShared !== "boolean") throw new Error(t`Todoist doesn't say whether others share the project of one of the tasks, so it isn't known whose it is.`);
     return isShared ? NOBODYS : null;
   };
   return tasks.map((task) => {

@@ -32,6 +32,7 @@ import { GOLF_ROLES_WITH_TASKS } from "./golf-week.mjs";
 import { buildWeeklyPlan, keepsOff, planGroceryTask, shoppingDay } from "./weekly-plan.mjs";
 import { resolvePlanDay, shortWeekday, weekdayName } from "./weekly-plan-dates.mjs";
 import { placeAgain } from "./weekly-plan-replan.mjs";
+import { t } from "./wording.mjs";
 
 const PLAYING = new Set(["round", "competition", "lesson"]);
 const dateOf = (entry) => (typeof entry === "string" ? entry : entry.date);
@@ -65,7 +66,7 @@ export function golfChangeDays(changes, { golf, days, weekStart, today, replan =
   const session = (date) => ({ kind: at.get(date).kind, focusIndex: at.get(date).focusIndex ?? null });
   const plays = (date) => [...golf.rounds, ...golf.lessons].some((entry) => entry.date === date);
   const passed = (date) => {
-    const note = `${shortWeekday(date)} has passed, so it stays as it is`;
+    const note = t`${shortWeekday(date)} has passed, so it stays as it is`;
     if (date < today && !scope.notes.includes(note)) scope.notes.push(note);
     return date < today;
   };

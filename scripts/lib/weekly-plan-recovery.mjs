@@ -26,6 +26,7 @@ import { groceryLists, taskIds } from "./weekly-plan-exact.mjs";
 import { isReconcilable, reconciliationBase } from "./weekly-plan-reconcile.mjs";
 import { asMade, finishApply, isAsShown, recordOutcome, versionEntry } from "./weekly-plan-store.mjs";
 import { buildWeeklyPlan, classifyExistingTask, countTodoistTasks, isWeeklyPlanAcceptance, keepShownWeek, normalizeExistingTasks } from "./weekly-plan.mjs";
+import { t } from "./wording.mjs";
 
 // What a go-ahead is made of, in English, Swedish and Finnish: something to create or try again, and around it only
 // politeness, a yes, or that Todoist works again. The longest wording of each comes first.
@@ -177,6 +178,9 @@ export function recoverablePlans(plans, today) {
   return plans.filter((plan) => plan.weekEnd >= today && (plan.status === "failed" || missingTasks(plan, today).length > 0));
 }
 
+/** What a new version says when it counts tasks the user had in Todoist, in English like all the plan keeps. */
+export const countedText = (found) => (found === 1 ? t`Counted ${found} task already in Todoist` : t`Counted ${found} tasks already in Todoist`);
+
 /**
  * A plan that couldn't be created, planned for the days that are left: what
  * the user saw keeps its days, around the tasks Todoist has now.
@@ -199,11 +203,11 @@ export function planDaysLeft(document, { tasks, own = false, today, config, food
   const passed = [...new Set(shown.operations.map((operation) => operation.date))].filter((date) => date < today).sort();
   const found = inputs.existing.filter((entry) => !among(was.existing)(entry)).length;
   const gone = was.existing.filter((entry) => !among(inputs.existing)(entry)).map((entry) => entry.title);
-  const changes = [
-    ...(passed.length > 0 ? [`${weekdayList(passed)} ${passed.length === 1 ? "has" : "have"} passed, so this is the plan for the days left`] : []),
-    ...(found > 0 ? [`Counted ${found} task${found === 1 ? "" : "s"} already in Todoist`] : []),
-    ...(gone.length > 0 ? [`No longer in Todoist: ${gone.join(", ")}`] : []),
-  ];
+  const changes = [];
+  if (passed.length === 1) changes.push(t`${weekdayList(passed)} has passed, so this is the plan for the days left`);
+  if (passed.length > 1) changes.push(t`${weekdayList(passed)} have passed, so this is the plan for the days left`);
+  if (found > 0) changes.push(countedText(found));
+  if (gone.length > 0) changes.push(t`No longer in Todoist: ${gone.join(", ")}`);
   return { inputs, plan: buildWeeklyPlan(inputs, { config, food, today }), changes };
 }
 

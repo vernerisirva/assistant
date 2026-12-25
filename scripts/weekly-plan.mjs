@@ -103,7 +103,7 @@ import {
 } from "./lib/weekly-plan-store.mjs";
 import { applyWeeklyPlan, createWeeklyPlanTodoistGateway, describeError, putOffApply, readOpenTasksWithRetry } from "./lib/weekly-plan-apply.mjs";
 import { exactWeek } from "./lib/weekly-plan-exact.mjs";
-import { asksToCreate, canCreateAsShown, lastFailedChange, missingTasks, namesMissing, planDaysLeft, recoverablePlans, withFoundList } from "./lib/weekly-plan-recovery.mjs";
+import { asksToCreate, canCreateAsShown, countedText, lastFailedChange, missingTasks, namesMissing, planDaysLeft, recoverablePlans, withFoundList } from "./lib/weekly-plan-recovery.mjs";
 import { asksToReplan } from "./lib/weekly-plan-replan.mjs";
 import {
   addReconciliation,
@@ -141,6 +141,7 @@ import { reportCliError } from "./lib/redact.mjs";
 import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
 import { readTextFromStdin } from "./lib/stdin.mjs";
 import { userLanguage } from "./lib/user-language.mjs";
+import { LANGUAGES, inLanguage, retell, retellIfOurs, t } from "./lib/wording.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -342,6 +343,7 @@ function createContext({
   // Read-only: the golf week quotes a saved cue word and routine names, and the dishes leave out what a memory says to avoid.
   const memories = memoryPath ?? (env.ASSISTANT_MEMORY_PATH || (stateDir ? join(stateDir, "memory/preferences.json") : projectPath(root, ".openclaw/state/memory/preferences.json")));
   let language;
+  const readersLanguage = () => (language ??= userLanguage({ stateDir: resolvedStateDir, memoryPath: memories }));
 
   const settings = () => {
     const weeklyPlan = loadedSchedules().weeklyPlan ?? {};
@@ -369,7 +371,9 @@ function createContext({
     questions: questions ?? liveQuestions({ root, env, stateDir: resolvedStateDir }),
     memoryPath: memories,
     /** The one the user reads (user-language.mjs). */
-    language: () => (language ??= userLanguage({ stateDir: resolvedStateDir, memoryPath: memories })),
+    language: readersLanguage,
+    /** What the user is about to read, worded in their language. What a plan keeps is made outside this, in English (wording.mjs). */
+    forUser: (work) => inLanguage(readersLanguage(), work),
     /** The planning settings and recipes; for a week also what its dishes leave out (`food.limits`), which is never stored. */
     planning: (weekStart = null) => {
       planningCache ??= loadPlanningConfig
@@ -494,7 +498,7 @@ async function propose(options, context) {
       },
     );
   } catch (error) {
-    if (error instanceof RecipeInputError) return recipeClarification(null, error);
+    if (error instanceof RecipeInputError) return recipeClarification(null, error, context);
     throw error;
   }
   // Not silently "no tasks".
@@ -517,7 +521,7 @@ async function propose(options, context) {
         unreadable: routines.unreadable,
         daysOff: Object.keys(inputs.days).filter((date) => inputs.days[date].load === "unavailable"),
       });
-      if (result.problems.length > 0) return clarification(null, result.problems);
+      if (result.problems.length > 0) return clarification(null, result.problems, context);
       inputs.golf = result.golf;
     }
   }
@@ -533,12 +537,14 @@ async function propose(options, context) {
       planId: null,
       version: 1,
       sent: false,
-      telegramText: formatPlanMessage(document, {
-        version: 1,
-        deadline: computeReviewDeadline(now.toISOString(), reviewOptions(context)),
-        timezone,
-        today,
-      }),
+      telegramText: context.forUser(() =>
+        formatPlanMessage(document, {
+          version: 1,
+          deadline: computeReviewDeadline(now.toISOString(), reviewOptions(context)),
+          timezone,
+          today,
+        }),
+      ),
       message: "Preview only. Nothing was stored, so nothing will apply.",
     };
   }
@@ -592,7 +598,7 @@ async function completeAwaiting(planId, payload, options, context) {
     let golf = document.awaiting.golf;
     if (payload.golf) {
       const result = applyGolfChanges(golf, payload.golf, { ...golfContext, weekStart: document.weekStart });
-      if (result.problems.length > 0) return clarification(planId, result.problems);
+      if (result.problems.length > 0) return clarification(planId, result.problems, context);
       golf = result.golf;
       document = recordGolfAnswer(document, {
         golf,
@@ -614,8 +620,8 @@ async function completeAwaiting(planId, payload, options, context) {
       try {
         ({ inputs } = applyWeeklyPlanChanges(inputs, plan, payload.changes, { config, food, golfContext, usual: usualCounts(store.listPlans()), now }));
       } catch (error) {
-        if (error instanceof GolfInputError) return clarification(planId, error.problems);
-        if (error instanceof RecipeInputError) return recipeClarification(planId, error);
+        if (error instanceof GolfInputError) return clarification(planId, error.problems, context);
+        if (error instanceof RecipeInputError) return recipeClarification(planId, error, context);
         throw error;
       }
       plan = buildWeeklyPlan(inputs, { config, food, today });
@@ -641,13 +647,13 @@ async function readTodoistTasks(context) {
 }
 
 /** A recipe the user supplied is missing something: ask for exactly that, and store nothing. */
-function recipeClarification(planId, error) {
+function recipeClarification(planId, error, { forUser }) {
   return {
     status: "clarify",
     planId,
     changed: false,
     problems: error.problems,
-    telegramText: formatRecipeClarification(error),
+    telegramText: forUser(() => formatRecipeClarification(error)),
     message:
       "Nothing was stored. Ask the user telegramText. Never fill in an amount, unit or step the user's recipe does not give; one of the catalog recipes can be used instead if they prefer.",
   };
@@ -685,13 +691,13 @@ function savedFoodLimits(memoryPath, days) {
   }
 }
 
-function clarification(planId, problems) {
+function clarification(planId, problems, { forUser }) {
   return {
     status: "clarify",
     planId,
     changed: false,
     problems: problems.map((problem) => problem.reason),
-    telegramText: formatGolfClarification(problems),
+    telegramText: forUser(() => retell(formatGolfClarification(problems))),
     message:
       "Nothing was stored. Use only what the user said: leave out values they did not give and run the command again, or ask them telegramText.",
   };
@@ -767,13 +773,15 @@ async function display(planId, options, context) {
     }
     const displayedAt = now.toISOString();
     const deadline = computeReviewDeadline(displayedAt, { hours: reviewWindowHours, roundMinutes });
-    const text = formatPlanMessage(document, {
-      version,
-      deadline,
-      changeSummary: versionEntry(document, version).changeSummary,
-      timezone,
-      today: localDateInTimeZone(now, timezone),
-    });
+    const text = context.forUser(() =>
+      formatPlanMessage(document, {
+        version,
+        deadline,
+        changeSummary: versionEntry(document, version).changeSummary,
+        timezone,
+        today: localDateInTimeZone(now, timezone),
+      }),
+    );
 
     let messageId = null;
     if (options.send) {
@@ -841,7 +849,7 @@ async function planAgain(document, tasks, context) {
   if (isAsShown(document, document.currentVersion) && digestPlan(same.plan) === document.displayedDigest) return { ...same, asShown: true };
   // When the plan is another one, a task of the old one that did get through is there to plan around.
   const other = await plan();
-  return { ...other, changes: other.changes.length > 0 ? other.changes : ["Planned again since you saw it"], asShown: false };
+  return { ...other, changes: other.changes.length > 0 ? other.changes : [t`Planned again since you saw it`], asShown: false };
 }
 
 /**
@@ -932,7 +940,7 @@ async function revise(options, context) {
         if (!read.error) {
           previousInputs = countTodoistTasks(structuredClone(previousInputs), read.tasks);
           const found = previousInputs.existing.length;
-          checked.push(found > 0 ? `Counted ${found} task${found === 1 ? "" : "s"} already in Todoist` : "Todoist checked: nothing to count");
+          checked.push(found > 0 ? countedText(found) : t`Todoist checked: nothing to count`);
         }
       }
       if (hold?.pendingInputs) previousPlan = buildWeeklyPlan(previousInputs, { config, food, today });
@@ -951,7 +959,7 @@ async function revise(options, context) {
       await resolveConfiguredTarget(plan, config, context);
       const isSame = digestPlan(plan) === entry.digest && isAsShown(current, current.currentVersion);
       if (isSame && !hold?.reopened) {
-        outcome = { unchanged: true, noted: understood, once: changes.usual?.daysOff ? daysOffOnceLine(applied.inputs) : [] };
+        outcome = { unchanged: true, noted: understood, once: () => (changes.usual?.daysOff ? daysOffOnceLine(applied.inputs) : []) };
         if (understood.length === 0) return hold ? releaseRevisionHold(current, { now, outcome: "no-change" }) : null;
         return releaseRevisionHold(noteForLaterChanges(current, { inputs: applied.inputs, changeSummary: understood, now }), { now, outcome: "no-change" });
       }
@@ -991,27 +999,28 @@ async function revise(options, context) {
       held: stored,
       understood: outcome.understood,
       problems: outcome.problems,
-      telegramText: stored ? formatRevisionQuestion({ question: outcome.question, understood: outcome.understood }) : outcome.question,
+      telegramText: context.forUser(() => (stored ? formatRevisionQuestion({ question: outcome.question, understood: outcome.understood }) : retellIfOurs(outcome.question))),
       message: stored
         ? `The change isn't finished, so v${version} is on hold: it won't apply on its own until the change is shown, kept or cancelled. What the user's words made clear is kept (understood); values they didn't give were left out (problems). Ask the user telegramText. When they answer, run revise --expect-version ${version} with only what the answer says; the kept part is added. If they want the plan as it was, run keep --version ${version}. If the question is only there because you added something the user didn't say, run revise --expect-version ${version} --changes-json '{}' to show the change without it.`
         : "Nothing was stored. Use only what the user said: leave out values they did not give and run the command again, or ask them telegramText.",
     };
   }
   if (outcome.unchanged) {
-    const waiting = document.applyHold?.version === version;
+    const next = () => {
+      if (document.applyHold?.version === version) return [t`It's waiting for your OK before anything is created.`];
+      return document.reviewDeadline ? [t`I'll create the tasks at ${formatLocalDateTime(applyTime(document, context), timezone)} unless you change or cancel it.`] : [];
+    };
     return {
       status: document.status,
       planId,
       version,
       changed: false,
       reviewDeadline: document.reviewDeadline,
-      telegramText: `That doesn't change the plan (still v${version})${outcome.noted.length > 0 ? `, but it's noted: ${outcome.noted.join(" · ")}` : ""}.${outcome.once.map((line) => ` ${line}`).join("")}${
-        waiting
-          ? " It's waiting for your OK before anything is created."
-          : document.reviewDeadline
-            ? ` I'll create the tasks at ${formatLocalDateTime(applyTime(document, context), timezone)} unless you change or cancel it.`
-            : ""
-      }`,
+      telegramText: context.forUser(() => {
+        const noted = outcome.noted.map(retell).join(" · ");
+        const same = noted ? t`That doesn't change the plan (still v${version}), but it's noted: ${noted}.` : t`That doesn't change the plan (still v${version}).`;
+        return [same, ...outcome.once(), ...next()].join(" ");
+      }),
     };
   }
   return {
@@ -1021,13 +1030,15 @@ async function revise(options, context) {
     changed: outcome.changed,
     reviewDeadline: document.reviewDeadline,
     reviewDeadlineLocal: formatLocalDateTime(document.reviewDeadline, timezone),
-    telegramText: formatPlanMessage(document, {
-      version,
-      deadline: document.reviewDeadline,
-      changeSummary: outcome.understood,
-      timezone,
-      today: localDateInTimeZone(context.now(), timezone),
-    }),
+    telegramText: context.forUser(() =>
+      formatPlanMessage(document, {
+        version,
+        deadline: document.reviewDeadline,
+        changeSummary: outcome.understood,
+        timezone,
+        today: localDateInTimeZone(context.now(), timezone),
+      }),
+    ),
   };
 }
 
@@ -1057,20 +1068,19 @@ async function keep(options, context) {
   if (document.revisionHold?.reopened) return { ...(await display(planId, { reply: true }, context)), kept: dropped };
   const version = document.currentVersion;
   const count = versionEntry(document, version).plan.operations.length;
-  const when = formatLocalDateTime(applyTime(document, context), timezone);
-  const start = dropped ? `OK, I've dropped that change and kept the plan as shown (v${version}).` : `Nothing was waiting to change, so the plan stays as shown (v${version}).`;
+  const next = () => {
+    const when = formatLocalDateTime(applyTime(document, context), timezone);
+    if (document.applyHold?.version === version) return t`It's waiting for your OK before anything is created.`;
+    if (count === 0) return t`There's nothing to add to Todoist; I'll close it at ${when}.`;
+    return count === 1 ? t`I'll create its ${count} Todoist task at ${when} unless you change or cancel it.` : t`I'll create its ${count} Todoist tasks at ${when} unless you change or cancel it.`;
+  };
   return {
     status: document.status,
     planId,
     version,
     kept: dropped,
     reviewDeadline: document.reviewDeadline,
-    telegramText:
-      document.applyHold?.version === version
-        ? `${start} It's waiting for your OK before anything is created.`
-        : count === 0
-          ? `${start} There's nothing to add to Todoist; I'll close it at ${when}.`
-          : `${start} I'll create its ${count} Todoist task${count === 1 ? "" : "s"} at ${when} unless you change or cancel it.`,
+    telegramText: context.forUser(() => `${dropped ? t`OK, I've dropped that change and kept the plan as shown (v${version}).` : t`Nothing was waiting to change, so the plan stays as shown (v${version}).`} ${next()}`),
   };
 }
 
@@ -1169,9 +1179,9 @@ async function applyNow(planId, { trigger, expectedVersion }, context) {
     ...(context.retryDelaysMs ? { retryDelaysMs: context.retryDelaysMs } : {}),
     timezone: context.settings().timezone,
     lockWaitMs: context.lockWaitMs,
+    language: context.language(),
   });
   context.questions.finished?.(OUTCOMES[result.document.status] ?? "not_done");
-  const week = formatWeekLabel(result.document.weekStart);
   if (result.reason === "change-open") {
     const hold = result.document.revisionHold;
     return {
@@ -1189,11 +1199,10 @@ async function applyNow(planId, { trigger, expectedVersion }, context) {
     reason: result.reason,
     telegramText:
       result.summary ??
-      (result.document.status === "cancelled"
-        ? `The weekly plan for ${week} was cancelled, so nothing was created.`
-        : result.document.apply
-          ? `This plan was already handled; nothing new was created.\n\n${formatApplySummary(result.document)}`
-          : null),
+      context.forUser(() => {
+        if (result.document.status === "cancelled") return t`The weekly plan for ${formatWeekLabel(result.document.weekStart)} was cancelled, so nothing was created.`;
+        return result.document.apply ? `${t`This plan was already handled; nothing new was created.`}\n\n${formatApplySummary(result.document)}` : null;
+      }),
   };
 }
 
@@ -1209,7 +1218,8 @@ async function createMissing(document, options, context) {
   const { version } = document.apply;
   const today = localDateInTimeZone(context.now(), context.settings().timezone);
   const week = formatWeekLabel(document.weekStart);
-  const nothingDone = (telegramText) => ({ status, planId, applied: false, telegramText });
+  const nothingDone = (words) => ({ status, planId, applied: false, telegramText: context.forUser(words) });
+  const theirWeek = () => formatWeekLabel(document.weekStart);
   if (!asksToCreate(options.replyText)) {
     return {
       status: "not_accepted",
@@ -1220,20 +1230,20 @@ async function createMissing(document, options, context) {
     };
   }
   if (options.version !== version) throw new Error(`The user was looking at v${options.version}, but v${version} is the plan for ${week} whose tasks couldn't be created. Show it first; nothing was created.`);
-  if (document.weekEnd < today) return nothingDone(`The week of ${week} is over, so nothing was created.`);
+  if (document.weekEnd < today) return nothingDone(() => t`The week of ${theirWeek()} is over, so nothing was created.`);
   const missing = missingTasks(document, today);
   if (status !== "failed" && missing.length === 0) {
     const change = lastFailedChange(document);
     if (change) {
       return {
-        ...nothingDone(null),
+        ...nothingDone(() => null),
         message: `Every task of the plan for ${week} was created, but part of the user's last change (${change.summary.join(" · ")}) wasn't made. If they mean that, run reconcile with the same change again: it proposes what is left of it. Nothing was created.`,
       };
     }
-    return nothingDone(`Nothing is missing from the plan for ${week}, so nothing new was created.\n\n${formatApplySummary(document, { offer: false })}`);
+    return nothingDone(() => `${t`Nothing is missing from the plan for ${theirWeek()}, so nothing new was created.`}\n\n${formatApplySummary(document, { offer: false })}`);
   }
   const { tasks, error } = await readTodoistTasks(context);
-  if (error) return nothingDone(`I still can't read Todoist (${errorInSentence(deliveryErrorText(error.message))}), so nothing was created and the plan for ${week} stays as it is. Say “try again” when it works.`);
+  if (error) return nothingDone(() => t`I still can't read Todoist (${errorInSentence(retell(deliveryErrorText(error.message)))}), so nothing was created and the plan for ${theirWeek()} stays as it is. Say “try again” when it works.`);
   if (status === "failed") {
     const { asShown } = await planAgain(document, tasks, context);
     if (!asShown) return { ...(await display(planId, { reply: true, tasks }, context)), applied: false };
@@ -1243,7 +1253,7 @@ async function createMissing(document, options, context) {
       return createMissing(context.store.readPlan(planId), options, context);
     }
     const { asShown, own } = canCreateAsShown(document, { missing, tasks, today });
-    const notes = own.map((task) => `${shortWeekday(task.date)} has your own ${task.title}`);
+    const notes = own.map((task) => t`${shortWeekday(task.date)} has your own ${task.title}`);
     if (!asShown) return { ...(await proposeChanges({ planId, changes: {}, retry: true, notes }, context)), applied: false };
   }
   return applyNow(planId, { trigger: "retry", expectedVersion: version }, context);
@@ -1264,10 +1274,11 @@ async function cancel(options, context) {
   return {
     status: document.status,
     planId,
-    telegramText:
-      document.currentVersion === 0
-        ? `Cancelled the weekly plan for ${formatWeekLabel(document.weekStart)}. Nothing was created in Todoist.`
-        : `Cancelled the weekly plan for ${formatWeekLabel(document.weekStart)} (v${document.currentVersion}). ${failed ? "Its tasks couldn't be created, and I won't try again." : "Nothing was created in Todoist."}`,
+    telegramText: context.forUser(() => {
+      const week = formatWeekLabel(document.weekStart);
+      const cancelled = document.currentVersion === 0 ? t`Cancelled the weekly plan for ${week}.` : t`Cancelled the weekly plan for ${week} (v${document.currentVersion}).`;
+      return `${cancelled} ${failed ? t`Its tasks couldn't be created, and I won't try again.` : t`Nothing was created in Todoist.`}`;
+    }),
   };
 }
 
@@ -1308,32 +1319,42 @@ async function show(options, context) {
   }
   const { timezone } = context.settings();
   const deadline = document.reviewDeadline ?? computeReviewDeadline(context.now().toISOString(), reviewOptions(context));
-  const changeOpen = document.status === "pending" && Boolean(document.revisionHold);
-  const header =
-    document.status === "pending"
-      ? changeOpen
-        ? `On hold: you asked for a change at ${formatLocalDateTime(document.revisionHold.requestedAt, timezone)} that isn't finished${document.revisionHold.question ? ` (I asked: ${document.revisionHold.question})` : ""}, so nothing is created on its own.`
-        : document.applyHold?.version === version
-          ? "Waiting for your OK: I couldn't read Todoist when I made this plan, and that week has tasks it didn't account for, so nothing is created automatically."
-          : null
-      : `Status: ${document.status}${document.apply ? ` (v${document.apply.version})` : ""}.`;
+  const { status, revisionHold: hold, apply } = document;
+  const changeOpen = status === "pending" && Boolean(hold);
+  const header = () => {
+    if (changeOpen) {
+      const asked = formatLocalDateTime(hold.requestedAt, timezone);
+      return hold.question
+        ? t`On hold: you asked for a change at ${asked} that isn't finished (I asked: ${retellIfOurs(hold.question)}), so nothing is created on its own.`
+        : t`On hold: you asked for a change at ${asked} that isn't finished, so nothing is created on its own.`;
+    }
+    if (status !== "pending") return apply ? t`Status: ${statusText(status)} (v${apply.version}).` : t`Status: ${statusText(status)}.`;
+    return document.applyHold?.version === version
+      ? t`Waiting for your OK: I couldn't read Todoist when I made this plan, and that week has tasks it didn't account for, so nothing is created automatically.`
+      : null;
+  };
   const today = localDateInTimeZone(context.now(), timezone);
-  const text = formatPlanMessage(document, {
-    version,
-    deadline,
-    changeSummary: versionEntry(document, version).changeSummary,
-    timezone,
-    today,
-    held: changeOpen,
-  });
+  const text = () =>
+    apply
+      ? formatApplySummary(document, { offer: recoverablePlans([document], today).length > 0 })
+      : formatPlanMessage(document, {
+          version,
+          deadline,
+          changeSummary: versionEntry(document, version).changeSummary,
+          timezone,
+          today,
+          held: changeOpen,
+        });
   return {
     status: document.status,
     planId: document.planId,
     version,
     reviewDeadline: document.reviewDeadline,
-    telegramText: header ? `${header}\n\n${document.apply ? formatApplySummary(document, { offer: recoverablePlans([document], today).length > 0 }) : text}` : text,
+    telegramText: context.forUser(() => [header(), text()].filter(Boolean).join("\n\n")),
   };
 }
+
+const statusText = (status) => ({ applying: t`being applied`, applied: t`applied`, applied_with_errors: t`applied with errors`, failed: t`not applied (failed)`, cancelled: t`cancelled` })[status] ?? status;
 
 /** Everything the plans' status says, and its text. */
 function readStatus(context) {
@@ -1372,7 +1393,7 @@ async function status(options, context) {
             proposalId: record.id,
             state,
             since: record.approvedAt ?? record.createdAt,
-            proposalText: formatReconciliationProposal(document, record),
+            proposalText: context.forUser(() => formatReconciliationProposal(document, record)),
           })),
         }
       : {}),
@@ -1384,6 +1405,8 @@ async function status(options, context) {
     ...(summary.pending.length + recoverable.length + openChanges.length > 0
       ? { guidance: "Before answering, changing, accepting or cancelling, run npm run --silent weekly-plan -- guide and follow it." }
       : {}),
+    // For the Saturday proposal, which reads this first: there is no message of theirs to go by.
+    writeQuestionAndNotesIn: LANGUAGES[context.language()],
   };
   if (options.jobs) {
     result.jobs = weeklyPlanJobStatus(await listCronJobs(context));
@@ -1487,7 +1510,7 @@ async function applyDue(options, context) {
     } catch (error) {
       if (error.code === "PLAN_LOCKED" || error.deliveryFailed) continue;
       const what = describeError(error);
-      const text = `Weekly plan ${document.weekId} could not be sent: ${what}`;
+      const text = context.forUser(() => t`Weekly plan ${document.weekId} could not be sent: ${retell(what)}`);
       // Anything else pauses like a failed send, and the same error is reported once, not at every check.
       try {
         await store.mutatePlan(document.planId, async (current) => (current.status === "draft" ? recordDeliveryFailure(current, { error: what, now }) : null));
@@ -1517,17 +1540,18 @@ async function applyDue(options, context) {
         ...(context.sleep ? { sleep: context.sleep } : {}),
         ...(context.retryDelaysMs ? { retryDelaysMs: context.retryDelaysMs } : {}),
         timezone,
+        language: context.language(),
       });
     } catch (error) {
       if (error.code === "PLAN_LOCKED") continue;
       // A plan that is put off holds the error itself. Only one that can't be makes this a failed
       // run: after a few of those the scheduler comes by once an hour, for every plan and message.
       try {
-        result = await putOffApply({ store, planId, error, now: context.now });
+        result = await putOffApply({ store, planId, error, now: context.now, language: context.language() });
       } catch (second) {
         if (second.code === "PLAN_LOCKED") continue;
         failures += 1;
-        trouble.push(`Weekly plan ${document.weekId} could not be applied: ${describeError(error)}`);
+        trouble.push(context.forUser(() => t`Weekly plan ${document.weekId} could not be applied: ${retell(describeError(error))}`));
         continue;
       }
     }
@@ -1548,11 +1572,11 @@ async function applyDue(options, context) {
       const reported = await store.mutatePlan(document.planId, async (current) =>
         isRevisionHoldReportDue(current, now) ? recordRevisionHoldReported(current, { now }) : null,
       );
-      if (reported.revisionHold?.reportedAt === now.toISOString()) say(formatRevisionHold(reported, { timezone }));
+      if (reported.revisionHold?.reportedAt === now.toISOString()) say(context.forUser(() => formatRevisionHold(reported, { timezone })));
     } catch (error) {
       if (error.code === "PLAN_LOCKED") continue;
       failures += 1;
-      trouble.push(`Weekly plan ${document.weekId} is on hold for a change, and that couldn't be recorded: ${describeError(error)}`);
+      trouble.push(context.forUser(() => t`Weekly plan ${document.weekId} is on hold for a change, and that couldn't be recorded: ${retell(describeError(error))}`));
     }
   }
   // The scheduled turns that failed. Once an hour is often enough, and at night nobody would be told.
@@ -1647,10 +1671,10 @@ async function saveUsual(raw, context) {
   const { lasting, unclear, daysOff } = readUsual(raw, context.planning().config);
   const last = store.listPlans().findLast((plan) => plan.versions.length > 0);
   if (!last) throw new Error("There is no weekly plan yet to keep this with, so nothing was saved. Tell the user, and run it again with revise once they have a plan.");
-  const week = last.weekEnd >= today && last.status !== "cancelled" ? formatWeekLabel(last.weekStart) : null;
-  const described = (counts, off) => [counts && `${counts} a week`, nameDaysOff(off)].filter(Boolean).join(", ");
-  const said = described(nameCounts(lasting), daysOff.lasting);
-  const asked = [nameCounts(unclear), nameDaysOff(daysOff.unclear)].filter(Boolean).join(", ");
+  const isThisWeek = last.weekEnd >= today && last.status !== "cancelled";
+  const saved = () => [nameCounts(lasting) && t`${nameCounts(lasting)} a week`, nameDaysOff(daysOff.lasting)].filter(Boolean).join(", ");
+  const asked = () => [nameCounts(unclear), nameDaysOff(daysOff.unclear)].filter(Boolean).join(", ");
+  const said = saved();
   if (said) {
     const change = { counts: lasting, daysOff: daysOff.lasting, since: now.toISOString() };
     await store.mutatePlan(last.planId, (current) => keepUsual(current, changeUsual(usualCounts(store.listPlans()), change), { said, now }), { waitMs: context.lockWaitMs });
@@ -1659,17 +1683,23 @@ async function saveUsual(raw, context) {
     status: said ? "saved" : "unclear",
     planId: last.planId,
     usual: usualCounts(store.listPlans()).targets,
-    telegramText: [
-      ...(said ? [`Saved: ${said} from now on, starting with the next plan.${week && !asked ? ` The tasks for ${week} stay as they are; tell me if you want those changed too.` : ""}`] : []),
-      ...(asked ? [`Is it ${asked} every week from now on${week ? `, or only for ${week}? Say “from now on” or “only this time”.` : "? Say “from now on” if so."} Nothing is changed until then.`] : []),
-    ].join("\n"),
+    telegramText: context.forUser(() => {
+      const week = formatWeekLabel(last.weekStart);
+      const lines = [];
+      if (said) lines.push([t`Saved: ${saved()} from now on, starting with the next plan.`, ...(isThisWeek && !asked() ? [t`The tasks for ${week} stay as they are; tell me if you want those changed too.`] : [])].join(" "));
+      if (asked()) {
+        const question = isThisWeek ? t`Is it ${asked()} every week from now on, or only for ${week}? Say “from now on” or “only this time”.` : t`Is it ${asked()} every week from now on? Say “from now on” if so.`;
+        lines.push(`${question} ${t`Nothing is changed until then.`}`);
+      }
+      return lines.join("\n");
+    }),
   };
 }
 
 /** The plan with the user's usual counts as they are now, whatever its own week has. */
 function keepUsual(document, usual, { said, now }) {
   const { inputs } = versionEntry(document, document.currentVersion);
-  return noteForLaterChanges(document, { inputs: { ...inputs, usual }, changeSummary: [`From now on: ${said}`], now });
+  return noteForLaterChanges(document, { inputs: { ...inputs, usual }, changeSummary: [t`From now on: ${said}`], now });
 }
 
 /**
@@ -1707,8 +1737,8 @@ async function proposeChanges({ planId, changes, replan = false, retry = false, 
   try {
     changed = applyWeeklyPlanChanges(base.inputs, base.plan, changes, { config, food, golfContext, applied: { today, replan, retry }, usual: usualCounts(store.listPlans()), now });
   } catch (error) {
-    if (error instanceof GolfInputError) return clarification(planId, error.problems);
-    if (error instanceof RecipeInputError) return recipeClarification(planId, error);
+    if (error instanceof GolfInputError) return clarification(planId, error.problems, context);
+    if (error instanceof RecipeInputError) return recipeClarification(planId, error, context);
     throw error;
   }
 
@@ -1725,7 +1755,7 @@ async function proposeChanges({ planId, changes, replan = false, retry = false, 
   const week = exactWeek({ base, changes, changed, named, canChange: changeableOperations(base, openTasks), today, config, food, replan, retry, openTasks });
   await resolveConfiguredTarget(week, config, context);
   const planned = planReconciliation({ expected: base.expected, target: week.operations, openTasks, closed, named, moves: week.moves, dropped: week.dropped, today });
-  const asked = [...(replan ? ["The rest of the week, planned again"] : []), ...(retry ? ["The tasks that couldn't be created"] : [])];
+  const asked = [...(replan ? [t`The rest of the week, planned again`] : []), ...(retry ? [t`The tasks that couldn't be created`] : [])];
   const summary = [...new Set([...changed.summary, ...asked, ...notes, ...week.notes])];
   const record = createReconciliationRecord(document, { base, summary, usualStays: changed.usualStays, targetInputs: week.inputs, targetPlan: week.plan, targetOperations: week.operations, planned, now });
   const { lasting, daysOff } = readUsual(changes.usual, config);
@@ -1736,7 +1766,7 @@ async function proposeChanges({ planId, changes, replan = false, retry = false, 
       const isSame = (current) => isReconcilable(current) && reconciliationBase(current).from === base.from && !cutOff(current);
       await store.mutatePlan(planId, (current) => (isSame(current) ? finishUnchanged(withUsual(current), record, { now }) : said ? withUsual(current) : null), { waitMs: context.lockWaitMs });
     }
-    return { status: "unchanged", planId, proposalId: null, changes: 0, telegramText: formatReconciliationProposal(document, record) };
+    return { status: "unchanged", planId, proposalId: null, changes: 0, telegramText: context.forUser(() => formatReconciliationProposal(document, record)) };
   }
   let proposal = record;
   const stored = await store.mutatePlan(
@@ -1755,7 +1785,7 @@ async function proposeChanges({ planId, changes, replan = false, retry = false, 
     planId,
     proposalId: proposal.id,
     changes: proposal.changes.length,
-    telegramText: formatReconciliationProposal(stored, proposal),
+    telegramText: context.forUser(() => formatReconciliationProposal(stored, proposal)),
     message: `Reply with telegramText exactly. Only an explicit approval of it (Approve, Yes, OK) is carried out, with reconcile-apply --plan-id ${planId} --proposal-id ${proposal.id} --reply-stdin and their exact reply on stdin. Pass a no on the same way, which closes it; anything else changes nothing.`,
   };
 }
@@ -1776,14 +1806,14 @@ async function reconcileApply(options, context) {
       planId,
       proposalId: record.id,
       changes: record.changes.length,
-      telegramText: formatReconciliationProposal(document, record),
+      telegramText: context.forUser(() => formatReconciliationProposal(document, record)),
       message: `${YES_PROBLEMS[problem]}Nothing was changed. Show them telegramText again, and run this command again with their answer to it.`,
     };
   }
   if (yes) context.questions.agreed(question);
   if (isPlainNo(options.replyText)) {
     if (record) context.questions.refused(question);
-    return { planId, proposalId: options.proposalId, ...(await declineReconciliation({ store, planId, proposalId: options.proposalId, now: context.now, lockWaitMs: context.lockWaitMs })) };
+    return { planId, proposalId: options.proposalId, ...(await declineReconciliation({ store, planId, proposalId: options.proposalId, now: context.now, lockWaitMs: context.lockWaitMs, language: context.language() })) };
   }
   const result = await applyReconciliation({
     store,
@@ -1796,6 +1826,7 @@ async function reconcileApply(options, context) {
     ...(context.retryDelaysMs ? { retryDelaysMs: context.retryDelaysMs } : {}),
     timezone: context.settings().timezone,
     lockWaitMs: context.lockWaitMs,
+    language: context.language(),
   });
   context.questions.finished?.(OUTCOMES[result.status] ?? "not_done");
   if (result.status === "not_approved") {

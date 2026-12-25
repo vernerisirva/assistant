@@ -123,7 +123,8 @@ export async function runRoutineCli(
     const findings = await readFindings(stdin);
     const run = { from: routineJobName(routineId), now: at, runMs: ONE_RUN_MS };
     const waiting = outbox.read().filter(({ from }) => from === run.from).map((message) => message.at);
-    const context = { timezone, now: at, sent: log.sentBefore({ routineId, now: at, timezone, waiting }), owed: owed({ now: at, timezone }), language: language() };
+    const reader = { now: at, timezone, language: language() };
+    const context = { ...reader, sent: log.sentBefore({ routineId, now: at, timezone, waiting }), owed: owed(reader) };
     const submitted = Array.isArray(findings?.items) ? findings.items.length : 0;
     const keep = (status, { text }) => (text === "NO_REPLY" ? outbox.forget(run) : outbox.keep({ ...run, text, status }));
     let notice = buildRoutineNotice(routineId, findings, { ...context, final: log.isCorrection({ routineId, now: at }) });
@@ -172,7 +173,7 @@ function live() {
     log: createRoutineLog({ stateDir }),
     outbox: createOutbox({ stateDir }),
     jobs: createJobLookup(createGatewayCron({ root: projectRoot, env })),
-    owed: ({ now, timezone }) => owedApprovals({ stateDir, now, timezone, secrets: privateValues({ env }) }),
+    owed: (when) => owedApprovals({ ...when, stateDir, secrets: privateValues({ env }) }),
     language: () => userLanguage({ stateDir, memoryPath: process.env.ASSISTANT_MEMORY_PATH || defaultMemoryPath }),
   };
 }

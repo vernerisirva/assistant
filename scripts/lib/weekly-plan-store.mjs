@@ -60,6 +60,7 @@ import {
   newerUsual,
 } from "./weekly-plan.mjs";
 import { golfInputStatus } from "./golf-week.mjs";
+import { t } from "./wording.mjs";
 
 export const PLAN_SCHEMA_VERSION = 1;
 export const OPEN_STATUSES = Object.freeze(["awaiting_input", "draft", "pending", "applying"]);
@@ -756,7 +757,7 @@ export function isAsShown(document, version) {
  * plan was shown.
  */
 export function assertUnchangedSinceDisplay(document, version) {
-  if (!isAsShown(document, version)) throw new Error(`Weekly plan ${document.planId} changed after it was shown; it will not be applied.`);
+  if (!isAsShown(document, version)) throw new Error(t`Weekly plan ${document.planId} changed after it was shown; it will not be applied.`);
 }
 
 /** An explicit OK came while Todoist couldn't be reached. The plan stays as it was; "try again" is about this. */

@@ -1,5 +1,20 @@
-// Dates and notice periods (contract-dates.mjs).
+// Weekdays (date-words.mjs) and notice periods (contract-dates.mjs).
 export default {
+  Mon: ["mån", "ma"],
+  Tue: ["tis", "ti"],
+  Wed: ["ons", "ke"],
+  Thu: ["tors", "to"],
+  Fri: ["fre", "pe"],
+  Sat: ["lör", "la"],
+  Sun: ["sön", "su"],
+  Monday: ["måndag", "maanantai"],
+  Tuesday: ["tisdag", "tiistai"],
+  Wednesday: ["onsdag", "keskiviikko"],
+  Thursday: ["torsdag", "torstai"],
+  Friday: ["fredag", "perjantai"],
+  Saturday: ["lördag", "lauantai"],
+  Sunday: ["söndag", "sunnuntai"],
+
   "1 day's notice": ["1 dags uppsägningstid", "1 päivän irtisanomisaika"],
   "{0} days' notice": ["{0} dagars uppsägningstid", "{0} päivän irtisanomisaika"],
   "1 month's notice": ["1 månads uppsägningstid", "1 kuukauden irtisanomisaika"],

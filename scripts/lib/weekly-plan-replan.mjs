@@ -24,6 +24,7 @@ import { isTheirs } from "./todoist-own.mjs";
 import { clausesOf, saysNo, word } from "./plan-words.mjs";
 import { PLACEMENT_ORDER, classifyExistingTask, golfWeekOf, keepsOff, placementCost } from "./weekly-plan.mjs";
 import { weekDates } from "./weekly-plan-dates.mjs";
+import { t } from "./wording.mjs";
 
 // "Again", for planning: in one word ("redo", "omplanera", "uusiksi"), or as a verb with it. English, Swedish and Finnish.
 const AGAIN = word(
@@ -83,7 +84,7 @@ export function asksToReplan(words) {
   });
 }
 
-const LABELS = Object.freeze({ gym: "gym", stretch: "stretching", mealPrep: "cooking" });
+const LABELS = Object.freeze({ gym: "gym", stretch: t`stretching`, mealPrep: t`cooking` });
 /** What another day must gain a session before it leaves a day that still suits it (placementCost). */
 const MOVE_COST = 3;
 const opIdOf = ({ activity, date }) => `${activity}:${date}`;
@@ -194,12 +195,14 @@ export function placeAgain({ base, changes, changed, golf, canChange, openTasks,
     }
     // One that finds no day stays where it was missed.
     const missed = going.filter((session) => session.date < today);
-    if (missed.length > 0 && !counted) result.notes.push(`No day left for ${missed.length} missed ${LABELS[activity]} session${missed.length === 1 ? "" : "s"}`);
+    if (missed.length > 0 && !counted) {
+      result.notes.push(missed.length === 1 ? t`No day left for ${missed.length} missed ${LABELS[activity]} session` : t`No day left for ${missed.length} missed ${LABELS[activity]} sessions`);
+    }
     result.inputs.pins.push(...sessions, ...missed);
     result.inputs.targets[activity] = own + sessions.length + missed.length;
   }
   const missedGolf = base.operations.some(({ opId, activity, date }) => activity === "golf" && date < today && canChange.has(opId));
-  if (missedGolf) result.notes.push("Missed golf isn't caught up");
+  if (missedGolf) result.notes.push(t`Missed golf isn't caught up`);
   result.inputs.pins.sort(byDate);
   return result;
 }

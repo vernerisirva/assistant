@@ -25,6 +25,7 @@ import { formatLocalDateTime, formatWeekLabel, nameTasks } from "./weekly-plan.m
 import { missingTasks, recoverablePlans } from "./weekly-plan-recovery.mjs";
 import { describeOpenReconciliation, openReconciliations } from "./weekly-plan-reconcile.mjs";
 import { createWeeklyPlanStore, describeDelay } from "./weekly-plan-store.mjs";
+import { inLanguage, retell, retellIfOurs, t } from "./wording.mjs";
 
 const TYPE_ORDER = Object.freeze(["weekly_plan", "focus_session"]);
 
@@ -37,7 +38,8 @@ export function redactPendingText(text, secrets = []) {
 
 /**
  * A weekly plan that was shown and waits for the user's OK, change, or cancel, also when its tasks couldn't be created, an
- * older one waiting for golf answers, or a change to an applied one that they haven't approved or turned down.
+ * older one waiting for golf answers, or a change to an applied one that they haven't approved or turned down. What waits
+ * for them and won't happen by itself is in the language of now, for `owedApprovals`; the rest only the assistant reads.
  */
 export const weeklyPlanPendingProvider = Object.freeze({
   id: "weekly-plan",
@@ -59,39 +61,43 @@ export const weeklyPlanPendingProvider = Object.freeze({
       items.push({
         type: "weekly_plan",
         source: "weekly-plan",
-        summary: `Weekly plan for ${formatWeekLabel(plan.weekStart)} (v${plan.apply.version})`,
+        summary: t`Weekly plan for ${formatWeekLabel(plan.weekStart)} (v${plan.apply.version})`,
         detail: nothing
-          ? `It couldn't be created at ${formatLocalDateTime(plan.apply.finishedAt, timezone)}, so none of its tasks exist, and nothing is tried again by itself.`
-          : `Some of its tasks couldn't be created: ${nameTasks(missingTasks(plan, today))}.`,
+          ? t`It couldn't be created at ${formatLocalDateTime(plan.apply.finishedAt, timezone)}, so none of its tasks exist, and nothing is tried again by itself.`
+          : t`Some of its tasks couldn't be created: ${nameTasks(missingTasks(plan, today))}.`,
         since: plan.apply.finishedAt,
         deadline: null,
         lastDay: plan.weekEnd,
-        requiredAction: nothing ? "Reply OK to create it now, ask for a change, or cancel it." : "Say “create the missing ones” to get them.",
+        requiredAction: nothing ? t`Reply OK to create it now, ask for a change, or cancel it.` : t`Say “create the missing ones” to get them.`,
       });
     }
     for (const plan of plans) {
       const week = formatWeekLabel(plan.weekStart);
       if (plan.status === "pending" && plan.revisionHold) {
+        const { requestedAt, question } = plan.revisionHold;
+        const asked = formatLocalDateTime(requestedAt, timezone);
         items.push({
           type: "weekly_plan",
           source: "weekly-plan",
-          summary: `Weekly plan for ${week} (v${plan.currentVersion})`,
-          detail: `You asked for a change at ${formatLocalDateTime(plan.revisionHold.requestedAt, timezone)} that isn't finished${plan.revisionHold.question ? ` (I asked: ${String(plan.revisionHold.question).replace(/\s+/g, " ")})` : ""}, so nothing is created automatically.`,
-          since: plan.revisionHold.requestedAt,
+          summary: t`Weekly plan for ${week} (v${plan.currentVersion})`,
+          detail: question
+            ? t`You asked for a change at ${asked} that isn't finished (I asked: ${retellIfOurs(String(question)).replace(/\s+/g, " ")}), so nothing is created automatically.`
+            : t`You asked for a change at ${asked} that isn't finished, so nothing is created automatically.`,
+          since: requestedAt,
           deadline: null,
           lastDay: plan.weekEnd,
-          requiredAction: "Finish the change, say Keep the plan to keep it as shown, or skip the week.",
+          requiredAction: t`Finish the change, say Keep the plan to keep it as shown, or skip the week.`,
         });
       } else if (plan.status === "pending" && plan.applyHold?.version === plan.currentVersion) {
         items.push({
           type: "weekly_plan",
           source: "weekly-plan",
-          summary: `Weekly plan for ${week} (v${plan.currentVersion})`,
-          detail: "It waits for your OK: I couldn't read Todoist when I made it, and that week has tasks it didn't account for, so nothing is created automatically.",
+          summary: t`Weekly plan for ${week} (v${plan.currentVersion})`,
+          detail: t`It waits for your OK: I couldn't read Todoist when I made it, and that week has tasks it didn't account for, so nothing is created automatically.`,
           since: plan.applyHold.at,
           deadline: null,
           lastDay: plan.weekEnd,
-          requiredAction: "Reply OK to create it as shown, ask for a change, or cancel it.",
+          requiredAction: t`Reply OK to create it as shown, ask for a change, or cancel it.`,
         });
       } else if (plan.status === "pending" && plan.reviewDeadline) {
         const delay = describeDelay(plan, now, { timezone });
@@ -215,15 +221,18 @@ export function collectPendingActions({ stateDir, now = new Date(), timezone = "
  * What Hilla waits for and won't do by itself, for the scheduled review: a plan held for an OK or an unfinished change, one
  * that couldn't be created, a change to an applied one, each until the last day of its week. A plan in its review window
  * isn't among them: it applies by itself.
+ * @param language the one the user reads
  * @returns `{ whatChanged, whyItMatters, decision }` for each, or null when the plans couldn't be read
  */
-export function owedApprovals({ now = new Date(), timezone = "Europe/Stockholm", ...options }) {
-  const { items, unavailable } = collectPendingActions({ ...options, now, timezone, providers: [weeklyPlanPendingProvider] });
-  if (unavailable.length > 0) return null;
-  const today = localDateInTimeZone(now, timezone);
-  return items
-    .filter((item) => !item.deadline && item.lastDay > today)
-    .map((item) => ({ whatChanged: `${item.summary} still waits for you.`, whyItMatters: item.detail, decision: item.requiredAction }));
+export function owedApprovals({ now = new Date(), timezone = "Europe/Stockholm", language = "en", ...options }) {
+  return inLanguage(language, () => {
+    const { items, unavailable } = collectPendingActions({ ...options, now, timezone, providers: [weeklyPlanPendingProvider] });
+    if (unavailable.length > 0) return null;
+    const today = localDateInTimeZone(now, timezone);
+    return items
+      .filter((item) => !item.deadline && item.lastDay > today)
+      .map((item) => ({ whatChanged: t`${item.summary} still waits for you.`, whyItMatters: item.detail, decision: item.requiredAction }));
+  });
 }
 
 export function comparePendingItems(left, right) {
