@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { copyAgentSkills, prepareAgentWorkspaces } from "../scripts/render-openclaw-config.mjs";
@@ -210,8 +210,9 @@ describe("travel-deals SKILL.md", () => {
 });
 
 describe("skill deployment", () => {
-  it("copies the repo's skills into the agent workspace's skill root", () => {
+  it("copies the repo's skills into the agent workspace's skill root", (t) => {
     const root = mkdtempSync(join(tmpdir(), "travel-skill-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
     writeFileSync(join(root, "agents.json"), "");
     mkdirSync(join(root, "config"), { recursive: true });
     writeFileSync(

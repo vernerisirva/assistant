@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -60,8 +60,9 @@ describe("requiredEnvReport", () => {
 });
 
 describe("validate-env", () => {
-  it("validates --example against the file without process env overlay", () => {
+  it("validates --example against the file without process env overlay", (t) => {
     const cwd = mkdtempSync(join(tmpdir(), "openclaw-env-test-"));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
     const scriptPath = fileURLToPath(
       new URL("../scripts/validate-env.mjs", import.meta.url),
     );

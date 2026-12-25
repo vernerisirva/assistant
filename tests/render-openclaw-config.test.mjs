@@ -1,7 +1,7 @@
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -36,8 +36,12 @@ const READS_MAIL_ONLY = `apps={_default={enabled=false},connector_2128aebfecb84f
 const projectRoot = resolve(".");
 const renderScriptUrl = pathToFileURL(resolve("scripts/render-openclaw-config.mjs")).href;
 
+const roots = [];
+after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })));
+
 function createTempProjectRoot() {
   const root = mkdtempSync(join(tmpdir(), "openclaw-config-"));
+  roots.push(root);
   mkdirSync(join(root, "config"), { recursive: true });
   for (const file of ["config/command-policy.json", "config/agent-access.json"]) copyFileSync(file, join(root, file));
   writeFileSync(

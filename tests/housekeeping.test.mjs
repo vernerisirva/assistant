@@ -455,3 +455,13 @@ describe("npm run housekeeping", () => {
     assert.deepEqual([12, 1_500, 876_400_000, 2_383_000_000].map(sizeText), ["1 KB", "2 KB", "876 MB", "2.4 GB"]);
   });
 });
+
+describe("the tests themselves", () => {
+  it("leave no folders behind: whoever makes one also removes it", () => {
+    const untidy = readdirSync("tests").filter((name) => {
+      const text = name.endsWith(".mjs") ? readFileSync(join("tests", name), "utf8") : "";
+      return text.includes("mkdtempSync(") && !text.includes("rmSync(");
+    });
+    assert.deepEqual(untidy, []);
+  });
+});

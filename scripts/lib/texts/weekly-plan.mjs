@@ -410,7 +410,7 @@ export default {
   "Ask me again and I'll compare the tasks afresh.": ["Fråga igen så jämför jag uppgifterna på nytt.", "Pyydä uudelleen, niin vertaan tehtävät alusta."],
   "Todoist can't make all of these changes from here ({0} is missing), so nothing was changed.": ["Alla de här ändringarna går inte att göra i Todoist härifrån ({0} saknas), så inget ändrades.", "Kaikkia näitä muutoksia ei voi tehdä Todoistiin täältä ({0} puuttuu), joten mitään ei muutettu."],
   "I couldn't read Todoist just now, so nothing was changed: {0}": ["Jag kunde inte läsa Todoist just nu, så inget ändrades: {0}", "En pystynyt juuri nyt lukemaan Todoistia, joten mitään ei muutettu: {0}"],
-  "Todoist changed since I proposed this, so nothing was changed:": ["Todoist har ändrats sedan jag föreslog det här, så jag ändrade inget:", "Todoist on muuttunut ehdotukseni jälkeen, joten en muuttanut mitään:"],
+  "This can't be done as I proposed it any more, so nothing was changed:": ["Det går inte längre att göra det så som jag föreslog, så jag ändrade inget:", "Tätä ei voi enää tehdä niin kuin ehdotin, joten en muuttanut mitään:"],
   "{0}: that day has passed.": ["{0}: den dagen har varit.", "{0}: se päivä on mennyt."],
   "{0}: {1} is in Todoist now.": ["{0}: {1} finns i Todoist nu.", "{0}: {1} on nyt Todoistissa."],
   "{0}: {1} is no longer open.": ["{0}: {1} är inte öppen längre.", "{0}: {1} ei ole enää avoinna."],

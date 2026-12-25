@@ -643,7 +643,7 @@ export async function applyReconciliation({
           return {
             status: "stale",
             record,
-            telegramText: forUser(() => [t`Todoist changed since I proposed this, so nothing was changed:`, ...stale.map((reason) => `• ${retell(reason)}`), "", askAgain()].join("\n")),
+            telegramText: forUser(() => [t`This can't be done as I proposed it any more, so nothing was changed:`, ...stale.map((reason) => `• ${retell(reason)}`), "", askAgain()].join("\n")),
           };
         }
         save({ ...record, status: "applying", approvedAt: toIso(now()) });
