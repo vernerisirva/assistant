@@ -38,7 +38,7 @@ What changes the results: departure airport, destination or climate, dates or a 
 - Each flights cost line carries `flight`: the one flight Google listed, in local time at each airport, with its stops, layovers and separate tickets. compare turns it into the trip's flight times and travel points. Copy it unchanged, and never write flight times, layovers or a return flight yourself. To price a flight other than the cheapest (a later flight home, a nonstop one), copy that offer's `costLine` from `lookups[].offers`; never build a flights line yourself.
 - Travel times between the airport and the accommodation, and between the accommodation and the course, go in the option's `travelTimes`, each with the page that gives it, such as the hotel's, the package's or the transfer company's own page. No page, no time: never estimate a drive.
 - Everything else (hotels, golf packages, green fees, golf-bag fees, transfers, rental cars, climate): web search, then open the page that shows the price. Prefer the provider's own page: the airline's baggage rules, the hotel or resort site, the golf club's price list, the tour operator's package page.
-- Then have the helper find those prices on their pages, up to 10 at a time, before you use them. `beside` is the page's own words for the price; `dates` and `party` only when the price is for exactly those:
+- Then have the helper find those prices on their pages, up to 10 at a time, before you use them. `beside` is the page's own words for the price, exact enough to have only this one beside them ("Links course", not "Low season"); `dates` and `party` only when the price is for exactly those:
 
 ```
 npm run --silent travel -- prices --json-stdin <<'JSON'

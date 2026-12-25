@@ -69,6 +69,54 @@ describe("a price on the page it is cited from", () => {
     assert.equal((await one({ amount: 95, beside: "Green fee 18 holes", dates: DATES, party: { adults: 1 } }, CLUB, asked)).line.status, "indicative");
   });
 
+  it("is never verified when the page has other prices beside the same words", async () => {
+    const asked = { dates: DATES, party: { adults: 1 } };
+    const holds = "<p>12 January 2027 to 19 January 2027, 1 adult.</p>";
+    const [links, park] = [page(`${holds}<h2>Links course</h2><p>Low season 995 €</p><h2>Park course</h2><p>Low season 595 €</p>`), page(`${holds}<table><tr><td>Park course</td><td>295 €</td><td>345 €</td><td>395 €</td></tr></table>`)];
+    const season = await one({ amount: 995, beside: "Low season", ...asked }, links);
+    assert.deepEqual([season.status, season.line.status, season.line.forDates], ["found", "indicative", undefined]);
+    assert.match(season.note, /Beside “Low season” the page has other prices too \(595 EUR\), so the price is indicative\. Make sure it is the right one\./);
+    const column = await one({ amount: 345, beside: "Park course", ...asked }, park);
+    assert.equal(column.line.status, "indicative");
+    assert.match(column.note, /other prices too \(295, 395 EUR\)/);
+    // Numbers that are no prices aren't other prices, and two in one go are both prices.
+    const hours = await one({ amount: 995, beside: "Low season", ...asked }, page(`${holds}<p>Low season 18 holes, tee times 8–16, 995 €</p>`));
+    assert.deepEqual([hours.line.status, hours.note], ["verified", undefined]);
+    const both = await one({ amount: 450, beside: "Low season", ...asked }, page(`${holds}<p>Low season 450/550 €</p>`));
+    assert.match(both.note, /other prices too \(550 EUR\)/);
+    // The same price twice is one price.
+    const twice = await one({ amount: 995, beside: "Low season", ...asked }, page(`${holds}<p>Low season 995 €</p><p>Weekends.</p><p>Low season 995 €</p>`));
+    assert.deepEqual([twice.line.status, twice.note], ["verified", undefined]);
+  });
+
+  it("is verified only for the dates and the party that stand by it, not for some elsewhere on the page", async () => {
+    const search = "<p>Search: 12 January 2027 to 19 January 2027, 1 adult</p>";
+    const statusOf = async (body, more = {}) => (await one({ amount: 95, beside: "Green fee 18 holes", dates: DATES, party: { adults: 1 }, ...more }, page(body))).line.status;
+    assert.equal(await statusOf(`${search}<p>Sea view and pines.</p><p>Green fee 18 holes 95 €</p>`), "verified");
+    for (const row of [
+      "Green fee 18 holes 95 EUR for the 2026 season",
+      "Green fee 18 holes, May–September: 95 €",
+      "Green fee 18 holes 1/5–30/9 95 €",
+      "Green fee 18 holes from 3 May 95 €",
+      "Green fee 18 holes 95 € for 4 players",
+      "Green fee 18 holes 95 €, 2 rooms",
+    ]) {
+      assert.equal(await statusOf(`${search}<p>${row}</p>`), "indicative", row);
+    }
+    assert.match((await one({ amount: 95, beside: "Green fee 18 holes", dates: DATES, party: { adults: 1 } }, page(`${search}<p>Green fee 18 holes 95 EUR for the 2026 season</p>`))).note, /By the price the page names other dates or another party, so the price is indicative\./);
+    assert.equal(await statusOf(`${search}<h2>Winter offer 2 February 2027 to 9 February 2027</h2><p>Green fee 18 holes 95 €</p>`), "indicative", "other dates stand nearer");
+
+    // Offers with what they are for right below their price, or right above it.
+    const offer = (name, amount, dates) => [`<p>${name} ${amount} €</p>`, `<p>${dates}, 1 adult</p>`];
+    const [a, b] = [offer("Links week", 995, "12–19 January 2027"), offer("Park week", 895, "2–9 February 2027")];
+    for (const list of [[...a, ...b], [...a.toReversed(), ...b.toReversed()]]) {
+      const week = (beside, amount) => one({ amount, beside, dates: DATES, party: { adults: 1 } }, page(`${list.join("")}${"<p>Bring your handicap card.</p>".repeat(4)}`));
+      assert.equal((await week("Park week", 895)).line.status, "indicative", "that week is in February");
+    }
+    const own = await one({ amount: 995, beside: "Links week", dates: DATES, party: { adults: 1 } }, page(a.join("")));
+    assert.deepEqual([own.line.status, own.line.forDates], ["verified", DATES]);
+  });
+
   it("reads the party the way pages write it", async () => {
     const isFor = async (text, party) =>
       (await one({ amount: 500, beside: "Room price", dates: DATES, party }, page(`<p>12 January 2027 to 19 January 2027. ${text}</p><p>Room price 500 €</p>`))).line.status === "verified";
@@ -105,6 +153,8 @@ describe("a price on the page it is cited from", () => {
     assert.equal((await one({ amount: 450, currency: "SEK", beside: "Greenfee 18 huller" }, named, "https://klub.example.com/priser")).status, "found");
     assert.equal((await one({ amount: 450, beside: "Greenfee 18 huller" }, named, "https://klub.example.com/priser")).status, "not_there");
     assert.equal((await one({ amount: 18, beside: "Course record" }, page("<p>Course record 18 holes, prices in €</p>"))).status, "not_there", "a number with a unit is no price");
+    assert.equal((await one({ amount: 3, beside: "Lesson" }, page("<p>Lesson 3, 40 €</p>"))).status, "not_there", "nor is one without a sign beside one that has it");
+    assert.equal((await one({ amount: 40, beside: "Lesson" }, page("<p>Lesson 40 kr. Rooms are booked in € elsewhere.</p>"))).status, "not_there", "kroner aren't euros because the page names euros");
   });
 
   it("may stand on the lines right below its name, as a list in columns reads", async () => {
@@ -118,14 +168,26 @@ describe("a price on the page it is cited from", () => {
 
   it("is for the year the page says, not for the same days of another", async () => {
     const isVerified = async (text) => (await one({ amount: 500, beside: "Room price", dates: DATES, party: { adults: 1 } }, page(`<p>${text}, 1 adult</p><p>Room price 500 €</p>`))).line.status === "verified";
-    for (const text of ["12 January 2027 to 19 January 2027", "Tue 12 Jan – Tue 19 Jan 2027", "2027-01-12 – 2027-01-19", "12 januari till 19 januari 2027", "January 12, 2027 to January 19, 2027"]) assert.equal(await isVerified(text), true, text);
-    for (const text of ["12 January 2026 to 19 January 2026 (prices for 2027 to follow)", "12 January to 19 January", "12 January 2027 to 18 January 2027", "January 12, 2026 to January 19, 2027"]) assert.equal(await isVerified(text), false, text);
+    for (const text of ["12 January 2027 to 19 January 2027", "Tue 12 Jan – Tue 19 Jan 2027", "2027-01-12 – 2027-01-19", "12 januari till 19 januari 2027", "January 12, 2027 to January 19, 2027", "12–19 January 2027", "January 12–19, 2027", "12.1.–19.1.2027", "12.–19. tammikuuta 2027", "12 jan - 19 jan 2027"]) assert.equal(await isVerified(text), true, text);
+    for (const text of ["12/1/2027 – 19/1/2027 (3 May)", "12 janitors and 19 junior players, 2027", "12 January 2026 to 19 January 2026 (prices for 2027 to follow)", "12 January to 19 January", "12 January 2027 to 18 January 2027", "January 12, 2026 to January 19, 2027"]) assert.equal(await isVerified(text), false, text);
   });
 
   it("reads amounts the way pages write them", async () => {
     for (const [text, amount] of [["Transfer 1.250,00 €", 1250], ["Transfer 1 250 €", 1250], ["Transfer €1,250", 1250], ["Transfer EUR 1250.00", 1250], ["Transfer 62,50 euroa", 62.5]]) {
       assert.equal((await one({ amount, beside: "Transfer" }, page(`<p>${text}</p>`))).status, "found", text);
     }
+  });
+});
+
+describe("a part of a price", () => {
+  it("is no price: 995 isn't what a page with 12 995 kr says", async () => {
+    const asked = (body, amount, beside) => one({ amount, currency: "SEK", beside }, page(body), "https://resor.example.se/golf");
+    const week = await asked("<p>Golfvecka 12 995 kr</p>", 995, "Golfvecka");
+    assert.equal(week.status, "not_there");
+    assert.match(week.reason, /^Beside “Golfvecka” the page has 12 995 SEK, not 995\. It does have 995, beside other words\.$/);
+    assert.equal((await asked("<p>Golfvecka 12 995 kr</p>", 12995, "Golfvecka")).status, "found");
+    assert.equal((await asked("<p>Vecka 3 995 kr</p>", 995, "Vecka 3")).status, "found", "the words say that the 3 belongs to the week");
+    assert.equal((await asked("<table><tr><td>Vecka</td><td>995 kr</td><td>1 095 kr</td></tr></table>", 95, "Vecka")).status, "not_there");
   });
 });
 
@@ -261,12 +323,12 @@ describe("evidence", () => {
   it("fits its line whatever the order of its fields, and however the same time is written", () => {
     assert.equal(evidenceKind(line), "fare");
     assert.equal(evidenceKind(Object.fromEntries(Object.entries(line).reverse())), "fare");
-    assert.equal(evidenceKind({ ...line, checkedAt: "2026-10-15T10:00:00Z", optional: true }), "fare");
+    assert.equal(evidenceKind({ ...line, checkedAt: "2026-10-15T10:00:00Z", label: null }), "fare");
     assert.equal(evidenceKind({ amount: 900 }), null);
     // A price on a page is named by whoever cites it; what a fare is called, the helper read.
     const found = withEvidence({ amount: 95, currency: "EUR", status: "indicative", source: CLUB_URL }, "page");
     assert.equal(evidenceKind({ ...found, item: "green_fees", label: "Five rounds", per: "round", forParty: { adults: 1 } }), "page");
-    assert.equal(evidenceKind({ ...line, label: "Nonstop both ways" }), false);
+    for (const added of [{ label: "Nonstop both ways" }, { optional: true }, { count: 2 }]) assert.equal(evidenceKind({ ...line, ...added }), false, JSON.stringify(added));
   });
 
   it("fits no other price, page, time, date or flight", () => {

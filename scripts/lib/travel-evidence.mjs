@@ -21,13 +21,12 @@ export const CAUSES = Object.freeze({
   unreadable: "its page couldn't be read, which doesn't mean there is none",
 });
 
-const FARE = ["item", "label", "status", "cause", "amount", "currency", "per", "source", "checkedAt", "forDates", "forParty", "includes", "excludes", "returnFlight", "flight"];
 const PAGE_PRICE = ["status", "cause", "amount", "currency", "source", "checkedAt", "from"];
 
-/** What was read, as an id: `fare-…` for all of a line from the flights command, `page-…` for a price found on a page. */
+/** What was read, as an id: `fare-…` for all there is on a line from the flights command, `page-…` for a price found on a page. */
 function evidenceOf(kind, line) {
   // The dates and the party of a price on a page are its own only when the page gives them, which is what verified says.
-  const facts = kind === "fare" ? FARE : [...PAGE_PRICE, ...(line.status === "verified" ? ["forDates", "forParty"] : [])];
+  const facts = kind === "fare" ? Object.keys(line).filter((name) => name !== "evidence") : [...PAGE_PRICE, ...(line.status === "verified" ? ["forDates", "forParty"] : [])];
   const read = Object.fromEntries(facts.map((name) => [name, name === "checkedAt" ? instant(line[name]) : line[name]]));
   return `${kind}-${createHash("sha256").update(canonicalJson(read)).digest("hex").slice(0, 16)}`;
 }

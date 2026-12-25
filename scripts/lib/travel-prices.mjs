@@ -8,9 +8,9 @@
  * page's own words for it. What it found comes back as a line for compare,
  * with the evidence that goes with it (travel-evidence.mjs):
  *
- * - verified: the amount stands there, and the page names the dates and the
- *   party asked for;
- * - indicative: it stands there, but without them, or as a "from" price;
+ * - verified: the amount stands there as the only price, and by it the page
+ *   names the dates and the party asked for, and no others;
+ * - indicative: it stands there, but not so, or as a "from" price;
  * - without a price: the page was read and doesn't have it, or couldn't be
  *   read, which says nothing about whether there is one.
  *
@@ -19,7 +19,7 @@
  */
 import { lookup as dnsLookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
-import { dateOnPage, numberOnPage, numbersBeside, pageNumbers, pageText } from "./stock-analysis.mjs";
+import { DATE_MONTHS, numberOnPage, numbersBeside, pageNumbers, pageText } from "./stock-analysis.mjs";
 import { createSourceFetcher } from "./stock-http.mjs";
 import { cleanLine, readsLikeInstructions } from "./text-safety.mjs";
 import { checkLink, isGoogleFlightsLink, isIsoDate } from "./travel-deals.mjs";
@@ -48,6 +48,11 @@ const KRONA = { signs: "kr|kroner|:-|,-", se: "SEK", dk: "DKK", no: "NOK" };
 // How a page says for how many a price is: "2 adults", "Vuxna: 2", "2 aikuista".
 const PEOPLE = "adults?|persons?|people|guests?|travell?ers?|golfers?|players?|vuxna?|personer|gäst(?:er)?|resenär(?:er)?|golfare|spelare|aikui\\p{L}*|henkilö\\p{L}*|hlö|vieras(?:ta)?|matkustaja\\p{L}*|pelaaja\\p{L}*";
 const ROOMS = "rooms?|rum|huone\\p{L}*";
+const counted = (digits, words) => new RegExp(`(?<![\\d.,])(\\d{${digits}})\\s*[x×]?\\s*(?:${words})(?!\\p{L})|(?<!\\p{L})(?:${words})\\s*:\\s*(\\d{${digits}})(?![\\d.,])`, "giu");
+const [COUNTED_PEOPLE, COUNTED_ROOMS] = [counted("1,2", PEOPLE), counted("1", ROOMS)];
+const countsIn = (line, words) => [...line.matchAll(words)].map(([, before, after]) => Number(before ?? after));
+/** How far below a price the dates and the party it is for can stand, in lines. */
+const DETAILS_BELOW = 3;
 const FROM_BEFORE = "(?:from|starting at|fr\\.?|från|fra|alkaen|alk\\.?|ab|desde|vanaf|à partir de)";
 const FROM_AFTER = "(?:alkaen|and up|och uppåt|eller mer)";
 /** What a line with nothing but prices has beside its digits, and how many such lines can stand below their name. */
@@ -140,19 +145,25 @@ function findPrice({ source, amount, currency, beside: name, dates, party }, pag
   const signs = signsOn(text, new URL(source).hostname);
   const beside = numbersBeside(name, text);
   if (beside === null) return without("not_there", null, `The page was read, but “${name}” isn't on it. Give the page's own words, or it may load its prices only in a browser.`);
-  const near = [...beside, ...numbersBelow(name, text)];
+  const lines = text.split("\n");
+  const near = [...beside, ...numbersBelow(name, lines)].filter(isWhole);
 
-  const priced = near.filter((number) => !number.isNegative && isIn(currency, number, signs));
-  const those = priced.filter(({ value }) => Math.abs(value - amount) < 0.005);
+  const priced = amountsIn(currency, near, signs);
+  const isIt = ({ value }) => Math.abs(value - amount) < 0.005;
+  const those = priced.filter(isIt);
+  const others = [...new Set(priced.filter((number) => !isIt(number)).map(({ sentence, start, end }) => sentence.slice(start, end)))].slice(0, 3).join(", ");
   if (those.length === 0) {
-    const others = [...new Set(priced.map(({ sentence, start, end }) => sentence.slice(start, end)))].slice(0, 3);
-    const has = others.length > 0 ? `Beside “${name}” the page has ${others.join(", ")} ${currency}, not ${amount}.` : `The page has “${name}”, but no price in ${currency} is seen beside it.`;
+    const has = others ? `Beside “${name}” the page has ${others} ${currency}, not ${amount}.` : `The page has “${name}”, but no price in ${currency} is seen beside it.`;
     const elsewhere = near.some(({ value }) => value === amount) ? ` It has ${amount} there, but not as ${currency}.` : numberOnPage(amount, pageNumbers(text)) ? ` It does have ${amount}, beside other words.` : "";
     return without("not_there", null, `${has}${elsewhere}`);
   }
 
   const isStarting = those.every((number) => isFrom(number, signs.of(currency)));
-  const lacks = isStarting ? "This is a starting price: these dates can cost more." : lacking({ dates, party }, text);
+  const lacks = isStarting
+    ? "This is a starting price: these dates can cost more."
+    : others
+      ? `Beside “${name}” the page has other prices too (${others} ${currency}), so the price is indicative. Make sure it is the right one.`
+      : lackingAt(those.map(({ row }) => row), { dates, party }, lines);
   const { sentence, start, end } = those[0];
   const shown = cleanLine(sentence.slice(Math.max(0, start - 100), end + 40));
   return {
@@ -174,34 +185,78 @@ function findPrice({ source, amount, currency, beside: name, dates, party }, pag
   };
 }
 
-/** What a page doesn't say about a price that a verified one needs, as a sentence, or `null`. */
-function lacking({ dates, party }, text) {
-  const indicative = (reason) => `${reason}, so the price is indicative.`;
-  if (dates === null) return indicative("No dates were given to look for");
-  if (party === null) return indicative("No party was given to look for");
-  if (!dates.every((date) => namesDate(date, text))) return indicative("The page doesn't name these dates");
-  const isFor = (count, words) => new RegExp(`(?<![\\d.,])${count}\\s*[x×]?\\s*(?:${words})(?!\\p{L})|(?<!\\p{L})(?:${words})\\s*:\\s*${count}(?![\\d.,])`, "iu").test(text);
-  if (!isFor(party.adults, PEOPLE)) return indicative(`The page doesn't say it is for ${party.adults === 1 ? "1 person" : `${party.adults} people`}`);
-  // One room goes without saying.
-  if ((party.rooms ?? 1) > 1 && !isFor(party.rooms, ROOMS)) return indicative(`The page doesn't say it is for ${party.rooms} rooms`);
-  return null;
+/** Of "12 995" only the whole, not the 995 it could be too. Words that hold the 12 ("week 12") leave the 995. */
+function isWhole(number, _, all) {
+  const holds = (other) => other.row === number.row && other.sentence === number.sentence && other.start <= number.start && number.end <= other.end;
+  return !all.some((other) => holds(other) && other.end - other.start > number.end - number.start);
 }
 
-/** Whether a page names a date: with its own year, or with none beside it and the year elsewhere on the page. */
-function namesDate(date, text) {
-  const year = date.slice(0, 4);
-  const inYear = text.replace(new RegExp(`(?:(?<!\\d)\\d{1,2}\\.? \\p{L}{3,}\\.?|\\p{L}{3,}\\.? \\d{1,2},?) (?!${year})20\\d\\d`, "gu"), " ");
-  return inYear.includes(year) && dateOnPage(date, inYear);
+/** What a verified price needs and the page doesn't say at any of the rows it stands on, as a sentence, or `null`. */
+function lackingAt(rows, { dates, party }, lines) {
+  if (dates === null) return "No dates were given to look for, so the price is indicative.";
+  if (party === null) return "No party was given to look for, so the price is indicative.";
+  const said = lines.map((line) => ({ dates: datesIn(line), years: yearsIn(line), people: countsIn(line, COUNTED_PEOPLE), rooms: countsIn(line, COUNTED_ROOMS) }));
+  const lacks = rows.map((row) => lacking({ dates, people: party.adults, rooms: party.rooms ?? 1 }, { said, months: monthsIn(lines[row]), row }));
+  return lacks.includes(null) ? null : `${lacks[0]}, so the price is indicative.`;
+}
+
+/**
+ * A price is for the dates and the party that stand by it: on its own line, else nearest above it, else right below it.
+ * Between those and the price, and right below it, the page names no other dates, years, people or rooms.
+ */
+function lacking({ dates, people, rooms }, { said, months, row }) {
+  const [years, asked] = [dates.map((date) => Number(date.slice(0, 4))), dates.map((date) => ({ month: Number(date.slice(5, 7)), day: Number(date.slice(8)) }))];
+  const isSame = (date) => (other) => other.day === date.day && other.month === date.month;
+  const nearest = (names) => {
+    const above = said.slice(0, row + 1).findLastIndex(names);
+    return above < 0 && said.slice(row, row + 1 + DETAILS_BELOW).some(names) ? row : above;
+  };
+  const named = asked.map((date) => nearest((line) => line.dates.some(isSame(date))));
+  if (named.includes(-1) || !said.some((line) => line.years.some((year) => years.includes(year)))) return "By the price the page doesn't name these dates";
+  const forPeople = nearest((line) => line.people.includes(people));
+  if (forPeople < 0) return `By the price the page doesn't say it is for ${people === 1 ? "1 person" : `${people} people`}`;
+  // One room goes without saying.
+  const forRooms = rooms === 1 ? row : nearest((line) => line.rooms.includes(rooms));
+  if (forRooms < 0) return `By the price the page doesn't say it is for ${rooms} rooms`;
+  const hasOther = (line) =>
+    line.dates.some((date) => !asked.some(isSame(date))) || line.years.some((year) => !years.includes(year)) || line.people.some((count) => count !== people) || line.rooms.some((count) => count !== rooms);
+  const isOtherSeason = months.some((month) => !asked.some((date) => date.month === month));
+  return isOtherSeason || said.slice(Math.min(...named, forPeople, forRooms), row + 1 + DETAILS_BELOW).some(hasOther) ? "By the price the page names other dates or another party" : null;
+}
+
+const MONTHS = DATE_MONTHS.en.map((en, index) => {
+  const [sv, fi] = [DATE_MONTHS.sv[index], DATE_MONTHS.fi[index].slice(0, -2)];
+  return { full: new RegExp(`^(?:${en}|${sv}|${fi}\\p{L}*)$`, "iu"), short: new RegExp(`^(?:${en.slice(0, 3)}|${sv.slice(0, 3)}|${fi.slice(0, -3)}${index === 8 ? "|sept" : ""})$`, "iu") };
+});
+/** The number of the month a word names, or 0. */
+const monthOf = (word, { isFull = false } = {}) => MONTHS.findIndex(({ full, short }) => full.test(word) || (!isFull && short.test(word))) + 1;
+/** The months a line names. In English "may" is mostly another word. */
+const monthsIn = (line) => [...line.matchAll(/\p{L}{3,}/gu)].map(([word]) => (word === "may" ? 0 : monthOf(word, { isFull: true }))).filter(Boolean);
+const yearsIn = (line) => [...line.matchAll(/(?<!\d)20[2-4]\d(?!\d)/g)].map(([year]) => Number(year));
+
+const DAYS = (dot) => `(\\d{1,2})${dot}(?:\\s?[–—-]\\s?(\\d{1,2})${dot})?`;
+const [DAY_MONTH, MONTH_DAY] = [new RegExp(`(?<![\\d.,])${DAYS("\\.?")}\\s(\\p{L}{3,})`, "gu"), new RegExp(`(?<![\\d.]\\s|\\p{L})(\\p{L}{3,})\\.?\\s${DAYS("")}(?![\\d:])`, "gu")];
+
+/** The dates a line names, as `{ day, month }`: "12 January", "12–19 jan 2027" (two), "Jan 12, 2027", "2027-01-12", "12.1.2027". */
+function datesIn(line) {
+  const found = [
+    ...[...line.matchAll(DAY_MONTH)].flatMap(([, from, to, word]) => [[from, monthOf(word)], [to, monthOf(word)]]),
+    ...[...line.matchAll(MONTH_DAY)].flatMap(([, word, from, to]) => [[from, monthOf(word)], [to, monthOf(word)]]),
+    ...[...line.matchAll(/(?<!\d)20\d\d-(\d\d)-(\d\d)(?!\d)/g)].map(([, month, day]) => [day, month]),
+    ...[...line.matchAll(/(?<![\d.])(\d{1,2})\.(\d{1,2})\.(?!\d(?!\d{3}))/g)].map(([, day, month]) => [day, month]),
+  ];
+  // Which of "3/5" is the month differs between countries, so it is a date, but never the one asked for.
+  const unsure = [...line.matchAll(/(?<![\d/])(\d{1,2})\/(\d{1,2})(?:\/20\d\d)?(?![\d/])/g)].filter(([, one, other]) => Math.max(one, other) <= 31 && Math.min(one, other) <= 12);
+  return [...found.filter(([day, month]) => day && Number(month)).map(([day, month]) => ({ day: Number(day), month: Number(month) })), ...unsure.map(() => ({ day: null, month: null }))];
 }
 
 /** The numbers on the lines right below a name that hold prices and nothing else, as a list in columns reads. */
-function numbersBelow(name, text) {
-  const lines = text.split("\n");
+function numbersBelow(name, lines) {
   return lines.flatMap((line, row) => {
     if (!isOnlyPrices(lines[row + 1] ?? "") || numbersBeside(name, line) === null) return [];
     const below = lines.slice(row + 1, row + 1 + LINES_BELOW);
     const end = below.findIndex((next) => !isOnlyPrices(next));
-    return below.slice(0, end < 0 ? undefined : end).flatMap((next) => numbersBeside(name, `${line} ${next}`));
+    return below.slice(0, end < 0 ? undefined : end).flatMap((next, index) => numbersBeside(name, `${line} ${next}`).map((number) => ({ ...number, row: row + 1 + index })));
   });
 }
 
@@ -215,13 +270,17 @@ function signsOn(text, host) {
   return { of, only: all.length === 1 ? all[0] : null };
 }
 
-/** Whether a number is an amount in the currency: its sign stands beside it, or no sign does and the page has no other currency. */
-function isIn(currency, { sentence, start, end }, { of, only }) {
-  const [before, after] = [sentence.slice(Math.max(0, start - 14), start), sentence.slice(end, end + 14)];
-  // "95–120 €" is in euros at both ends.
-  const has = (signs) => new RegExp(`^(?:\\s*[–—-]\\s*\\d[\\d.,\\s]*|\\s*(?:,-|:-)?\\s*)${signs}(?!\\p{L})`, "iu").test(after) || new RegExp(`(?<!\\p{L})${signs}\\s*$`, "iu").test(before);
-  if (has(of(currency))) return true;
-  return only === currency && !has(`(?:${KRONA.signs}|${Object.values(SIGNS).join("|")})`) && !/^\s?(?:%|\p{L})/u.test(after);
+/** The numbers that are amounts in the currency: those with its sign beside them, or without one when no number has a sign and the page has no other currency. */
+function amountsIn(currency, numbers, { of, only }) {
+  const around = ({ sentence, start, end }) => [sentence.slice(Math.max(0, start - 14), start), sentence.slice(end, end + 14)];
+  const withSign = (signs) => {
+    // "95–120 €" and "95/120 €" are in euros at both ends.
+    const [atStart, atEnd] = [new RegExp(`^(?:\\s*[–—/-]\\s*\\d+(?:\\s\\d{3})*(?:[.,]\\d+)*\\s*|\\s*(?:,-|:-)?\\s*)${signs}(?!\\p{L})`, "iu"), new RegExp(`(?<!\\p{L})${signs}\\s*$`, "iu")];
+    return numbers.filter((number) => !number.isNegative && (atStart.test(around(number)[1]) || atEnd.test(around(number)[0])));
+  };
+  const signed = withSign(of(currency));
+  if (only !== currency || withSign(`(?:${KRONA.signs}|${Object.values(SIGNS).join("|")})`).length > 0) return signed;
+  return numbers.filter((number) => !number.isNegative && !/^\s?(?:%|\p{L})/u.test(around(number)[1]));
 }
 
 /** "from 95 €", "alkaen 95 €", "95 € alkaen", and where a range starts: "95–120 €". */

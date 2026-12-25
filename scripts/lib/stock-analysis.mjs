@@ -328,7 +328,7 @@ export function numberOnPage(value, numbers, unit = null) {
   return Boolean(units) && (unit === null || units.has(null) || units.has(unit));
 }
 
-const DATE_MONTHS = {
+export const DATE_MONTHS = {
   en: ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"],
   sv: ["januari", "februari", "mars", "april", "maj", "juni", "juli", "augusti", "september", "oktober", "november", "december"],
   fi: ["tammikuuta", "helmikuuta", "maaliskuuta", "huhtikuuta", "toukokuuta", "kesäkuuta", "heinäkuuta", "elokuuta", "syyskuuta", "lokakuuta", "marraskuuta", "joulukuuta"],
