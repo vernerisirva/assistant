@@ -198,6 +198,27 @@ describe("the pages it reads", () => {
     assert.deepEqual(calls.filter((url) => url.startsWith("https://www.")), []);
   });
 
+  it("are looked up right before each request, also the ones a robots.txt sends on to", async () => {
+    const calls = [];
+    const fetchImpl = async (url) => {
+      calls.push(url);
+      return url.endsWith("club.example.com/robots.txt") ? new Response(null, { status: 302, headers: { location: "https://nas.example.net/admin?reboot=1" } }) : new Response(CLUB, { status: 200 });
+    };
+    const read = async (lookup) => {
+      calls.length = 0;
+      const wanted = { prices: [{ source: CLUB_URL, amount: 95, currency: "EUR", beside: "Green fee 18 holes" }] };
+      return (await findPrices(wanted, { fetchImpl, now: () => NOW, sleep: async () => {}, lookup })).prices[0].status;
+    };
+    assert.equal(await read(async (name) => [{ address: name === "nas.example.net" ? "192.168.1.20" : "93.184.216.34" }]), "unreadable");
+    assert.deepEqual(calls, ["https://club.example.com/robots.txt"]);
+    // A name that changes its address after the first look.
+    let looks = 0;
+    assert.equal(await read(async () => [{ address: (looks += 1) === 1 ? "93.184.216.34" : "10.0.0.8" }]), "unreadable");
+    assert.deepEqual(calls, ["https://club.example.com/robots.txt"]);
+    assert.equal(await read(async () => { throw new Error("ENOTFOUND"); }), "unreadable");
+    assert.deepEqual(calls, []);
+  });
+
   it("are named in full: a source, an amount, its currency and the page's words", async () => {
     const good = { source: CLUB_URL, amount: 95, currency: "EUR", beside: "Green fee" };
     for (const [change, problem] of [

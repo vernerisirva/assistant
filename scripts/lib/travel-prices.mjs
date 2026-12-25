@@ -62,6 +62,13 @@ for (const [address, bits] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 1
 for (const [address, bits] of [["::", 127], ["64:ff9b::", 96], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8]]) PRIVATE.addSubnet(address, bits, "ipv6");
 const isPrivate = (address) => PRIVATE.check(address, isIP(address) === 6 ? "ipv6" : "ipv4");
 
+/** Fetches from the public web only: each host is looked up right before each request, one a robots.txt sends on to included. */
+const publicOnly = (fetchImpl, lookup) => async (url, init) => {
+  const addresses = await lookup(new URL(url).hostname, { all: true }).catch(() => []);
+  if (addresses.length === 0 || addresses.some(({ address }) => isPrivate(address))) throw new Error("no address on the public web");
+  return fetchImpl(url, init);
+};
+
 /**
  * @param input `{ prices: [{ source, amount, currency, beside, dates?, party? }] }`: `beside` is the page's own words for
  *   what the price is for, `dates` the one or two dates and `party` (`{ adults, rooms? }`) the people it should hold for
@@ -72,11 +79,11 @@ const isPrivate = (address) => PRIVATE.check(address, isIP(address) === 6 ? "ipv
 export async function findPrices(input, { fetchImpl = globalThis.fetch, now = () => new Date(), sleep, lookup = dnsLookup } = {}) {
   const { wanted, problems } = readWanted(input);
   if (problems.length > 0) return { ok: false, problems };
-  const fetcher = createSourceFetcher({ fetchImpl, now, ...(sleep ? { sleep } : {}), maxRequests: MAX_PRICES * 4, timeoutMs: 15_000 });
+  const fetcher = createSourceFetcher({ fetchImpl: publicOnly(fetchImpl, lookup), now, ...(sleep ? { sleep } : {}), maxRequests: MAX_PRICES * 4, timeoutMs: 15_000 });
   const pages = new Map();
   const prices = [];
   for (const price of wanted) {
-    if (!pages.has(price.source)) pages.set(price.source, await readPage(price.source, { fetcher, lookup, now }));
+    if (!pages.has(price.source)) pages.set(price.source, await readPage(price.source, { fetcher, now }));
     prices.push(findPrice(price, pages.get(price.source)));
   }
   return { ok: true, prices };
@@ -109,18 +116,12 @@ const isParty = (party) =>
   party !== null && typeof party === "object" && Object.keys(party).every((key) => key === "adults" || key === "rooms") && [party.adults, party.rooms ?? 1].every((count) => Number.isInteger(count) && count >= 1 && count <= 20);
 
 /** A page's text and when it was read, or why it couldn't be. */
-async function readPage(link, { fetcher, lookup, now }) {
+async function readPage(link, { fetcher, now }) {
   const checkedAt = now().toISOString();
   const unreadable = (reason) => ({ checkedAt, reason });
   // Its own host, and the one with or without "www.", which such a page often sends on to.
-  const { host, hostname } = new URL(link);
-  const other = (name) => (name.startsWith("www.") ? name.slice(4) : `www.${name}`);
-  const isPublic = async (name) => {
-    const addresses = await lookup(name, { all: true }).catch(() => []);
-    return addresses.length > 0 && !addresses.some(({ address }) => isPrivate(address));
-  };
-  if (!(await isPublic(hostname))) return unreadable("It isn't at an address on the public web.");
-  const hosts = [host, ...((await isPublic(other(hostname))) ? [other(host)] : [])];
+  const { host } = new URL(link);
+  const hosts = [host, host.startsWith("www.") ? host.slice(4) : `www.${host}`];
   const page = await fetcher.get(link, { hosts, userAgent: USER_AGENT, accept: "text/html, application/xhtml+xml;q=0.9, */*;q=0.5" });
   if (page.status !== "ok") return unreadable(page.reason);
   if (page.body.startsWith("%PDF")) return unreadable("It is a PDF, which the helper doesn't read.");
