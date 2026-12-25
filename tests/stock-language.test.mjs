@@ -380,6 +380,9 @@ describe("the words of the stock watch", () => {
     assert.deepEqual(names({ kind: "half_year", fiscalYear: 2026, period: "H1", correction: true }), ["corrected half-year report 2026", "rättad halvårsrapport 2026", "korjattu puolivuosikatsaus 2026"]);
     assert.deepEqual(names({ kind: "earnings_release", fiscalYear: 2026, period: "FY" }), ["FY 2026 results", "resultatrapport för helåret 2026", "tulosraportti koko vuosi 2026"]);
     assert.deepEqual(names({ kind: "business_review", fiscalYear: 2026, period: "9M" }), ["9M 2026 business review", "affärsöversikt för nio månader 2026", "liiketoimintakatsaus yhdeksän kuukautta 2026"]);
+    // A release that names no year.
+    assert.deepEqual(names({ kind: "annual" }), ["annual report", "årsredovisning", "vuosikertomus"]);
+    assert.deepEqual(names({ kind: "half_year", correction: true }), ["corrected half-year report", "rättad halvårsrapport", "korjattu puolivuosikatsaus"]);
     assert.deepEqual(names({ kind: "interim" }), ["report", "rapport", "raportti"]);
     assert.deepEqual(names(null), ["report", "rapport", "raportti"]);
   });
