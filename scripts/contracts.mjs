@@ -34,6 +34,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { installCommandJob } from "./lib/command-job.mjs";
 import { resolveOpenClawStateDir } from "./lib/commands.mjs";
 import { projectPath, readJson } from "./lib/config.mjs";
 import { CONTRACT_TIMEZONE, addDays, localDate } from "./lib/contract-dates.mjs";
@@ -42,13 +43,11 @@ import {
   REQUEST_ID_PATTERN,
   acknowledgeAlert,
   buildContractWatchJob,
-  contractWatchJobMismatches,
   contractWatchSettings,
   createResearchAgentRunner,
   createWatchStore,
   formatWatchStatus,
   latestComparison,
-  planContractWatchInstall,
   recentAlerts,
   researchBrief,
   researchHandoffMessage,
@@ -72,7 +71,7 @@ import {
   upcomingContractDates,
 } from "./lib/contracts.mjs";
 import { mergedEnv } from "./lib/env.mjs";
-import { changedJobs, createGatewayCron, createProjectOpenClawRunner, publicCronJob } from "./lib/live-cron.mjs";
+import { createGatewayCron, createProjectOpenClawRunner } from "./lib/live-cron.mjs";
 import { withOutcome } from "./lib/approval-log.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
 import { reportCliError } from "./lib/redact.mjs";
@@ -329,43 +328,9 @@ async function watchStatus(context) {
   return { ...view, schedulerError, telegramText: formatWatchStatus(view, { timezone: context.timezone }) };
 }
 
-/**
- * Adds or updates the one daily job, then reads the scheduler back and proves
- * that the job matches and that no other job changed.
- */
 async function watchInstall(options, context) {
-  const cron = context.cron();
   const job = buildContractWatchJob(context.schedules(), { telegramUserId: context.env.TELEGRAM_USER_ID, projectRoot: context.root, nodePath: context.nodePath });
-  const before = await cron.list();
-  const plan = planContractWatchInstall(before, job);
-  const preview = {
-    action: plan.action,
-    job: { name: job.name, schedule: job.schedule, argv: job.argv, cwd: job.cwd, timeoutSeconds: job.timeoutSeconds, delivery: { channel: job.delivery.channel, to: "<the allowlisted Telegram user>", bestEffort: false } },
-    mismatches: plan.mismatches ?? [],
-  };
-  if (plan.action === "refuse") return { ok: false, ...preview, problem: plan.problem };
-  if (options.dryRun || plan.action === "unchanged") return { ok: true, dryRun: Boolean(options.dryRun), ...preview };
-  if (plan.action === "add") await cron.add(plan.args);
-  else await cron.edit(plan.jobId, plan.args);
-  let after = await cron.list();
-  let live = after.filter((candidate) => candidate.name === job.name);
-  // `cron add` has no --no-best-effort-deliver; its default is a delivery that fails the run. Should a new job
-  // come back best-effort anyway, the edit that does take the flag corrects it, and the result is read again.
-  if (plan.action === "add" && live.length === 1 && live[0].delivery?.bestEffort) {
-    await cron.edit(live[0].id, ["--no-best-effort-deliver"]);
-    after = await cron.list();
-    live = after.filter((candidate) => candidate.name === job.name);
-  }
-  const installed = live.length === 1 ? live[0] : null;
-  const mismatches = installed ? contractWatchJobMismatches(installed, job) : ["missing"];
-  const unrelated = changedJobs(before, after, { exceptIds: installed ? [installed.id] : [] });
-  return {
-    ok: Boolean(installed) && mismatches.length === 0 && unrelated.length === 0,
-    action: plan.action,
-    job: installed ? publicCronJob(installed, { redact: cron.redact }) : null,
-    mismatches,
-    unrelatedJobsChanged: unrelated,
-  };
+  return installCommandJob(context.cron(), job, { dryRun: options.dryRun === true });
 }
 
 /**

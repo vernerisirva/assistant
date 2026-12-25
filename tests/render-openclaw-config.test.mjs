@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -388,6 +388,35 @@ describe("buildOpenClawConfig", () => {
       "# Personal\n\nConfirm-before-action.\n",
     );
     assert.equal(readFileSync(join(root, ".openclaw/workspace-personal/SOUL.md"), "utf8"), "# Soul\n");
+  });
+
+  it("tells an agent who it is from the repository only, without OpenClaw's own first texts", () => {
+    const root = createTempProjectRoot();
+    const workspace = join(root, ".openclaw/workspace-personal");
+    mkdirSync(workspace, { recursive: true });
+    for (const name of ["BOOTSTRAP.md", "HEARTBEAT.md", "IDENTITY.md", "SOUL.md", "TOOLS.md", "USER.md"]) writeFileSync(join(workspace, name), "Make it yours.\n");
+    writeOpenClawConfig(completeEnv, root);
+
+    assert.deepEqual(readdirSync(workspace).filter((name) => name.endsWith(".md")).sort(), ["AGENTS.md", "HEARTBEAT.md", "SOUL.md"]);
+    assert.equal(readFileSync(join(workspace, "SOUL.md"), "utf8"), "# Soul\n");
+    assert.equal(JSON.parse(readFileSync(join(root, ".openclaw/openclaw.json"), "utf8")).agents.defaults.skipBootstrap, true, "so that OpenClaw doesn't write them again");
+
+    const cleanup = join(root, ".openclaw/cleanup");
+    const [day] = readdirSync(cleanup);
+    const aside = join(cleanup, day, "workspace-personal");
+    assert.deepEqual(readdirSync(aside).sort(), ["BOOTSTRAP.md", "IDENTITY.md", "TOOLS.md", "USER.md"], "set aside, in case an agent wrote something of its own there");
+    assert.equal(readFileSync(join(aside, "USER.md"), "utf8"), "Make it yours.\n");
+  });
+
+  it("gives an agent the empty file that keeps it from taking turns by itself, and leaves one that is there", () => {
+    const root = createTempProjectRoot();
+    const file = join(root, ".openclaw/workspace-personal/HEARTBEAT.md");
+    writeOpenClawConfig(completeEnv, root);
+    // What OpenClaw takes for empty: blank lines, headings and comments.
+    assert.match(readFileSync(file, "utf8"), /^(?:#[^\n]*\n|\n)+$/);
+    writeFileSync(file, "<!-- OpenClaw's own -->\n");
+    writeOpenClawConfig(completeEnv, root);
+    assert.equal(readFileSync(file, "utf8"), "<!-- OpenClaw's own -->\n");
   });
 
   it("reads the default env file from the project root instead of cwd", () => {

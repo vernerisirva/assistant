@@ -13,7 +13,7 @@ import {
   createGatewayCron,
   executeJobChange,
 } from "./lib/live-cron.mjs";
-import { projectPath } from "./lib/config.mjs";
+import { projectPath, readJson } from "./lib/config.mjs";
 import { mergedEnv } from "./lib/env.mjs";
 import { reportCliError } from "./lib/redact.mjs";
 
@@ -74,6 +74,7 @@ export async function runQuietOpsCli(
     runOpenClaw,
     now = new Date(),
     timezone = "Europe/Stockholm",
+    schedules = readJson(projectPath(root, "config/schedules.json")),
   } = {},
 ) {
   const parsed = parseQuietOpsArgs(argv);
@@ -86,7 +87,7 @@ export async function runQuietOpsCli(
   }
 
   if (parsed.command === "audit") {
-    return auditQuietOps(jobs, { now, redact });
+    return auditQuietOps(jobs, { now, redact, schedules });
   }
 
   const { plan, result } = planQuietOpsChange(jobs, parsed, { timezone });
@@ -135,6 +136,9 @@ function formatQuietOpsAudit(result) {
 
   return result.issues
     .map((issue) => {
+      if (issue.type === "not-in-repository") {
+        return `WARN not-in-repository: ${issue.jobName} [${issue.jobId}] (${issue.enabled ? "on" : "off"})`;
+      }
       if (issue.type === "same-time-enabled") {
         return `WARN same-time-enabled ${formatSchedule(issue.schedule)}: ${issue.jobNames.join(" | ")}`;
       }

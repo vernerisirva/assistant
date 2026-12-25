@@ -1,7 +1,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { auditQuietOps, classifyQuietJob, quietOpsStatus } from "../scripts/lib/quiet-ops.mjs";
+import { readFileSync } from "node:fs";
+import { buildHousekeepingJob } from "../scripts/lib/housekeeping.mjs";
+import { buildContractWatchJob } from "../scripts/lib/contract-watch.mjs";
+import { auditQuietOps, classifyQuietJob, leftoverJobs, quietOpsStatus } from "../scripts/lib/quiet-ops.mjs";
 import { normalizeCronJob } from "../scripts/lib/live-cron.mjs";
+import { buildRoutineCronJobs } from "../scripts/lib/routine-cron.mjs";
+import { buildStockMonitorJob } from "../scripts/lib/stock-monitor.mjs";
+import { buildWeeklyPlanCronJobs } from "../scripts/lib/weekly-plan-cron.mjs";
 import { formatQuietOpsResult, parseQuietOpsArgs, runQuietOpsCli } from "../scripts/quiet-ops.mjs";
 import { FAKE_TELEGRAM_ID, createFakeOpenClawCron, sampleRawJobs } from "./fixtures/fake-openclaw-cron.mjs";
 
@@ -95,6 +101,27 @@ describe("quiet ops status and audit on the live Gateway", () => {
       ["watcher", { kind: "on-exit", supported: false }],
     ]);
     assert.equal(quietOpsStatus(liveJobs(raw)).summary.otherScheduleJobs, 1);
+  });
+
+  it("flags a job named like the assistant's own that the repository doesn't set up, and never the user's own", async () => {
+    const schedules = JSON.parse(readFileSync("config/schedules.json", "utf8"));
+    const setup = { telegramUserId: "1000000001", projectRoot: "/repo", nodePath: "/usr/bin/node" };
+    const installed = [
+      ...buildRoutineCronJobs(schedules, setup),
+      ...buildWeeklyPlanCronJobs(schedules, setup),
+      buildContractWatchJob(schedules, setup),
+      buildStockMonitorJob(schedules, setup),
+      buildHousekeepingJob({ monthly: { day: 1, time: "10:40" }, timezone: "Europe/Stockholm", ...setup }),
+    ];
+    assert.deepEqual(leftoverJobs(installed, schedules), [], "what an installer sets up is known");
+    assert.equal(classifyQuietJob(installed.at(-1)), "housekeeping");
+    assert.deepEqual(leftoverJobs([{ name: "Sunday golf check" }, { name: "Assistants' day" }, { name: "Assistant routine: gone" }], schedules).map(({ name }) => name), ["Assistant routine: gone"]);
+
+    const fake = createFakeOpenClawCron();
+    const audit = await run(["audit"], fake);
+    assert.deepEqual(audit.issues.filter((issue) => issue.type === "not-in-repository"), [{ type: "not-in-repository", severity: "warn", jobId: "weather-morning", jobName: "Assistant weather: morning", enabled: false }]);
+    assert.match(formatQuietOpsResult(audit, "audit"), /^WARN not-in-repository: Assistant weather: morning \[weather-morning\] \(off\)$/m);
+    assert.deepEqual(fake.mutations(), []);
   });
 
   it("masks the Telegram id in printed job names but still resolves the exact name", async () => {

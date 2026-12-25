@@ -17,8 +17,9 @@ import { tmpdir } from "node:os";
 import { Readable } from "node:stream";
 import { buildRoutineCronJobs, routineJobName } from "../scripts/lib/routine-cron.mjs";
 import { normalizeCronJob } from "../scripts/lib/live-cron.mjs";
-import { buildContractWatchJob, contractWatchJobMismatches } from "../scripts/lib/contract-watch.mjs";
-import { buildStockMonitorJob, stockMonitorJobMismatches } from "../scripts/lib/stock-monitor.mjs";
+import { commandJobMismatches } from "../scripts/lib/command-job.mjs";
+import { buildContractWatchJob } from "../scripts/lib/contract-watch.mjs";
+import { buildStockMonitorJob } from "../scripts/lib/stock-monitor.mjs";
 import { buildWeeklyPlanCronJobs } from "../scripts/lib/weekly-plan-cron.mjs";
 import { runRoutineCli } from "../scripts/routine.mjs";
 import { runRoutineCronCli } from "../scripts/routines-cron.mjs";
@@ -203,8 +204,8 @@ describe("proactive notifications: the installed jobs", () => {
       "every change is an edit of a routine job",
     );
     // The protected jobs still match what their own installers set up, switched on.
-    assert.deepEqual(stockMonitorJobMismatches(normalizeCronJob(liveJob(fake, "Assistant stocks: watch monitor")), buildStockMonitorJob(schedules, installed)), []);
-    assert.deepEqual(contractWatchJobMismatches(normalizeCronJob(liveJob(fake, "Assistant contracts: renewal watch")), buildContractWatchJob(schedules, installed)), []);
+    assert.deepEqual(commandJobMismatches(normalizeCronJob(liveJob(fake, "Assistant stocks: watch monitor")), buildStockMonitorJob(schedules, installed)), []);
+    assert.deepEqual(commandJobMismatches(normalizeCronJob(liveJob(fake, "Assistant contracts: renewal watch")), buildContractWatchJob(schedules, installed)), []);
     const [propose, apply] = buildWeeklyPlanCronJobs(schedules, installed);
     assert.equal(liveJob(fake, propose.name).payload.message, propose.message);
     assert.equal(liveJob(fake, propose.name).enabled, true);

@@ -43,6 +43,7 @@
   "notHelpers": {
     "about": "Scripts in package.json that change how Hilla runs, or that only a developer needs. Every script is in one of the two lists.",
     "names": [
+      "housekeeping",
       "install:launchd",
       "render:config",
       "review",

@@ -5,18 +5,16 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Readable } from "node:stream";
+import { commandJobArgs, commandJobMismatches, planCommandJobInstall } from "../scripts/lib/command-job.mjs";
 import { addDays, localDate } from "../scripts/lib/contract-dates.mjs";
 import {
   CONTRACT_WATCH_JOB,
   acknowledgeAlert,
   buildContractWatchJob,
-  contractWatchJobArgs,
-  contractWatchJobMismatches,
   contractWatchSettings,
   createWatchStore,
   emptyWatchState,
   evaluateContract,
-  planContractWatchInstall,
   recentAlerts,
   researchBrief,
   researchHandoffMessage,
@@ -963,11 +961,11 @@ describe("renewal watch: settings and the scheduled job", () => {
     assert.deepEqual(job.argv, ["/usr/bin/node", "scripts/contracts.mjs", "watch", "--scheduled"]);
     assert.deepEqual(job.schedule, { expr: "30 9 * * *", tz: "Europe/Stockholm" });
     assert.equal(job.timeoutSeconds, 1800);
-    const args = contractWatchJobArgs(job);
+    const args = commandJobArgs(job);
     assert.ok(args.includes("--announce") && args.includes("--exact"));
     assert.ok(!args.includes("--best-effort-deliver"));
     assert.deepEqual(args.slice(args.indexOf("--to"), args.indexOf("--to") + 2), ["--to", "telegram:123456789"]);
-    const editArgs = contractWatchJobArgs(job, { edit: true });
+    const editArgs = commandJobArgs(job, { edit: true });
     assert.ok(editArgs.includes("--no-best-effort-deliver") && editArgs.includes("--enable"));
     assert.throws(() => buildContractWatchJob(SCHEDULES, { telegramUserId: "", projectRoot: "/repo", nodePath: "/usr/bin/node" }), /TELEGRAM_USER_ID is required/);
   });
@@ -982,12 +980,12 @@ describe("renewal watch: settings and the scheduled job", () => {
       schedule: { kind: "cron", expr: "30 9 * * *", timezone: "Europe/Stockholm" },
       delivery: { mode: "announce", channel: "telegram", to: "telegram:123456789", accountId: "main", bestEffort: false },
     };
-    assert.equal(planContractWatchInstall([], job).action, "add");
-    assert.deepEqual(planContractWatchInstall([live], job), { action: "unchanged", jobId: "job-1" });
+    assert.equal(planCommandJobInstall([], job).action, "add");
+    assert.deepEqual(planCommandJobInstall([live], job), { action: "unchanged", jobId: "job-1" });
     const drifted = { ...live, enabled: false, delivery: { ...live.delivery, bestEffort: true } };
-    assert.deepEqual(contractWatchJobMismatches(drifted, job), ["enabled", "delivery.bestEffort"]);
-    assert.equal(planContractWatchInstall([drifted], job).action, "edit");
-    assert.equal(planContractWatchInstall([live, { ...live, id: "job-2" }], job).action, "refuse");
+    assert.deepEqual(commandJobMismatches(drifted, job), ["enabled", "delivery.bestEffort"]);
+    assert.equal(planCommandJobInstall([drifted], job).action, "edit");
+    assert.equal(planCommandJobInstall([live, { ...live, id: "job-2" }], job).action, "refuse");
   });
 
   it("installs through the live scheduler and proves the result, changing no other job", async () => {

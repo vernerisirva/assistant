@@ -10,6 +10,7 @@ Local OpenClaw multi-agent assistant accessed through one Telegram bot.
 - Product backlog: `docs/product/backlog.md`
 - Project structure: `docs/architecture/project-structure.md`
 - Daily operations: `docs/operations/daily-operation.md`
+- Local data, and how long it is kept: `docs/operations/housekeeping.md`
 - Approval model: `docs/security/approval-model.md`
 - Codex project brief: `docs/codex/project-brief.md`
 

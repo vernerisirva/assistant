@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { commandJobArgs, commandJobMismatches, planCommandJobInstall } from "../scripts/lib/command-job.mjs";
 import { classifyQuietJob } from "../scripts/lib/quiet-ops.mjs";
 import { createSourceFetcher } from "../scripts/lib/stock-http.mjs";
 import { isinCheckDigit } from "../scripts/lib/stock-identity.mjs";
@@ -17,12 +18,9 @@ import {
   monitorAuthorization,
   monitorStatusView,
   nextReportDate,
-  planStockMonitorInstall,
   runStockMonitor,
   sourceGaps,
   sourceHealthLines,
-  stockMonitorJobArgs,
-  stockMonitorJobMismatches,
   stockMonitorSettings,
 } from "../scripts/lib/stock-monitor.mjs";
 import { createWatchlistStore, runStockAction } from "../scripts/lib/stock-watchlist.mjs";
@@ -404,7 +402,7 @@ describe("monitor status and the scheduled job", () => {
     assert.equal(job.name, STOCK_MONITOR_JOB);
     assert.deepEqual(job.argv, ["/usr/bin/node", "scripts/stocks.mjs", "monitor", "--scheduled"]);
     assert.deepEqual(job.schedule, { expr: "7 * * * *", tz: "Europe/Stockholm" });
-    const args = stockMonitorJobArgs(job);
+    const args = commandJobArgs(job);
     assert.ok(args.includes("--announce"));
     assert.ok(!args.join(" ").includes("--best-effort"));
     assert.equal(classifyQuietJob({ name: STOCK_MONITOR_JOB }), "stock-watch");
@@ -413,7 +411,7 @@ describe("monitor status and the scheduled job", () => {
 
   it("adds, edits or leaves the job, and refuses duplicates", () => {
     const job = buildStockMonitorJob(SCHEDULES, { telegramUserId: "123456789", projectRoot: "/repo", nodePath: "/usr/bin/node" });
-    assert.equal(planStockMonitorInstall([], job).action, "add");
+    assert.equal(planCommandJobInstall([], job).action, "add");
     const live = {
       id: "j1",
       name: job.name,
@@ -422,10 +420,10 @@ describe("monitor status and the scheduled job", () => {
       schedule: { kind: "cron", expr: job.schedule.expr, timezone: job.schedule.tz },
       delivery: { mode: "announce", channel: "telegram", to: job.delivery.to, accountId: "main", bestEffort: false },
     };
-    assert.deepEqual(stockMonitorJobMismatches(live, job), []);
-    assert.equal(planStockMonitorInstall([live], job).action, "unchanged");
-    assert.deepEqual(planStockMonitorInstall([{ ...live, enabled: false }], job).mismatches, ["enabled"]);
-    assert.equal(planStockMonitorInstall([live, { ...live, id: "j2" }], job).action, "refuse");
+    assert.deepEqual(commandJobMismatches(live, job), []);
+    assert.equal(planCommandJobInstall([live], job).action, "unchanged");
+    assert.deepEqual(planCommandJobInstall([{ ...live, enabled: false }], job).mismatches, ["enabled"]);
+    assert.equal(planCommandJobInstall([live, { ...live, id: "j2" }], job).action, "refuse");
   });
 
   it("orders due checks by how overdue they are", () => {

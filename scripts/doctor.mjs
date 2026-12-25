@@ -18,6 +18,9 @@ import { describeAgentAccess, isInUse, loadAgentAccess } from "./lib/agent-acces
 import { loadCommandPolicy } from "./lib/command-policy.mjs";
 import { projectPath, readJson, safeGeneratedPath } from "./lib/config.mjs";
 import { mergedEnv, requiredEnvReport, REQUIRED_ENV_KEYS } from "./lib/env.mjs";
+import { lookAround, sizeText } from "./lib/housekeeping.mjs";
+import { createGatewayCron } from "./lib/live-cron.mjs";
+import { leftoverJobs } from "./lib/quiet-ops.mjs";
 import { namedCredentials } from "./lib/redact.mjs";
 import { todoistTokenStatus } from "./lib/todoist.mjs";
 import { readUserLanguage } from "./lib/user-language.mjs";
@@ -89,6 +92,25 @@ try {
   languageCheck = ["message-language", false, error.message];
 }
 
+let jobsCheck;
+try {
+  const cron = createGatewayCron({ root: projectRoot, env });
+  const jobs = await cron.list();
+  const left = leftoverJobs(jobs, readJson(projectPath(projectRoot, "config/schedules.json"))).map(({ name, enabled }) => `"${cron.redact(name)}" (${enabled ? "on" : "off"})`);
+  jobsCheck = ["scheduled-jobs", left.length === 0, left.length === 0 ? `${jobs.length}, none left over` : `left over from something the repository doesn't have: ${left.join(", ")}. npm run quiet:audit gives the ids`];
+} catch (error) {
+  jobsCheck = ["scheduled-jobs", false, error.message];
+}
+
+let housekeepingCheck;
+try {
+  const { keptDays } = readJson(projectPath(projectRoot, "config/housekeeping.json"));
+  const { id, bytes } = lookAround({ openclawDir: projectPath(projectRoot, ".openclaw"), stateDir: resolveOpenClawStateDir(env, projectRoot), keptDays });
+  housekeepingCheck = ["housekeeping", true, id ? `${sizeText(bytes)} may go. npm run housekeeping shows what` : "nothing old lies around"];
+} catch (error) {
+  housekeepingCheck = ["housekeeping", false, error.message];
+}
+
 const checks = [
   ["node", commandExists("node")],
   ["npm", commandExists("npm") || commandExists("/opt/homebrew/bin/npm")],
@@ -104,6 +126,8 @@ const checks = [
   accessCheck,
   commandsCheck,
   languageCheck,
+  jobsCheck,
+  housekeepingCheck,
 ];
 
 for (const [name, ok, detail] of checks) {
