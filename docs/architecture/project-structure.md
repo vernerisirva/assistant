@@ -53,6 +53,16 @@ The agents run on the Codex harness, which gives a turn the `AGENTS.md` of the a
 
 A new capability keeps its triggers and hard boundaries in the standing orders and moves the detail into `agents/personal/guides/<feature>.md`, which its helper prints when the agent runs it, or into a skill when it has no helper, such as `coaching`. The focus, playbook and weekly-plan guides work this way: the prompt says when to run `npm run --silent focus -- guide` or `npm run --silent playbook -- guide`, and tests pin both the pointer and the guide.
 
+## Languages
+
+Hilla writes to the user in English, Swedish or Finnish: the language of their latest message, or the one they have asked for.
+
+- What the model writes or passes on follows the short "Language" rule in `agents/personal/AGENTS.md`. Helper texts, guidance and errors that the model reads stay in English.
+- What goes out without a model, such as renewal alerts and failure notices, is worded by `scripts/lib/wording.mjs`. The code has the English with a tag, ``t`Your discount ends ${date}.` ``, and `scripts/lib/texts/` has the Swedish and Finnish under the same English. `tests/wording.test.mjs` fails when one is missing or no longer used. Dates come from `scripts/lib/date-words.mjs`.
+- Only the text that is about to be sent is made in the user's language (`inLanguage`). What the code stores, compares or logs stays in English, and `retell` words a stored text when it is shown. What a model wrote for the user, such as how two offers differ, is kept as it was written: nothing is decided by it.
+- `scripts/lib/user-language.mjs` finds the language: the memory `tone/message-language`, or else the newest message in the chat that is clear enough, or else English. It counts common words and needs no model. `npm run doctor` shows what it found.
+- A scheduled turn has no message to go by, so the helper tells it which language to write in.
+
 ## Capability Registry
 
 `scripts/lib/capabilities.mjs` is the only list of what Hilla tells the user it can do. Help answers come from it through `npm run --silent capabilities -- guide`, never from a feature list in a prompt or a doc, so no other file keeps one. Each entry has one side-effect profile (effect, approval, automatic), and actions with different boundaries are separate entries. A boundary users tend to assume, such as Calendar writes or sending email, is an entry marked not supported, with what Hilla offers instead.

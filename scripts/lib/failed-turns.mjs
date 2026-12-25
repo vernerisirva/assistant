@@ -15,6 +15,7 @@ import { ROUTINE_JOB_PREFIX } from "./routine-cron.mjs";
 import { localDateInTimeZone } from "./routine-skips.mjs";
 import { WEEKLY_PLAN_PROPOSE_JOB } from "./weekly-plan-cron.mjs";
 import { formatLocalDateTime, formatWeekLabel, nextWeekStart } from "./weekly-plan.mjs";
+import { capital, inLanguage, retell, t } from "./wording.mjs";
 
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -27,32 +28,40 @@ const ONE_TIME_MS = 3 * HOUR_MS;
 // While it keeps failing, a daily job is told once a week, and a weekly one every time.
 const STILL_FAILING_MS = 6 * DAY_MS;
 
-const SIGN_IN = { because: "Hilla's sign-in to its model no longer works", short: "sign-in", fix: signIn };
+const SIGN_IN = { because: t`Hilla's sign-in to its model no longer works`, short: "sign-in", fix: signIn };
 // The scheduler's reasons that say something to the user, in the message and in short for the log.
 const REASONS = {
   auth: SIGN_IN,
   auth_permanent: SIGN_IN,
-  billing: { because: "the model's account is out of credit or over its limit", short: "no credit", fix: () => "" },
-  rate_limit: { because: "the model's usage limit was reached", short: "usage limit" },
-  overloaded: { because: "the model's service was overloaded", short: "model overloaded" },
-  server_error: { because: "the model's service had an error", short: "model error" },
-  network: { because: "the model couldn't be reached", short: "no connection" },
-  timeout: { because: "it took too long", short: "took too long" },
+  billing: { because: t`the model's account is out of credit or over its limit`, short: "no credit", fix: () => t`I can't answer here either until that is fixed.` },
+  rate_limit: { because: t`the model's usage limit was reached`, short: "usage limit" },
+  overloaded: { because: t`the model's service was overloaded`, short: "model overloaded" },
+  server_error: { because: t`the model's service had an error`, short: "model error" },
+  network: { because: t`the model couldn't be reached`, short: "no connection" },
+  timeout: { because: t`it took too long`, short: "took too long" },
   "no-plan": { short: "it made no plan" },
 };
 // Its codes for a reason it doesn't know. Any other code is technical, and given as it is.
 const NOT_KNOWN = new Set([null, "other", "unknown", "unclassified", "no_error_details"]);
 
+const ROUTINES = {
+  "morning-brief": t`morning brief`,
+  "midday-check-in": t`midday check in`,
+  "workout-window": t`workout window`,
+  "evening-review": t`evening review`,
+  "weekly-review": t`weekly review`,
+};
+
 /** OpenClaw's own command, with the settings of this project: without them it knows none of the agents. */
 function signIn(job) {
-  return ` On the computer, run: \`~/${GATEWAY_WRAPPER_PATH} models auth --agent ${job.agentId ?? "personal"} login --provider openai\``;
+  return t`I can't answer here either until that is fixed. On the computer, run: ${`\`~/${GATEWAY_WRAPPER_PATH} models auth --agent ${job.agentId ?? "personal"} login --provider openai\``}`;
 }
 
 /** Why a turn failed, to go on with after a sentence's last word. */
 function why(reason) {
   const { because } = REASONS[reason] ?? {};
-  if (because) return `, because ${because}`;
-  return NOT_KNOWN.has(reason) ? ", for an unknown reason" : `, for a technical reason (${reason})`;
+  if (because) return t`, because ${retell(because)}`;
+  return NOT_KNOWN.has(reason) ? t`, for an unknown reason` : t`, for a technical reason (${reason})`;
 }
 
 /** A failure as the log has it (routine-log.mjs), in a few words. */
@@ -68,13 +77,14 @@ export function describeFailure({ what, reason }) {
  * @param jobs the scheduler's jobs and their runs (`createJobLookup`, live-cron.mjs)
  * @param log what the routines handed in and what the user was told, from routine-log.mjs
  * @param hasPlan `(weekStart)`, whether there is a plan for that week, whatever became of it
+ * @param language the one the user reads
  */
-export async function untoldFailures({ jobs, log, hasPlan, now, timezone }) {
+export async function untoldFailures({ jobs, log, hasPlan, now, timezone, language }) {
   const { failures, checks } = log.read();
   const untold = [];
   for (const job of await jobs.list()) {
     if (!isOver(job, now)) continue;
-    const loss = lossOf(job, { checks, hasPlan, now, timezone });
+    const loss = inLanguage(language, () => lossOf(job, { checks, hasPlan, now, timezone }));
     const told = failures.filter((failure) => failure.job === job.id).at(-1);
     if (!loss || told?.ranAt === job.lastRunAt) continue;
 
@@ -84,9 +94,7 @@ export async function untoldFailures({ jobs, log, hasPlan, now, timezone }) {
     if (hasSaidSo || (told && !hasWorkedSince && now.getTime() - Date.parse(told.at) < STILL_FAILING_MS)) continue;
 
     const { fix } = REASONS[loss.reason] ?? {};
-    const lines = [loss.text];
-    if (fix) lines.push(`I can't answer here either until that is fixed.${fix(job)}`);
-    if (loss.ask) lines.push(fix ? `After that, ${loss.ask}.` : `${loss.ask[0].toUpperCase()}${loss.ask.slice(1)} now.`);
+    const lines = [loss.text, fix && inLanguage(language, () => fix(job)), fix ? loss.askAfter : loss.askNow].filter(Boolean);
     untold.push({ text: lines.join("\n"), failure: { job: job.id, what: loss.what, reason: loss.reason, ranAt: job.lastRunAt } });
   }
   return untold;
@@ -117,11 +125,16 @@ function lossOf(job, { checks, hasPlan, now, timezone }) {
   if (job.name === WEEKLY_PLAN_PROPOSE_JOB) {
     const weekStart = nextWeekStart(ranAt, timezone);
     if (hasPlan(weekStart)) return null;
+    const week = formatWeekLabel(weekStart);
     return {
       what: "weekly plan",
       reason: failed ? reason : "no-plan",
-      text: `Your weekly plan for ${formatWeekLabel(weekStart)} didn't come: the turn that makes it ${failed ? `failed at ${at}${why(reason)}` : `ended at ${at} without one`}. Nothing was planned or created.`,
-      ask: localDateInTimeZone(now, timezone) < weekStart ? "say “plan my next week” and I'll make it" : null,
+      text: failed
+        ? t`Your weekly plan for ${week} didn't come: the turn that makes it failed at ${at}${why(reason)}. Nothing was planned or created.`
+        : t`Your weekly plan for ${week} didn't come: the turn that makes it ended at ${at} without one. Nothing was planned or created.`,
+      ...(localDateInTimeZone(now, timezone) < weekStart
+        ? { askNow: t`Say “plan my next week” and I'll make it now.`, askAfter: t`After that, say “plan my next week” and I'll make it.` }
+        : {}),
     };
   }
   if (!failed) return null;
@@ -129,12 +142,18 @@ function lossOf(job, { checks, hasPlan, now, timezone }) {
     const routineId = job.name.slice(ROUTINE_JOB_PREFIX.length);
     // What it handed in is kept until it arrives (outbox.mjs), so nothing is lost with the turn.
     if (checks.some((check) => check.routineId === routineId && Date.parse(check.at) > ranAt.getTime() - ONE_TIME_MS)) return null;
-    const name = routineId.replaceAll("-", " ");
-    return { what: routineId, reason, text: `The ${name} didn't happen: it failed at ${at}${why(reason)}.`, ask: `ask for the ${name} and I'll do it` };
+    const name = retell(ROUTINES[routineId] ?? routineId.replaceAll("-", " "));
+    return {
+      what: routineId,
+      reason,
+      text: capital(t`The ${name} didn't happen: it failed at ${at}${why(reason)}.`),
+      askNow: t`Ask for the ${name} and I'll do it now.`,
+      askAfter: t`After that, ask for the ${name} and I'll do it.`,
+    };
   }
   if (job.schedule.kind === "at") {
     const due = formatLocalDateTime(job.schedule.at, timezone);
-    return { what: "one-time reminder", reason, text: `“${job.name}” was due at ${due} and didn't come${why(reason)}. It isn't tried again.` };
+    return { what: "one-time reminder", reason, text: t`“${job.name}” was due at ${due} and didn't come${why(reason)}. It isn't tried again.` };
   }
-  return { what: "scheduled message", reason, text: `“${job.name}” didn't come: it failed at ${at}${why(reason)}.` };
+  return { what: "scheduled message", reason, text: t`“${job.name}” didn't come: it failed at ${at}${why(reason)}.` };
 }

@@ -2,6 +2,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { compareContractOffers, formatComparisonLines, formatOfferReply, materialThreshold } from "../scripts/lib/contract-offers.mjs";
+import { inLanguage } from "../scripts/lib/wording.mjs";
+import { englishIn } from "./fixtures/english-left.mjs";
 
 const NOW = new Date("2026-12-01T10:00:00Z");
 const TODAY = "2026-12-01";
@@ -62,7 +64,13 @@ function ok(result) {
   return result.comparison;
 }
 
-const text = (contract, comparison) => formatComparisonLines(contract, comparison, { today: TODAY }).join("\n");
+const text = (contract, comparison) => {
+  const lines = () => formatComparisonLines(contract, comparison, { today: TODAY }).join("\n");
+  // Nothing Hilla itself says about it is left in English; what the page or the user said stays as it is.
+  const known = new Set(englishIn(JSON.stringify([contract, comparison.offers.map(({ gaps, ...offer }) => offer), comparison.limitations, comparison.consumption, comparison.spotPrice])).map((word) => word.toLowerCase()));
+  for (const language of ["sv", "fi"]) assert.deepEqual(englishIn(inLanguage(language, lines)).filter((word) => !known.has(word.toLowerCase())), [], inLanguage(language, lines));
+  return lines();
+};
 const fastLine = { downloadMbps: 250, uploadMbps: 250 };
 
 describe("contract offers: the same twelve months", () => {
@@ -282,7 +290,7 @@ describe("contract offers: evidence and sources", () => {
   it("is pure: no network, files or processes, and nothing that could act for the user", () => {
     const source = readFileSync("scripts/lib/contract-offers.mjs", "utf8");
     const imports = [...source.matchAll(/^import [\s\S]*? from "([^"]+)";$/gm)].map((match) => match[1]);
-    assert.deepEqual(imports.sort(), ["./contract-dates.mjs", "./contracts.mjs", "./travel-deals.mjs", "./word-forms.mjs"]);
+    assert.deepEqual(imports.sort(), ["./contract-dates.mjs", "./contracts.mjs", "./travel-deals.mjs", "./word-forms.mjs", "./wording.mjs"]);
     assert.doesNotMatch(source, /\bfetch\(|child_process|node:fs|node:net|todoist|sendMessage/);
   });
 });

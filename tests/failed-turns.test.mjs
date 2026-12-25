@@ -8,6 +8,7 @@ import { runRoutineCli } from "../scripts/routine.mjs";
 import { buildOpenClawConfig } from "../scripts/render-openclaw-config.mjs";
 import { createRoutineLog } from "../scripts/lib/routine-log.mjs";
 import { WEEKLY_PLAN_APPLY_JOB, WEEKLY_PLAN_PROPOSE_JOB } from "../scripts/lib/weekly-plan-cron.mjs";
+import { chatRecord } from "./fixtures/chat-record.mjs";
 import { MINUTE, REVIEW_JOB, createWorld } from "./fixtures/world.mjs";
 
 // In December Stockholm is an hour ahead of UTC.
@@ -332,6 +333,42 @@ describe("what is no news", () => {
 });
 
 describe("telling it", () => {
+  worldTest("is done in the language of the chat: Swedish", async (world) => {
+    chatRecord(world.stateDir, [["Vad händer på lördag?"]]);
+    world.at(SATURDAY_9);
+    await world.turnFails(WEEKLY_PLAN_PROPOSE_JOB, "auth");
+    await world.checksUntil("2026-12-26T12:00:00.000Z");
+    world.at(SUNDAY_19);
+    await world.turnFails(REVIEW_JOB, "context_overflow");
+    await world.checksUntil("2026-12-28T12:00:00.000Z");
+    assert.deepEqual(world.chat, [
+      [
+        "Din veckoplan för 28 december–3 januari kom inte: körningen som gör den misslyckades lördag 26 december kl. 09.00, eftersom Hillas inloggning till sin modell inte längre fungerar. Inget planerades eller skapades.",
+        "Jag kan inte svara här heller förrän det är åtgärdat. Kör detta på datorn: `~/.openclaw/bin/ai-assistant-launchd-wrapper models auth --agent personal login --provider openai`",
+        "Säg sedan ”planera min nästa vecka” så gör jag den.",
+      ].join("\n"),
+      "Veckogenomgången blev inte av: den misslyckades söndag 27 december kl. 19.00, av en teknisk orsak (context_overflow).\nBe om veckogenomgången så gör jag den nu.",
+    ]);
+  });
+
+  worldTest("is done in the language of the chat: Finnish, and when it comes late, that is said in it too", async (world) => {
+    chatRecord(world.stateDir, [["Mitä lauantaina tapahtuu?"]]);
+    world.oneTime.push("Renew the parking permit");
+    world.at("2026-12-29T07:00:00.000Z");
+    await world.turnFails("Renew the parking permit", "");
+    await world.turnFails(REVIEW_JOB, "billing");
+    world.telegram = false;
+    await world.checksUntil("2026-12-29T08:15:00.000Z");
+    world.telegram = true;
+    world.at("2026-12-29T10:00:00.000Z");
+    await world.checksUntil("2026-12-29T12:00:00.000Z");
+    const late = "Lähetetty myöhässä: tämä oli valmis tiistaina 29.12. klo 09.00.\n\n";
+    assert.deepEqual(world.chat.toSorted(), [
+      `${late}Viikkokatsaus jäi tekemättä: se epäonnistui tiistaina 29.12. klo 08.00, koska mallin tilillä ei ole saldoa tai sen raja on täynnä.\nEn voi vastata täälläkään, ennen kuin se on korjattu.\nPyydä sen jälkeen viikkokatsaus, niin teen sen.`,
+      `${late}”Renew the parking permit” oli määrä tulla tiistaina 29.12. klo 08.00, mutta se ei tullut, tuntemattomasta syystä. Sitä ei yritetä uudelleen.`,
+    ]);
+  });
+
   worldTest("waits for Telegram like every other message", async (world) => {
     world.at(SATURDAY_9);
     await world.turnFails(WEEKLY_PLAN_PROPOSE_JOB, "auth");

@@ -26,7 +26,7 @@
  *   guide     the personal agent's weekly-plan guide, with the current status (text)
  */
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTodoistClient } from "./lib/todoist.mjs";
 import { resolveTodoistProject, resolveTodoistSection, targetStatuses } from "./lib/todoist-targets.mjs";
@@ -140,6 +140,7 @@ import { liveQuestions } from "./lib/open-questions.mjs";
 import { reportCliError } from "./lib/redact.mjs";
 import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
 import { readTextFromStdin } from "./lib/stdin.mjs";
+import { userLanguage } from "./lib/user-language.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -339,7 +340,8 @@ function createContext({
     return value instanceof Date ? value : new Date(value);
   };
   // Read-only: the golf week quotes a saved cue word and routine names, and the dishes leave out what a memory says to avoid.
-  const memories = memoryPath ?? (env.ASSISTANT_MEMORY_PATH || projectPath(root, ".openclaw/state/memory/preferences.json"));
+  const memories = memoryPath ?? (env.ASSISTANT_MEMORY_PATH || (stateDir ? join(stateDir, "memory/preferences.json") : projectPath(root, ".openclaw/state/memory/preferences.json")));
+  let language;
 
   const settings = () => {
     const weeklyPlan = loadedSchedules().weeklyPlan ?? {};
@@ -366,6 +368,8 @@ function createContext({
     store: store ?? createWeeklyPlanStore({ stateDir: resolvedStateDir }),
     questions: questions ?? liveQuestions({ root, env, stateDir: resolvedStateDir }),
     memoryPath: memories,
+    /** The one the user reads (user-language.mjs). */
+    language: () => (language ??= userLanguage({ stateDir: resolvedStateDir, memoryPath: memories })),
     /** The planning settings and recipes; for a week also what its dishes leave out (`food.limits`), which is never stored. */
     planning: (weekStart = null) => {
       planningCache ??= loadPlanningConfig
@@ -1570,6 +1574,7 @@ async function applyDue(options, context) {
     now,
     quiet,
     timezone,
+    language: context.language(),
     runsOf: context.jobs.runsOf,
     send: context.sendMessage,
     asked: (question) => context.questions.asked({ ...question, now: context.now() }),
@@ -1578,10 +1583,10 @@ async function applyDue(options, context) {
 }
 
 /** The scheduled turns the user doesn't know have failed (failed-turns.mjs). While the scheduler doesn't answer, there are none to tell. */
-async function failedTurns({ jobs, log, store }, { now, timezone }) {
+async function failedTurns({ jobs, log, store, language }, { now, timezone }) {
   try {
     const weeks = new Set(store.listPlans().map(({ weekStart }) => weekStart));
-    return await untoldFailures({ jobs, log, hasPlan: (weekStart) => weeks.has(weekStart), now, timezone });
+    return await untoldFailures({ jobs, log, hasPlan: (weekStart) => weeks.has(weekStart), now, timezone, language: language() });
   } catch {
     return [];
   }

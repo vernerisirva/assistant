@@ -12,6 +12,7 @@
  * permission that is switched off isn't mentioned: somebody did that.
  */
 import { daysBetween, formatContractDate, isIsoDate } from "./contract-dates.mjs";
+import { t } from "./wording.mjs";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -77,18 +78,18 @@ export function standingPermission(entry, { today, name }) {
  * The message about a permission's last day.
  *
  * @param told what the watch's notes hold of the message before, an entry like those of its outbox
- * @param messages what ends, as the user knows it: "Contract reminders"
- * @param work what the watch then no longer does: "warn you about renewals"
+ * @param words the watch's own part of it, in the user's language: the titles `over` and `soon`, and what it no longer
+ *   does, as the end of a sentence (`noLonger`) and as one (`afterwards`)
  * @returns `{ told, text }`: the entry to keep, and what to print now, or null
  */
-export function tellOfLastDay(told, { entry, today, now, runs = null, maxAttempts, messages, work }) {
+export function tellOfLastDay(told, { entry, today, now, runs = null, maxAttempts, words }) {
   const lastDay = entry?.enabled === true ? entry.authorizedUntil : null;
   const isOver = Boolean(lastDay) && hasEnded(entry, today);
   if (!lastDay || (!isOver && daysBetween(today, lastDay) > LAST_DAYS)) return { told: null, text: null };
   const id = `${isOver ? "over" : "ahead"}:${lastDay}`;
   const printed = { status: "printed", printedAt: now.toISOString() };
   if (told?.id !== id) {
-    const text = lastDayText({ isOver, lastDay, today, messages, work });
+    const text = lastDayText({ isOver, lastDay, today, words: words() });
     return { told: { id, ...printed, attempts: 1, text }, text };
   }
   const notes = { outbox: [{ ...told }] };
@@ -97,11 +98,9 @@ export function tellOfLastDay(told, { entry, today, now, runs = null, maxAttempt
   return resend.length > 0 ? { told: { ...current, ...printed, attempts: current.attempts + 1 }, text: current.text } : { told: current, text: null };
 }
 
-function lastDayText({ isOver, lastDay, today, messages, work }) {
-  const renew = "To go on, they need a new date in Hilla's approval policy (config/approval-policy.json).";
-  if (!isIsoDate(lastDay)) return `**${messages} have stopped**\nI can't read the date your permission for them ends on, so I no longer ${work}. ${renew}`;
+function lastDayText({ isOver, lastDay, today, words: { over, soon, noLonger, afterwards } }) {
+  const renew = t`To go on, they need a new date in Hilla's approval policy (config/approval-policy.json).`;
+  if (!isIsoDate(lastDay)) return `**${over}**\n${t`I can't read the date your permission for them ends on, so ${noLonger}.`} ${renew}`;
   const date = formatContractDate(lastDay, { today });
-  return isOver
-    ? `**${messages} have stopped**\nYour permission for them ended on ${date}, so I no longer ${work}. ${renew}`
-    : `**${messages} end soon**\nYour permission for them ends on ${date}. After that I won't ${work}. ${renew}`;
+  return isOver ? `**${over}**\n${t`Your permission for them ended on ${date}, so ${noLonger}.`} ${renew}` : `**${soon}**\n${t`Your permission for them ends on ${date}.`} ${afterwards} ${renew}`;
 }

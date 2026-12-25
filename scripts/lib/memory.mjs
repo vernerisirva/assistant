@@ -23,6 +23,7 @@ import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { describeFreed, mustNameFoods, readAvoid } from "./food-limits.mjs";
+import { parseLanguage } from "./language-names.mjs";
 import { isAbout, neverStoredReason, sensitiveReason } from "./memory-guard.mjs";
 import { isSameName, nameOf } from "./memory-names.mjs";
 import { kinship } from "./memory-related.mjs";
@@ -31,6 +32,7 @@ import { RECIPE_LANGUAGE_HELP, parseRecipeLanguage } from "./recipes.mjs";
 import { checkConsent } from "./shown-proposal.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
 import { addDays } from "./weekly-plan-dates.mjs";
+import { LANGUAGES } from "./wording.mjs";
 
 export const memoryCategories = [
   "food",
@@ -387,6 +389,16 @@ function entriesOn(memoryPath, day, category) {
  */
 export function savedRecipeLanguage(memoryPath, { day = memoryDay() } = {}) {
   return parseRecipeLanguage(memoriesOn(memoryPath, day).find((entry) => isRecipeLanguage(entry) && isOrdinary(entry))?.value);
+}
+
+/**
+ * The language the user has asked to be written to in, "en", "sv" or "fi", or null: one saved as anything else is for the
+ * assistant, who writes other languages too.
+ * @throws when the memory file can't be read
+ */
+export function savedMessageLanguage(memoryPath, { day = memoryDay() } = {}) {
+  const saved = memoriesOn(memoryPath, day, { category: "tone" }).find((entry) => entry.key === "message-language" && isOrdinary(entry));
+  return parseLanguage(saved?.value, Object.keys(LANGUAGES));
 }
 
 /** Deletes one memory. @returns it, and in `countsAgain` what it had taken the place of */

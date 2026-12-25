@@ -46,10 +46,12 @@ import {
   formatPrice,
   isSameProvider,
   normalizeContractFields,
+  perPeriod,
   tokens,
 } from "./contracts.mjs";
 import { NOTICE_UNITS, daysBetween, describeNoticePeriod, formatContractDate, isIsoDate, localDate } from "./contract-dates.mjs";
 import { isFormOf } from "./word-forms.mjs";
+import { retell, t } from "./wording.mjs";
 
 export const EVIDENCE_LEVELS = Object.freeze(["personalized_quote", "published", "indicative", "estimate", "unavailable"]);
 export const RECOMMENDATIONS = Object.freeze(["keep", "negotiate", "request_quote", "consider_switching", "insufficient_information"]);
@@ -375,11 +377,17 @@ function changeDay(contract, deadline, today) {
   return isNotice && isIsoDate(contract.renewalDate) ? contract.renewalDate : deadline?.date ?? today;
 }
 
-const PRICE_ENDS = Object.freeze({ discountEndDate: "the discount ends", priceGuaranteeEndDate: "your price guarantee ends", renewalDate: "the renewal" });
+// What isn't known when no price is saved for the time after today's price ends.
+const AFTER_RENEWAL = t`the price after the renewal isn't known`;
+const PRICE_ENDS = Object.freeze({
+  discountEndDate: t`the price after the discount ends isn't known`,
+  priceGuaranteeEndDate: t`the price after your price guarantee ends isn't known`,
+  renewalDate: AFTER_RENEWAL,
+});
 
-/** When today's price ends, as far as the contract says: `{ date, event }`, or null. */
+/** When today's price ends, as far as the contract says: `{ date, unknown }`, or null. */
 function priceEnd(contract, today, fields = Object.keys(PRICE_ENDS)) {
-  const ends = fields.map((field) => ({ date: contract[field], event: PRICE_ENDS[field] })).filter(({ date }) => isIsoDate(date) && date >= today);
+  const ends = fields.map((field) => ({ date: contract[field], unknown: PRICE_ENDS[field] })).filter(({ date }) => isIsoDate(date) && date >= today);
   return ends.sort((left, right) => left.date.localeCompare(right.date))[0] ?? null;
 }
 
@@ -397,18 +405,18 @@ function currentSide(contract, { deadline, research, kwh, start, today }) {
     const year = electricityYear(contract.terms ?? {}, { kwh, spotPrice: research.spotPrice });
     // A supplier's charges go on after a renewal. A fixed price and a discount don't.
     const end = priceEnd(contract, today, year.model === "market" ? ["discountEndDate", "priceGuaranteeEndDate"] : undefined);
-    if (end && monthsBetween(start, end.date) < 12 && !endsForGood(contract, end)) return unknown(`the price after ${end.event} isn't known`, null);
+    if (end && monthsBetween(start, end.date) < 12 && !endsForGood(contract, end)) return unknown(end.unknown, null);
     if (year.model === "market" && year.charges) return { basis: "charges", amount: year.charges.amount, certainty: "known", model: "market", total: year.total };
     const isOver = end !== null && endsForGood(contract, end) ? { isOver: true } : {};
     if (year.model === "fixed" && year.total) return { basis: "total", amount: year.total.amount, certainty: "known", model: "fixed", ...isOver };
     if (currentPrice) return { basis: "total", amount: round(annualPrice(currentPrice).amount), certainty: "stated", model: year.model, note: "from the price you gave me", ...isOver };
-    return unknown(kwh === null ? "your yearly use in kWh isn't known" : "your current prices aren't all known", year.model);
+    return unknown(kwh === null ? t`your yearly use in kWh isn't known` : t`your current prices aren't all known`, year.model);
   }
-  const end = priceEnd(contract, today) ?? (isChanging ? { date: start, event: deadlineEvent(deadline) } : null);
+  const end = priceEnd(contract, today) ?? (isChanging ? { date: start, unknown: afterDeadline(deadline) } : null);
   const isOver = end !== null && endsForGood(contract, end) && !nextPrice;
   const months = end === null ? (nextPrice ? 0 : 12) : isOver ? 12 : monthsBetween(start, end.date);
-  if (months < 12 && !nextPrice) return unknown(`the price after ${end.event} isn't known`);
-  if (months > 0 && !currentPrice) return unknown("your current price isn't known");
+  if (months < 12 && !nextPrice) return unknown(end.unknown);
+  if (months > 0 && !currentPrice) return unknown(t`your current price isn't known`);
   const amount = round((months > 0 ? monthlyOf(currentPrice) * months : 0) + (months < 12 ? monthlyOf(nextPrice) * (12 - months) : 0));
   return { basis: "total", amount, certainty: "stated", note: months === 0 ? "the price after the change" : "your current price", ...(isOver ? { isOver } : {}) };
 }
@@ -421,16 +429,7 @@ function monthsBetween(from, to) {
 /** Whether the contract is over on the day its price ends. */
 const endsForGood = ({ autoRenewal, renewalDate }, end) => autoRenewal === "no" && renewalDate === end.date;
 
-function deadlineEvent(deadline) {
-  return {
-    discount_end: "the discount ends",
-    price_guarantee_end: "the price guarantee ends",
-    renewal: "the renewal",
-    notice_deadline: "the renewal",
-    cancellation_deadline: "the renewal",
-    binding_end: "the binding period",
-  }[deadline.kind];
-}
+const afterDeadline = ({ kind }) => ({ discount_end: PRICE_ENDS.discountEndDate, price_guarantee_end: PRICE_ENDS.priceGuaranteeEndDate })[kind] ?? AFTER_RENEWAL;
 
 // Levels of cover by the words they are sold under, the least first.
 const COVER_LEVELS = [
@@ -471,63 +470,63 @@ function offerGaps(offer, contract, current) {
   /** Both sides of a term, or null and a word about the side that lacks it. */
   const both = (key, name) => {
     if (theirs[key] !== undefined && mine[key] !== undefined) return [theirs[key], mine[key]];
-    gaps.push(theirs[key] === undefined ? `${name} not confirmed` : `your own ${name} isn't saved, so I can't compare it`);
+    gaps.push(theirs[key] === undefined ? t`${name} not confirmed` : t`your own ${name} isn't saved, so I can't compare it`);
     return null;
   };
   const isLess = (pair) => pair !== null && pair[0] < pair[1];
 
   if (INSURANCE.has(contract.category)) {
-    const [their, my] = both("deductible", "deductible") ?? [];
-    if (their && their.currency !== my.currency) gaps.push("deductible in another currency");
-    else if (their && their.amount > my.amount) differs(`higher deductible (${formatMoney(their)} vs ${formatMoney(my)})`);
-    const cover = both("coverage", "cover");
-    if (cover && isLessCover(...cover)) differs(`less cover (${cover.join(" vs ")})`);
+    const [their, my] = both("deductible", t`deductible`) ?? [];
+    if (their && their.currency !== my.currency) gaps.push(t`deductible in another currency`);
+    else if (their && their.amount > my.amount) differs(t`higher deductible (${formatMoney(their)} vs ${formatMoney(my)})`);
+    const cover = both("coverage", t`cover`);
+    if (cover && isLessCover(...cover)) differs(t`less cover (${cover[0]} vs ${cover[1]})`);
   }
   if (contract.category === "broadband") {
-    const speeds = both("downloadMbps", "speed");
+    const speeds = both("downloadMbps", t`speed`);
     // One that uploads as fast as the user's line downloads is no slower, also when their own upload speed isn't saved.
     const isFastEnough = mine.uploadMbps === undefined && theirs.uploadMbps >= mine.downloadMbps;
-    const uploads = speeds && !isFastEnough ? both("uploadMbps", "upload speed") : null;
-    if (isLess(speeds) || isLess(uploads)) differs("slower than your current connection");
+    const uploads = speeds && !isFastEnough ? both("uploadMbps", t`upload speed`) : null;
+    if (isLess(speeds) || isLess(uploads)) differs(t`slower than your current connection`);
   }
   if (contract.category === "mobile") {
-    const data = both("dataGb", "data allowance")?.map((amount) => (amount === "unlimited" ? Infinity : amount)) ?? null;
-    if (isLess(data)) differs("less data than now");
+    const data = both("dataGb", t`data allowance`)?.map((amount) => (amount === "unlimited" ? Infinity : amount)) ?? null;
+    if (isLess(data)) differs(t`less data than now`);
   }
   if (contract.category === "gym") {
-    const access = both("access", "access");
-    if (access && !namesSameThing(...access)) gaps.push(`access: ${access[0]}, yours is ${access[1]}`);
+    const access = both("access", t`access`);
+    if (access && !namesSameThing(...access)) gaps.push(t`access: ${access[0]}, yours is ${access[1]}`);
   }
   if (contract.category === "electricity") {
     const isOtherModel = current.model && offer.model && current.model !== offer.model;
-    if (isOtherModel) differs(offer.model === "fixed" ? "a fixed price, not market-linked like yours" : "market-linked, not fixed like yours");
+    if (isOtherModel) differs(offer.model === "fixed" ? t`a fixed price, not market-linked like yours` : t`market-linked, not fixed like yours`);
     else if (offer.model === "market" && MARKET_MODELS.has(mine.priceModel) && theirs.priceModel !== mine.priceModel) {
-      differs(theirs.priceModel === "spot" ? "the market price hour by hour, yours is a monthly average" : "a monthly average of the market price, yours goes hour by hour");
+      differs(theirs.priceModel === "spot" ? t`the market price hour by hour, yours is a monthly average` : t`a monthly average of the market price, yours goes hour by hour`);
     }
     // What a supplier adds to a market price is the same everywhere, unless the page names an area. A fixed price is for one.
     const isForArea = offer.model === "fixed" || (theirs.priceArea && mine.priceArea);
-    const areas = isForArea && !isOtherModel ? both("priceArea", "price area") : null;
-    if (areas && areas[0] !== areas[1]) differs(`for price area ${areas[0]}, not your ${areas[1]}`);
-    if (typeof mine.pricesIncludeVat !== "boolean") gaps.push("whether your current prices include VAT isn't known");
-    else if (isOtherVatBasis(offer, contract)) gaps.push("prices on a different VAT basis");
+    const areas = isForArea && !isOtherModel ? both("priceArea", t`price area`) : null;
+    if (areas && areas[0] !== areas[1]) differs(t`for price area ${areas[0]}, not your ${areas[1]}`);
+    if (typeof mine.pricesIncludeVat !== "boolean") gaps.push(t`whether your current prices include VAT isn't known`);
+    else if (isOtherVatBasis(offer, contract)) gaps.push(t`prices on a different VAT basis`);
   }
   for (const key of ["addOns", "includes"]) {
     const missing = (mine[key] ?? []).filter((item) => !(theirs[key] ?? []).some((other) => namesSameThing(item, other)));
-    if (missing.length > 0) gaps.push(`doesn't mention ${missing.join(" or ")}, which you have now`);
+    if (missing.length > 0) gaps.push(t`doesn't mention ${missing.join(", ")}, which you have now`);
   }
-  if (offer.equivalence === "worse") gaps.push("less cover or service than now");
-  if (offer.equivalence === "unknown" && !gaps.includes("cover not confirmed")) gaps.push("cover or service not confirmed");
+  if (offer.equivalence === "worse") gaps.push(t`less cover or service than now`);
+  if (offer.equivalence === "unknown" && !gaps.includes(t`${t`cover`} not confirmed`)) gaps.push(t`cover or service not confirmed`);
   if (offer.evidence !== "unavailable" && offer.unstatedFees.length > 0) gaps.push(UNSTATED_FEES[offer.unstatedFees.join(" and ")]);
-  if (offer.eligibility === "conditions_apply") gaps.push("conditions apply");
-  if (offer.eligibility === "unknown") gaps.push("who qualifies isn't confirmed");
-  if (offer.eligibility === "new_customers_only" && offer.isCurrentProvider) differs("only for new customers, and you already are one of theirs");
+  if (offer.eligibility === "conditions_apply") gaps.push(t`conditions apply`);
+  if (offer.eligibility === "unknown") gaps.push(t`who qualifies isn't confirmed`);
+  if (offer.eligibility === "new_customers_only" && offer.isCurrentProvider) differs(t`only for new customers, and you already are one of theirs`);
   return { gaps, isDifferent };
 }
 
 const UNSTATED_FEES = Object.freeze({
-  "one-time": "start and other one-time fees not stated",
-  regular: "invoice and other regular fees not stated",
-  "one-time and regular": "fees not stated",
+  "one-time": t`start and other one-time fees not stated`,
+  regular: t`invoice and other regular fees not stated`,
+  "one-time and regular": t`fees not stated`,
 });
 
 const isOtherVatBasis = ({ terms }, contract) => [terms.pricesIncludeVat, contract.terms?.pricesIncludeVat].every((value) => typeof value === "boolean") && terms.pricesIncludeVat !== contract.terms.pricesIncludeVat;
@@ -627,18 +626,18 @@ export function recommend(contract, current, offers, { boundUntil = null } = {})
   if (priced.length === 0) {
     return risesMaterially
       ? { kind: "negotiate", offer: null, reason: "your price is about to rise and I found no priced alternative" }
-      : { kind: "insufficient_information", offer: null, reason: "I found no alternative with a price I could compare" };
+      : { kind: "insufficient_information", offer: null, reason: t`I found no alternative with a price I could compare` };
   }
   const [best] = priced;
   if (best.difference < threshold) {
     return risesMaterially
       ? { kind: "negotiate", offer: best.difference > 0 ? best.id : null, reason: "no alternative is clearly cheaper, but your price is about to rise" }
-      : { kind: "keep", offer: null, reason: "no alternative is clearly better for the same cover" };
+      : { kind: "keep", offer: null, reason: t`no alternative is clearly better for the same cover` };
   }
   if (boundUntil) {
     return risesMaterially
       ? { kind: "negotiate", offer: best.id, reason: "you're bound for longer, but your price is about to rise" }
-      : { kind: "keep", offer: null, reason: "leaving during the binding period may cost more than it saves" };
+      : { kind: "keep", offer: null, reason: t`leaving during the binding period may cost more than it saves` };
   }
   const isConfirmed = (offer) => offer.match === "comparable" && offer.difference >= threshold;
   const switchable = priced.find((offer) => isConfirmed(offer) && isLasting(offer) && !offer.isCurrentProvider);
@@ -650,13 +649,13 @@ export function recommend(contract, current, offers, { boundUntil = null } = {})
 
 // --- Text ----------------------------------------------------------------------------
 
-const EVIDENCE_TEXT = {
-  personalized_quote: "your quote",
-  published: "published price",
-  indicative: "indicative, not a quote",
-  estimate: "estimate",
-  unavailable: "no public price",
-};
+const evidenceText = ({ evidence, basis }) =>
+  ({
+    personalized_quote: t`your quote`,
+    published: t`published price`,
+    indicative: t`indicative, not a quote`,
+    estimate: basis ? t`estimate: ${basis}` : t`estimate`,
+  })[evidence];
 
 function host(url) {
   try {
@@ -667,7 +666,7 @@ function host(url) {
 }
 
 function sourceLink(url) {
-  return url === "user" ? "from you" : `[${host(url)}](${url})`;
+  return url === "user" ? t`from you` : `[${host(url)}](${url})`;
 }
 
 function offerName(offer) {
@@ -676,27 +675,24 @@ function offerName(offer) {
 
 /** ", 299 SEK a month for 6 months, then …, including start fee 495 SEK and invoice fee 29 SEK a month". */
 function chargesText({ intro, oneTimeFees, recurringFees = [] }, regular) {
-  const fees = [...oneTimeFees.map((fee) => `${fee.label.toLowerCase()} ${formatMoney(fee)}`), ...recurringFees.map((fee) => `${fee.label.toLowerCase()} ${formatMoney(fee)} a ${fee.period}`)];
-  return [
-    intro ? `, ${formatMoney(intro)} a month for ${intro.months} month${intro.months === 1 ? "" : "s"}, then ${regular}` : "",
-    fees.length > 0 ? `, including ${fees.join(" and ")}` : "",
-  ].join("");
+  const fees = [...oneTimeFees.map((fee) => `${fee.label.toLowerCase()} ${formatMoney(fee)}`), ...recurringFees.map((fee) => `${fee.label.toLowerCase()} ${perPeriod(formatMoney(fee), fee.period)}`)];
+  const introduction = intro && (intro.months === 1 ? t`${perPeriod(formatMoney(intro), "month")} for 1 month, then ${regular}` : t`${perPeriod(formatMoney(intro), "month")} for ${intro.months} months, then ${regular}`);
+  return [introduction, fees.length > 0 && t`including ${fees.join(" + ")}`].map((part) => (part ? `, ${part}` : "")).join("");
 }
 
 function costText(offer, comparison) {
   const { currency } = comparison;
   const money = (amount) => formatMoney({ amount, currency });
-  if (offer.evidence === "unavailable") return "no public price; ask for a quote";
   if (comparison.category === "electricity") {
     const { fixedPriceOrePerKwh, markupOrePerKwh, monthlyFeeSek } = offer.terms;
-    const fee = `${money(monthlyFeeSek)} a month`;
-    const unit = `${offer.model === "fixed" ? `${formatPerKwh(fixedPriceOrePerKwh, currency)} fixed` : `markup ${formatPerKwh(markupOrePerKwh, currency)}`}, ${fee}`;
+    const fee = perPeriod(money(monthlyFeeSek), "month");
+    const unit = `${offer.model === "fixed" ? t`${formatPerKwh(fixedPriceOrePerKwh, currency)} fixed` : t`markup ${formatPerKwh(markupOrePerKwh, currency)}`}, ${fee}`;
     const charges = chargesText(offer, fee);
     if (!offer.cost) return `${unit}${charges}`;
-    return `${offer.cost.basis === "charges" ? `${money(offer.cost.amount)} a year on top of the market price` : `about ${money(offer.cost.amount)} a year`} (${unit}${charges})`;
+    return `${offer.cost.basis === "charges" ? t`${money(offer.cost.amount)} a year on top of the market price` : t`about ${money(offer.cost.amount)} a year`} (${unit}${charges})`;
   }
-  if (!offer.cost) return "price not comparable";
-  return `about ${money(offer.cost.amount)} over 12 months${chargesText(offer, formatPrice(offer.price))}`;
+  if (!offer.cost) return t`price not comparable`;
+  return `${t`about ${money(offer.cost.amount)} over 12 months`}${chargesText(offer, formatPrice(offer.price))}`;
 }
 
 /**
@@ -710,27 +706,31 @@ function differenceText(offer, comparison) {
   const { currency, current } = comparison;
   const { difference, laterDifference = difference } = offer;
   const small = materialThreshold(0, currency) / 6;
-  const versus = current.basis === "charges" ? "your supplier's charges" : current.isOver ? "what you pay now" : "staying";
-  const amount = (value) => `about ${formatMoney({ amount: Math.abs(value), currency })} ${value > 0 ? "less" : "more"}`;
-  let text = Math.abs(difference) < small ? `about the same as ${versus}` : `${amount(difference)} than ${versus}`;
-  if (Math.abs(difference - laterDifference) >= small) text += ` in the first year, then ${Math.abs(laterDifference) < small ? "about the same" : `${amount(laterDifference)} a year`}`;
+  const versus = current.basis === "charges" ? t`your supplier's charges` : current.isOver ? t`what you pay now` : t`staying`;
+  const money = (value) => formatMoney({ amount: Math.abs(value), currency });
+  let text = t`about the same as ${versus}`;
+  if (Math.abs(difference) >= small) text = difference > 0 ? t`about ${money(difference)} less than ${versus}` : t`about ${money(difference)} more than ${versus}`;
+  if (Math.abs(difference - laterDifference) >= small) {
+    const amount = money(laterDifference);
+    if (Math.abs(laterDifference) < small) text = t`${text} in the first year, then about the same`;
+    else text = laterDifference > 0 ? t`${text} in the first year, then about ${amount} less a year` : t`${text} in the first year, then about ${amount} more a year`;
+  }
   const plain = ["published", "personalized_quote"].includes(offer.evidence) || difference <= 0;
-  return plain ? `${capitalize(text)}.` : `If a quote matches it: ${text}.`;
+  return plain ? `${capitalize(text)}.` : t`If a quote matches it: ${text}.`;
 }
 
 /** One line per offer, as the user reads it. */
 export function formatOfferLine(offer, comparison) {
-  const label = offer.evidence === "estimate" && offer.basis ? `estimate: ${offer.basis}` : EVIDENCE_TEXT[offer.evidence];
-  const parts = [offer.evidence === "unavailable" ? `${offerName(offer)}: no public price; ask for a quote.` : `${offerName(offer)}: ${costText(offer, comparison)} (${label}).`];
+  const parts = [offer.evidence === "unavailable" ? `${offerName(offer)}: ${t`no public price; ask for a quote`}.` : `${offerName(offer)}: ${costText(offer, comparison)} (${evidenceText(offer)}).`];
   const difference = differenceText(offer, comparison);
   if (difference) parts.push(difference);
-  const notes = [...offer.gaps];
-  if (offer.binding?.months > 0) notes.push(`${offer.binding.months}-month binding period`);
-  if (offer.eligibility === "new_customers_only" && !offer.isCurrentProvider) notes.push("for new customers");
+  const notes = offer.gaps.map(retell);
+  if (offer.binding?.months > 0) notes.push(t`${offer.binding.months}-month binding period`);
+  if (offer.eligibility === "new_customers_only" && !offer.isCurrentProvider) notes.push(t`for new customers`);
   if (offer.noticePeriod) notes.push(describeNoticePeriod(offer.noticePeriod));
   notes.push(...offer.differences);
   if (comparison.category === "electricity" && offer.illustration && comparison.spotPrice) {
-    notes.push(`with ${formatPerKwh(comparison.spotPrice.orePerKwh, comparison.currency)} spot (${comparison.spotPrice.basis}) about ${formatMoney({ amount: offer.illustration.amount, currency: comparison.currency })} a year in all, an illustration, not a forecast`);
+    notes.push(t`with ${formatPerKwh(comparison.spotPrice.orePerKwh, comparison.currency)} spot (${comparison.spotPrice.basis}) about ${formatMoney({ amount: offer.illustration.amount, currency: comparison.currency })} a year in all, an illustration, not a forecast`);
   }
   if (notes.length > 0) parts.push(`${capitalize(notes.join("; "))}.`);
   parts.push(sourceLink(offer.quoteLink ?? offer.source));
@@ -738,9 +738,9 @@ export function formatOfferLine(offer, comparison) {
 }
 
 const MATCH_TEXT = Object.freeze({
-  comparable: "Comparable with what you have:",
-  incomplete: "Not everything is confirmed:",
-  different: "Not the same as what you have:",
+  comparable: t`Comparable with what you have:`,
+  incomplete: t`Not everything is confirmed:`,
+  different: t`Not the same as what you have:`,
 });
 
 /** The offers under what they are, the cheapest first. A comparison from before offers were sorted has only `likeForLike` and `worse`. */
@@ -749,49 +749,62 @@ function offerLines(comparison) {
   const cheapestFirst = (left, right) => (right.difference ?? -Infinity) - (left.difference ?? -Infinity) || 0;
   return Object.entries(MATCH_TEXT).flatMap(([match, heading]) => {
     const offers = comparison.offers.filter((offer) => matchOf(offer) === match).sort(cheapestFirst);
-    return offers.length > 0 ? [heading, ...offers.map((offer) => formatOfferLine(offer, comparison))] : [];
+    return offers.length > 0 ? [retell(heading), ...offers.map((offer) => formatOfferLine(offer, comparison))] : [];
   });
 }
 
 /** The current side in one sentence. */
 export function formatCurrentLine(contract, comparison, { today }) {
   const pieces = [];
-  if (contract.currentPrice) pieces.push(`Now ${formatPrice(contract.currentPrice)}`);
-  else if (contract.category === "electricity" && contract.terms?.priceModel) pieces.push(`Now ${contract.terms.priceModel === "fixed" ? "a fixed price" : "a market-linked price"}`);
+  if (contract.currentPrice) pieces.push(t`Now ${formatPrice(contract.currentPrice)}`);
+  else if (contract.category === "electricity" && contract.terms?.priceModel) pieces.push(contract.terms.priceModel === "fixed" ? t`Now a fixed price` : t`Now a market-linked price`);
   if (contract.nextPrice) {
-    const after = isIsoDate(contract.discountEndDate) ? "after the discount" : isIsoDate(contract.priceGuaranteeEndDate) ? "after the price guarantee" : "from the renewal";
-    pieces.push(`${after} ${formatPrice(contract.nextPrice)}${contract.nextPrice.basis ? ` (${contract.nextPrice.basis})` : ""}`);
+    const price = `${formatPrice(contract.nextPrice)}${contract.nextPrice.basis ? ` (${contract.nextPrice.basis})` : ""}`;
+    if (isIsoDate(contract.discountEndDate)) pieces.push(t`after the discount ${price}`);
+    else pieces.push(isIsoDate(contract.priceGuaranteeEndDate) ? t`after the price guarantee ${price}` : t`from the renewal ${price}`);
   }
-  else if (comparison.current.amount === null && comparison.current.note) pieces.push(comparison.current.note);
+  else if (comparison.current.amount === null && comparison.current.note) pieces.push(retell(comparison.current.note));
   if (comparison.current.basis === "charges") {
-    pieces.push(`your supplier adds about ${formatMoney({ amount: comparison.current.amount, currency: comparison.currency })} a year to the market price`);
+    pieces.push(t`your supplier adds about ${formatMoney({ amount: comparison.current.amount, currency: comparison.currency })} a year to the market price`);
   }
   if (comparison.category === "electricity" && comparison.consumption) {
     const { kwh, source, basis } = comparison.consumption;
-    pieces.push(source === "assumption" ? `assuming ${kwh} kWh a year (${basis})` : `at ${kwh} kWh a year`);
+    pieces.push(source === "assumption" ? t`assuming ${kwh} kWh a year (${basis})` : t`at ${kwh} kWh a year`);
   }
   return pieces.length > 0 ? `${capitalize(pieces.join("; "))}.` : null;
 }
 
-export function formatRecommendation(contract, comparison) {
-  const { kind, offer: offerId, reason } = comparison.recommendation;
+/** @param from the day it was made, when that isn't today */
+export function formatRecommendation(contract, comparison, { from = null } = {}) {
+  const advice = adviceText(contract, comparison);
+  if (!advice) return t`I can't make a responsible recommendation yet: ${retell(comparison.recommendation.reason)}.`;
+  return from ? t`My recommendation from ${from}: ${advice}` : t`My recommendation: ${advice}`;
+}
+
+function adviceText(contract, comparison) {
+  const { kind, offer: offerId } = comparison.recommendation;
+  const reason = retell(comparison.recommendation.reason);
   const offer = comparison.offers.find((candidate) => candidate.id === offerId);
-  const provider = contract.provider;
+  const { provider, nextPrice } = contract;
   switch (kind) {
     case "keep":
-      return comparison.current.isOver ? `My recommendation: ask ${provider} what a new contract costs; ${reason}.` : `My recommendation: keep ${provider}; ${reason}.`;
+      return comparison.current.isOver ? t`ask ${provider} what a new contract costs; ${reason}.` : t`keep ${provider}; ${reason}.`;
     case "negotiate": {
-      if (offer?.isCurrentProvider) return `My recommendation: ask ${provider} for the price it offers now, which is lower than yours.`;
-      const goal = contract.nextPrice ? "to extend your discount or lower the new price" : "to lower your price";
-      if (!offer) return `My recommendation: ask ${provider} ${goal} before you decide.`;
-      return `My recommendation: ask ${provider} ${goal}, using ${offer.provider}'s offer as a reference.${isLasting(offer) ? "" : ` ${offer.provider} costs more than staying once its introductory price ends.`}`;
+      if (offer?.isCurrentProvider) return t`ask ${provider} for the price it offers now, which is lower than yours.`;
+      if (!offer) return nextPrice ? t`ask ${provider} to extend your discount or lower the new price before you decide.` : t`ask ${provider} to lower your price before you decide.`;
+      const request = nextPrice
+        ? t`ask ${provider} to extend your discount or lower the new price, using ${offer.provider}'s offer as a reference.`
+        : t`ask ${provider} to lower your price, using ${offer.provider}'s offer as a reference.`;
+      return isLasting(offer) ? request : `${request} ${t`${offer.provider} costs more than staying once its introductory price ends.`}`;
     }
     case "request_quote":
-      return `My recommendation: request a quote from ${offer.provider}, then ask ${provider} whether it can match it.`;
+      return t`request a quote from ${offer.provider}, then ask ${provider} whether it can match it.`;
     case "consider_switching":
-      return `My recommendation: consider switching to ${offerName(offer)}: it looks clearly cheaper for the same ${INSURANCE.has(contract.category) ? "cover" : "service"}. Check the terms before you sign; I can't switch for you.`;
+      return INSURANCE.has(contract.category)
+        ? t`consider switching to ${offerName(offer)}: it looks clearly cheaper for the same cover. Check the terms before you sign; I can't switch for you.`
+        : t`consider switching to ${offerName(offer)}: it looks clearly cheaper for the same service. Check the terms before you sign; I can't switch for you.`;
     default:
-      return `I can't make a responsible recommendation yet: ${reason}.`;
+      return null;
   }
 }
 
@@ -803,31 +816,31 @@ export function formatComparisonLines(contract, comparison, { today }) {
   const lines = [];
   const current = formatCurrentLine(contract, comparison, { today });
   if (current) lines.push(current);
-  if (comparison.boundUntil) lines.push(`You're bound to ${contract.provider} until ${formatContractDate(comparison.boundUntil, { today })}, and what leaving earlier costs isn't known.`);
-  if (comparison.offers.length === 0) lines.push("I found no alternatives with a price I could check.");
+  if (comparison.boundUntil) lines.push(t`You're bound to ${contract.provider} until ${formatContractDate(comparison.boundUntil, { today })}, and what leaving earlier costs isn't known.`);
+  if (comparison.offers.length === 0) lines.push(t`I found no alternatives with a price I could check.`);
   else {
-    lines.push("", `Alternatives (checked ${formatContractDate(comparison.checkedAt.slice(0, 10), { today })}):`);
+    lines.push("", t`Alternatives (checked ${formatContractDate(comparison.checkedAt.slice(0, 10), { today })}):`);
     lines.push(...offerLines(comparison));
-    if (comparison.currentExitFee?.amount > 0) lines.push(`Each includes the ${formatMoney({ amount: comparison.currentExitFee.amount, currency: comparison.currency })} it costs to leave ${contract.provider} now (${comparison.currentExitFee.basis}).`);
+    if (comparison.currentExitFee?.amount > 0) lines.push(t`Each includes the ${formatMoney({ amount: comparison.currentExitFee.amount, currency: comparison.currency })} it costs to leave ${contract.provider} now (${comparison.currentExitFee.basis}).`);
     if (!comparison.offers.some((offer) => offer.evidence === "personalized_quote")) {
       lines.push(INSURANCE.has(contract.category)
-        ? "None of these are personal quotes: insurers price by your details, which I don't send anywhere. Check cover and deductible before deciding."
-        : "Check availability and the full terms before deciding.");
+        ? t`None of these are personal quotes: insurers price by your details, which I don't send anywhere. Check cover and deductible before deciding.`
+        : t`Check availability and the full terms before deciding.`);
     }
   }
   if (comparison.category === "electricity") {
-    lines.push("Grid fees and energy tax are paid to your grid operator whichever supplier you pick, so they're left out.");
+    lines.push(t`Grid fees and energy tax are paid to your grid operator whichever supplier you pick, so they're left out.`);
   }
   lines.push("", formatRecommendation(contract, comparison));
-  if (comparison.limitations.length > 0) lines.push(`Limits: ${comparison.limitations.map((limitation) => limitation.replace(/[\s.;,:!?\u2026]+$/u, "")).join("; ")}.`);
+  if (comparison.limitations.length > 0) lines.push(t`Limits: ${comparison.limitations.map((limitation) => limitation.replace(/[\s.;,:!?\u2026]+$/u, "")).join("; ")}.`);
   const extra = comparison.sources.filter((source) => !comparison.offers.some((offer) => offer.source === source.url));
-  if (extra.length > 0) lines.push(`Also checked: ${extra.map((source) => sourceLink(source.url)).join(", ")}`);
+  if (extra.length > 0) lines.push(t`Also checked: ${extra.map((source) => sourceLink(source.url)).join(", ")}`);
   return lines;
 }
 
 /** A reply for research the user asked for in chat. */
 export function formatOfferReply(contract, comparison, { today }) {
-  return [`${describeContractName(contract)}: better offers?`, ...formatComparisonLines(contract, comparison, { today })].join("\n");
+  return [t`${describeContractName(contract)}: better offers?`, ...formatComparisonLines(contract, comparison, { today })].join("\n");
 }
 
 function capitalize(text) {

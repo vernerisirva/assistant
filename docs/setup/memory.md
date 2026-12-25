@@ -39,6 +39,7 @@ A memory is called by its category and its key, such as `food/breakfast`. The as
 Each preference that code reads has one name. Other names for it, in English, Swedish and Finnish, lead there:
 
 - `food/recipe-language`, the language of the recipes in weekly plans. It is remembered in the user's own words (`recept på finska, tack`). Plans write Swedish or Finnish, so for anything else nothing is stored, and the assistant is told to say so and ask.
+- `tone/message-language`, the language Hilla writes in whatever the chat's is: English, Swedish or Finnish. Without it, Hilla goes by the user's latest message ([Languages](../architecture/project-structure.md#languages)).
 - `golf/normal-week` and `golf/cue-word`, for the weekly plan's golf.
 - `golf/cue-word`, `work/deep-work-block` and `sleep/target-wake-time`, for [coaching](#coaching-playbook).
 

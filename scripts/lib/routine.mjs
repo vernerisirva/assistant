@@ -10,6 +10,7 @@ import { isOrdinary } from "./memory.mjs";
 import { timeNote, WHICH_COUNTS } from "./memory-time.mjs";
 import { ATTENTION_KINDS, NOTICE_LIMITS } from "./routine-notice.mjs";
 import { cleanLine } from "./text-safety.mjs";
+import { LANGUAGES } from "./wording.mjs";
 
 const titleByRoutine = {
   "morning-brief": "Morning Brief",
@@ -60,7 +61,10 @@ export function routineIds(schedules) {
   ];
 }
 
-/** @param memoryEntries the memories that hold; null when they can't be read */
+/**
+ * @param memoryEntries the memories that hold; null when they can't be read
+ * @param language the one the user reads, for what a scheduled routine finds: there is no message of theirs to go by
+ */
 export function buildRoutineBrief(
   routineId,
   {
@@ -70,6 +74,7 @@ export function buildRoutineBrief(
     now = new Date().toISOString(),
     scheduled = false,
     sent = [],
+    language = "en",
   },
 ) {
   if (!routineIds(schedules).includes(routineId)) {
@@ -103,6 +108,7 @@ export function buildRoutineBrief(
       memoryContext,
       scheduled,
       sent,
+      language,
     }),
   };
 }
@@ -218,12 +224,12 @@ function formatMemoryContext(memoryEntries, { scheduled }) {
     .concat(usableEntries.length > 1 ? [WHICH_COUNTS] : []);
 }
 
-function buildTelegramPrompt({ routineId, title, agent, sections, memoryContext, scheduled, sent }) {
+function buildTelegramPrompt({ routineId, title, agent, sections, memoryContext, scheduled, sent, language }) {
   const sectionLines = sections.map((entry) => `- ${entry.id}: ${entry.instruction}`).join("\n");
   const memoryLines = memoryContext.map((entry) => `- ${entry}`).join("\n");
   const attention = scheduled || routineId === "weekly-review";
   const routineLines = scheduled
-    ? scheduledRules(routineId, sent)
+    ? scheduledRules(routineId, { sent, language })
     : routineId === "weekly-review"
       ? [
         "",
@@ -265,7 +271,7 @@ function buildTelegramPrompt({ routineId, title, agent, sections, memoryContext,
   ].join("\n");
 }
 
-function scheduledRules(routineId, sent) {
+function scheduledRules(routineId, { sent, language }) {
   const submit = `npm run --silent routine -- ${routineId} --scheduled --findings-json-stdin`;
   return [
     "",
@@ -274,7 +280,7 @@ function scheduledRules(routineId, sent) {
     "- News about something that also has a Todoist task is still news: say what changed, never what the task says.",
     ...sentLines(sent),
     `- Submit at most ${NOTICE_LIMITS.items} findings that qualify, the most important first, to ${submit} through a quoted heredoc, and return its text exactly as your final answer. With nothing to report submit {"items": []}; the text is then NO_REPLY, or what Hilla itself still waits for.`,
-    `- Each finding: {"kind": "${ATTENTION_KINDS.join("|")}", "whatChanged": "...", "whyItMatters": "...", "decision": "the choice, check or approval needed", "deadline": "YYYY-MM-DD or YYYY-MM-DD HH:mm, only when verified", "source": "where you read it"}.`,
+    `- Each finding: {"kind": "${ATTENTION_KINDS.join("|")}", "whatChanged": "...", "whyItMatters": "...", "decision": "the choice, check or approval needed", "deadline": "YYYY-MM-DD or YYYY-MM-DD HH:mm, only when verified", "source": "where you read it"}. Write whatChanged, whyItMatters, decision and source in ${LANGUAGES[language]}.`,
     "- When it asks for a correction, correct those findings, or leave out what you can't correct, and submit all of them once more.",
     "- No greeting, advice, encouragement, exercise list or closing question, and never ask about timing, tone or detail level.",
     "- Read-only: do not modify Todoist, Calendar, Gmail, memory, or routines, and ask for approval before any side effect.",

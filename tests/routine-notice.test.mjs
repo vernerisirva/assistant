@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { ATTENTION_KINDS, buildRoutineNotice } from "../scripts/lib/routine-notice.mjs";
 import { createOutbox } from "../scripts/lib/outbox.mjs";
+import { buildRoutineBrief } from "../scripts/lib/routine.mjs";
 import { createRoutineLog, describeRoutineLog } from "../scripts/lib/routine-log.mjs";
 import { runRoutineCli } from "../scripts/routine.mjs";
 
@@ -106,6 +107,50 @@ describe("the notice", () => {
   it("refuses findings that aren't in the expected form", () => {
     assert.throws(() => buildRoutineNotice("weekly-review", { findings: [] }, { timezone, now }), /Findings must be a JSON object like \{"items": \[\]\}/);
     assert.throws(() => buildRoutineNotice("weekly-review", null, { timezone, now }), /Findings must be a JSON object/);
+  });
+});
+
+describe("in the user's language", () => {
+  const swedish = { ...decision, whatChanged: "Två erbjudanden om golfresan i november har kommit.", whyItMatters: "Efter onsdag är det billigare borta.", decision: "Välj ett, eller låt båda gå.", deadline: "2026-10-28 12:00", source: "Gmail, Golfresor 24 okt" };
+
+  it("each finding stands under its own headings, whatever is known of it", () => {
+    const items = [swedish, { ...swedish, kind: "change", deadline: "2026-10-24", source: "" }, { ...swedish, kind: "deadline", deadline: null }, swedish, { ...swedish, whatChanged: "Ett till har kommit.", deadline: "5/11/2026" }];
+    items[3] = { ...swedish, whatChanged: "Ett tredje har kommit." };
+    assert.deepEqual(lines(notice(items.map((item, index) => (index < 3 ? { ...item, whatChanged: `${index + 1}. ${item.whatChanged}` } : item)), { language: "sv", final: true })), [
+      "Det här har hänt: 1. Två erbjudanden om golfresan i november har kommit.",
+      "Varför det spelar roll: Efter onsdag är det billigare borta.",
+      "Att bestämma: Välj ett, eller låt båda gå.",
+      "Senast: ons 28 oktober 2026 kl. 12.00",
+      "Källa: Gmail, Golfresor 24 okt",
+      "",
+      "Det här har hänt: 2. Två erbjudanden om golfresan i november har kommit.",
+      "Varför det spelar roll: Efter onsdag är det billigare borta.",
+      "Att bestämma: Välj ett, eller låt båda gå.",
+      "Senast: lör 24 oktober 2026 (har passerat)",
+      "Källa: inte angiven, så kontrollera uppgiften först",
+      "",
+      "Det här har hänt: 3. Två erbjudanden om golfresan i november har kommit.",
+      "Varför det spelar roll: Efter onsdag är det billigare borta.",
+      "Att bestämma: Välj ett, eller låt båda gå.",
+      "Senast: okänt, så kontrollera det",
+      "Källa: Gmail, Golfresor 24 okt",
+      "",
+      "Dessutom:",
+      "- Ett tredje har kommit. Senast: ons 28 oktober 2026 kl. 12.00.",
+      "- Ett till har kommit. Senast: ”5/11/2026” enligt källan, så kontrollera datumet.",
+    ]);
+    const finnish = { ...decision, whatChanged: "Tarjous tuli.", whyItMatters: "Se päättyy pian.", decision: "Ota se tai jätä se.", source: "Gmail, 24.10." };
+    assert.deepEqual(lines(notice([finnish], { language: "fi" })), ["Mitä on tapahtunut: Tarjous tuli.", "Miksi sillä on väliä: Se päättyy pian.", "Päätettävää: Ota se tai jätä se.", "Määräaika: ke 28.10.2026", "Lähde: Gmail, 24.10."]);
+  });
+
+  it("the assistant is asked in English to write them in it, since nobody has written to it", () => {
+    const rules = (options) => buildRoutineBrief("weekly-review", { schedules, food, memoryEntries: [], now: now.toISOString(), scheduled: true, ...options }).telegramPrompt;
+    assert.match(rules({ language: "sv" }), /Write whatChanged, whyItMatters, decision and source in Swedish\./);
+    assert.match(rules({ language: "fi" }), /Write whatChanged, whyItMatters, decision and source in Finnish\./);
+    assert.match(rules({}), /Write whatChanged, whyItMatters, decision and source in English\./);
+    assert.doesNotMatch(rules({ scheduled: false, language: "sv" }), /Swedish/, "asked for in the chat, it goes by the chat");
+    // What is wrong with one goes back to the assistant.
+    assert.match(notice([{ ...swedish, deadline: "2026-01-05" }], { language: "sv", now: new Date("2026-12-27T18:00:00Z") }).problems[0], /Mon 5 Jan 2026 passed long ago/);
   });
 });
 
@@ -380,6 +425,15 @@ describe("a scheduled run", () => {
     assert.match(result.text, /\nDeadline: Thu 5 Nov 2026\n/);
     assert.deepEqual(stored().notices, [{ at: later(1).toISOString(), routineId: "weekly-review", kept: true, findings: [{ kind: "decision", whatChanged: decision.whatChanged, deadline: "2026-11-05" }] }]);
     assert.deepEqual(stored().checks.map(({ status, sent }) => [status, sent]), [["returned", 1], ["printed", 1]]);
+  });
+
+  it("is asked for in the user's language, and sent in it", async () => {
+    const language = () => "sv";
+    const brief = await runRoutineCli(["weekly-review", "--scheduled"], { schedules, food, memoryEntries: [], log, outbox, now: now.toISOString(), language });
+    assert.match(brief.telegramPrompt, /decision and source in Swedish\./);
+    const { text } = await submit([decision], now, { language });
+    assert.match(text, /^Det här har hänt: .*\nVarför det spelar roll: .*\nAtt bestämma: .*\nSenast: ons 28 oktober 2026\nKälla: /);
+    assert.equal(outbox.read()[0].text, text, "kept as it was sent");
   });
 
   it("counts a finding that went back and never came again as told, since it is sent as it is", async () => {

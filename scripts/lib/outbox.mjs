@@ -31,6 +31,7 @@ import { join } from "node:path";
 import { maskCredentialShapes } from "./redact.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
 import { formatLocalDateTime } from "./weekly-plan.mjs";
+import { inLanguage, t } from "./wording.mjs";
 
 const MINUTE_MS = 60_000;
 const RETRY_MINUTES = [15, 30, 60, 120, 240];
@@ -140,14 +141,15 @@ function newEntry({ from, text, questions, status, now }) {
  *   at night is better than never.
  * @param by the name of the check's own job
  * @param quiet it is night: nothing is sent, and what is held waits for the first check in the morning
+ * @param language the one the user reads
  * @param runsOf `(jobName)`, that job's recent runs, newest first (live-cron.mjs)
  * @param send `(text)`, resolves once Telegram has it
  * @param asked `(question)`, told when a text goes out that an OK would be an answer to (open-questions.mjs)
  * @returns the text to print, or NO_REPLY
  */
-export async function tendOutbox(outbox, { unkept = [], by, now, quiet = false, timezone, runsOf, send, asked = () => {} }) {
+export async function tendOutbox(outbox, { unkept = [], by, now, quiet = false, timezone, language, runsOf, send, asked = () => {} }) {
   await settle(outbox, { now, runsOf });
-  if (!quiet) await sendAgain(outbox, { now, timezone, send, asked });
+  if (!quiet) await sendAgain(outbox, { now, timezone, language, send, asked });
   const printing = [...(quiet ? [] : release(outbox, { by, now })), ...unkept];
   for (const question of printing.flatMap(({ questions }) => questions ?? [])) asked(question);
   return printing.map(({ text }) => text).join("\n\n") || "NO_REPLY";
@@ -207,7 +209,7 @@ async function settle(outbox, { now, runsOf }) {
   }
 }
 
-async function sendAgain(outbox, { now, timezone, send, asked }) {
+async function sendAgain(outbox, { now, timezone, language, send, asked }) {
   const isDue = (entry) => entry.status === "failed" && Date.parse(entry.nextAttemptAt) <= now.getTime();
   for (const { id } of outbox.read().filter(isDue)) {
     try {
@@ -222,7 +224,7 @@ async function sendAgain(outbox, { now, timezone, send, asked }) {
         }),
       );
       if (!taken) continue;
-      await send(lateText(taken, { now, timezone }));
+      await send(inLanguage(language, () => lateText(taken, { now, timezone })));
       for (const question of taken.questions ?? []) asked(question);
       outbox.change((messages) => messages.filter((entry) => entry.id !== id));
     } catch {
@@ -245,5 +247,5 @@ export function describeWaiting(messages, { timezone }) {
 /** A text that was ready at `at`, as it is to be sent now. */
 export function lateText({ at, text }, { now, timezone }) {
   if (now.getTime() - Date.parse(at) < LATE_AFTER_MS) return text;
-  return `Sent late: this was ready at ${formatLocalDateTime(at, timezone)}.\n\n${text}`;
+  return `${t`Sent late: this was ready at ${formatLocalDateTime(at, timezone)}.`}\n\n${text}`;
 }

@@ -8,6 +8,8 @@ import { earliestActionDeadline } from "../scripts/lib/contract-dates.mjs";
 import { compareContractOffers, formatOfferReply } from "../scripts/lib/contract-offers.mjs";
 import { emptyWatchState, evaluateContract, renderAlert, contractWatchSettings } from "../scripts/lib/contract-watch.mjs";
 import { contractConsistencyProblems, formatContractLines, normalizeContractFields } from "../scripts/lib/contracts.mjs";
+import { inLanguage } from "../scripts/lib/wording.mjs";
+import { englishIn } from "./fixtures/english-left.mjs";
 
 const TODAY = "2026-12-28";
 const NOW = new Date("2026-12-28T09:00:00Z");
@@ -41,12 +43,15 @@ function compare(record, offers, { origin = "watch", ...research } = {}) {
   assert.deepEqual(result.problems ?? [], []);
   const { comparison } = result;
   const { kind, offer } = comparison.recommendation;
+  const reply = () => formatOfferReply(record, comparison, { today: TODAY });
+  // The comparison is kept in English, and told in the language of whoever reads it.
+  for (const language of ["sv", "fi"]) assert.deepEqual(englishIn(inLanguage(language, reply)), [], inLanguage(language, reply));
   return {
     comparison,
     match: Object.fromEntries(comparison.offers.map(({ provider, match }) => [provider, match])),
     advice: [kind, comparison.offers.find(({ id }) => id === offer)?.provider ?? null],
     offer: (provider) => comparison.offers.find((candidate) => candidate.provider === provider),
-    text: formatOfferReply(record, comparison, { today: TODAY }),
+    text: reply(),
   };
 }
 

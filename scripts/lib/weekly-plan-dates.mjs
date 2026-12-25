@@ -4,6 +4,8 @@
  * can never shift a calendar day.
  */
 
+import { daysText } from "./date-words.mjs";
+
 export const WEEKDAYS = Object.freeze(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]);
 export const MONTHS = Object.freeze(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]);
 const WEEKDAY_ALIASES = Object.freeze({
@@ -66,13 +68,7 @@ export function resolvePlanDay(ref, weekStart) {
 }
 
 /** "28 Sep–4 Oct" for the week starting on `weekStart`. */
-export function formatWeekLabel(weekStart) {
-  return `${shortDate(weekStart)}–${shortDate(addDays(weekStart, 6))}`;
-}
-
-function shortDate(date) {
-  return `${Number(date.slice(8, 10))} ${MONTHS[Number(date.slice(5, 7)) - 1]}`;
-}
+export const formatWeekLabel = (weekStart) => daysText(weekStart, addDays(weekStart, 6));
 
 /** A real calendar date: JavaScript would quietly turn 2026-02-30 into 2 March. */
 export function assertIsoDate(date) {

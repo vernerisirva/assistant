@@ -1,13 +1,14 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { formatDeadline, readDeadline } from "../scripts/lib/notice-deadline.mjs";
+import { deadlineText } from "../scripts/lib/date-words.mjs";
+import { readDeadline } from "../scripts/lib/notice-deadline.mjs";
 
 const timezone = "Europe/Stockholm";
 // Sunday 27 December 2026, 19:00 in Stockholm.
 const now = new Date("2026-12-27T18:00:00Z");
 const read = (value, at = now) => {
   const deadline = readDeadline(value, { now: at, timezone });
-  return deadline && formatDeadline(deadline);
+  return deadline && deadlineText(deadline);
 };
 const each = (expected, values, at) => {
   for (const value of values) assert.equal(read(value, at), expected, JSON.stringify(value));
@@ -48,7 +49,7 @@ describe("a deadline in the forms people and programs write", () => {
       ["Sep", "sept", "september", "syyskuuta"], ["Oct", "okt", "october", "oktober", "lokakuuta"], ["Nov", "november", "marraskuuta"], ["Dec", "december", "joulukuuta"],
     ];
     names.forEach(([month, ...others], index) => {
-      const expected = formatDeadline({ day: `2027-${String(index + 1).padStart(2, "0")}-09`, time: null });
+      const expected = deadlineText({ day: `2027-${String(index + 1).padStart(2, "0")}-09`, time: null });
       each(expected, [month, ...others].map((name) => `9 ${name} 2027`));
     });
   });

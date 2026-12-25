@@ -44,6 +44,7 @@ import { checkApproval } from "./shown-proposal.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
 import { cleanLine, comparableText, namesAccount, namesCredential, readsLikeInstructions } from "./text-safety.mjs";
 import { isFormOf } from "./word-forms.mjs";
+import { retell, t } from "./wording.mjs";
 
 export const CONTRACT_SCHEMA_VERSION = 1;
 export const CONTRACT_ID_PATTERN = /^ct-[0-9a-f]{8}$/;
@@ -55,22 +56,22 @@ const SUBSCRIPTION_WORDS = ["subscription", "abonnemang", "prenumeration", "tila
 
 /** What each kind is called, and the words the user may use for it; their other forms count too (word-forms.mjs). */
 export const CONTRACT_CATEGORIES = Object.freeze({
-  car_insurance: { label: "Car insurance", words: ["car", "vehicle", "bil", "fordon", "bilförsäkring", "trafikförsäkring", "auto", "autovakuutus", "liikennevakuutus", "kasko", ...INSURANCE_WORDS] },
-  home_insurance: { label: "Home insurance", words: ["home", "house", "contents", "hem", "hus", "villa", "hemförsäkring", "villaförsäkring", "koti", "asunto", "kotivakuutus", ...INSURANCE_WORDS] },
+  car_insurance: { label: t`Car insurance`, words: ["car", "vehicle", "bil", "fordon", "bilförsäkring", "trafikförsäkring", "auto", "autovakuutus", "liikennevakuutus", "kasko", ...INSURANCE_WORDS] },
+  home_insurance: { label: t`Home insurance`, words: ["home", "house", "contents", "hem", "hus", "villa", "hemförsäkring", "villaförsäkring", "koti", "asunto", "kotivakuutus", ...INSURANCE_WORDS] },
   pet_insurance: {
-    label: "Pet insurance",
+    label: t`Pet insurance`,
     words: ["pet", "dog", "cat", "hund", "katt", "husdjur", "djurförsäkring", "hundförsäkring", "kattförsäkring", "koira", "kissa", "lemmikki", "lemmikkivakuutus", "koiravakuutus", "kissavakuutus", ...INSURANCE_WORDS],
   },
-  other_insurance: { label: "Insurance", words: INSURANCE_WORDS },
-  electricity: { label: "Electricity", words: ["electricity", "power", "energy", "el", "ström", "elavtal", "strömavtal", "elhandel", "elnät", "sähkö", "sähkösopimus", "sähkönsiirto"] },
-  broadband: { label: "Broadband", words: ["broadband", "internet", "fiber", "fibre", "bredband", "netti", "nettiliittymä", "laajakaista", "valokuitu", "wifi"] },
+  other_insurance: { label: t`Insurance`, words: INSURANCE_WORDS },
+  electricity: { label: t`Electricity`, words: ["electricity", "power", "energy", "el", "ström", "elavtal", "strömavtal", "elhandel", "elnät", "sähkö", "sähkösopimus", "sähkönsiirto"] },
+  broadband: { label: t`Broadband`, words: ["broadband", "internet", "fiber", "fibre", "bredband", "netti", "nettiliittymä", "laajakaista", "valokuitu", "wifi"] },
   mobile: {
-    label: "Mobile",
+    label: t`Mobile`,
     words: ["mobile", "phone", "cell", "mobil", "telefon", "mobilabonnemang", "mobilavtal", "sim", "abonnemang", "liittymä", "puhelin", "kännykkä", "puhelinliittymä", "matkapuhelinliittymä"],
   },
-  gym: { label: "Gym", words: ["gym", "membership", "gymkort", "träning", "träningskort", "medlemskap", "kuntosali", "sali", "salikortti", "jäsenyys"] },
-  streaming: { label: "Streaming", words: ["streaming", "tv", "music", "film", "musik", "strömning", "strömningstjänst", "suoratoisto", "suoratoistopalvelu", "musiikki", "elokuva", ...SUBSCRIPTION_WORDS] },
-  other: { label: "Subscription", words: ["medlemskap", "jäsenyys", ...SUBSCRIPTION_WORDS] },
+  gym: { label: t`Gym`, words: ["gym", "membership", "gymkort", "träning", "träningskort", "medlemskap", "kuntosali", "sali", "salikortti", "jäsenyys"] },
+  streaming: { label: t`Streaming`, words: ["streaming", "tv", "music", "film", "musik", "strömning", "strömningstjänst", "suoratoisto", "suoratoistopalvelu", "musiikki", "elokuva", ...SUBSCRIPTION_WORDS] },
+  other: { label: t`Subscription`, words: ["medlemskap", "jäsenyys", ...SUBSCRIPTION_WORDS] },
 });
 /** Kinds for what has no kind of its own, and the ones it may turn out to be. */
 const GENERAL_KINDS = Object.freeze({ other_insurance: INSURANCE, other: ["broadband", "mobile", "gym", "streaming"] });
@@ -1078,32 +1079,38 @@ export function annualPrice(price) {
 
 /** "5 400 SEK a year", or "399 SEK a month (4 788 SEK a year)". */
 export function formatPrice(price) {
-  const base = `${formatMoney(price)} a ${price.period}`;
-  return price.period === "year" ? base : `${base} (${formatMoney(annualPrice(price))} a year)`;
+  const base = perPeriod(formatMoney(price), price.period);
+  return price.period === "year" ? base : `${base} (${perPeriod(formatMoney(annualPrice(price)), "year")})`;
 }
+
+/** "399 SEK a month", for an amount as text. */
+export const perPeriod = (amount, period) => ({ month: t`${amount} a month`, quarter: t`${amount} a quarter`, year: t`${amount} a year` })[period];
 
 export function describeContractName(record) {
-  const category = CONTRACT_CATEGORIES[record.category].label;
-  return `${category} (${record.provider}${record.label ? `, ${record.label}` : ""})`;
+  return `${retell(CONTRACT_CATEGORIES[record.category].label)} (${record.provider}${record.label ? `, ${record.label}` : ""})`;
 }
 
-const KEY_DATE_TEXT = {
-  cancellation_deadline: "last day to cancel",
-  notice_deadline: "last day to give notice",
-  discount_end: "discount ends",
-  price_guarantee_end: "price guarantee ends",
-  binding_end: "binding period ends",
-};
+const keyDateText = (kind) =>
+  ({
+    cancellation_deadline: t`last day to cancel`,
+    notice_deadline: t`last day to give notice`,
+    discount_end: t`discount ends`,
+    price_guarantee_end: t`price guarantee ends`,
+    binding_end: t`binding period ends`,
+  })[kind];
+
+/** What happens to a contract on its renewal date, as far as it is known. */
+export const renewalVerb = ({ autoRenewal }) => ({ yes: t`renews`, no: t`ends`, unknown: t`renews or ends` })[autoRenewal];
+
+/** What a deadline worked out from a notice period rests on. */
+export const noticeBasis = ({ basis, provisional }) => (provisional ? t`${retell(basis)}, not checked against the terms` : retell(basis));
 
 /** "discount ends 1 Mar 2027", "last day to give notice 30 Jan 2027 (30 days' notice, not checked against the terms)". */
 export function describeKeyDate(entry, { record, today, withDate = true }) {
-  const label =
-    entry.kind === "renewal"
-      ? { yes: "renews", no: "ends", unknown: "renews or ends" }[record.autoRenewal]
-      : KEY_DATE_TEXT[entry.kind];
+  const label = entry.kind === "renewal" ? renewalVerb(record) : keyDateText(entry.kind);
   const notes = [];
-  if (entry.kind === "notice_deadline") notes.push(`${entry.basis}${entry.provisional ? ", not checked against the terms" : ""}`);
-  if (entry.kind === "renewal" && entry.provisional) notes.push("notice period unknown, so the real deadline may be earlier");
+  if (entry.kind === "notice_deadline") notes.push(noticeBasis(entry));
+  if (entry.kind === "renewal" && entry.provisional) notes.push(t`notice period unknown, so the real deadline may be earlier`);
   return `${label}${withDate ? ` ${formatContractDate(entry.date, { today })}` : ""}${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`;
 }
 
