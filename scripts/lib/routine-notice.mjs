@@ -233,13 +233,23 @@ const isExercise = (text) => SETS_AND_REPS.test(text) || (AMOUNT.test(text) && E
 function withoutExercises(text) {
   const sentences = text.split(/(?<=[.!?])\s+/);
   if (!sentences.some(isExercise)) return text;
+  const numbered = startOfNumberedList(sentences);
   return sentences
-    .flatMap((sentence) => {
+    .slice(0, numbered + 1)
+    .flatMap((sentence, index) => {
       const [, before, list] = /^(.*?)(?:: | ?\()(.*)$/.exec(sentence) ?? [null, "", sentence];
-      if (!isExercise(sentence) && !OF_A_SESSION.test(list)) return [sentence];
+      if (index !== numbered && !isExercise(sentence) && !OF_A_SESSION.test(list)) return [sentence];
       return before && !EXERCISE.test(before) && !AMOUNT.test(before) ? [`${before}.`] : [];
     })
     .join(" ");
+}
+
+/** Which sentence leads into a session copied from its task ("… warm-up 1."): all that follows is its exercises and how to do them. */
+function startOfNumberedList(sentences) {
+  const at = (number, from) => sentences.findIndex((sentence, index) => index >= from && new RegExp(`(?:^|\\s)${number}\\.$`).test(sentence));
+  const first = at(1, 0);
+  const second = first < 0 ? -1 : at(2, first + 1);
+  return second > 0 && [first, second].every((index) => AMOUNT.test(sentences[index + 1] ?? "")) ? first : sentences.length;
 }
 
 const OWN_MESSAGES = words(

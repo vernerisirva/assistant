@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createWeek } from "./fixtures/applied-week.mjs";
 
 const golf = (replyText, changes) => ({ golf: { replyText, ...changes } });
@@ -106,6 +107,40 @@ describe("weekly plan: a change to an applied plan changes only what it says", (
       ["gym:mon", "gym:thu", "gym:sat"].map((opId) => week.task(opId).content),
       ["Gym – Helkropp A, måndag", "Gym – Helkropp B, torsdag", "Gym – Helkropp A, lördag"],
     );
+  });
+
+  it("leaves the sessions of a plan from before their exercises had links as they are, and gives them to the one that moves", async () => {
+    const [config, food] = ["weekly-plan", "food-planning"].map((name) => JSON.parse(readFileSync(`config/${name}.json`, "utf8")));
+    const before = JSON.parse(JSON.stringify(config, (key, value) => (key === "link" ? undefined : value)));
+    let current = before;
+    const older = createWeek({ loadPlanningConfig: () => ({ config: current, food }) });
+    try {
+      await older.apply();
+      current = config;
+      older.on("wed");
+      const was = structuredClone(older.todoist.tasks);
+      const proposal = await older.reconcile({ moves: [{ activity: "gym", from: "thursday", to: "saturday" }] });
+      assert.deepEqual(older.changes(), ["gym:thu → gym:sat"]);
+      await older.approve(proposal);
+      const moved = older.task("gym:sat");
+      assert.match(moved.description, /\n1\. \[Stående axelpress med hantlar\]\(https:/);
+      assert.deepEqual(older.todoist.tasks.filter((task) => task.id !== moved.id), was.filter((task) => task.id !== moved.id));
+    } finally {
+      older.cleanup();
+    }
+  });
+
+  it("shows sessions by name in Telegram, never an exercise or a link to one", async () => {
+    const { gym, stretch } = JSON.parse(readFileSync("config/weekly-plan.json", "utf8")).activities;
+    const exercises = [...gym.sessions.flatMap((session) => session.exercises), ...stretch.routines.flatMap((routine) => routine.movements)];
+    await week.apply({ revise: { add: [{ activity: "stretch", day: "tuesday" }] } });
+    week.on("wed");
+    const proposal = await week.reconcile({ moves: [{ activity: "gym", from: "thursday", to: "saturday" }], targets: { stretch: 5 } });
+    const shown = [...week.sent, proposal.telegramText, (await week.approve(proposal)).telegramText, (await week.show()).telegramText].join("\n");
+    assert.match(shown, /Gym \(Helkropp A\)/);
+    assert.doesNotMatch(shown, /https?:|\]\(/);
+    for (const { name, cue } of exercises) assert.ok(!shown.includes(name) && !shown.includes(cue), name);
+    assert.match(week.task("gym:sat").description, /\]\(https:/, "the task has them");
   });
 
   it("moves sessions onto each other's days without mixing them up", async () => {
