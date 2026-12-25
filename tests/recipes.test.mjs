@@ -302,23 +302,23 @@ describe("recipes the user supplies", () => {
     );
   });
 
-  it("refuses to scale steps that carry fixed amounts", () => {
+  it("scales fixed amounts in the steps too (recipe-steps.test.mjs)", () => {
     const recipe = {
       ...TRANSLATED_FROM_ENGLISH,
       portions: 2,
       steps: ["Sätt ugnen på {oven}.", "Häll 2 dl grädde över kycklingen och baka i 35 minuter."],
     };
-    const error = captureRecipeError(() => normalizeCustomRecipe(recipe, { language: "sv" }));
-    assert.ok(error.problems.some((problem) => /fixed amounts, so they would be wrong after scaling/.test(problem)));
+    const { steps } = resolveRecipe(normalizeCustomRecipe(recipe, { language: "sv" }), { language: "sv" });
+    assert.match(steps[1], /^Häll 1 dl grädde över kycklingen och baka i 35 minuter\.$/);
   });
 
-  it("when scaling, lets steps keep only times, temperatures and sizes as numbers", () => {
+  it("when scaling, lets steps keep only times, temperatures and sizes as numbers, and names any other", () => {
     const scaled = (steps) => normalizeCustomRecipe({ ...TRANSLATED_FROM_ENGLISH, portions: 2, steps }, { language: "sv" });
     const recipe = scaled(["Sätt ugnen på {oven}.", "Skär kycklingen i bitar på 3 cm och baka i 30–35 minuter vid 200 °C.", "Låt vila i 5 min och fördela i {portions} lådor."]);
     assert.match(cookingTask(resolveRecipe(recipe, { language: "sv" })).description, /\n- 460 g kycklinglårfilé\n[\s\S]*fördela i 2 lådor\./);
-    for (const step of ["Skär 2 lökar i klyftor och lägg dem runt kycklingen.", "Fördela i 4 matlådor."]) {
-      const error = captureRecipeError(() => scaled(["Sätt ugnen på {oven}.", step]));
-      assert.ok(error.problems.some((problem) => /fixed amounts/.test(problem)), step);
+    for (const [step, named] of [["Skär 2 lökar i klyftor och lägg dem runt kycklingen.", "2 lökar"], ["Fördela i 4 matlådor.", "4 matlådor"]]) {
+      const { description } = cookingTask(resolveRecipe(scaled(["Sätt ugnen på {oven}.", step]), { language: "sv" }));
+      assert.ok(description.includes(`det här är inte omräknat: ${named} (steg 2).`), step);
     }
   });
 
