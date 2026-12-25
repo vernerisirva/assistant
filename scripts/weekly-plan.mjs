@@ -33,6 +33,7 @@ import { resolveTodoistProject, resolveTodoistSection, targetStatuses } from "./
 import { YES_TO, isPlainNo, isPlainYes, readYes } from "./lib/approval-language.mjs";
 import { resolveOpenClawCommand, resolveOpenClawStateDir } from "./lib/commands.mjs";
 import { projectPath, readJson } from "./lib/config.mjs";
+import { changeUsual, nameDaysOff } from "./lib/days-off.mjs";
 import { mergedEnv } from "./lib/env.mjs";
 import {
   DEFAULT_APPLY_CHECK_MINUTES,
@@ -53,6 +54,7 @@ import {
   formatRevisionQuestion,
   formatWeekLabel,
   isoWeekId,
+  daysOffOnceLine,
   nameCounts,
   nameTasks,
   nextWeekStart,
@@ -944,7 +946,7 @@ async function revise(options, context) {
       await resolveConfiguredTarget(plan, config, context);
       const isSame = digestPlan(plan) === entry.digest && isAsShown(current, current.currentVersion);
       if (isSame && !hold?.reopened) {
-        outcome = { unchanged: true, noted: understood };
+        outcome = { unchanged: true, noted: understood, once: changes.usual?.daysOff ? daysOffOnceLine(applied.inputs) : [] };
         if (understood.length === 0) return hold ? releaseRevisionHold(current, { now, outcome: "no-change" }) : null;
         return releaseRevisionHold(noteForLaterChanges(current, { inputs: applied.inputs, changeSummary: understood, now }), { now, outcome: "no-change" });
       }
@@ -998,7 +1000,7 @@ async function revise(options, context) {
       version,
       changed: false,
       reviewDeadline: document.reviewDeadline,
-      telegramText: `That doesn't change the plan (still v${version})${outcome.noted.length > 0 ? `, but it's noted: ${outcome.noted.join(" · ")}` : ""}.${
+      telegramText: `That doesn't change the plan (still v${version})${outcome.noted.length > 0 ? `, but it's noted: ${outcome.noted.join(" · ")}` : ""}.${outcome.once.map((line) => ` ${line}`).join("")}${
         waiting
           ? " It's waiting for your OK before anything is created."
           : document.reviewDeadline
@@ -1632,20 +1634,23 @@ async function saveUsual(raw, context) {
   const { store } = context;
   const now = context.now();
   const today = localDateInTimeZone(now, context.settings().timezone);
-  const { lasting, unclear } = readUsual(raw, context.planning().config);
+  const { lasting, unclear, daysOff } = readUsual(raw, context.planning().config);
   const last = store.listPlans().findLast((plan) => plan.versions.length > 0);
   if (!last) throw new Error("There is no weekly plan yet to keep this with, so nothing was saved. Tell the user, and run it again with revise once they have a plan.");
   const week = last.weekEnd >= today && last.status !== "cancelled" ? formatWeekLabel(last.weekStart) : null;
-  const [said, asked] = [lasting, unclear].map(nameCounts);
+  const described = (counts, off) => [counts && `${counts} a week`, nameDaysOff(off)].filter(Boolean).join(", ");
+  const said = described(nameCounts(lasting), daysOff.lasting);
+  const asked = [nameCounts(unclear), nameDaysOff(daysOff.unclear)].filter(Boolean).join(", ");
   if (said) {
-    await store.mutatePlan(last.planId, (current) => keepUsual(current, { targets: { ...usualCounts(store.listPlans())?.targets, ...lasting }, since: now.toISOString() }, { said, now }), { waitMs: context.lockWaitMs });
+    const change = { counts: lasting, daysOff: daysOff.lasting, since: now.toISOString() };
+    await store.mutatePlan(last.planId, (current) => keepUsual(current, changeUsual(usualCounts(store.listPlans()), change), { said, now }), { waitMs: context.lockWaitMs });
   }
   return {
     status: said ? "saved" : "unclear",
     planId: last.planId,
     usual: usualCounts(store.listPlans()).targets,
     telegramText: [
-      ...(said ? [`Saved: ${said} a week from now on, starting with the next plan.${week && !asked ? ` The tasks for ${week} stay as they are; tell me if you want those changed too.` : ""}`] : []),
+      ...(said ? [`Saved: ${said} from now on, starting with the next plan.${week && !asked ? ` The tasks for ${week} stay as they are; tell me if you want those changed too.` : ""}`] : []),
       ...(asked ? [`Is it ${asked} every week from now on${week ? `, or only for ${week}? Say “from now on” or “only this time”.` : "? Say “from now on” if so."} Nothing is changed until then.`] : []),
     ].join("\n"),
   };
@@ -1713,7 +1718,8 @@ async function proposeChanges({ planId, changes, replan = false, retry = false, 
   const asked = [...(replan ? ["The rest of the week, planned again"] : []), ...(retry ? ["The tasks that couldn't be created"] : [])];
   const summary = [...new Set([...changed.summary, ...asked, ...notes, ...week.notes])];
   const record = createReconciliationRecord(document, { base, summary, usualStays: changed.usualStays, targetInputs: week.inputs, targetPlan: week.plan, targetOperations: week.operations, planned, now });
-  const said = nameCounts(readUsual(changes.usual, config).lasting);
+  const { lasting, daysOff } = readUsual(changes.usual, config);
+  const said = [nameCounts(lasting), nameDaysOff(daysOff.lasting)].filter(Boolean).join(", ");
   const withUsual = (current) => (said ? keepUsual(current, changed.inputs.usual, { said, now }) : current);
   if (record.changes.length === 0) {
     if (changed.summary.length > 0 || retry) {
@@ -1976,7 +1982,7 @@ function guide(context) {
     // The answer to a change that waits needs its ids, also in a chat that never showed it.
     const answers = openChanges.filter(({ state }) => state !== "running").map(({ document, record }) => `Their answer to that change goes to reconcile-apply --plan-id ${document.planId} --proposal-id ${record.id}.`);
     const usual = usualCounts(context.store.listPlans());
-    statusText = [current, ...answers, ...(usual ? [`Their usual week, unless they say otherwise: ${nameCounts(usual.targets)}.`] : [])].join("\n");
+    statusText = [current, ...answers, ...(usual ? [`Their usual week, unless they say otherwise: ${[nameCounts(usual.targets), nameDaysOff(usual.daysOff)].filter(Boolean).join(", ")}.`] : [])].join("\n");
   } catch (error) {
     statusText = `The weekly plan store could not be read: ${error.message}`;
   }

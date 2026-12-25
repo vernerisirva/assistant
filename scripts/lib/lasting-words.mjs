@@ -135,6 +135,27 @@ const LASTS_TOO = word(
   "giu",
 );
 
+// Such days in general: "on Mondays", "på helger", "maanantaisin", "keep Sundays free".
+const SUCH_DAYS = word(
+  [
+    "(?:mon|tues|wednes|thurs|fri|satur|sun)days|weekends|weekdays",
+    "(?:mån|tis|ons|tors|fre|lör|sön|var)dagar(?:na)?|helger(?:na)?",
+    "(?:maanantai|tiistai|keskiviikko|torstai|perjantai|lauantai|sunnuntai|viikonloppu|arki)(?:s|is)in|(?:maanantai|tiistai|torstai|perjantai|lauantai|sunnuntai)t|keskiviikot|viikonloput",
+  ].join("|"),
+);
+// "On Mondays this month", "for the next two weeks", "i januari", "ennen kesää": such days, but only for a while.
+const SPAN = {
+  en: "weeks?|months?|year|january|february|march|april|may|june|july|august|september|october|november|december|spring|summer|autumn|fall|winter|season",
+  sv: "veckan?|veckor(?:na)?|månad(?:en|er|erna)?|året|januari|februari|mars|april|maj|juni|juli|augusti|september|oktober|november|december|vår(?:en)?|sommar(?:en)?|höst(?:en)?|vinter(?:n)?|säsong(?:en)?",
+};
+const FOR_A_WHILE = word(
+  [
+    `(?:this|next|in|for|during|before) (?:\\p{L}+ |\\d+ ){0,3}?(?:${SPAN.en})|(?:un)?till? (?!i (?:say|tell)|further)\\p{L}+`,
+    `(?:den här|denna|nästa|i|under|före|innan|närmaste) (?:\\p{L}+ |\\d+ ){0,2}?(?:${SPAN.sv})|till (?!vidare)(?:\\p{L}+ ){0,2}?(?:${SPAN.sv})`,
+    "(?:tällä|tässä|ensi|seuraava\\p{L}*|pari|kaksi|kolme|neljä) (?:viik\\p{L}+|kuu\\p{L}*|kaude\\p{L}+|vuo\\p{L}+)|\\p{L}+kuu(?:ssa|hun|ta)|(?:kevää|kesä|syksy|talve)\\p{L}* (?:asti|saakka|ajan)|ennen \\p{L}+",
+  ].join("|"),
+);
+
 const blank = (match) => " ".repeat(match.length);
 /** The words as they are read: without what isn't asked, and with a few written so that a clause doesn't end inside them. */
 const plainly = (text) =>
@@ -188,4 +209,22 @@ export function saysItLasts(text, { activity = null, none = false } = {}) {
       return !among || isMeant(clause, among);
     }),
   );
+}
+
+/** Whether a text can be about an activity: it names it, or none at all, as an answer does. */
+export function canBeAbout(text, activity) {
+  const named = new Set(read(plainly(text)).flat().flatMap((clause) => clause.marks.map((mark) => mark.kind)).filter((kind) => ACTIVITIES.includes(kind)));
+  return named.size === 0 || named.has(activity);
+}
+
+/**
+ * Whether the user's words keep an activity off some weekdays for good: they
+ * say so ("from now on"), or speak of such days in general ("no stretching on
+ * Mondays") and not only for a while.
+ */
+export function saysDaysOffLast(text, activity) {
+  if (saysItLasts(text, { activity, none: true })) return true;
+  const clauses = read(plainly(text)).flat();
+  const isLoose = ({ text: clause, unsure, marks }) => unsure || DOUBTED.test(clause) || HAPPENED.test(clause) || FOR_A_WHILE.test(clause) || marks.some((mark) => mark.kind === "once");
+  return clauses.some(({ text: clause }) => SUCH_DAYS.test(clause)) && !clauses.some(isLoose);
 }
