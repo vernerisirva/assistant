@@ -47,8 +47,19 @@ const UNNEEDED = {
   close: (task) => (task.checked === true ? "That task was already complete." : null),
 };
 
+/** Todoist refused it. After anything else, a lost answer or an error of its own, what was sent may have got through. */
+const REFUSED = /^Todoist API request failed: 4(?!08)\d\d\b/;
+const MAY_BE_THERE = " The task may have been created all the same. Run the same command once more: a task that got through is found, never made twice.";
+
 const WRITES = {
-  add: (client, { payload }) => client.addTask(payload, { requestId: randomUUID() }),
+  async add(client, { payload }) {
+    try {
+      return await client.addTask(payload, { requestId: randomUUID() });
+    } catch (error) {
+      if (!REFUSED.test(error.message)) error.message += MAY_BE_THERE;
+      throw error;
+    }
+  },
   update: (client, { task, payload }) => client.updateTask(task.id, payload, { requestId: randomUUID() }),
   comment: (client, { task, payload }) => client.addComment({ taskId: task.id, content: payload.content }, { requestId: randomUUID() }),
   close: (client, { task }) => client.closeTask(task.id),

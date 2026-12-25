@@ -42,8 +42,8 @@ Calendar creation preview:
 - A future Telegram/OpenClaw Calendar write flow may use a policy-allowed preview only after a safe write tool is documented. No such write tool exists in this repository today.
 
 Todoist:
-- Use `npm run todoist -- projects` to inspect projects.
-- Use `npm run todoist -- tasks --filter today` or another Todoist filter for read-only task review.
+- `npm run --silent todoist -- help` says what every command takes, and `COMMAND --help` what one does. Use `npm run todoist -- projects` to inspect projects.
+- Use `npm run todoist -- tasks --filter today` or another Todoist filter for read-only task review, with `--project 'Work'` or `--label` for one project or label. Its `count` is all of them; when its `note` says that not all are shown or that descriptions are cut, narrow it down, or read one task whole with `--task-id`.
 - For what the user has completed, use `npm run todoist -- completed --since YYYY-MM-DD`, with `--until YYYY-MM-DD` for an earlier last day. Its `note` says what is missing from it.
 - Use `npm run todoist -- add --content 'Task' --due tomorrow --dry-run` to preview a simple one-line task.
 - Use `--task-json-stdin` with a quoted heredoc as the canonical command whenever the task has a multiline description, an apostrophe, quotes, or any other awkward character. The task text never goes into a shell argument, so nothing can break the quoting and `$HOME`, `$(...)`, and backticks stay literal. `\n` in the JSON becomes a real line break in Todoist:
@@ -67,7 +67,8 @@ JSON
 - `approval_required` changed nothing. Send its `text` in the user's language, once, and wait. After a plain yes, run the command in its `guidance` with their exact reply; never write or guess the reply yourself. `not_approved` means the reply was no yes: leave the task as it is.
 - A task can't be moved to another project, section or parent task here. Say so, and that they can move it in Todoist. Never delete it and add it again instead.
 - Task creation checks the open tasks for a duplicate before creating anything. A `clarify` result means no task was created.
-- A duplicate is an exact title match ignoring case and spacing. A differing due date, a recurring existing task, an unreadable list, or a failed check all return `clarify` rather than creating or assuming.
+- A duplicate is an exact title match ignoring case and spacing, due the same day and time. A differing due date, a recurring existing task, an unreadable list, or a failed check all return `clarify` rather than creating or assuming.
+- When a create fails and its error says the task may have been created all the same, run the same command once more: it finds the task or creates it, and never makes a second one.
 
 Todoist projects and sections:
 - When the user names a destination, pass the name: `--project 'Work'`, `--section 'Interviews'`. Do not ask them for an id and do not guess one.
@@ -76,7 +77,7 @@ Todoist projects and sections:
 
 Todoist duplicate results:
 - Say plainly that nothing new was created, and name the existing task when the result includes one. Keep it to a sentence or two of normal Telegram language.
-- A `duplicate` result is certain: `That's already on your list: "Call dad". Nothing new created.`
+- A `duplicate` result is certain: `That's already on your list: "Call dad". Nothing new created.` When its reason says an earlier try of the same request made it, just say it's on the list.
 - An `uncertain` result is not a duplicate claim. Give the reason the result names and ask: `You already have "Call dad" due friday. You asked for tomorrow. Add a second one?`
 - A failed or incomplete check means Hilla could not tell: `I couldn't check your existing tasks just now, so I didn't create anything. Try again?`
 - Never rerun the create to force it past the guard, and never work around it by editing, completing, deleting, moving, or rescheduling the task that matched.

@@ -629,15 +629,15 @@ describe("travel safety boundaries", () => {
     assert.deepEqual(imports("scripts/lib/travel-evidence.mjs"), ["node:crypto"], "pure: a digest of what was read");
     // Reading a price's page uses the stock watch's fetcher and page reader, and those only.
     const readers = ["travel-prices", "stock-http", "stock-analysis", "stock-events", "stock-identity"];
-    assert.deepEqual(imports("scripts/lib/travel-prices.mjs"), ["node:dns/promises", "node:net", "./stock-analysis.mjs", "./stock-http.mjs", "./text-safety.mjs", "./travel-deals.mjs", "./travel-evidence.mjs"]);
+    assert.deepEqual(imports("scripts/lib/travel-prices.mjs"), ["node:dns/promises", "node:net", "./date-words.mjs", "./stock-analysis.mjs", "./stock-http.mjs", "./text-safety.mjs", "./travel-deals.mjs", "./travel-evidence.mjs"]);
     for (const name of readers) {
-      for (const from of imports(`scripts/lib/${name}.mjs`)) assert.match(from, /^(?:node:(?:crypto|net|dns\/promises)|\.\/(?:stock-(?:http|analysis|events|identity)|text-safety|travel-(?:deals|evidence))\.mjs)$/, `${name} imports ${from}`);
+      for (const from of imports(`scripts/lib/${name}.mjs`)) assert.match(from, /^(?:node:(?:crypto|net|dns\/promises)|\.\/(?:stock-(?:http|analysis|events|identity)|date-words|text-safety|travel-(?:deals|evidence))\.mjs)$/, `${name} imports ${from}`);
       assert.doesNotMatch(code(`scripts/lib/${name}.mjs`), /\bimport\(|require\(|process\.env|writeFile|appendFile|unlink|child_process/, name);
     }
-    assert.deepEqual(imports("scripts/lib/text-safety.mjs"), [], "pure: no imports at all");
+    for (const name of ["text-safety", "date-words"]) assert.deepEqual(imports(`scripts/lib/${name}.mjs`), [], `${name} is pure: no imports at all`);
     assert.deepEqual(imports("scripts/lib/travel-sources.mjs"), [], "network only through the injected fetch");
     assert.doesNotMatch(code("scripts/lib/redact.mjs") + code("scripts/lib/config.mjs") + code("scripts/lib/env.mjs"), /\bimport\(|require\(|writeFile|appendFile|unlink|child_process|\bfetch\b/);
-    for (const path of ["scripts/travel.mjs", "scripts/lib/travel-deals.mjs", "scripts/lib/travel-sources.mjs", "scripts/lib/text-safety.mjs"]) {
+    for (const path of ["scripts/travel.mjs", "scripts/lib/travel-deals.mjs", "scripts/lib/travel-sources.mjs", "scripts/lib/text-safety.mjs", "scripts/lib/date-words.mjs"]) {
       assert.doesNotMatch(code(path), /\bimport\(|require\(|process\.env|writeFile|appendFile|unlink|child_process/, path);
     }
     assert.doesNotMatch(code("scripts/lib/travel-deals.mjs") + code("scripts/lib/text-safety.mjs"), /\bfetch\b/, "compare, dates and links never touch the network");

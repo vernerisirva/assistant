@@ -265,8 +265,11 @@ describe("the list of tasks", () => {
       getProjects: async () => [{ id: "inbox", is_shared: false }, { id: "home", is_shared: true }],
       getUser: async () => ({ id: "me" }),
     };
+    const reasons = [undefined, "It is assigned to someone else.", "It is in a project others share, and nobody has it.", undefined];
+    const owned = await getTasksWithOwner(client, { filter: "today" });
+    assert.equal(owned[0], own);
+    assert.deepEqual(owned.map(({ notTheirs }) => notTheirs), reasons);
     const listed = await runTodoistCli(["tasks", "--filter", "today"], { client });
-    assert.deepEqual(listed[0], own);
-    assert.deepEqual(listed.map(({ notTheirs }) => notTheirs), [undefined, "It is assigned to someone else.", "It is in a project others share, and nobody has it.", undefined]);
+    assert.deepEqual(listed.tasks.map(({ id, notTheirs }) => [id, notTheirs]), reasons.map((reason, index) => [String(index + 1), reason]));
   });
 });

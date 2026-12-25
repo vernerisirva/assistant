@@ -25,6 +25,8 @@ import {
   resolveExactTodoistTask,
 } from "./lib/todoist-exact-update.mjs";
 import { ALWAYS_ASK, changeTodoistTask } from "./lib/todoist-change.mjs";
+import { assertOption, commandNamed, FILTER_HELP, helpAskedFor, todoistHelp } from "./lib/todoist-help.mjs";
+import { listProjects, listTasks, printList } from "./lib/todoist-list.mjs";
 import { withOutcome } from "./lib/approval-log.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
 import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
@@ -48,7 +50,10 @@ const ACTIONS = Object.freeze({ close: "complete", reopen: "reopen", delete: "de
 const PLACE_FIELDS = Object.freeze({ projectId: "project_id", sectionId: "section_id", parentId: "parent_id" });
 
 export function parseTodoistArgs(argv) {
-  const [command = "help", ...rest] = argv;
+  const help = helpAskedFor(argv);
+  if (help) return help;
+  const [name, ...rest] = argv;
+  const command = commandNamed(name);
   const options = {};
   let taskJson = null;
   let taskJsonStdin = false;
@@ -77,6 +82,8 @@ export function parseTodoistArgs(argv) {
 
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
+    assertOption(command, arg);
+    if (arg === "--json") continue;
     if (arg === "--dry-run") {
       dryRun = true;
       continue;
@@ -153,7 +160,6 @@ export function parseTodoistArgs(argv) {
         break;
       case "--since":
       case "--until":
-        if (command !== "completed") throw new Error(`${command} takes no ${arg}.`);
         options[arg.slice(2)] = value;
         break;
       case "--detail":
@@ -165,8 +171,6 @@ export function parseTodoistArgs(argv) {
       case "--label":
         options.labels = [...(options.labels ?? []), value];
         break;
-      default:
-        throw new Error(`Unknown Todoist option: ${arg}`);
     }
   }
 
@@ -192,7 +196,6 @@ export function parseTodoistArgs(argv) {
   if (matchContentStdin) parsed.matchContentStdin = true;
   if (approvalJsonStdin) parsed.approvalJsonStdin = true;
 
-  if (approvalJsonStdin && !CHANGES.has(command)) throw new Error(`${command} takes no --approval-json-stdin.`);
   if (approvalJsonStdin && (matchContentStdin || detailStdin || taskJsonStdin)) {
     throw new Error("Only one of --approval-json-stdin, --match-content-stdin, --detail-stdin and --task-json-stdin can read stdin. The text can go in the approval's JSON.");
   }
@@ -235,6 +238,7 @@ async function runCommand(argv, {
   questions,
 } = {}) {
   const parsed = parseTodoistArgs(argv);
+  if (parsed.command === "help") return todoistHelp(parsed.about);
 
   if (parsed.taskJsonStdin) {
     parsed.options = mergeTaskJson(normalizeTaskFieldKeys(await readJsonFromStdin(stdin, "--task-json-stdin")), parsed.options);
@@ -254,24 +258,6 @@ async function runCommand(argv, {
     parsed.options = { ...parsed.options, matchContent: await readTextFromStdin(stdin, "--match-content-stdin", "the task's title") };
   }
 
-  if (parsed.command === "help") {
-    return {
-      commands: ["projects", "tasks", "completed", "add", "update", "exact-update", "close", "reopen", "delete"],
-      examples: [
-        "npm run todoist -- tasks --filter today",
-        "npm run todoist -- completed --since 2026-12-21 --until 2026-12-23",
-        "npm run todoist -- add --content 'Buy oats' --due tomorrow --dry-run",
-        "npm run todoist -- add --content 'Ask about pricing' --project 'Work' --section 'Interviews' --dry-run",
-        "npm run todoist -- add --task-json-stdin --dry-run --text <<'JSON'\n{\"content\":\"Review AI research updates\",\"description\":\"Goal:\\nFind 1-3 updates.\"}\nJSON",
-        "npm run todoist -- exact-update --task-id TASK_ID --action format-description --dry-run",
-        "npm run todoist -- exact-update --match-content-stdin --action complete --dry-run <<'TITLE'\nExact task title\nTITLE",
-        "npm run todoist -- exact-update --match-content-stdin --action delete <<'TITLE'\nExact task title\nTITLE",
-      ],
-      approval:
-        "Deleting or reopening a task, and any change in a project others share, returns approval_required and changes nothing: show its text and wait. Its guidance has the command that takes the user's answer.",
-    };
-  }
-
   if (parsed.dryRun && parsed.command === "add") return dryRunAdd(parsed, { client, env, now });
 
   if (parsed.dryRun && CHANGES.has(parsed.command) && parsed.command !== "exact-update" && parsed.options.taskId) {
@@ -281,9 +267,9 @@ async function runCommand(argv, {
   const todoist = client ?? createTodoistClient({ token: env.TODOIST_API_TOKEN });
   switch (parsed.command) {
     case "projects":
-      return todoist.getProjects();
+      return listProjects(await todoist.getProjects());
     case "tasks":
-      return getTasksWithOwner(todoist, parsed.options);
+      return openTasks(todoist, parsed.options);
     case "completed":
       return completedTasks(todoist, parsed.options, { env, now });
     case "add": {
@@ -298,7 +284,7 @@ async function runCommand(argv, {
 
       const fields = { ...taskInput(parsed.options), ...resolution.target };
       const plan = buildTodoistCreatePlan(fields);
-      const duplicateCheck = await checkForDuplicates(todoist, plan);
+      const duplicateCheck = await checkForDuplicates(todoist, plan, { env, now });
 
       if (duplicateCheck.status !== duplicateStatuses.none) {
         return blockedByDuplicates(plan, duplicateCheck, false);
@@ -312,14 +298,41 @@ async function runCommand(argv, {
     case "reopen":
     case "delete":
       return changeTask(todoist, parsed, { now, questions });
-    default:
-      throw new Error(`Unknown Todoist command: ${parsed.command}`);
   }
+}
+
+const timeZoneOf = (env) => env.ASSISTANT_TIMEZONE?.trim() || DEFAULT_ROUTINE_SKIP_TIMEZONE;
+
+/**
+ * The open tasks asked for, and whose they are. Todoist takes either a filter or a place and a label, so whichever it
+ * wasn't asked for is looked at here.
+ */
+async function openTasks(todoist, options) {
+  let projects;
+  const reader = {
+    getTasks: async (query) => (options.taskId ? [await todoist.getTask(options.taskId)] : todoist.getTasks(query)),
+    getProjects: () => (projects ??= todoist.getProjects()),
+    getSections: (query) => todoist.getSections(query),
+    getUser: () => todoist.getUser(),
+  };
+  const place = await resolveNamedTarget(reader, options);
+  if (place.status !== targetStatuses.resolved) return { status: "clarification_needed", reason: place.reason, matches: place.matches };
+
+  const { filter, labels = [], projectId, sectionId } = { ...options, ...place.target };
+  const query = Object.entries({ filter, projectId, sectionId, label: labels[0] }).filter(([, value]) => value !== undefined);
+  const tasks = await getTasksWithOwner(reader, Object.fromEntries(query)).catch((error) => {
+    if (filter && / failed: 400\b/.test(error.message)) error.message += `\n${FILTER_HELP}`;
+    throw error;
+  });
+  if (!Array.isArray(tasks)) throw new Error("Todoist didn't return a list of tasks, so it isn't known what is on it.");
+  const isIn = (id, place) => place === undefined || String(id) === String(place);
+  const asked = tasks.filter((task) => isIn(task.project_id, projectId) && isIn(task.section_id, sectionId) && labels.every((label) => task.labels?.includes(label)));
+  return listTasks(asked, await (projects ?? []), { isWhole: Boolean(options.taskId) });
 }
 
 /** What was completed from the start of one day to the end of another, on the user's days rather than UTC's. Read-only. */
 async function completedTasks(todoist, { since, until }, { env, now }) {
-  const timeZone = env.ASSISTANT_TIMEZONE?.trim() || DEFAULT_ROUTINE_SKIP_TIMEZONE;
+  const timeZone = timeZoneOf(env);
   const last = until ?? localDateInTimeZone(now, timeZone);
   if (addDays(since, 0) > addDays(last, 0)) throw new Error(`--since comes after --until: ${since}, ${last}.`);
   if (last >= addDays(since, COMPLETED_MAX_WEEKS * 7)) throw new Error(`Completed tasks can be listed for at most ${COMPLETED_MAX_WEEKS} weeks at a time.`);
@@ -398,7 +411,7 @@ async function dryRunAdd(parsed, { client, env, now }) {
     };
   }
 
-  const duplicateCheck = await checkForDuplicates(reader, plan);
+  const duplicateCheck = await checkForDuplicates(reader, plan, { env, now });
   if (duplicateCheck.status !== duplicateStatuses.none) {
     return blockedByDuplicates(plan, duplicateCheck, true);
   }
@@ -419,10 +432,10 @@ async function dryRunAdd(parsed, { client, env, now }) {
  * never as an absence of duplicates, so uncertainty can never become a silent
  * second copy of a task.
  */
-async function checkForDuplicates(client, plan) {
+async function checkForDuplicates(client, plan, { env, now = new Date() }) {
   try {
     const tasks = await client.getTasks({});
-    return findTodoistDuplicates(plan.payload, tasks);
+    return findTodoistDuplicates(plan.payload, tasks, { now, timeZone: timeZoneOf(env) });
   } catch (error) {
     // Covers a failed request and a response that is not a task list. Either
     // way the check produced no evidence, so it is reported as a failure and
@@ -688,16 +701,16 @@ async function previewChange(parsed, { client, env, now }) {
   }
 }
 
+/** A list with one entry per line, a task as text when that was asked for, and anything else as JSON. */
+export function printResult(result, { text = false } = {}) {
+  if (text && result?.descriptionLines !== undefined) return formatTodoistTaskPlan(result, { dryRun: Boolean(result.dryRun) });
+  return printList(result) ?? JSON.stringify(result, null, 2);
+}
+
 if (process.argv[1] && currentFile === resolve(process.argv[1])) {
   try {
-    const parsed = parseTodoistArgs(process.argv.slice(2));
-    const result = await runTodoistCli(process.argv.slice(2), { questions: liveQuestions({ root: projectRoot }) });
-    const printable = parsed.text && result?.descriptionLines !== undefined;
-    console.log(
-      printable
-        ? formatTodoistTaskPlan(result, { dryRun: Boolean(result.dryRun) })
-        : JSON.stringify(result, null, 2),
-    );
+    const { text } = parseTodoistArgs(process.argv.slice(2));
+    console.log(printResult(await runTodoistCli(process.argv.slice(2), { questions: liveQuestions({ root: projectRoot }) }), { text }));
   } catch (error) {
     reportCliError(error);
     process.exit(1);
