@@ -6,13 +6,16 @@
  *   flights  live Google Flights fares for up to 8 route/date lookups, with a
  *            Telegram summary and ready-made verified cost lines
  *   dates    a spread of departure dates from a flexible window
+ *   prices   looks up to 10 prices up on the pages they are cited from, and
+ *            gives each a cost line that says what was found
  *   fx       today's ECB reference rates as SEK per unit
  *   links    provider search links for a route, dates and party
  *   compare  totals, honesty checks and the Telegram reply for 1-3 options
  *
  * Research only. It never books, reserves, submits a form, signs in, stores
- * anything, or creates a task, reminder or scheduled job. flights and fx make
- * plain GET requests; dates, links and compare work offline on their input.
+ * anything, or creates a task, reminder or scheduled job. flights, prices and
+ * fx make plain GET requests; dates, links and compare work offline on their
+ * input, apart from compare's exchange rates.
  */
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,14 +33,16 @@ import {
   sampleDepartureDates,
   searchLinks,
   summarizeFlightLookups,
+  unpricedFlightLine,
 } from "./lib/travel-deals.mjs";
+import { findPrices } from "./lib/travel-prices.mjs";
 import { MAX_FLIGHT_LOOKUPS, fetchEcbRates, lookUpFlights } from "./lib/travel-sources.mjs";
 import { reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
 
-const COMMANDS = ["flights", "dates", "fx", "links", "compare", "help"];
+const COMMANDS = ["flights", "prices", "dates", "fx", "links", "compare", "help"];
 const VALUE_FLAGS = Object.freeze({
   "--from": "from",
   "--to": "to",
@@ -59,6 +64,7 @@ const BOOKING_HORIZON_DAYS = 330;
 export const TRAVEL_USAGE = [
   "Usage:",
   "  travel flights --from CPH[,MMX] --to AGP[,FAO] (--depart D [--return R | --one-way] | --dates D/R[,D/R] | --depart-between A..B --nights N [--weekdays fri] [--max-dates 4]) [--adults N] [--text]",
+  "  travel prices --json-stdin",
   "  travel dates --depart-between A..B --nights N [--weekdays fri,sat] [--max-dates 4]",
   "  travel fx",
   "  travel links --from CPH --to HEL --depart D [--return R] [--adults N] [--rooms N] [--city NAME]",
@@ -89,7 +95,7 @@ export function parseTravelArgs(argv) {
 
 export async function runTravelCli(
   argv,
-  { root = projectRoot, env, now = new Date(), stdin = process.stdin, fetchImpl = globalThis.fetch, pause, pauseMs } = {},
+  { root = projectRoot, env, now = new Date(), stdin = process.stdin, fetchImpl = globalThis.fetch, lookup, pause, pauseMs } = {},
 ) {
   const options = parseTravelArgs(argv);
   const resolvedEnv = env ?? mergedEnv(projectPath(root, ".env"));
@@ -115,9 +121,19 @@ export async function runTravelCli(
       return { links: linksFor(options, today), note: "Search pages with live prices on each provider's own site. Nothing is booked." };
     case "flights":
       return flights(options, { today, now, timezone, fetchImpl, pause, pauseMs });
+    case "prices": {
+      const result = await findPrices(await readInput(options, stdin), { fetchImpl, now: () => now, ...(pause ? { sleep: pause } : {}), ...(lookup ? { lookup } : {}) });
+      return {
+        ...result,
+        guidance: result.ok
+          ? "Copy each line into compare's costs unchanged, and add item, label, per, forParty and includes as the page has them. verified: the page names these dates and this party too. starting: a \"from\" price, which can be more for these dates. not_there: the page doesn't have that price, so don't use it; look at the page again. unreadable: the helper couldn't read the page, which never means there is no price; one you saw there yourself is indicative at most."
+          : "Nothing was looked up yet: fix these problems and run prices again.",
+      };
+    }
     case "compare": {
       const input = await readInput(options, stdin);
       // "fx": "ecb" fetches the official rates here, so no rate is ever typed by the model.
+      if (input !== null && typeof input === "object" && input.fx !== undefined && input.fx !== "ecb") input.fx = null;
       if (input !== null && typeof input === "object" && input.fx === "ecb") {
         try {
           input.fx = await fetchEcbRates({ fetchImpl });
@@ -174,6 +190,8 @@ async function flights(options, { today, now, timezone, fetchImpl, pause, pauseM
       ...(result.reason ? { reason: result.reason } : {}),
       // Round-trip offers describe the outbound flight only; their price includes a return never seen.
       ...(result.returnDate && result.offers.length > 0 ? { returnFlight: "not_seen" } : {}),
+      ...(result.unread ? { unread: result.unread } : {}),
+      ...(result.offers.length === 0 ? { costLine: unpricedFlightLine(result) } : {}),
       // Each listed offer with its own ready cost line, for a flight other than the cheapest.
       offers: result.offers.slice(0, 3).map((offer) => ({ ...offer, costLine: flightCostLine(result, offer, adults) })),
     })),
@@ -181,7 +199,7 @@ async function flights(options, { today, now, timezone, fetchImpl, pause, pauseM
     costLines: summary.costLines,
     telegramText: summary.telegramText,
     guidance:
-      'For a flight-only question, send telegramText word for word. For a whole trip, copy a costLines entry into compare unchanged. These are verified listings for these dates and this party; bags and golf bags are extra unless stated. A round-trip entry ("returnFlight": "not_seen") is the outbound flight shown plus a return you have not seen: never describe the return flight or call it a confirmed itinerary. To see both flights, look up each direction with --one-way. Each entry\'s "flight" holds that flight\'s local times, stops and layovers: compare shows them, so never write flight times yourself. For a flight other than the cheapest (a later flight home, a nonstop one), copy that offer\'s costLine from lookups[].offers.',
+      'For a flight-only question, send telegramText word for word. For a whole trip, copy a costLines entry into compare unchanged. These are verified listings for these dates and this party; bags and golf bags are extra unless stated. A round-trip entry ("returnFlight": "not_seen") is the outbound flight shown plus a return you have not seen: never describe the return flight or call it a confirmed itinerary. To see both flights, look up each direction with --one-way. Each entry\'s "flight" holds that flight\'s local times, stops and layovers: compare shows them, so never write flight times yourself. For a flight other than the cheapest (a later flight home, a nonstop one), copy that offer\'s costLine from lookups[].offers. A lookup without fares has a costLine too, which says why. Only the status no_results means Google lists no flights: with any other one, never say there are no flights.',
   };
 }
 
@@ -275,7 +293,7 @@ async function readInput(options, stdin) {
   if (options.inputJson !== undefined && options.jsonStdin) throw new Error("Use either --input-json or --json-stdin.");
   let text = options.inputJson;
   if (text === undefined) {
-    if (!options.jsonStdin) throw new Error("compare needs --json-stdin (a quoted heredoc) or --input-json.");
+    if (!options.jsonStdin) throw new Error(`${options.command} needs --json-stdin (a quoted heredoc) or --input-json.`);
     const chunks = [];
     for await (const chunk of stdin) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     text = Buffer.concat(chunks).toString("utf8");
@@ -283,7 +301,7 @@ async function readInput(options, stdin) {
   try {
     return JSON.parse(String(text).trim());
   } catch (error) {
-    throw new Error(`The compare input is not valid JSON: ${error.message}`);
+    throw new Error(`The ${options.command} input is not valid JSON: ${error.message}`);
   }
 }
 
