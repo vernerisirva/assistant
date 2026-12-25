@@ -30,7 +30,7 @@ import {
   unprotectMemory,
 } from "./lib/memory.mjs";
 import { projectPath } from "./lib/config.mjs";
-import { AVOID_HELP, describeAvoid, hasOther } from "./lib/food-limits.mjs";
+import { AVOID_HELP, describeAvoid, foodLimits, hasOther } from "./lib/food-limits.mjs";
 import { longDay, memoryDay, savedOn, WHICH_COUNTS } from "./lib/memory-time.mjs";
 import { withOutcome } from "./lib/approval-log.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
@@ -317,17 +317,22 @@ function onMeals(avoid) {
 
 const HOW_TO_READ = `Each counts from its "from" to its "until", and one with "pausedUntil" not before that day has passed. What the user says now comes before all of them. ${WHICH_COUNTS}`;
 
-/** Sensitive entries stay out of a list nobody asked to include them in: a scheduled run reads the same list. */
+const HIDDEN = "Not shown. When the user asks in chat what is remembered, or about one of these, run the same command with --all. Never in a scheduled run.";
+const HIDDEN_FOOD = "One of these may rule out a food. When you suggest food, say once that they should look at the ingredients, and never call it safe or suitable for them.";
+
+/**
+ * Sensitive entries stay out of a list nobody asked to include them in: a scheduled run reads the same list.
+ * It says when one may be about food, though not which: whoever suggests a dinner can't call it safe then.
+ */
 function listForReader(entries, { all = false }) {
   const shown = all ? entries : entries.filter(isOrdinary);
+  const hidden = entries.filter((entry) => !shown.includes(entry));
   const byCategory = {};
-  for (const { category } of entries.filter((entry) => !shown.includes(entry))) byCategory[category] = (byCategory[category] ?? 0) + 1;
+  for (const { category } of hidden) byCategory[category] = (byCategory[category] ?? 0) + 1;
   return {
     entries: shown,
     ...(shown.length > 1 ? { note: HOW_TO_READ } : {}),
-    ...(shown.length < entries.length
-      ? { sensitiveHidden: { byCategory, note: "Not shown. When the user asks in chat what is remembered, or about one of these, run the same command with --all. Never in a scheduled run." } }
-      : {}),
+    ...(hidden.length > 0 ? { sensitiveHidden: { byCategory, note: HIDDEN, ...(foodLimits(hidden).note ? { food: HIDDEN_FOOD } : {}) } } : {}),
   };
 }
 

@@ -168,12 +168,13 @@ describe("buildOpenClawConfig", () => {
 
     // A startup file such as ~/.zshrc can load a key of its own. Codex would keep
     // it in a saved shell and give it to every command, whatever clearEnv removes.
-    assert.deepEqual(appServer.args.slice(0, 13), [
+    assert.deepEqual(appServer.args.slice(0, 15), [
       ...["app-server", "--listen", "stdio://"],
       ...["-c", "skills.include_instructions=false"],
       ...["-c", "project_root_markers=[]"],
       ...["-c", "features.shell_snapshot=false"],
       ...["-c", "allow_login_shell=false"],
+      ...["-c", "features.multi_agent_v2={max_concurrent_threads_per_session=1}"],
       ...["-c", READS_MAIL_ONLY],
     ]);
   });

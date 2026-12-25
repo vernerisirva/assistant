@@ -5,17 +5,15 @@ Hilla is a personal Telegram assistant that runs locally through OpenClaw. It he
 The product direction is practical rather than expansive:
 
 - Keep one Telegram-facing assistant experience.
-- Hide specialist agents behind the personal agent.
+- Have one agent do the work, so that no answer depends on a hand-off.
 - Make useful low-risk actions fast.
 - Keep risky or externally visible side effects approval-gated.
 - Prefer small improvements that make day-to-day use clearer, quieter, and more reliable.
 
 ## Current Agents
 
-- `personal`: main Telegram-facing assistant and router, including on-demand coaching.
-- `admin`: Gmail, Calendar, Todoist, Min Golf search, reminders, meeting prep, and logistics.
-- `health`: workouts, food planning, groceries, sleep consistency, and routine support.
-- `research`: source-backed lookup, comparisons, and planning support.
+- `personal`: the Telegram-facing assistant. It does the work itself, including on-demand coaching.
+- `admin`, `health` and `research`: set up earlier for parts of the work. Nothing is handed to them; the personal agent reads what it needs of the admin agent's orders.
 
 ## Ask What Hilla Can Do
 

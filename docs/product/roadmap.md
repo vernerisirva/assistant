@@ -1,6 +1,6 @@
 # Hilla Roadmap
 
-Hilla should stay a practical local assistant: one Telegram front door, clear specialist agents, small tested scripts, and explicit approval before risky side effects.
+Hilla should stay a practical local assistant: one Telegram front door, one agent that does the work, small tested scripts, and explicit approval before risky side effects.
 
 This roadmap describes what to build next without adding new integrations or changing runtime behavior by itself.
 
@@ -8,8 +8,8 @@ This roadmap describes what to build next without adding new integrations or cha
 
 Hilla currently has:
 
-- One Telegram-facing personal assistant with hidden specialist agents.
-- Agent prompts for `personal`, `admin`, `health`, and `research`.
+- One Telegram-facing personal assistant that does the work itself.
+- Agent prompts for `personal`, and for `admin`, `health`, and `research`, which nothing is handed to.
 - Risk-tiered approval policy and natural approval language tests.
 - Local OpenClaw config rendering from `.env`, `config/*.json`, and `agents/*/AGENTS.md`.
 - Status, doctor, config-render, and env-validation commands.
@@ -50,7 +50,7 @@ Focus: make existing routines and task flows more helpful without adding risk.
 - Improve weekly review output so it connects Calendar pressure, Todoist pressure, groceries, workouts, and admin follow-ups.
 - Make Todoist read/update flows easier for exact low-risk task changes. Creation formatting is done; conversational target/confirmation wording is the remaining part.
 - Improve memory review and cleanup so preferences stay useful and small.
-- Add better research handoffs for nutrition lookup, product/travel comparisons, and local errands while preserving citations.
+- Make lookups for nutrition, product/travel comparisons, and local errands more consistent while preserving citations.
 
 Success looks like:
 
@@ -93,5 +93,4 @@ These are tempting but should wait because they add complexity or risk.
 - Prefer one small improvement that helps tomorrow over a broad platform feature.
 - Add tests before changing behavior.
 - Keep the personal agent as the only visible Telegram personality.
-- Keep specialist agents boring and bounded.
 - Never weaken confirm-before-action to reduce friction.

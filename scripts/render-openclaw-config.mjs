@@ -41,7 +41,10 @@ const HEARTBEAT = "# Empty on purpose: with a task in this file, or without the 
 // credentials from .env; in the environment of a turn they would only end up in
 // what `env` prints and in saved shells. ~/.zprofile and ~/.zshrc can load one as
 // well, so commands run without them, with the programs the Gateway's own PATH
-// finds.
+// finds. It can also start copies of an agent for a part of the work. OpenClaw
+// reports a copy's end into the same turn, and whatever the agent says to that
+// takes the place of the answer it had written. No setting takes the tools for it
+// away from the newer models, so the agent itself is all there is room for.
 const CODEX_APP_SERVER = {
   args: [
     ...["app-server", "--listen", "stdio://"],
@@ -49,6 +52,7 @@ const CODEX_APP_SERVER = {
     ...["-c", "project_root_markers=[]"],
     ...["-c", "features.shell_snapshot=false"],
     ...["-c", "allow_login_shell=false"],
+    ...["-c", "features.multi_agent_v2={max_concurrent_threads_per_session=1}"],
   ],
   clearEnv: ["HILLA_TELEGRAM_BOT_TOKEN", "OPENROUTER_API_KEY", "TODOIST_API_TOKEN"],
 };

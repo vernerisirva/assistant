@@ -259,7 +259,7 @@ describe("the installed Codex", { skip: codex ? false : "OpenClaw's Codex is not
       }
     };
     render(stage);
-    return { home, root, files, render, talk: (user, commands) => codexTurn({ codex, home, root, user, commands }), notes: () => commandLog(join(root, ".openclaw/state")).last(1) };
+    return { home, root, files, render, talk: (user, commands, model) => codexTurn({ codex, home, root, user, commands, model }), notes: () => commandLog(join(root, ".openclaw/state")).last(1) };
   };
 
   it("runs what is on the list, refuses the rest with the reason, and passes the user's answer on", async (t) => {
@@ -307,6 +307,17 @@ describe("the installed Codex", { skip: codex ? false : "OpenClaw's Codex is not
     assert.doesNotMatch(sent, /Guide for programmers/);
   });
 
+  it("starts no copy of an agent: OpenClaw reports its end into the turn, and the answer that was there is lost", async (t) => {
+    const { talk } = setUp(t, "watch");
+    // Which tools for this a turn gets depends on the model, and no setting takes those of the newer ones away.
+    for (const model of ["gpt-5.6-sol", "gpt-5.6-luna", "gpt-5.5"]) {
+      const { copies, outputs } = await talk(SCHEDULED, [{ tool: "spawn_agent", namespace: "collaboration", input: { task_name: "dinner", message: "Suggest a dinner" } }, "cat x"], model);
+      assert.equal(copies, 0, model);
+      assert.match(outputs[0], /agent thread limit reached|unsupported call/, model);
+      assert.match(outputs[1], /^x$/m, `${model} goes on by itself`);
+    }
+  });
+
   it("runs everything while the check only watches, also when that fails, and as before once it is off", async (t) => {
     const { home, root, render, talk, notes } = setUp(t, "watch");
     const commands = ["cat x", `${helper} tasks`, "gog gmail send --to a@example.com", "node -e 'console.log(6 * 7)'", "for n in 1 2; do echo $n > y; done; cat y"];
@@ -338,13 +349,14 @@ function installedCodex() {
     .sort((left, right) => statSync(right).mtimeMs - statSync(left).mtimeMs)[0];
 }
 
-/** One turn in which the stand-in model runs the commands one after another. */
-async function codexTurn({ codex, home, root, user, commands }) {
+/** One turn in which the stand-in model runs the commands, or calls the tools, one after another. */
+async function codexTurn({ codex, home, root, user, commands, model: name = "gpt-5.5" }) {
   // Without a policy OpenClaw has Codex run everything.
   const { args, approvalPolicy = "never", sandbox = "danger-full-access" } = codexAppServer(root);
   const outputs = [];
   let sent;
   let questions = 0;
+  let copies = 0;
   let step = 0;
   let finished;
   const done = new Promise((resolvePromise) => (finished = resolvePromise));
@@ -355,20 +367,25 @@ async function codexTurn({ codex, home, root, user, commands }) {
     if (!request.url.includes("/responses")) return response.end("{}");
     sent ??= body;
     const last = JSON.parse(body).input.filter((item) => item.type === "function_call_output").at(-1);
-    if (step > 0) outputs.push(typeof last.output === "string" ? last.output : last.output.map((part) => part.text).join("\n"));
-    const command = commands[step];
-    step += 1;
+    // Somebody who hasn't heard what the first call gave is another agent, which this one started.
+    const isCopy = step > 0 && !last;
+    if (isCopy) copies += 1;
+    else if (step > 0) outputs.push(typeof last.output === "string" ? last.output : last.output.map((part) => part.text).join("\n"));
+    const command = isCopy ? undefined : commands[step];
+    if (!isCopy) step += 1;
     const item = command === undefined
       ? { type: "message", role: "assistant", content: [{ type: "output_text", text: "Done." }] }
-      : { type: "function_call", call_id: `call-${step}`, name: "exec_command", arguments: JSON.stringify({ ...(typeof command === "string" ? { cmd: command } : command), yield_time_ms: 10_000 }) };
+      : command.tool
+        ? { type: "function_call", call_id: `call-${step}`, namespace: command.namespace, name: command.tool, arguments: JSON.stringify(command.input) }
+        : { type: "function_call", call_id: `call-${step}`, name: "exec_command", arguments: JSON.stringify({ ...(typeof command === "string" ? { cmd: command } : command), yield_time_ms: 10_000 }) };
     const usage = { input_tokens: 1, input_tokens_details: null, output_tokens: 1, output_tokens_details: null, total_tokens: 2 };
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.end(event("response.created", { response: { id: "r" } }) + event("response.output_item.done", { item }) + event("response.completed", { response: { id: "r", usage } }));
-    if (command === undefined) finished();
+    if (command === undefined && !isCopy) finished();
   });
   await new Promise((resolvePromise) => model.listen(0, "127.0.0.1", resolvePromise));
   const provider = `{name="stand-in",base_url="http://127.0.0.1:${model.address().port}/v1",wire_api="responses",request_max_retries=0,stream_max_retries=0}`;
-  const child = spawn(codex, [...args, "-c", 'model_provider="standin"', "-c", `model_providers.standin=${provider}`, "-c", 'model="gpt-5.5"', "-c", "analytics.enabled=false", "-c", "features.plugins=false"], {
+  const child = spawn(codex, [...args, "-c", 'model_provider="standin"', "-c", `model_providers.standin=${provider}`, "-c", `model="${name}"`, "-c", "analytics.enabled=false", "-c", "features.plugins=false"], {
     cwd: join(home, "work"),
     // Nothing leaves this computer: the proxy's port is closed.
     env: { HTTPS_PROXY: "http://127.0.0.1:9", HTTP_PROXY: "http://127.0.0.1:9", NO_PROXY: "127.0.0.1", PATH: `${join(home, "bin")}:${dirname(process.execPath)}:/usr/bin:/bin`, HOME: home, CODEX_HOME: join(home, "agent/codex-home"), OPENCLAW_CLI: join(home, "bin/openclaw") },
@@ -396,7 +413,7 @@ async function codexTurn({ codex, home, root, user, commands }) {
     const { thread } = await call(2, "thread/start", { cwd: join(home, "work"), approvalPolicy, sandbox });
     await call(3, "turn/start", { threadId: thread.id, input: [{ type: "text", text: user }], approvalPolicy });
     await Promise.race([done, new Promise((resolvePromise) => setTimeout(resolvePromise, 40_000).unref())]);
-    return { outputs, questions, sent };
+    return { outputs, questions, copies, sent };
   } finally {
     child.kill("SIGKILL");
     model.close();
