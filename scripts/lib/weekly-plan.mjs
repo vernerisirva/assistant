@@ -1165,7 +1165,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     if (inputs.golf && !isOff(date) && !inputs.golf.unavailableDays.includes(date) && (!applied || applied.replan)) giveBackGolf(inputs.golf, date);
   };
 
-  // "No stretching on Mondays" is about this week too, as the newest word on that day; what this same change puts there comes after.
+  // "No stretching on Mondays" is about this week too, as the newest word on that day. What this same change says of the week, a number or a session, comes after.
   const offNow = applied ? {} : { ...daysOff.unclear, ...daysOff.lasting };
   for (const [activity, days] of Object.entries(offNow)) {
     const lasts = daysOff.lasting[activity] !== undefined;
@@ -1178,7 +1178,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     if (!lasts && days.length > 0) once[activity] = days;
     inputs.daysOffOnce = once;
     if (Object.keys(once).length === 0) delete inputs.daysOffOnce;
-    if ((targets[activity] ?? inputs.targets[activity]) > roomIn(offNow, activity)) targets[activity] = roomIn(offNow, activity);
+    if (changes.targets?.[activity] === undefined && (targets[activity] ?? inputs.targets[activity]) > roomIn(offNow, activity)) targets[activity] = roomIn(offNow, activity);
     const said = nameDaysOff({ [activity]: days }, { once: !lasts });
     summary.push(`${said[0].toUpperCase()}${said.slice(1)}${lasts ? " from now on" : ""}`);
   }
@@ -1245,7 +1245,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
   }
 
   // The day off is newer than a number they asked for before it, which would use that day as well.
-  for (const activity of Object.keys(offNow).filter((key) => inputs.askedCounts?.includes(key))) {
+  for (const activity of Object.keys(offNow).filter((key) => changes.targets?.[key] === undefined && inputs.askedCounts?.includes(key))) {
     inputs.askedCounts = inputs.askedCounts.filter((key) => key !== activity);
     inputs.daysNamed = [...new Set([...(inputs.daysNamed ?? []), activity])];
   }

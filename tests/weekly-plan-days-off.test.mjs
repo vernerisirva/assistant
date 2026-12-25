@@ -80,6 +80,19 @@ describe("a day off that should last", () => {
     assert.ok(!on("stretch").some(isMonday));
   });
 
+  it("gives way to what the same message says of this week", async () => {
+    const usual = { ...NOT_MONDAYS, replyText: "No stretching on Mondays from now on, but this week every day" };
+    for (const [saturday, thisWeek] of [["2026-10-24", { targets: { stretch: 7 } }], ["2026-10-31", { activityDays: { stretch: ["monday", "tuesday"] } }]]) {
+      const shown = await week.propose({ usual, ...thisWeek }, { saturday });
+      assert.ok(on("stretch").some(isMonday), saturday);
+      assert.equal(on("stretch").length, thisWeek.targets?.stretch ?? 2, saturday);
+      assert.match(changesLine(shown), /No stretching on Mondays from now on/, saturday);
+      await week.accept("OK", 2);
+    }
+    await next("2026-11-07");
+    assert.ok(!on("stretch").some(isMonday));
+  });
+
   it("ends when the user says so, or wants a number that needs the day", async () => {
     await week.propose({ usual: NOT_MONDAYS });
     const version = () => week.plan().currentVersion;
