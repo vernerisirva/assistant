@@ -15,6 +15,7 @@
  */
 import { FOOD_KIND_NAMES, isFood, kindsOfFood, namesFoodKind, namesOfIngredient, namesOfMeal } from "./food-words.mjs";
 import { word } from "./plan-words.mjs";
+import { t } from "./wording.mjs";
 
 const OTHER = "other";
 const NONE = "none";
@@ -103,7 +104,8 @@ export const mustNameFoods = (entry) => !isSetting(entry) && (["food", "health"]
 /** Whether this was saved before memories named foods, and may say what not to eat. */
 const mayHideFood = (entry) => entry.avoid === undefined && !isSetting(entry) && (entry.category === "food" || (entry.category === "health" ? isAboutFood(entry) : DIET.test(textOf(entry))));
 
-const UNREADABLE = "I couldn't read what you've asked me to remember, so this plan doesn't go by it, nor by the foods you've asked me to leave out: look at the ingredients before you cook.";
+// The notes go into the plan, in English like all it stores (wording.mjs).
+const UNREADABLE = t`I couldn't read what you've asked me to remember, so this plan doesn't go by it, nor by the foods you've asked me to leave out: look at the ingredients before you cook.`;
 
 /**
  * What the user's memories mean for the dishes of a week.
@@ -124,9 +126,9 @@ export function foodLimits(entries) {
     avoided: names(isOrdinary),
     unfitAmong: (meals) => meals.filter((meal) => unsaid.some((name) => has(meal, name))).map((meal) => meal.id),
     note: isUnchecked
-      ? "I can't check everything you've saved about food against the recipes, so look at the ingredients before you cook."
+      ? t`I can't check everything you've saved about food against the recipes, so look at the ingredients before you cook.`
       : unsaid.length > 0
-        ? "To leave out what you've asked me to avoid, I go by the ingredients. Check the labels too."
+        ? t`To leave out what you've asked me to avoid, I go by the ingredients. Check the labels too.`
         : null,
   };
 }

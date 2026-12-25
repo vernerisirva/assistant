@@ -436,6 +436,14 @@ describe("a scheduled run", () => {
     assert.equal(outbox.read()[0].text, text, "kept as it was sent");
   });
 
+  it("asks for what waits for the user in their language too", async () => {
+    const asked = [];
+    const owed = (when) => [asked.push(when) && { whatChanged: "Väntar fortfarande på dig: veckoplanen.", whyItMatters: "Inget skapas.", decision: "Svara OK." }];
+    const { text } = await submit([], now, { language: () => "sv", owed });
+    assert.deepEqual(asked, [{ now, timezone, language: "sv" }]);
+    assert.match(text, /^Det här har hänt: Väntar fortfarande på dig: veckoplanen\./);
+  });
+
   it("counts a finding that went back and never came again as told, since it is sent as it is", async () => {
     const wrong = { ...decision, deadline: "5/11/2026" };
     await assert.rejects(submit([wrong]), /Nothing was sent yet/);

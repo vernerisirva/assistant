@@ -48,8 +48,10 @@ import { GOLF_ROLES_WITH_TASKS } from "./golf-week.mjs";
 import { readOpenTasksWithRetry } from "./weekly-plan-apply.mjs";
 import { freeOpId, groceryLists } from "./weekly-plan-exact.mjs";
 import { WEEKLY_PLAN_TIMEZONE, classifyExistingTask, formatLocalDateTime, formatWeekLabel, operationRequestId, usualStaysLine } from "./weekly-plan.mjs";
-import { MONTHS, resolvePlanDay, shortWeekday } from "./weekly-plan-dates.mjs";
+import { dayText } from "./date-words.mjs";
+import { resolvePlanDay, shortWeekday } from "./weekly-plan-dates.mjs";
 import { asMade, versionEntry } from "./weekly-plan-store.mjs";
+import { capital, inLanguage, retell, t } from "./wording.mjs";
 
 const RECONCILABLE_STATUSES = Object.freeze(["applied", "applied_with_errors"]);
 const ACTION_ORDER = Object.freeze(["create", "update", "delete"]);
@@ -470,51 +472,58 @@ export function addReconciliation(document, record) {
 }
 
 /**
- * The approval prompt for a proposal: what is added, changed and removed,
- * what stays as it is and why, the expected effect and the risk.
+ * The approval prompt for a proposal, in the language of now: what is added,
+ * changed and removed, what stays as it is and why, the expected effect and
+ * the risk.
  */
 export function formatReconciliationProposal(document, record) {
   const week = formatWeekLabel(document.weekStart);
-  const line = (date, text) => `• ${shortWeekday(date)} ${Number(date.slice(8, 10))} ${MONTHS[Number(date.slice(5, 7)) - 1]} — ${text}`;
-  const lines = [`Weekly plan · ${week}: ${record.changes.length === 0 ? "nothing to change in Todoist" : "changes for your approval"}`];
-  if (record.summary.length > 0) lines.push(`Your change: ${record.summary.join(" · ")}`);
+  const line = (date, text) => `• ${capital(shortWeekday(date))} ${dayText(date, { withYear: false })} — ${text}`;
+  const lines = [record.changes.length === 0 ? t`Weekly plan · ${week}: nothing to change in Todoist` : t`Weekly plan · ${week}: changes for your approval`];
+  if (record.summary.length > 0) lines.push(t`Your change: ${inWords(record.summary)}`);
   const cutOff = (document.reconciliations ?? []).find((entry) => entry.id === record.base.reconciliation && entry.interrupted);
-  if (cutOff) lines.push(`Your earlier change was cut off, so what is left of it is included: ${cutOff.summary.join(" · ")}`);
+  if (cutOff) lines.push(t`Your earlier change was cut off, so what is left of it is included: ${inWords(cutOff.summary)}`);
   if (record.usualStays) lines.push(usualStaysLine(record.usualStays));
   const of = (action) => record.changes.filter((change) => change.action === action);
-  if (of("create").length > 0) lines.push("", "Add:", ...of("create").map((change) => line(change.date, withGist(change.payload.content, change.payload.description))));
+  if (of("create").length > 0) lines.push("", t`Add:`, ...of("create").map((change) => line(change.date, withGist(change.payload.content, change.payload.description))));
   if (of("update").length > 0) {
     lines.push(
       "",
-      "Change:",
-      ...of("update").map((change) => {
-        const fields = [change.after.content !== change.before.content ? "title" : null, change.after.description !== change.before.description ? "details" : null, change.after.due !== change.before.due ? `date, from ${shortWeekday(change.before.due)}` : null].filter(Boolean);
-        const title = change.after.content === change.before.content ? change.before.content : `${change.before.content} → ${change.after.content}`;
-        const details = change.after.description !== change.before.description ? gist(change.after.description) : null;
-        return line(change.date, `${title} (${fields.join(", ")})${details ? `, now ${details}` : ""}`);
+      t`Change:`,
+      ...of("update").map(({ date, before, after }) => {
+        const fields = [after.content !== before.content ? t`title` : null, after.description !== before.description ? t`details` : null, after.due !== before.due ? t`date, from ${shortWeekday(before.due)}` : null].filter(Boolean);
+        const title = after.content === before.content ? before.content : `${before.content} → ${after.content}`;
+        const details = after.description !== before.description ? gist(after.description) : null;
+        const text = `${title} (${fields.join(", ")})`;
+        return line(date, details ? t`${text}, now ${details}` : text);
       }),
     );
   }
-  if (of("delete").length > 0) lines.push("", "Remove:", ...of("delete").map((change) => line(change.date, change.before.content)));
+  if (of("delete").length > 0) lines.push("", t`Remove:`, ...of("delete").map((change) => line(change.date, change.before.content)));
   if (record.leftAlone.length > 0) {
-    lines.push("", "Left as they are:", ...record.leftAlone.map((entry) => line(entry.date, `${entry.title}: ${LEFT_ALONE[entry.reason]}`)));
+    lines.push("", t`Left as they are:`, ...record.leftAlone.map((entry) => line(entry.date, `${entry.title}: ${retell(LEFT_ALONE[entry.reason])}`)));
   }
-  if (record.kept.length > 0) lines.push("", `Unchanged: ${record.kept.length} task${record.kept.length === 1 ? "" : "s"} already fit${record.kept.length === 1 ? "s" : ""}.`);
+  if (record.kept.length > 0) lines.push("", record.kept.length === 1 ? t`Unchanged: ${record.kept.length} task already fits.` : t`Unchanged: ${record.kept.length} tasks already fit.`);
   if (record.changes.length === 0) return lines.join("\n");
-  const removals = of("delete").length;
-  const risks = [
-    of("update").length > 0 ? "changed tasks get the new title, details or date" : null,
-    removals > 0 ? `${removals === 1 ? "the removed task is" : "removed tasks are"} deleted` : null,
-  ].filter(Boolean);
   lines.push(
     "",
-    "Agent: Personal",
-    `Action: ${describeCounts(record.changes)} in Todoist for the weekly plan of ${week}`,
-    "Expected effect: those tasks match your change; nothing else in Todoist changes.",
-    `Risk: ${risks.length > 0 ? risks.join(", and ") : "only new tasks are added; nothing already in Todoist changes"}.`,
-    "Reply Approve to make exactly these changes, or No to leave the tasks as they are.",
+    `${t`Agent`}: Personal`,
+    t`Action: ${describeCounts(record.changes)} in Todoist for the weekly plan of ${week}`,
+    t`Expected effect: those tasks match your change; nothing else in Todoist changes.`,
+    riskText({ changed: of("update").length, removed: of("delete").length }),
+    t`Reply Approve to make exactly these changes, or No to leave the tasks as they are.`,
   );
   return lines.join("\n");
+}
+
+/** What a stored change says it does, for the user. */
+const inWords = (summary) => summary.map(retell).join(" · ");
+
+function riskText({ changed, removed }) {
+  if (changed === 0 && removed === 0) return t`Risk: only new tasks are added; nothing already in Todoist changes.`;
+  if (removed === 0) return t`Risk: changed tasks get the new title, details or date.`;
+  const deleted = removed === 1 ? t`the removed task is deleted` : t`removed tasks are deleted`;
+  return changed === 0 ? t`Risk: ${deleted}.` : t`Risk: changed tasks get the new title, details or date, and ${deleted}.`;
 }
 
 /**
@@ -533,25 +542,26 @@ function withGist(content, description) {
 }
 
 const LEFT_ALONE = Object.freeze({
-  edited: "changed in Todoist since the plan made it",
-  done: "already completed",
-  removed: "removed from Todoist, so not added back",
-  unchecked: "no longer open, and I couldn't check why",
-  covered: "that day already has this activity in Todoist",
-  occupied: "its new day already has this activity in Todoist, so it isn't moved",
-  yours: "the plan didn't make it, so it stays as it is",
-  unconfirmed: "I couldn't confirm the plan made it, so it stays as it is",
-  unreadable: "part of the Todoist list couldn't be read, so I can't rule out a duplicate",
+  edited: t`changed in Todoist since the plan made it`,
+  done: t`already completed`,
+  removed: t`removed from Todoist, so not added back`,
+  unchecked: t`no longer open, and I couldn't check why`,
+  covered: t`that day already has this activity in Todoist`,
+  occupied: t`its new day already has this activity in Todoist, so it isn't moved`,
+  yours: t`the plan didn't make it, so it stays as it is`,
+  unconfirmed: t`I couldn't confirm the plan made it, so it stays as it is`,
+  unreadable: t`part of the Todoist list couldn't be read, so I can't rule out a duplicate`,
 });
 
 function describeCounts(changes) {
   const count = (action) => changes.filter((change) => change.action === action).length;
+  const [added, changed, removed] = ["create", "update", "delete"].map(count);
   const parts = [
-    count("create") > 0 ? `add ${count("create")} task${count("create") === 1 ? "" : "s"}` : null,
-    count("update") > 0 ? `change ${count("update")}` : null,
-    count("delete") > 0 ? `remove ${count("delete")}` : null,
+    added === 1 ? t`add ${added} task` : added > 1 ? t`add ${added} tasks` : null,
+    changed > 0 ? t`change ${changed}` : null,
+    removed > 0 ? t`remove ${removed}` : null,
   ].filter(Boolean);
-  return parts.join(", ").replace(/^./, (first) => first.toUpperCase());
+  return capital(parts.join(", "));
 }
 
 /**
@@ -559,6 +569,7 @@ function describeCounts(changes) {
  * that isn't one changes nothing. A proposal that is stale (Todoist changed
  * since), superseded or already done is refused or reported, never redone.
  *
+ * @param language the one the user reads, for `telegramText`; what the plan keeps is in English
  * @returns `{ status, record, telegramText }`
  */
 export async function applyReconciliation({
@@ -572,10 +583,12 @@ export async function applyReconciliation({
   retryDelaysMs,
   timezone = WEEKLY_PLAN_TIMEZONE,
   lockWaitMs = 0,
+  language = "en",
 }) {
   if (!readYes(replyText, YES_TO.change)) {
     return { status: "not_approved", record: null, telegramText: null };
   }
+  const forUser = (work) => inLanguage(language, work);
   return store.withPlanLock(
     planId,
     async () => {
@@ -583,20 +596,29 @@ export async function applyReconciliation({
       const records = document.reconciliations ?? [];
       let record = records.find((entry) => entry.id === proposalId);
       if (!record) throw new Error(`Weekly plan ${planId} has no proposal ${proposalId}.`);
-      const week = formatWeekLabel(document.weekStart);
       if (["applied", "applied_with_errors", "failed"].includes(record.status)) {
-        const head = record.interrupted ? "That approval was interrupted, and the newer comparison took its place, so nothing more was changed." : "Those changes were already made.";
-        return { status: record.status, record, telegramText: `${head}\n\n${formatReconciliationSummary(document, record)}` };
+        return {
+          status: record.status,
+          record,
+          telegramText: forUser(() => {
+            const head = record.interrupted ? t`That approval was interrupted, and the newer comparison took its place, so nothing more was changed.` : t`Those changes were already made.`;
+            return `${head}\n\n${formatReconciliationSummary(document, record)}`;
+          }),
+        };
       }
       if (record.status !== "proposed" && record.status !== "applying") {
-        return { status: record.status, record, telegramText: `That proposal for ${week} is no longer open (${record.status}), so nothing was changed. Ask me again and I'll compare the tasks afresh.` };
+        return {
+          status: record.status,
+          record,
+          telegramText: forUser(() => `${t`That proposal for ${formatWeekLabel(document.weekStart)} is no longer open (${CLOSED[record.status]?.() ?? record.status}), so nothing was changed.`} ${askAgain()}`),
+        };
       }
       if (digestChanges(record.changes) !== record.digest) {
         throw new Error(`Proposal ${proposalId} of ${planId} changed after it was shown; nothing was changed.`);
       }
       const unsupported = [...new Set(record.changes.map((change) => ACTION_METHODS[change.action]))].filter((method) => typeof todoist[method] !== "function");
       if (unsupported.length > 0) {
-        return { status: record.status, record, telegramText: `Todoist can't make all of these changes from here (${unsupported.join(", ")} is missing), so nothing was changed.` };
+        return { status: record.status, record, telegramText: forUser(() => t`Todoist can't make all of these changes from here (${unsupported.join(", ")} is missing), so nothing was changed.`) };
       }
       const base = reconciliationBase(document);
       const readOpen = async () => {
@@ -605,7 +627,7 @@ export async function applyReconciliation({
       };
       let { open, error } = await readOpen();
       if (error) {
-        return { status: record.status, record, telegramText: `I couldn't read Todoist just now, so nothing was changed: ${shorten(error.message)}` };
+        return { status: record.status, record, telegramText: forUser(() => t`I couldn't read Todoist just now, so nothing was changed: ${retell(shorten(error.message))}`) };
       }
       const save = (next) => {
         document = store.writePlan({ ...document, updatedAt: toIso(now()), reconciliations: (document.reconciliations ?? []).map((entry) => (entry.id === next.id ? next : entry)) });
@@ -621,7 +643,7 @@ export async function applyReconciliation({
           return {
             status: "stale",
             record,
-            telegramText: [`Todoist changed since I proposed this, so nothing was changed:`, ...stale.map((reason) => `• ${reason}`), "", "Ask me again and I'll compare the tasks afresh."].join("\n"),
+            telegramText: forUser(() => [t`Todoist changed since I proposed this, so nothing was changed:`, ...stale.map((reason) => `• ${retell(reason)}`), "", askAgain()].join("\n")),
           };
         }
         save({ ...record, status: "applying", approvedAt: toIso(now()) });
@@ -634,7 +656,7 @@ export async function applyReconciliation({
         if (previous?.status === "in_progress") {
           const reread = await readOpen();
           if (reread.error) {
-            save({ ...record, outcomes: { ...record.outcomes, [change.id]: { status: "failed", error: `Couldn't check whether it was already made: ${shorten(reread.error.message)}` } } });
+            save({ ...record, outcomes: { ...record.outcomes, [change.id]: { status: "failed", error: t`Couldn't check whether it was already made: ${shorten(reread.error.message)}` } } });
             continue;
           }
           open = reread.open;
@@ -649,7 +671,7 @@ export async function applyReconciliation({
         if (resumed) {
           const reasons = staleReasons(record, open, today(now, timezone), [change]);
           if (reasons.length > 0) {
-            save({ ...record, outcomes: { ...record.outcomes, [change.id]: { status: "failed", error: `Not made: ${reasons[0]}` } } });
+            save({ ...record, outcomes: { ...record.outcomes, [change.id]: { status: "failed", error: t`Not made: ${reasons[0]}` } } });
             continue;
           }
         }
@@ -682,20 +704,25 @@ export async function applyReconciliation({
       save(finishRecord(document, record, toIso(now())));
       const { status } = record;
       document = store.writePlan({ ...document, history: [...document.history, { at: toIso(now()), event: "reconciliation-finished", reconciliation: record.id, status }] });
-      return { status, record, telegramText: formatReconciliationSummary(document, record) };
+      return { status, record, telegramText: forUser(() => formatReconciliationSummary(document, record)) };
     },
     { waitMs: lockWaitMs },
   );
 }
+
+const askAgain = () => t`Ask me again and I'll compare the tasks afresh.`;
+/** What became of a proposal that can't be approved any more. */
+const CLOSED = Object.freeze({ superseded: () => t`a newer one took its place`, stale: () => t`Todoist had changed`, declined: () => t`you said no to it` });
 
 /**
  * Closes a proposal the user turned down, or what is left of an approved one
  * that was cut off, so it no longer waits. Nothing in Todoist changes, and
  * what they turned down comes back only in a new proposal.
  *
+ * @param language the one the user reads, for `telegramText`
  * @returns `{ status, telegramText }`
  */
-export async function declineReconciliation({ store, planId, proposalId, now = () => new Date(), lockWaitMs = 0 }) {
+export async function declineReconciliation({ store, planId, proposalId, now = () => new Date(), lockWaitMs = 0, language = "en" }) {
   const of = (document) => (document.reconciliations ?? []).find((entry) => entry.id === proposalId);
   let was;
   const document = await store.mutatePlan(
@@ -715,18 +742,24 @@ export async function declineReconciliation({ store, planId, proposalId, now = (
     },
     { waitMs: lockWaitMs },
   );
-  const { changes, outcomes } = of(document);
-  const line = (change) => `• ${shortWeekday(change.date)} ${change.action === "create" ? change.payload.content : change.before.content}`;
-  if (was.status === "proposed") return { status: "declined", telegramText: "OK, the tasks stay as they are." };
+  return inLanguage(language, () => describeDeclined(document, was, of(document)));
+}
+
+/** @param was the proposal as it was when the user said no, `record` as it is now */
+function describeDeclined(document, was, record) {
+  const { changes, outcomes } = record;
+  const line = (change) => `• ${capital(shortWeekday(change.date))} ${change.action === "create" ? change.payload.content : change.before.content}`;
+  if (was.status === "proposed") return { status: "declined", telegramText: t`OK, the tasks stay as they are.` };
   const made = changes.filter((change) => outcomes[change.id]?.status === "done");
-  if (was.status !== "applying") return { status: was.status, telegramText: made.length > 0 ? `Those changes were already made.\n\n${formatReconciliationSummary(document, of(document))}` : "OK, nothing was changed." };
+  if (was.status !== "applying") return { status: was.status, telegramText: made.length > 0 ? `${t`Those changes were already made.`}\n\n${formatReconciliationSummary(document, record)}` : t`OK, nothing was changed.` };
   const unsure = changes.filter((change) => was.outcomes[change.id]?.status === "in_progress");
+  const did = { create: t`added`, update: t`changed`, delete: t`removed` };
   return {
     status: "declined",
     telegramText: [
-      "OK, the rest stays as it is.",
-      ...(made.length > 0 ? ["", "Already made:", ...made.map((change) => `${line(change)}: ${{ create: "added", update: "changed", delete: "removed" }[change.action]}`)] : []),
-      ...(unsure.length > 0 ? ["", "Cut off before Todoist answered, so please check:", ...unsure.map(line)] : []),
+      t`OK, the rest stays as it is.`,
+      ...(made.length > 0 ? ["", t`Already made:`, ...made.map((change) => `${line(change)}: ${did[change.action]}`)] : []),
+      ...(unsure.length > 0 ? ["", t`Cut off before Todoist answered, so please check:`, ...unsure.map(line)] : []),
     ].join("\n"),
   };
 }
@@ -756,18 +789,19 @@ export function openReconciliations(documents, { today: todayDate, isBusy = () =
 
 /** An open change (openReconciliations) for the user: what it is, how it stands, and what they can answer (null when there is nothing to). */
 export function describeOpenReconciliation({ document, record, state }, { timezone = WEEKLY_PLAN_TIMEZONE } = {}) {
-  const change = `A change to the weekly plan for ${formatWeekLabel(document.weekStart)}`;
+  const change = t`A change to the weekly plan for ${formatWeekLabel(document.weekStart)}`;
   if (state === "running") return { summary: change, detail: "It is being made right now.", action: null };
-  const summary = `${change}: ${record.summary.length > 0 ? record.summary.join(" · ") : describeCounts(record.changes)}`;
+  const summary = `${change}: ${record.summary.length > 0 ? inWords(record.summary) : describeCounts(record.changes)}`;
   const when = (iso) => formatLocalDateTime(iso, timezone);
   if (state === "waiting") {
-    return { summary, detail: `It has waited for your approval since ${when(record.createdAt)}.`, action: "Reply Approve to make it, or No to leave the tasks as they are." };
+    return { summary, detail: t`It has waited for your approval since ${when(record.createdAt)}.`, action: t`Reply Approve to make it, or No to leave the tasks as they are.` };
   }
   const done = record.changes.filter((entry) => record.outcomes?.[entry.id]?.status === "done").length;
+  const all = record.changes.length;
   return {
     summary,
-    detail: `You approved it at ${when(record.approvedAt)}, and it was cut off with ${done} of ${record.changes.length} task${record.changes.length === 1 ? "" : "s"} done.`,
-    action: "Reply Approve to make the rest, or No to leave it.",
+    detail: all === 1 ? t`You approved it at ${when(record.approvedAt)}, and it was cut off with ${done} of ${all} task done.` : t`You approved it at ${when(record.approvedAt)}, and it was cut off with ${done} of ${all} tasks done.`,
+    action: t`Reply Approve to make the rest, or No to leave it.`,
   };
 }
 
@@ -797,23 +831,23 @@ export function staleReasons(record, open, todayDate, changes = record.changes) 
     const day = shortWeekday(change.date);
     const passed = passedDay(change, todayDate);
     if (passed) {
-      reasons.push(`${shortWeekday(passed)}: that day has passed.`);
+      reasons.push(t`${shortWeekday(passed)}: that day has passed.`);
       continue;
     }
     if (change.action === "create") {
       const duplicate = findTodoistDuplicates(change.payload, possibleTwins(change, without(open, new Set(change.sameDay))));
       const same = duplicate.matches.find((match) => String(match.dueDate ?? "").slice(0, 10) === change.date || match.recurring);
       const covering = newcomerOn(change, open, own);
-      if (same || covering) reasons.push(`${day}: ${(covering ?? same).content} is in Todoist now.`);
-      else if (duplicate.unreadableEntries > 0) reasons.push("Part of the Todoist task list couldn't be read, so a duplicate couldn't be ruled out.");
+      if (same || covering) reasons.push(t`${day}: ${(covering ?? same).content} is in Todoist now.`);
+      else if (duplicate.unreadableEntries > 0) reasons.push(t`Part of the Todoist task list couldn't be read, so a duplicate couldn't be ruled out.`);
       continue;
     }
     const task = open.get(change.taskId);
-    if (!task) reasons.push(`${shortWeekday(change.before.due)}: ${change.before.content} is no longer open.`);
-    else if (!untouched(task, change.before, parents)) reasons.push(`${shortWeekday(change.before.due)}: ${change.before.content} was changed.`);
+    if (!task) reasons.push(t`${shortWeekday(change.before.due)}: ${change.before.content} is no longer open.`);
+    else if (!untouched(task, change.before, parents)) reasons.push(t`${shortWeekday(change.before.due)}: ${change.before.content} was changed.`);
     else if (change.action === "update") {
       const covering = newcomerOn(change, open, own);
-      if (covering) reasons.push(`${day}: ${covering.content} is in Todoist now.`);
+      if (covering) reasons.push(t`${day}: ${covering.content} is in Todoist now.`);
     }
   }
   return reasons;
@@ -852,7 +886,7 @@ async function alreadyDone(change, open, todoist) {
   if (state === "gone") return { status: "done", recovered: true, taskId: change.taskId };
   return {
     status: "failed",
-    error: state === "done" ? `Not made: ${change.before.content} was completed in Todoist.` : `Couldn't check whether ${change.before.content} was already removed.`,
+    error: state === "done" ? t`Not made: ${change.before.content} was completed in Todoist.` : t`Couldn't check whether ${change.before.content} was already removed.`,
   };
 }
 
@@ -946,8 +980,8 @@ export function closeInterruptedReconciliations(document, now, { declined = null
     if (record.status !== "applying" || (declined && record.id !== declined)) continue;
     const outcomes = { ...record.outcomes };
     for (const change of record.changes) {
-      if (outcomes[change.id]?.status === "in_progress") outcomes[change.id] = { status: "failed", error: "Cut off before Todoist answered, so it may or may not have been made." };
-      else if (!outcomes[change.id]) outcomes[change.id] = { status: "failed", error: declined ? "Not made: you said no to the rest." : "Not made: the run was cut off." };
+      if (outcomes[change.id]?.status === "in_progress") outcomes[change.id] = { status: "failed", error: t`Cut off before Todoist answered, so it may or may not have been made.` };
+      else if (!outcomes[change.id]) outcomes[change.id] = { status: "failed", error: declined ? t`Not made: you said no to the rest.` : t`Not made: the run was cut off.` };
     }
     const closed = finishRecord(next, { ...record, outcomes, ...(declined ? {} : { interrupted: true }) }, at);
     next = {
@@ -999,12 +1033,12 @@ export function formatReconciliationSummary(document, record) {
   const week = formatWeekLabel(document.weekStart);
   const done = record.changes.filter((change) => record.outcomes[change.id]?.status === "done");
   const failed = record.changes.filter((change) => record.outcomes[change.id]?.status === "failed");
-  const title = record.status === "applied" ? "Changed the weekly plan's tasks" : record.status === "applied_with_errors" ? "Changed the weekly plan's tasks, with errors" : "Couldn't change the weekly plan's tasks";
-  const lines = [`${title} · ${week}`, `Done: ${done.length} · Failed: ${failed.length}`];
+  const title = record.status === "applied" ? t`Changed the weekly plan's tasks` : record.status === "applied_with_errors" ? t`Changed the weekly plan's tasks, with errors` : t`Couldn't change the weekly plan's tasks`;
+  const lines = [`${title} · ${week}`, `${t`Done: ${done.length}`} · ${t`Failed: ${failed.length}`}`];
   for (const change of failed) {
-    lines.push(`- ${shortWeekday(change.date)} ${change.action === "create" ? change.payload.content : change.before.content}: ${record.outcomes[change.id].error}`);
+    lines.push(`- ${capital(shortWeekday(change.date))} ${change.action === "create" ? change.payload.content : change.before.content}: ${retell(record.outcomes[change.id].error)}`);
   }
-  if (failed.length > 0) lines.push("", "Failed changes are not retried. Ask me to look again if you want them made.");
+  if (failed.length > 0) lines.push("", t`Failed changes are not retried. Ask me to look again if you want them made.`);
   return lines.join("\n");
 }
 

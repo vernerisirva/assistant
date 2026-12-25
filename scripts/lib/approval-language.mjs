@@ -48,7 +48,7 @@ const setOf = (...phrases) => new Set(phrases.join("|").split("|").map(withoutDo
 const whole = (...bodies) => new RegExp(`^(?:${bodies.map(withoutDots).join("|")})$`, "u");
 
 const YES_FI = setOf(
-  "joo|juu|jep|jeps|jees|jess|kyllä|kyl|kyl maar|no kyllä|no kyl maar|no totta kai|no tottakai|totta kai|tottakai|tietysti|tietenkin|todellakin|ehdottomasti|selvä|okei|hyvä on|hyväksyn|hyväksyn sen|hyväksyn tämän|hyväksytty|hyväksytään|vahvistan|vahvistettu|haluan|haluun|voit|saat|se on ok|tämä on ok|tää on ok",
+  "joo|juu|jep|jeps|jees|jess|kyllä|kyl|kyl maar|no kyllä|no kyl maar|no totta kai|no tottakai|totta kai|tottakai|tietysti|tietenkin|todellakin|ehdottomasti|selvä|okei|hyvä on|hyväksyn|hyväksyn sen|hyväksyn tämän|hyväksy|hyväksy se|hyväksy tämä|hyväksytty|hyväksytään|vahvistan|vahvistettu|haluan|haluun|voit|saat|se on ok|tämä on ok|tää on ok",
   "tee se|tee vaan|tee niin|tee noin|tee näin|tee toi|tee tuo|tee tämä|tee tää|tehdään niin|tehdään noin|tehdään näin|niin tehdään|noin tehdään|näin tehdään|tehdään se|otetaan se|otetaan tämä|otetaan tää|toteuta|toteuta se|toteuta vaan|jatka|anna mennä|anna palaa|hoida|hoida homma|lyö lukkoon|siitä vaan|mee vaan|mene vaan|mennään vaan|menoksi|sinne vaan|laita vaan|pistä vaan|laita menemään|pistä menemään|näillä mennään|mennään näillä|näin mennään|mennään näin|sillä mennään|mennään sillä|tällä mennään|mennään tällä",
   "käy|käy hyvin|käy oikein hyvin|käy mulle|käy minulle|mulle käy|se käy|tämä käy|tää käy|se käy hyvin|se käy oikein hyvin|kelpaa|kelpaa hyvin|kelpaa mulle|sopii|sopii hyvin|sopii mainiosti|sopii mulle|sopii minulle|mulle sopii|se sopii|se sopii hyvin|passaa|passaa mulle|mulle passaa|toimii|toimii hyvin|toimii mulle|toimii minulle",
   "just noin|juuri noin|juurikin noin|just näin|juuri näin|juurikin näin|just niin|juuri niin|juurikin niin|just sitä|sitä just|juuri sitä|just sitä halusin|sitä just halusin|juuri sitä halusin",
@@ -58,7 +58,7 @@ const YES = setOf(
   "go|go ahead|go ahead with it|go ahead with that|go for it|go on|go on then|crack on|proceed|do it|do so|do that|please do|lets|lets do it|lets do that|lets go|lets go with that|lets go with it|make it happen|you can|you may|you can do that|save away|good to go|ship it",
   "fine|thats fine|that is fine|all good|good by me|good with me|ok by me|ok with me|ok for me|okay by me|okay with me|okay for me|fine by me|fine with me|all good from my side|good from my side|that works|works for me|that works for me|sounds like a plan",
   "exactly|exactly that|exactly like that|thats exactly it|thats the one|thats right|thats exactly right|thats correct|spot on|thats spot on|thats what i want|thats what i wanted|thats what i meant|correct|id like that|id love that|im happy with that|im happy with it|im happy with this|im fine with that|im ok with that|im good with that|that would be great|that would be lovely|that would be perfect",
-  "ja|japp|jepp|jajamän|jajamensan|jo|jodå|jadå|jo men visst|jo men absolut|jo men det är klart|jo men det låter bra|javisst|visst|absolut|självklart|såklart|det är klart|klart det|gärna|gärna det|okej|okei|oki|oki doki|okidoki|det är ok|det är okej|det är ok för mig|det är okej för mig|ok för mig|okej för mig|godkänt|godkänd|godkänns|godkänner|jag godkänner|jag godkänner det|jag godkänner det här",
+  "ja|japp|jepp|jajamän|jajamensan|jo|jodå|jadå|jo men visst|jo men absolut|jo men det är klart|jo men det låter bra|javisst|visst|absolut|självklart|såklart|det är klart|klart det|gärna|gärna det|okej|okei|oki|oki doki|okidoki|det är ok|det är okej|det är ok för mig|det är okej för mig|ok för mig|okej för mig|godkänn|godkänn det|godkänn den|godkänn det här|godkänt|godkänd|godkänns|godkänner|jag godkänner|jag godkänner det|jag godkänner det här",
   "kör|kör på|kör på det|kör bara|kör du|kör hårt|kör vi|då kör vi|så kör vi|nu kör vi|vi kör|vi kör på det|det kör vi på|gör det|gör det du|gör så|vi gör så|så gör vi|då gör vi så|då gör vi det|vi gör det|det gör vi|det kan du göra|det får du|det får du gärna|det vill jag|det vill jag gärna|fixa det|in med den|in med det|sätt in den|sätt in det",
   "det går bra|det går jättebra|det går fint|det funkar|det funkar bra|det funkar fint|det funkar utmärkt|det funkar för mig|funkar för mig|det blir bra|blir bra|det blir jättebra|det blir toppen|det blir perfekt|det blir bra så|det stämmer|det stämmer bra|helt rätt|det är rätt|det är helt rätt|precis|precis så|exakt|exakt så|så vill jag ha det|precis så vill jag ha det",
   ...YES_FI,
@@ -119,12 +119,12 @@ export const YES_TO = Object.freeze({
   change: setOf(
     "change it|change them|make the change|make the changes|make these changes|make those changes|do the changes|approve the changes|i approve the changes",
     "ändra det|ändra den|ändra dem|ändra dom|gör ändringen|gör ändringarna|godkänn ändringarna|jag godkänner ändringarna",
-    "muuta se|muuta ne|tee muutos|tee muutokset|tee ne|hyväksyn muutokset|hyväksyn muutoksen",
+    "muuta se|muuta ne|tee muutos|tee muutokset|tee ne|hyväksy muutokset|hyväksyn muutokset|hyväksyn muutoksen",
   ),
   create: setOf(
     "create it|create them|create these|create them all|create the plan|create the tasks|add them|add them all|add the tasks|put them in|put them in todoist|i approve the plan|approve the plan",
-    "skapa den|skapa dem|skapa dom|skapa planen|skapa uppgifterna|lägg in den|lägg in det|lägg in dem|lägg in dom|lägg in uppgifterna|lägg till dem|jag godkänner planen",
-    "luo se|luo ne|luo vaan|luo tehtävät|luo suunnitelma|lisää ne|lisää vaan|lisää tehtävät|laita ne todoistiin|hyväksyn suunnitelman",
+    "skapa den|skapa dem|skapa dom|skapa planen|skapa uppgifterna|lägg in den|lägg in det|lägg in dem|lägg in dom|lägg in uppgifterna|lägg till dem|godkänn planen|jag godkänner planen",
+    "luo se|luo ne|luo vaan|luo tehtävät|luo suunnitelma|lisää ne|lisää vaan|lisää tehtävät|laita ne todoistiin|hyväksy suunnitelma|hyväksyn suunnitelman",
   ),
 });
 

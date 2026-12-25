@@ -1,4 +1,5 @@
 import { redactSensitiveText } from "./redact.mjs";
+import { t } from "./wording.mjs";
 
 export const TODOIST_API_BASE_URL = "https://api.todoist.com/api/v1";
 /** Without a limit of its own a request may wait for minutes, and whatever sent it hangs with it. */
@@ -48,11 +49,11 @@ export function createTodoistClient({
 } = {}) {
   const credential = String(token ?? "").trim();
   if (!credential) {
-    throw new Error("TODOIST_API_TOKEN is required for Todoist access.");
+    throw new Error(t`TODOIST_API_TOKEN is required for Todoist access.`);
   }
   // A header can't hold a line break, and the error for one quotes the whole value.
   if (/[^\x21-\x7e]/.test(credential)) {
-    throw new Error("TODOIST_API_TOKEN holds a space, a line break or a character no token has, so it was not used. Copy it into .env again.");
+    throw new Error(t`TODOIST_API_TOKEN holds a space, a line break or a character no token has, so it was not used. Copy it into .env again.`);
   }
   if (typeof fetchImpl !== "function") {
     throw new Error("A fetch implementation is required for Todoist access.");
@@ -89,9 +90,7 @@ export function createTodoistClient({
     }
     if (!response.ok) {
       const details = redactSensitiveText(await response.text().catch(() => ""), [credential]);
-      throw new Error(
-        `Todoist API request failed: ${response.status}${details ? ` ${details}` : ""}`,
-      );
+      throw new Error(t`Todoist API request failed: ${[response.status, details].filter(Boolean).join(" ")}`);
     }
 
     if (response.status === 204) return true;
@@ -115,23 +114,23 @@ export function createTodoistClient({
       if (Array.isArray(response)) return [...entries, ...response];
       if (!Array.isArray(response?.results)) {
         if (page === 0) return response;
-        throw new Error(`Todoist returned an unreadable page of ${name}, so the ${name.replace(/s$/, "")} list is incomplete.`);
+        throw new Error(t`Todoist returned an unreadable page of ${name}, so the list is incomplete.`);
       }
       entries.push(...response.results);
       cursor = response.next_cursor;
       if (!cursor) return entries;
     }
-    throw new Error(`Todoist has more than ${TODOIST_MAX_TASK_PAGES * TODOIST_TASK_PAGE_LIMIT} matching ${name}, so the list could not be read completely.`);
+    throw new Error(t`Todoist has more than ${TODOIST_MAX_TASK_PAGES * TODOIST_TASK_PAGE_LIMIT} matching ${name}, so the list could not be read completely.`);
   }
 
   return {
     getProjects() {
-      return readAll("/projects", {}, "projects");
+      return readAll("/projects", {}, t`projects`);
     },
     /** Whose account it is: only the id, which tells the user's own tasks from what others have to do. */
     async getUser() {
       const user = await request("/user");
-      if (!user?.id) throw new Error("Todoist didn't say whose account it is.");
+      if (!user?.id) throw new Error(t`Todoist didn't say whose account it is.`);
       return { id: String(user.id) };
     },
     async getProject(projectId) {
@@ -139,7 +138,7 @@ export function createTodoistClient({
       return request(`/projects/${encodeURIComponent(projectId)}`);
     },
     getTasks({ filter, projectId, sectionId, label } = {}) {
-      return filter ? readAll("/tasks/filter", { query: filter }, "tasks") : readAll("/tasks", { project_id: projectId, section_id: sectionId, label }, "tasks");
+      return filter ? readAll("/tasks/filter", { query: filter }, t`tasks`) : readAll("/tasks", { project_id: projectId, section_id: sectionId, label }, t`tasks`);
     },
     /** Everything completed from `since` up to `until`, both UTC moments. A list that can't be read completely fails. */
     async getCompletedTasks({ since, until }) {
@@ -215,6 +214,7 @@ function requireTaskId(taskId) {
 }
 
 function noAnswer(method, timeoutMs) {
-  const unknown = method === "GET" ? "" : ", so it isn't known whether the change was made";
-  return Object.assign(new Error(`Todoist didn't answer within ${timeoutMs / 1000} seconds${unknown}.`), { name: "TimeoutError" });
+  const seconds = timeoutMs / 1000;
+  const message = method === "GET" ? t`Todoist didn't answer within ${seconds} seconds.` : t`Todoist didn't answer within ${seconds} seconds, so it isn't known whether the change was made.`;
+  return Object.assign(new Error(message), { name: "TimeoutError" });
 }

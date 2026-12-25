@@ -258,7 +258,7 @@ describe("createTodoistClient", () => {
       token: "todoist-secret",
       fetchImpl: async () => jsonResponse(page++ === 0 ? { results: [], next_cursor: "c1" } : { error: "oops" }),
     });
-    await assert.rejects(broken.getTasks({}), /task list is incomplete/);
+    await assert.rejects(broken.getTasks({}), /page of tasks, so the list is incomplete/);
   });
 
   it("creates a task with an idempotency key", async () => {

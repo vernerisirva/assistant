@@ -88,7 +88,7 @@ describe("no to a change of an applied weekly plan", () => {
       assert.equal(states()[index], "declined");
       assert.equal(waiting("2026-10-26T10:00:00.000Z"), NOTHING);
       const late = await answer("Approve", proposalId);
-      assert.match(late.telegramText, /^That proposal for 26 Oct–1 Nov is no longer open \(declined\), so nothing was changed\./);
+      assert.match(late.telegramText, /^That proposal for 26 Oct–1 Nov is no longer open \(you said no to it\), so nothing was changed\./);
     }
     assert.deepEqual(inTodoist(), ["gym:mon", "gym:thu"]);
   });

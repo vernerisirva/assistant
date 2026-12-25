@@ -5,7 +5,7 @@
  * A Finnish month is in the form a date has, "12. tammikuuta". A word is read in any case, whole or short as calendars
  * write it, and one that only begins like a name ("decimeters", "junior") is none.
  */
-import { capital, currentLanguage } from "./wording.mjs";
+import { capital, currentLanguage, retell, t } from "./wording.mjs";
 
 export const MONTH_NAMES = Object.freeze({
   en: ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"],
@@ -41,11 +41,9 @@ export function weekdayOf(word) {
 }
 
 const SHORT_MONTHS = MONTH_NAMES.en.map((name) => capital(name.slice(0, 3)));
-const SHORT_WEEKDAYS = {
-  en: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-  sv: ["mån", "tis", "ons", "tors", "fre", "lör", "sön"],
-  fi: ["ma", "ti", "ke", "to", "pe", "la", "su"],
-};
+// Texts like any other, as a stored one may name a day.
+const SHORT_WEEKDAYS = [t`Mon`, t`Tue`, t`Wed`, t`Thu`, t`Fri`, t`Sat`, t`Sun`];
+const FULL_WEEKDAYS = [t`Monday`, t`Tuesday`, t`Wednesday`, t`Thursday`, t`Friday`, t`Saturday`, t`Sunday`];
 
 /** A YYYY-MM-DD day: "1 Mar 2027", "1 mars 2027", "1.3.2027". */
 export function dayText(date, { withYear = true } = {}) {
@@ -62,7 +60,10 @@ export const daysText = (from, to) => [from, to].map((date) => dayText(date, { w
 const weekdayIndex = (date) => (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
 
 /** "Thu", "tors", "to" for a YYYY-MM-DD day. */
-export const weekdayText = (date) => SHORT_WEEKDAYS[currentLanguage()][weekdayIndex(date)];
+export const weekdayText = (date) => retell(SHORT_WEEKDAYS[weekdayIndex(date)]);
+
+/** "Thursday", "torsdag", "torstai" for a YYYY-MM-DD day. */
+export const weekdayName = (date) => retell(FULL_WEEKDAYS[weekdayIndex(date)]);
 
 const clockText = (time) => ({ en: `, ${time}`, sv: ` kl. ${time.replace(":", ".")}`, fi: ` klo ${time.replace(":", ".")}` })[currentLanguage()];
 
@@ -86,6 +87,6 @@ export function timeText(iso, { timezone, withWeekday = false }) {
 export function momentText(iso, { timezone }) {
   const { day, time } = onClock(iso, { timezone });
   const date = dayText(day, { withYear: false });
-  const [en, sv, fi] = Object.values(WEEKDAY_NAMES).map((names) => names[weekdayIndex(day)]);
-  return { en: `${time} on ${capital(en)} ${date}`, sv: `${sv} ${date}${clockText(time)}`, fi: `${fi}na ${date}${clockText(time)}` }[currentLanguage()];
+  const weekday = weekdayName(day);
+  return { en: `${time} on ${weekday} ${date}`, sv: `${weekday} ${date}${clockText(time)}`, fi: `${weekday}na ${date}${clockText(time)}` }[currentLanguage()];
 }

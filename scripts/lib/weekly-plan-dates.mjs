@@ -4,7 +4,8 @@
  * can never shift a calendar day.
  */
 
-import { daysText } from "./date-words.mjs";
+import { daysText, weekdayName as fullWeekday, weekdayText } from "./date-words.mjs";
+import { listed } from "./wording.mjs";
 
 export const WEEKDAYS = Object.freeze(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]);
 export const MONTHS = Object.freeze(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]);
@@ -32,19 +33,20 @@ export function weekdayIndex(date) {
   return (new Date(`${date}T00:00:00.000Z`).getUTCDay() + 6) % 7;
 }
 
+/** "Monday", in the language of now (wording.mjs): in English for whatever is stored. */
 export function weekdayName(date) {
-  return capitalize(WEEKDAYS[weekdayIndex(date)]);
+  assertIsoDate(date);
+  return fullWeekday(date);
 }
 
+/** "Mon", in the language of now. */
 export function shortWeekday(date) {
-  return weekdayName(date).slice(0, 3);
+  assertIsoDate(date);
+  return weekdayText(date);
 }
 
-/** "Mon, Tue and Wed". */
-export function weekdayList(dates) {
-  const days = dates.map(shortWeekday);
-  return days.length < 2 ? days.join("") : `${days.slice(0, -1).join(", ")} and ${days.at(-1)}`;
-}
+/** "Mon, Tue and Wed", in the language of now. */
+export const weekdayList = (dates) => listed(dates.map(shortWeekday));
 
 export function weekDates(weekStart) {
   if (weekdayIndex(weekStart) !== 0) throw new Error(`Weekly plan must start on a Monday: ${weekStart}`);
@@ -76,9 +78,4 @@ export function assertIsoDate(date) {
   if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== date) {
     throw new Error(`Invalid date: ${date}`);
   }
-}
-
-function capitalize(value) {
-  const text = String(value);
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }

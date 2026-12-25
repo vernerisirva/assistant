@@ -10,6 +10,7 @@
 import { dayMentioned } from "./golf-words.mjs";
 import { canBeAbout, saysDaysOffLast } from "./lasting-words.mjs";
 import { resolvePlanDay } from "./weekly-plan-dates.mjs";
+import { listed, retell, t } from "./wording.mjs";
 
 const WEEKDAYS = Object.freeze(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]);
 const NAMES = Object.freeze({ gym: "gym", stretch: "stretching", mealPrep: "cooking" });
@@ -61,18 +62,17 @@ export const roomIn = (daysOff, activity) => WEEKDAYS.length - (daysOff?.[activi
 /** The dates of a week that an activity stays off. */
 export const datesOff = (daysOff, activity, weekStart) => (daysOff?.[activity] ?? []).map((day) => resolvePlanDay(day, weekStart));
 
-const capitalized = (text) => `${text[0].toUpperCase()}${text.slice(1)}`;
-const joined = (words) => (words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : words.join(""));
-const named = (days, ending) => joined(days.map((day) => `${capitalized(day)}${ending}`));
+const ONE_DAY = Object.freeze([t`Monday`, t`Tuesday`, t`Wednesday`, t`Thursday`, t`Friday`, t`Saturday`, t`Sunday`]);
+const EVERY_WEEK = Object.freeze([t`Mondays`, t`Tuesdays`, t`Wednesdays`, t`Thursdays`, t`Fridays`, t`Saturdays`, t`Sundays`]);
+const named = (days, names) => listed(days.map((day) => retell(names[WEEKDAYS.indexOf(day)])));
+const NONE_ON = Object.freeze({ gym: (days) => t`no gym on ${days}`, stretch: (days) => t`no stretching on ${days}`, mealPrep: (days) => t`no cooking on ${days}` });
+const ON_ANY_DAY = Object.freeze({ gym: t`gym on any day`, stretch: t`stretching on any day`, mealPrep: t`cooking on any day` });
 
-/** "no stretching on Mondays, stretching on any day"; `once` for one week: "no stretching on Monday". */
+/** "no stretching on Mondays, stretching on any day"; `once` for one week: "no stretching on Monday". In the language of now. */
 export const nameDaysOff = (daysOff, { once = false } = {}) =>
   Object.entries(daysOff ?? {})
-    .map(([activity, days]) => (days.length > 0 ? `no ${NAMES[activity]} on ${named(days, once ? "" : "s")}` : `${NAMES[activity]} on any day`))
+    .map(([activity, days]) => (days.length > 0 ? NONE_ON[activity](named(days, once ? ONE_DAY : EVERY_WEEK)) : retell(ON_ANY_DAY[activity])))
     .join(", ");
 
-/** The days off that a new number ended: ", Mondays too". */
-export const daysBack = (before, after, activity) => {
-  const back = (before?.daysOff?.[activity] ?? []).filter((day) => !after?.daysOff?.[activity]?.includes(day));
-  return back.length > 0 ? `, ${named(back, "s")} too` : "";
-};
+/** The days off that a new number ended, "Mondays and Fridays", or "". */
+export const daysBack = (before, after, activity) => named((before?.daysOff?.[activity] ?? []).filter((day) => !after?.daysOff?.[activity]?.includes(day)), EVERY_WEEK);
