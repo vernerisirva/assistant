@@ -218,6 +218,43 @@ describe("a followed First North share", { timeout: 60_000 }, () => {
       assert.match(world.chat.at(-1).text, /trading resumes/);
     }));
 
+  it("is halted a second time when trading had started again in between, also when only the company says so", async () =>
+    inStockWorld({}, async (world) => {
+      const id = world.follow(FIRST_NORTH);
+      await world.runsUntil("2026-12-14T10:10:00Z");
+      world.notices.firstNorth.push(byExchange, { ...byExchange, id: "h4", title: "Trading halt in Example AB is lifted", at: "2026-12-14T11:20:00Z" });
+      await world.runsUntil("2026-12-14T12:30:00Z");
+      world.releases.mfn.push({ ...byCompany, at: "2026-12-14T13:20:00Z" });
+      await world.runsUntil("2026-12-14T14:30:00Z");
+      const decisions = world.state(id).events.filter(({ type }) => type.startsWith("trading_"));
+      assert.deepEqual(decisions.map(({ type, sources }) => [type, ...sources.map(({ key }) => key)]), [["trading_suspension", "nasdaq-notices"], ["trading_resumed", "nasdaq-notices"], ["trading_suspension", "mfn"]]);
+      assert.match(world.chat.at(-1).text, /trading halted/);
+    }));
+
+  it("loses its observation status in a message of its own, also on the day it got it", async () =>
+    inStockWorld({}, async (world) => {
+      const id = world.follow(FIRST_NORTH);
+      await world.runsUntil("2026-12-14T10:10:00Z");
+      world.notices.firstNorth.push({ ...byExchange, title: "The shares in Example AB are given observation status" });
+      await world.runsUntil("2026-12-14T12:30:00Z");
+      world.releases.mfn.push({ ...byCompany, title: "The observation status of Example’s shares is removed", at: "2026-12-14T13:20:00Z" });
+      await world.runsUntil("2026-12-14T15:30:00Z");
+      assert.equal(world.state(id).events.filter(({ type }) => type === "observation_status").length, 2);
+      assert.equal(world.chat.length, 2);
+    }));
+
+  it("is halted again when the exchange says so on one day and the company two days later", async () =>
+    inStockWorld({}, async (world) => {
+      const id = world.follow(FIRST_NORTH);
+      await world.runsUntil("2026-12-14T10:10:00Z");
+      world.notices.firstNorth.push(byExchange);
+      await world.runsUntil("2026-12-16T10:10:00Z");
+      world.releases.mfn.push({ ...byCompany, at: "2026-12-16T10:40:00Z" });
+      await world.runsUntil("2026-12-16T12:30:00Z");
+      assert.equal(world.state(id).events.filter(({ type }) => type === "trading_suspension").length, 2);
+      assert.equal(world.chat.length, 2);
+    }));
+
   it("gets observation status in a message that doesn't call it a halt", async () =>
     inStockWorld({}, async (world) => {
       world.follow(FIRST_NORTH);

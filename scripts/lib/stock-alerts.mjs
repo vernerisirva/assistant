@@ -49,7 +49,7 @@ import { addDays, localDate } from "./contract-dates.mjs";
 import { lateText } from "./outbox.mjs";
 import { inQuietHours } from "./quiet-hours.mjs";
 import { ACCEPTED, GUIDANCE_TEXT, IMPORTANCE_LEVELS, THESIS_TEXT, analysisSources, metricLine, pageNumbers, pageText, refineLevel, sourceKey, validateAnalysis } from "./stock-analysis.mjs";
-import { isOfficial, periodName, reportIdentity, reportLabel, yearName } from "./stock-events.mjs";
+import { isObservationOver, isOfficial, periodName, reportIdentity, reportLabel, yearName } from "./stock-events.mjs";
 import { describeSecurity, isSameCompany } from "./stock-identity.mjs";
 import { formatTime, missingReport, monitorAuthorization, nextReportDate, sourceGaps, withFound } from "./stock-monitor.mjs";
 import { outageNews, outageRefs, outagesStand, renderOutages } from "./stock-outages.mjs";
@@ -401,7 +401,6 @@ const IMPORTANT_REASONS = {
 const ROUTINE_NOTICES =
   /\b(?:transactions? in own shares|share buy-?back transactions|repurchases? of (?:own )?shares during|återköp av (?:egna )?aktier under vecka|omien osakkeiden hankinta \d|total number of shares and votes|antal aktier och röster|osakkeiden ja äänten kokonaismäärä|osakkeiden kokonaismäärä)/i;
 const DEPARTURE = /\b(?:resign|steps? down|stepping down|leaves|leaving|to leave|depart|dismiss|lämnar|avgår|avgång|frånträd|entledig|eroaa|eroamaan|eronnut|jättää|irtisano)/i;
-const OBSERVATION_OVER = /(?:remov|lift|no longer|häv[sdt]|tas bort|borttag|upphör|poist|päätty)/i;
 const IMMEDIATE = /\b(?:with immediate effect|effective immediately|med omedelbar verkan|omedelbart|välittömästi)/i;
 const CRISIS_TYPES = { profit_warning: "a profit warning", insolvency: "insolvency proceedings", trading_suspension: "a trading halt", observation_status: "observation status", rights_issue: "a rights issue", delisting: "a delisting" };
 const ROUTINE_WHEN_REPEATED = new Set(["acquisition", "divestment", "major_order", "regulatory", "litigation"]);
@@ -441,7 +440,7 @@ export function triageEvent(event, { events = [] } = {}) {
     if (crisis) return { level: "critical", reason: `a management departure within three months of ${CRISIS_TYPES[crisis.type]} (${shortDate(new Date(eventTime(crisis)).toISOString().slice(0, 10))})` };
     return { level: "important", reason: IMMEDIATE.test(event.title) ? "a management departure with immediate effect" : "a management departure" };
   }
-  if (event.type === "observation_status" && OBSERVATION_OVER.test(event.title)) return { level: "important", reason: "the end of observation status" };
+  if (event.type === "observation_status" && isObservationOver(event.title)) return { level: "important", reason: "the end of observation status" };
   if (CRITICAL_TYPES[event.type]) return { level: "critical", reason: CRITICAL_TYPES[event.type] };
   if (ROUTINE_WHEN_REPEATED.has(event.type) && !event.insideInformation) {
     const similar = earlier(180, (other) => other.type === event.type);

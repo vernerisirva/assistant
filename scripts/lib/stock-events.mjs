@@ -455,6 +455,10 @@ const MARKET_DECISIONS = [
   ["observation_status", "critical", anyOf("observation (?:status|list|segment)", "observations(?:status|list|avdelning|segment)|obs-?lista", "tarkkailu(?:list|luettelo|merkin)")],
 ];
 const MARKET_DECISION_TYPES = new Set(MARKET_DECISIONS.map(([type]) => type));
+const UNDONE_BY = { trading_suspension: "trading_resumed", trading_resumed: "trading_suspension" };
+
+/** Whether a headline about observation status says that it is over. */
+export const isObservationOver = (title) => /(?:remov|lift|no longer|häv[sdt]|tas bort|borttag|upphör|poist|päätty)/i.test(title);
 
 /**
  * Event types from fixed words, most specific first. The prefilter level is a
@@ -682,8 +686,7 @@ function findTwin(events, candidate) {
     const eventOfficial = event.evidence === "official_disclosure" || event.evidence === "company_release";
     if (official && eventOfficial && candidate.type === event.type && candidate.language && event.language && candidate.language !== event.language && close(LANGUAGE_TWIN_MS) && (candidate.type !== "report" || maybeSameReport(candidate.report, event.report))) return event;
     if (official && eventOfficial && isFromAnother(candidate, event) && close(CHANNEL_WINDOW_MS) && maybeSameReport(candidate.report, event.report)) return event;
-    // One decision about the share, told by the exchange and, some hours before or after, by the company.
-    if (official && eventOfficial && MARKET_DECISION_TYPES.has(candidate.type) && candidate.type === event.type && isFromAnother(candidate, event) && close(DAY_MS)) return event;
+    if (official && eventOfficial && isFromAnother(candidate, event) && close(DAY_MS) && isSameDecision(candidate, event, events)) return event;
     if (!candidate.titleKey || candidate.titleKey !== event.titleKey || official !== eventOfficial) continue;
     // The same headline proves the same item only in narrow cases. An official release is the same one
     // when another channel (the exchange, a distributor) carries it within half an hour; from the same
@@ -693,6 +696,17 @@ function findTwin(events, candidate) {
     if (!official && close(REPEAT_WINDOW_MS) && differentPublisher(candidate, event)) return event;
   }
   return null;
+}
+
+/**
+ * Whether two items close in time tell of one decision about the share, as the exchange does and, some hours before or
+ * after, the company. A halt after trading had started again is another one, and so is the end of observation status.
+ */
+function isSameDecision(candidate, event, events) {
+  if (!MARKET_DECISION_TYPES.has(candidate.type) || candidate.type !== event.type) return false;
+  if (candidate.type === "observation_status" && isObservationOver(candidate.title) !== isObservationOver(event.title)) return false;
+  const [first, second] = [candidate.publishedAt, event.publishedAt].map((at) => Date.parse(at)).sort((one, other) => one - other);
+  return !events.some(({ type, publishedAt }) => type === UNDONE_BY[candidate.type] && Date.parse(publishedAt) > first && Date.parse(publishedAt) < second);
 }
 
 /** Whether two reports of one name are two after all: a year apart, or sent by one source in one language more than 24 hours apart. */
