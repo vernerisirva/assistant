@@ -32,10 +32,11 @@
  *
  * Nothing here calls a model or trades. Reading pages is the caller's job.
  */
-import { MONTH_NAMES } from "./date-words.mjs";
+import { MONTH_NAMES, dayText } from "./date-words.mjs";
 import { CURRENCIES } from "./stock-identity.mjs";
-import { canonicalUrl, decodeEntities, isOfficial, monthRange, periodName } from "./stock-events.mjs";
+import { canonicalUrl, decodeEntities, isOfficial, monthRange, periodName, periodText } from "./stock-events.mjs";
 import { cleanLine, comparableText, readsLikeInstructions } from "./text-safety.mjs";
+import { currentLanguage, retell, t } from "./wording.mjs";
 
 export const IMPORTANCE_LEVELS = Object.freeze(["critical", "important", "informational", "noise"]);
 export const THESIS_OUTCOMES = Object.freeze(["supports", "weakens", "mixed", "no_meaningful_change", "insufficient_evidence"]);
@@ -216,11 +217,11 @@ export function parsePeriod(label) {
 export function periodsComparable(current, prior) {
   const now = parsePeriod(current);
   const before = parsePeriod(prior);
-  if (!now || !before) return { comparable: false, reason: "the periods could not be read" };
-  if (now.type !== before.type) return { comparable: false, reason: "different kinds of period" };
-  if (now.n !== before.n) return { comparable: false, reason: "not the same period a year earlier" };
-  if (now.type === "D" && (now.month !== before.month || now.day !== before.day)) return { comparable: false, reason: "not the same date a year earlier" };
-  if (now.year - before.year !== 1) return { comparable: false, reason: "not the same period a year earlier" };
+  if (!now || !before) return { comparable: false, reason: t`the periods could not be read` };
+  if (now.type !== before.type) return { comparable: false, reason: t`different kinds of period` };
+  if (now.n !== before.n) return { comparable: false, reason: t`not the same period a year earlier` };
+  if (now.type === "D" && (now.month !== before.month || now.day !== before.day)) return { comparable: false, reason: t`not the same date a year earlier` };
+  if (now.year - before.year !== 1) return { comparable: false, reason: t`not the same period a year earlier` };
   return { comparable: true, reason: null };
 }
 
@@ -851,60 +852,57 @@ function numbersIn(text) {
 
 // --- Text -------------------------------------------------------------------------------------
 
-const SCALE_SUFFIX = { units: "", thousands: "k", millions: "m", billions: "bn" };
-
-/** A number with spaces between thousands, as Swedish and Finnish readers expect, and a true minus sign. */
+/** A number with spaces between thousands, as Swedish and Finnish readers expect, their decimal comma and a true minus sign. */
 export function formatNumber(value, { digits } = {}) {
   const decimals = String(Math.abs(value)).split(".")[1]?.length ?? 0;
   const fixed = digits ?? Math.min(3, decimals);
   const [whole, fraction] = Math.abs(value).toFixed(fixed).split(".");
   const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
-  return `${value < 0 ? "−" : ""}${grouped}${fraction ? `.${fraction}` : ""}`;
+  const isEnglish = currentLanguage() === "en";
+  return `${value < 0 ? "−" : ""}${grouped}${fraction ? `${isEnglish ? "." : ","}${fraction}` : ""}`;
 }
 
-function formatValue(metric, value) {
-  if (metric.unit === "percent") return `${formatNumber(value)}%`;
-  if (metric.unit === "ratio") return `${formatNumber(value)}x`;
-  if (metric.unit === "per_share") return `${metric.currency} ${formatNumber(value)}`;
-  if (metric.unit === "count") return `${formatNumber(value)}${SCALE_SUFFIX[metric.scale]}`;
-  return `${metric.currency} ${formatNumber(value)}${SCALE_SUFFIX[metric.scale]}`;
+function formatValue({ unit, scale, currency }, value) {
+  const number = formatNumber(value);
+  if (unit === "percent") return t`${number}%`;
+  if (unit === "ratio") return `${number}x`;
+  if (unit === "count") return { thousands: t`${number}k`, millions: t`${number}m`, billions: t`${number}bn` }[scale] ?? number;
+  return { thousands: t`${currency} ${number}k`, millions: t`${currency} ${number}m`, billions: t`${currency} ${number}bn` }[scale] ?? t`${currency} ${number}`;
 }
+
+const SAYS_BASIS = { adjusted: /adjusted|justera|oikais|vertailukelpo/i, organic: /organic|organisk|orgaani/i };
 
 /** The basis worth saying: adjusted or organic, unless the figure's name already says it. Reported and other add nothing for the reader. */
-function basisTag(metric) {
-  if (metric.basis !== "adjusted" && metric.basis !== "organic") return "";
-  return new RegExp(`\\b${metric.basis}\\b`, "i").test(metric.name) ? "" : ` (${metric.basis})`;
+function basisTag({ basis, name }) {
+  if (!SAYS_BASIS[basis] || SAYS_BASIS[basis].test(name)) return "";
+  return ` (${{ adjusted: t`adjusted`, organic: t`organic` }[basis]})`;
+}
+
+/** The period of a figure in the user's language, a balance-sheet date too. */
+function whenText(label) {
+  const { type, year, month, day } = parsePeriod(label) ?? {};
+  return type === "D" ? dayText([year, month, day].map((part) => String(part).padStart(2, "0")).join("-")) : periodText(label);
 }
 
 /** "Net sales, Q3 2026: SEK 1 234.5m (Q3 2025: SEK 1 100m), +12.2%" or "Operating margin, Q3 2026: 12% (Q3 2025: 16%), −4.0 percentage points". */
 export function metricLine(metric) {
-  const base = `${metric.name}${basisTag(metric)}, ${metric.current.period}: ${formatValue(metric, metric.current.value)}`;
+  const base = `${metric.name}${basisTag(metric)}, ${whenText(metric.current.period)}: ${formatValue(metric, metric.current.value)}`;
   if (!metric.prior) return base;
-  const prior = ` (${metric.prior.period}: ${formatValue(metric, metric.prior.value)})`;
-  const comparison = metric.comparison ?? compareMetric(metric);
-  const signed = (change) => `${change > 0 ? "+" : change < 0 ? "−" : "±"}${formatNumber(Math.abs(change), { digits: changeDigits(change) })}`;
-  let change = "";
-  if (comparison.kind === "points") change = `, ${signed(comparison.change)} percentage points`;
-  else if (comparison.kind === "percent") change = `, ${signed(comparison.change)}%`;
-  else if (comparison.kind === "direction") change = comparison.to > comparison.from ? ", up" : comparison.to < comparison.from ? ", down" : ", unchanged";
-  const like = comparison.comparable ? "" : ` (${comparison.reason ?? "not like for like"})`;
-  return `${base}${prior}${change}${like}`;
+  const { kind, change, from, to, comparable, reason } = metric.comparison ?? compareMetric(metric);
+  const signed = () => `${change > 0 ? "+" : change < 0 ? "−" : "±"}${formatNumber(Math.abs(change), { digits: changeDigits(change) })}`;
+  const words = {
+    points: () => t`${signed()} percentage points`,
+    percent: () => t`${signed()}%`,
+    direction: () => (to > from ? t`up` : to < from ? t`down` : t`unchanged`),
+  }[kind];
+  const like = comparable ? "" : ` (${retell(reason ?? t`not like for like`)})`;
+  return `${base} (${whenText(metric.prior.period)}: ${formatValue(metric, metric.prior.value)})${words ? `, ${words()}` : ""}${like}`;
 }
 
 export const THESIS_TEXT = Object.freeze({
-  supports: "Supports it",
-  weakens: "Weakens it",
-  mixed: "Mixed",
-  no_meaningful_change: "No meaningful change",
-  insufficient_evidence: "Not enough evidence yet",
-});
-
-export const GUIDANCE_TEXT = Object.freeze({
-  maintained: "maintained",
-  raised: "raised",
-  lowered: "lowered",
-  introduced: "introduced",
-  withdrawn: "withdrawn",
-  none_given: "none given",
-  unclear: "unclear from the release",
+  supports: t`Supports it`,
+  weakens: t`Weakens it`,
+  mixed: t`Mixed`,
+  no_meaningful_change: t`No meaningful change`,
+  insufficient_evidence: t`Not enough evidence yet`,
 });

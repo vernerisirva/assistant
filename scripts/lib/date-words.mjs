@@ -58,24 +58,34 @@ export function dayText(date, { withYear = true } = {}) {
 /** The days from one to another: "28 Sep–4 Oct", "28 september–4 oktober", "28.9.–4.10." */
 export const daysText = (from, to) => [from, to].map((date) => dayText(date, { withYear: false })).join("–");
 
+/** 0 for Monday to 6 for Sunday, for a YYYY-MM-DD day. */
+const weekdayIndex = (date) => (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
+
 /** "Thu", "tors", "to" for a YYYY-MM-DD day. */
-export const weekdayText = (date) => SHORT_WEEKDAYS[currentLanguage()][(new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7];
+export const weekdayText = (date) => SHORT_WEEKDAYS[currentLanguage()][weekdayIndex(date)];
+
+const clockText = (time) => ({ en: `, ${time}`, sv: ` kl. ${time.replace(":", ".")}`, fi: ` klo ${time.replace(":", ".")}` })[currentLanguage()];
 
 /** A day with its weekday, and an HH:mm time when there is one: "Thu 31 Dec 2026, 12:00", "tors 31 december 2026 kl. 12.00", "to 31.12.2026 klo 12.00". */
-export function deadlineText({ day, time }) {
-  const clock = time && { en: `, ${time}`, sv: ` kl. ${time.replace(":", ".")}`, fi: ` klo ${time.replace(":", ".")}` }[currentLanguage()];
-  return `${weekdayText(day)} ${dayText(day)}${clock || ""}`;
+export const deadlineText = ({ day, time }, { withYear = true } = {}) => `${weekdayText(day)} ${dayText(day, { withYear })}${time ? clockText(time) : ""}`;
+
+/** An instant on the user's clock: its day, YYYY-MM-DD, and its time, HH:mm. */
+export function onClock(iso, { timezone }) {
+  const format = new Intl.DateTimeFormat("en-US", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const { year, month, day, hour, minute } = Object.fromEntries(format.formatToParts(new Date(iso)).map(({ type, value }) => [type, value]));
+  return { day: `${year}-${month}-${day}`, time: `${hour}:${minute}` };
+}
+
+/** "14 Dec, 11:07", "14 december kl. 11.07", "14.12. klo 11.07"; with its weekday "Mon 14 Dec, 11:07". */
+export function timeText(iso, { timezone, withWeekday = false }) {
+  const { day, time } = onClock(iso, { timezone });
+  return withWeekday ? deadlineText({ day, time }, { withYear: false }) : `${dayText(day, { withYear: false })}${clockText(time)}`;
 }
 
 /** When something happens, as a sentence says it: "21:00 on Saturday 26 Sep", "lördag 26 september kl. 21.00", "lauantaina 26.9. klo 21.00". */
 export function momentText(iso, { timezone }) {
-  const format = new Intl.DateTimeFormat("en-US", { timeZone: timezone, weekday: "long", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  const { weekday, year, month, day, hour, minute } = Object.fromEntries(format.formatToParts(new Date(iso)).map(({ type, value }) => [type, value]));
-  const date = dayText(`${year}-${month}-${day}`, { withYear: false });
-  const index = weekdayOf(weekday);
-  return {
-    en: `${hour}:${minute} on ${weekday} ${date}`,
-    sv: `${WEEKDAY_NAMES.sv[index]} ${date} kl. ${hour}.${minute}`,
-    fi: `${WEEKDAY_NAMES.fi[index]}na ${date} klo ${hour}.${minute}`,
-  }[currentLanguage()];
+  const { day, time } = onClock(iso, { timezone });
+  const date = dayText(day, { withYear: false });
+  const [en, sv, fi] = Object.values(WEEKDAY_NAMES).map((names) => names[weekdayIndex(day)]);
+  return { en: `${time} on ${capital(en)} ${date}`, sv: `${sv} ${date}${clockText(time)}`, fi: `${fi}na ${date}${clockText(time)}` }[currentLanguage()];
 }

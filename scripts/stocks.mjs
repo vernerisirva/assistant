@@ -96,6 +96,8 @@ import {
   watchlistStatus,
 } from "./lib/stock-watchlist.mjs";
 import { reportCliError } from "./lib/redact.mjs";
+import { userLanguage } from "./lib/user-language.mjs";
+import { inLanguage, t } from "./lib/wording.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -224,9 +226,9 @@ export async function runStocksCli(argv, overrides = {}) {
     case "digest":
       return digestPreview(context);
     case "analysis":
-      return storedAnalysis({ alertStore, monitorStore, watchlistStore: store, eventId: options.event, timezone: context.timezone });
+      return storedAnalysis({ alertStore, monitorStore, watchlistStore: store, eventId: options.event, language: context.language(), timezone: context.timezone });
     case "analysis-brief": {
-      const result = briefFor({ alertStore, monitorStore, watchlistStore: store, request: options.request ?? null, eventId: options.event ?? null });
+      const result = briefFor({ alertStore, monitorStore, watchlistStore: store, language: context.language(), request: options.request ?? null, eventId: options.event ?? null });
       return result.ok ? { ...result, submit: `npm run --silent stocks -- analysis-submit${options.selftest ? " --selftest" : ""} --json-stdin` } : result;
     }
     case "analysis-submit":
@@ -238,6 +240,7 @@ export async function runStocksCli(argv, overrides = {}) {
         now,
         fetchPage: context.pageReader(),
         settings: context.alertSettings(),
+        language: context.language(),
         timezone: context.timezone,
       });
     case "check":
@@ -284,6 +287,7 @@ function createContext(
   const monitorStore = createMonitorStore({ stateDir: watchDir });
   let cronCache;
   let sourcesCache;
+  let language;
   const loadedSchedules = () => schedules ?? readJson(projectPath(root, "config/schedules.json"));
   const settings = () => stockMonitorSettings(loadedSchedules());
   const cache = createListingCache({ stateDir: baseStateDir });
@@ -298,6 +302,7 @@ function createContext(
     baseStateDir,
     store: createWatchlistStore({ stateDir: watchDir }),
     questions: liveQuestions({ root, env: resolvedEnv, stateDir: baseStateDir }),
+    language: () => (language ??= userLanguage({ stateDir: baseStateDir, memoryPath: resolvedEnv.ASSISTANT_MEMORY_PATH || join(baseStateDir, "memory/preferences.json") })),
     monitorStore,
     alertStore: createAlertStore({ stateDir: watchDir }),
     preferencesStore: createPreferencesStore({ stateDir: watchDir }),
@@ -546,6 +551,7 @@ async function monitor(options, context) {
     preferencesStore: context.preferencesStore,
     settings: alertSettings,
     policy: context.policy(),
+    language: context.language(),
     sources: context.sources(),
     now: context.now,
     runAgent: context.runAgent,
@@ -577,6 +583,7 @@ async function digestPreview(context) {
     preferencesStore: { read: () => ({ ...preferences, alertsPaused: false, digest: preferences.digest === "off" ? "weekly" : preferences.digest, digestSince: null }) },
     settings,
     policy: context.policy(),
+    language: context.language(),
     sources: context.sources(),
     now: context.now,
     scheduled: false,
@@ -656,7 +663,7 @@ async function selftest(input, options, context) {
   const monitorStore = createMonitorStore({ stateDir: selftestDir });
   const alertStore = createAlertStore({ stateDir: selftestDir });
   const preferencesStore = createPreferencesStore({ stateDir: selftestDir });
-  const now = new Date();
+  const { now } = context;
   const preview = runStockAction("add", { security: input.security }, { store: watchlistStore, now });
   if (preview.status !== "preview") return { ok: false, status: preview.status, problems: preview.problems ?? [], text: "NO_REPLY" };
   const saved = runStockAction("add", { security: input.security, approval: { digest: preview.digest, replyText: "yes" } }, { store: watchlistStore, now });
@@ -685,6 +692,7 @@ async function selftest(input, options, context) {
     preferencesStore,
     settings: context.alertSettings(),
     policy: context.policy(),
+    language: context.language(),
     sources: context.sources(),
     now,
     runAgent: context.runAgent,
@@ -705,7 +713,7 @@ async function selftest(input, options, context) {
     text: result.text,
   };
   writeFileSync(join(selftestDir, "selftest-result.json"), `${JSON.stringify(summary, null, 2)}\n`, { mode: 0o600 });
-  const header = "Self-test of stock alerts: a real public release analysed in a separate test watchlist. Nothing in your own watchlist was changed.";
+  const header = inLanguage(context.language(), () => t`Self-test of stock alerts: a real public release analysed in a separate test watchlist. Nothing in your own watchlist was changed.`);
   return { ok: true, report: result.report, text: options.deliver && result.text !== "NO_REPLY" ? `${header}\n\n${result.text}` : "NO_REPLY" };
 }
 

@@ -631,7 +631,7 @@ describe("travel safety boundaries", () => {
     const readers = ["travel-prices", "stock-http", "stock-analysis", "stock-events", "stock-identity"];
     assert.deepEqual(imports("scripts/lib/travel-prices.mjs"), ["node:dns/promises", "node:net", "./date-words.mjs", "./stock-analysis.mjs", "./stock-http.mjs", "./text-safety.mjs", "./travel-deals.mjs", "./travel-evidence.mjs"]);
     for (const name of readers) {
-      for (const from of imports(`scripts/lib/${name}.mjs`)) assert.match(from, /^(?:node:(?:crypto|net|dns\/promises)|\.\/(?:stock-(?:http|analysis|events|identity)|date-words|text-safety|travel-(?:deals|evidence))\.mjs)$/, `${name} imports ${from}`);
+      for (const from of imports(`scripts/lib/${name}.mjs`)) assert.match(from, /^(?:node:(?:crypto|net|dns\/promises)|\.\/(?:stock-(?:http|analysis|events|identity)|date-words|wording|text-safety|travel-(?:deals|evidence))\.mjs)$/, `${name} imports ${from}`);
       assert.doesNotMatch(code(`scripts/lib/${name}.mjs`), /\bimport\(|require\(|process\.env|writeFile|appendFile|unlink|child_process/, name);
     }
     assert.deepEqual(imports("scripts/lib/text-safety.mjs"), [], "pure: no imports at all");

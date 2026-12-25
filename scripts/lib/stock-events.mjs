@@ -35,6 +35,7 @@
 import { createHash } from "node:crypto";
 import { nameKey } from "./stock-identity.mjs";
 import { cleanLine } from "./text-safety.mjs";
+import { t } from "./wording.mjs";
 
 export const EVIDENCE_CLASSES = Object.freeze(["official_disclosure", "company_release", "news", "forum"]);
 /** The monitor's own notes among a stock's events; their text is Hilla's, not a source's. */
@@ -344,14 +345,28 @@ export function periodName(report, date = null) {
   return [report.period, yearName(report, date)].filter(Boolean).join(" ");
 }
 
+/** A period as the user's language has it: "Q3 2026" in each, "FY 2026" and "9M 2026" in words outside English. */
+export function periodText(period) {
+  const [, kind, year] = /^(FY|9M) (\d.*)$/.exec(period) ?? [];
+  if (kind) return kind === "FY" ? t`FY ${year}` : t`9M ${year}`;
+  return period;
+}
+
 /** "Q3 2026 report", "year-end report 2026", "Q1 2026 business review" */
 export function reportLabel({ report, publishedAt }) {
-  if (!report) return "report";
-  const named = { year_end: "year-end report", annual: "annual report", half_year: "half-year report", quarterly_filing: "quarterly filing", annual_filing: "annual filing" }[report.kind];
-  const label = named
-    ? `${named}${report.fiscalYear ? ` ${yearName(report, publishedAt)}` : ""}`
-    : `${report.period && report.fiscalYear ? `${periodName(report, publishedAt)} ` : ""}${report.kind === "earnings_release" ? "results" : report.kind === "business_review" ? "business review" : "report"}`;
-  return `${report.correction ? "corrected " : ""}${label}`;
+  if (!report) return t`report`;
+  const year = yearName(report, publishedAt);
+  const period = report.period && year ? periodText(periodName(report, publishedAt)) : null;
+  const label = {
+    year_end: t`year-end report ${year}`,
+    annual: t`annual report ${year}`,
+    half_year: t`half-year report ${year}`,
+    quarterly_filing: t`quarterly filing ${year}`,
+    annual_filing: t`annual filing ${year}`,
+    earnings_release: period ? t`${period} results` : t`results`,
+    business_review: period ? t`${period} business review` : t`business review`,
+  }[report.kind] ?? (period ? t`${period} report` : t`report`);
+  return report.correction ? t`corrected ${label.trim()}` : label.trim();
 }
 
 export function yearName(report, date = null) {

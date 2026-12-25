@@ -1,7 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  GUIDANCE_TEXT,
   analysisSources,
   checkAnalysisText,
   compareMetric,
@@ -192,7 +191,7 @@ describe("analysis: guidance, balance sheet and dilution", () => {
   it("quotes guidance only with numbers its page states", () => {
     const kept = validate(submission({ guidance: { status: "maintained", text: "Organic growth of 5–7% for 2026", source: { url: RELEASE, location: "outlook" } } }));
     assert.equal(kept.ok, true, JSON.stringify(kept.problems));
-    assert.equal(GUIDANCE_TEXT[kept.analysis.guidance.status], "maintained");
+    assert.equal(kept.analysis.guidance.status, "maintained");
     const invented = validate(submission({ guidance: { status: "raised", text: "Organic growth of 9–11% for 2026", source: { url: RELEASE, location: "outlook" } } }));
     assert.match(invented.problems.join(" "), /guidance.text: 9, 11 not on the cited page/);
     const another = validate(submission({ guidance: { status: "maintained", text: "An operating margin of 28% for 2026", source: { url: RELEASE, location: "outlook" } } }));

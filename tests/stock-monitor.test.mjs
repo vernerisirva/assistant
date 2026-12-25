@@ -457,7 +457,7 @@ describe("report dates from the company's own notices", () => {
       calendar = h.state(id).calendar;
       assert.deepEqual([calendar.entries[0].date, calendar.entries[0].previousDate], ["2026-10-28", "2026-10-23"]);
       const moved = h.state(id).events.find((event) => event.type === "report_date_changed");
-      assert.match(moved.title, /Report date moved: interim report Q3 2026 from 2026-10-23 to 2026-10-28/);
+      assert.equal(moved.title, "Report date moved: Q3 2026 report from 2026-10-23 to 2026-10-28");
       assert.equal(moved.baseline, false);
     } finally {
       h.cleanup();

@@ -2,7 +2,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { dayText, daysText, deadlineText, momentText } from "../scripts/lib/date-words.mjs";
+import { dayText, daysText, deadlineText, momentText, onClock, timeText } from "../scripts/lib/date-words.mjs";
 import { TEXTS } from "../scripts/lib/texts/index.mjs";
 import { LANGUAGES, capital, currentLanguage, inLanguage, retell, t } from "../scripts/lib/wording.mjs";
 import { taggedTexts } from "./fixtures/tagged-texts.mjs";
@@ -97,8 +97,17 @@ describe("a day and a time", () => {
     assert.deepEqual(each(() => deadlineText({ day: "2027-01-03", time: null })), ["Sun 3 Jan 2027", "sön 3 januari 2027", "su 3.1.2027"]);
   });
 
+  it("are written short in a note of when something came", () => {
+    const at = "2026-12-14T10:07:00Z";
+    assert.deepEqual(each(() => timeText(at, { timezone: "Europe/Stockholm" })), ["14 Dec, 11:07", "14 december kl. 11.07", "14.12. klo 11.07"]);
+    assert.deepEqual(each(() => timeText(at, { timezone: "Europe/Stockholm", withWeekday: true })), ["Mon 14 Dec, 11:07", "mån 14 december kl. 11.07", "ma 14.12. klo 11.07"]);
+    assert.deepEqual(each(() => deadlineText({ day: "2026-12-31", time: null }, { withYear: false })), ["Thu 31 Dec", "tors 31 december", "to 31.12."]);
+  });
+
   it("are the user's own day and hour", () => {
     assert.deepEqual(each(() => momentText("2026-06-30T22:30:00Z", { timezone: "Europe/Stockholm" })), ["00:30 on Wednesday 1 Jul", "onsdag 1 juli kl. 00.30", "keskiviikkona 1.7. klo 00.30"]);
+    assert.deepEqual(each(() => timeText("2026-06-30T22:30:00Z", { timezone: "Europe/Stockholm" })), ["1 Jul, 00:30", "1 juli kl. 00.30", "1.7. klo 00.30"]);
+    assert.deepEqual(onClock("2026-12-31T23:05:00Z", { timezone: "Europe/Stockholm" }), { day: "2027-01-01", time: "00:05" });
   });
 });
 

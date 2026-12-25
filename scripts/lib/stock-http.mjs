@@ -11,7 +11,11 @@
  * day) and followed for the source's user agent, as RFC 9309 says: a missing
  * robots.txt allows everything, an unreachable one allows nothing. That is an
  * outage, not a refusal, so it is read again at the next run.
+ *
+ * A failed request comes back with its `reason`, in English for the status and
+ * the checks; `problemText` says it in words for the user.
  */
+import { retell, t } from "./wording.mjs";
 
 export const DEFAULT_USER_AGENT = "HillaStockWatch/1.0 (personal research assistant; one user; hourly)";
 const DEFAULT_TIMEOUT_MS = 20_000;
@@ -204,6 +208,33 @@ export function retryAfterMs(header, now) {
 function shortError(error) {
   const cause = error?.cause?.code ?? error?.code ?? error?.message ?? "unknown error";
   return String(cause).replace(/https?:\/\/\S+/g, "<url>").slice(0, 120);
+}
+
+// --- What went wrong, for the user --------------------------------------------------------
+
+const PROBLEMS = [
+  [/^Timed out$/, t`it doesn't answer in time`],
+  [/^Request failed: /, t`I can't reach it`],
+  [/ returned something that is not | page could not be read$/, t`it gives something I can't read`],
+  [/robots\.txt does not allow this page$/, t`it no longer lets a program read that page`],
+  [/robots\.txt could not be read/, t`its rules for programs can't be read, and I don't check a site without them`],
+  [/ belongs to another company| has no (?:releases|company page)\b/, t`what I had as the company's page there is gone or belongs to another company`],
+];
+
+/** Why a source can't be read, in words the user can do something with, to go after "as"; the code tells a refusal from a breakdown. */
+export function problemText(reason) {
+  const problem = reason.replace(/\.$/, "");
+  const code = /\bHTTP (\d{3})\b/.exec(problem)?.[1];
+  if (code) return `${answerText(code)} (HTTP ${code})`;
+  const known = PROBLEMS.find(([pattern]) => pattern.test(problem));
+  return known ? retell(known[1]) : t`the check ends with “${problem}”`;
+}
+
+function answerText(code) {
+  if (["401", "403", "451"].includes(code)) return t`it refuses my requests`;
+  if (["404", "410"].includes(code)) return t`the page is gone`;
+  if (code === "429") return t`it says I ask too often`;
+  return code >= "500" ? t`the site is out of order` : t`it doesn't answer as it should`;
 }
 
 // --- robots.txt ------------------------------------------------------------------------

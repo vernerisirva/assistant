@@ -32,12 +32,14 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { localDate } from "./contract-dates.mjs";
+import { timeText } from "./date-words.mjs";
 import { detectReport, mergeEvents, noticeDate, normalizeItem, periodName, reportIdentity, reportLabel } from "./stock-events.mjs";
 import { retryAfterMs } from "./stock-http.mjs";
 import { describeSecurity } from "./stock-identity.mjs";
 import { WATCH_ID_PATTERN, assertPlainDir, ensurePrivateDir, isLink, resolveStockWatchDir, sourcesSetByUser } from "./stock-watchlist.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
 import { standingPermission } from "./watch-messages.mjs";
+import { t } from "./wording.mjs";
 
 export const STOCK_MONITOR_JOB = "Assistant stocks: watch monitor";
 export const MONITOR_SCHEMA_VERSION = 1;
@@ -464,7 +466,7 @@ export function recordCheck(state, { record, source, result, now, settings, inte
     // A moved date is worth knowing: it becomes an event of its own, once per new date.
     const moves = state.calendar.entries
       .filter((entry) => before.has(entry.key) && before.get(entry.key) !== entry.date)
-      .map((entry) => ({ sourceKey: source.key, sourceName: source.name, evidence: "official_disclosure", note: "report_date_changed", documentId: `calendar:${entry.key}:${entry.date}`, title: `Report date moved: ${entry.kind.replace("_", "-")} report${entry.period ? ` ${periodName(entry, entry.date)}` : ""} from ${before.get(entry.key)} to ${entry.date}`, publishedAt: now.toISOString() }))
+      .map((entry) => ({ sourceKey: source.key, sourceName: source.name, evidence: "official_disclosure", note: "report_date_changed", documentId: `calendar:${entry.key}:${entry.date}`, title: t`Report date moved: ${reportLabel({ report: entry, publishedAt: entry.date })} from ${before.get(entry.key)} to ${entry.date}`, publishedAt: now.toISOString() }))
       .map((item) => normalizeItem(item, { watchId: record.id, security: record.security, now }));
     if (moves.length > 0) {
       const movedEvents = mergeEvents(events, moves, { watchId: record.id, baseline: false, now });
@@ -593,16 +595,16 @@ function noteMissingReports(record, state, sources, { monitorStore, now, timezon
   const isNoted = (entry) => state.events.some((event) => event.type === "report_missing" && event.sources[0].documentId === missingReportId(entry));
   const notes = missing
     .filter((entry) => !isNoted(entry))
-    .map((entry) => {
-      const name = reportLabel({ report: entry, publishedAt: entry.date });
-      return { sourceKey: entry.source.key, sourceName: entry.source.name, evidence: "official_disclosure", note: "report_missing", documentId: missingReportId(entry), title: `${name[0].toUpperCase()}${name.slice(1)}, due ${entry.date}`, publishedAt: now.toISOString() };
-    })
+    .map((entry) => ({ sourceKey: entry.source.key, sourceName: entry.source.name, evidence: "official_disclosure", note: "report_missing", documentId: missingReportId(entry), title: t`${reportLabel({ report: entry, publishedAt: entry.date })}, due ${entry.date}`, publishedAt: now.toISOString() }))
     .map((item) => normalizeItem(item, { watchId: record.id, security: record.security, now }));
   if (notes.length > 0 || state.events.some(isOver)) {
     monitorStore.mutate(record.id, (current) => ({ ...current, events: mergeEvents(current.events.filter((event) => !isOver(event)), notes, { watchId: record.id, now }).events }));
   }
   return notes.length;
 }
+
+/** What a note says of a report date that has moved: `{ report, from, to }`, or null for any other event. */
+export const movedReport = ({ type, title }) => (type === "report_date_changed" && /^Report date moved: (?<report>.+) from (?<from>\d{4}-\d{2}-\d{2}) to (?<to>\d{4}-\d{2}-\d{2})$/.exec(title)?.groups) || null;
 
 /** What the note of a missing report is about: the report's date, and a release from then whose headline doesn't say what it is. */
 export function missingReport(event, state, { timezone }) {
@@ -760,7 +762,7 @@ async function confirmReportDocuments({ followed, monitorStore, sources, fetcher
 
 // --- Views ---------------------------------------------------------------------------------------
 
-const NO_OWN_RELEASES = Object.freeze({ label: "The company's own releases", problem: "I haven't found where it publishes them" });
+const NO_OWN_RELEASES = Object.freeze({ label: t`The company's own releases`, problem: "I haven't found where it publishes them" });
 const HEALTH_TEXT = { partial: "checked only in part", degraded: "failing", failing: "failing", blocked: "refused" };
 
 /** "failing since 14 Dec, 10:07" */
@@ -836,9 +838,7 @@ export function sourceGaps(saved, state, sources, { timezone = DEFAULT_TIMEZONE,
   return gaps;
 }
 
-export function formatTime(iso, timezone = DEFAULT_TIMEZONE) {
-  return new Intl.DateTimeFormat("en-GB", { timeZone: timezone, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
-}
+export const formatTime = (iso, timezone = DEFAULT_TIMEZONE) => timeText(iso, { timezone });
 
 /** A redacted view of the monitor: the job, the heartbeat, counts, and source health without company names. */
 export function monitorStatusView({ watchlistStore, monitorStore, jobs, sources, now, settings }) {

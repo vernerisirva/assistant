@@ -8,5 +8,6 @@
 import contracts from "./contracts.mjs";
 import dates from "./dates.mjs";
 import notices from "./notices.mjs";
+import stocks from "./stocks.mjs";
 
-export const TEXTS = Object.freeze({ ...dates, ...notices, ...contracts });
+export const TEXTS = Object.freeze({ ...dates, ...notices, ...contracts, ...stocks });
