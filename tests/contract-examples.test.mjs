@@ -212,6 +212,15 @@ describe("internet", () => {
     assert.deepEqual(offer("Annat Bredband").gaps, ["upload speed not confirmed", "start and other one-time fees not stated"]);
   });
 
+  it("in Sweden: a line can't be told to be as fast while the user's own upload speed isn't saved, unless it can't be slower", () => {
+    const unsaved = contract({ ...pick(fibre), bindingEndDate: null, terms: { downloadMbps: 250 } });
+    const offers = (uploads) => uploads.map((uploadMbps, index) => ({ provider: `Annat ${index}`, price: kr(329), terms: { downloadMbps: 250, uploadMbps } }));
+    const { match, offer } = compare(unsaved, offers([10, 250, null]));
+    assert.deepEqual(match, { "Annat 0": "incomplete", "Annat 1": "comparable", "Annat 2": "incomplete" });
+    assert.deepEqual(offer("Annat 0").gaps, ["your own upload speed isn't saved, so I can't compare it"]);
+    assert.deepEqual(offer("Annat 2").gaps, ["upload speed not confirmed"]);
+  });
+
   it("in Finland: a start price that only lasts half a year is no reason to switch", () => {
     const netti = contract({ category: "broadband", provider: "Esimerkki Netti Oyj", currentPrice: eur(24.9), nextPrice: eur(34.9), discountEndDate: "2027-01-31", terms: { downloadMbps: 100, uploadMbps: 20 } });
     const { offer, advice, text } = compare(netti, [{ provider: "Toinen Netti", price: eur(39.9), intro: { amount: 14.9, months: 6 }, oneTimeFees: [{ label: "Avausmaksu", amount: 29 }], terms: { downloadMbps: 100, uploadMbps: 20 } }]);

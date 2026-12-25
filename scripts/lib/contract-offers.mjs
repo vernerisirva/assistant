@@ -485,7 +485,9 @@ function offerGaps(offer, contract, current) {
   }
   if (contract.category === "broadband") {
     const speeds = both("downloadMbps", "speed");
-    const uploads = speeds && mine.uploadMbps !== undefined ? both("uploadMbps", "upload speed") : null;
+    // One that uploads as fast as the user's line downloads is no slower, also when their own upload speed isn't saved.
+    const isFastEnough = mine.uploadMbps === undefined && theirs.uploadMbps >= mine.downloadMbps;
+    const uploads = speeds && !isFastEnough ? both("uploadMbps", "upload speed") : null;
     if (isLess(speeds) || isLess(uploads)) differs("slower than your current connection");
   }
   if (contract.category === "mobile") {
