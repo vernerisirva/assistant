@@ -189,7 +189,7 @@ describe("a plan in Swedish and Finnish", () => {
       [() => page([]), { token: "two words" }],
     ]) reasons.push(await reasonOf(answers, options));
     assert.equal(new Set(reasons).size, reasons.length, reasons.join("\n"));
-    for (const reason of [...reasons, "fetch failed", "Todoist did not return a task list.", "Todoist didn't answer within 15 seconds.", "Todoist returned an unreadable page of tasks, so the list is incomplete."]) {
+    for (const reason of [...reasons, "fetch failed", "Todoist did not return a task list.", "Todoist didn't answer within 15 seconds.", "Todoist returned an unreadable page of tasks, so the task list is incomplete."]) {
       for (const language of ["sv", "fi"]) {
         const told = inLanguage(language, () => retell(reason));
         assert.notEqual(told, reason, "no translation");

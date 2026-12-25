@@ -52,7 +52,7 @@ import {
   weekdayIndex,
   weekdayName,
 } from "./weekly-plan-dates.mjs";
-import { capital, retell, retellIfOurs, t } from "./wording.mjs";
+import { capital, listed, retell, retellIfOurs, t } from "./wording.mjs";
 
 /** Golf days in a week the user said nothing about: six, and one golf-free day. */
 export const DEFAULT_GOLF_DAYS = 6;
@@ -118,8 +118,8 @@ export function golfFocusKind(text) {
 /** How many golf days a week asks for: every day leaves out the days the user can't. */
 const golfDayCount = ({ activeDays, skippedDays = [] }, daysOut) => (activeDays >= MAX_GOLF_DAYS ? MAX_GOLF_DAYS - daysOut.length : activeDays - skippedDays.length);
 
-/** "Mon–Fri" for three or more days in a row, otherwise "Mon, Wed". In the language of now. */
-function dayList(dates) {
+/** The days in short, three or more in a row as "Mon–Fri", in the language of now. */
+function dayRanges(dates) {
   const sorted = [...dates].sort();
   const parts = [];
   for (let start = 0; start < sorted.length; ) {
@@ -129,11 +129,13 @@ function dayList(dates) {
     else for (let index = start; index <= end; index += 1) parts.push(shortWeekday(sorted[index]));
     start = end + 1;
   }
-  return parts.join(", ");
+  return parts;
 }
 
-/** "Mon–Wed and Fri". */
-const daysAnd = (dates) => dayList(dates).replace(/, ([^,]+)$/, " and $1");
+/** "Mon–Wed, Fri" */
+const dayList = (dates) => dayRanges(dates).join(", ");
+/** "Mon–Wed and Fri" */
+const daysAnd = (dates) => listed(dayRanges(dates));
 
 const golfDays = (count) => (count === 1 ? t`${count} golf day` : t`${count} golf days`);
 const EVERY_DAY = `Golf: ${t`every day, no golf-free day`}`;

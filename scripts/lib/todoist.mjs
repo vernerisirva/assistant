@@ -41,6 +41,13 @@ export function buildTodoistTaskPayload(input = {}, { requireContent = true } = 
   return payload;
 }
 
+/** What it says when a page of a list can't be read. */
+const UNREADABLE_PAGE = Object.freeze({
+  tasks: t`Todoist returned an unreadable page of tasks, so the task list is incomplete.`,
+  projects: t`Todoist returned an unreadable page of projects, so the project list is incomplete.`,
+  sections: t`Todoist returned an unreadable page of sections, so the section list is incomplete.`,
+});
+
 export function createTodoistClient({
   token = process.env.TODOIST_API_TOKEN,
   fetchImpl = globalThis.fetch,
@@ -114,7 +121,7 @@ export function createTodoistClient({
       if (Array.isArray(response)) return [...entries, ...response];
       if (!Array.isArray(response?.results)) {
         if (page === 0) return response;
-        throw new Error(t`Todoist returned an unreadable page of ${name}, so the list is incomplete.`);
+        throw new Error(UNREADABLE_PAGE[name]);
       }
       entries.push(...response.results);
       cursor = response.next_cursor;
@@ -156,7 +163,7 @@ export function createTodoistClient({
       throw new Error("Todoist's list of completed tasks could not be read completely.");
     },
     getSections({ projectId } = {}) {
-      return readAll("/sections", { project_id: projectId }, "sections");
+      return readAll("/sections", { project_id: projectId }, t`sections`);
     },
     getSection(sectionId) {
       return request(`/sections/${encodeURIComponent(sectionId)}`);
