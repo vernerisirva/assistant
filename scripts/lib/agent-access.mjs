@@ -14,7 +14,7 @@ export function loadAgentAccess(root) {
   const { connectedServices, toolsLeftOut } = readJson(resolve(root, "config/agent-access.json"));
   if (!["on", "off"].includes(connectedServices)) throw new Error('config/agent-access.json: "connectedServices" has to be "on" or "off".');
   if (!Array.isArray(toolsLeftOut) || !toolsLeftOut.every(({ tools } = {}) => Array.isArray(tools) && tools.every((tool) => /^[a-z][a-z_]*$/.test(tool)))) {
-    throw new Error('config/agent-access.json: "toolsLeftOut" has to be a list of { "tools": ["…"], "because": "…" }.');
+    throw new Error('config/agent-access.json: "toolsLeftOut" has to be a list of { "tools": ["name of a tool", …] }.');
   }
   return { hasServices: connectedServices === "on", toolsLeftOut: toolsLeftOut.flatMap(({ tools }) => tools) };
 }
