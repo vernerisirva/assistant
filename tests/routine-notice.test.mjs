@@ -228,6 +228,10 @@ describe("exercise lists and questions about Hilla's own messages", () => {
       ["Move it (squats 3*8, lunges 3*10) or skip it.", "Move it."],
       ["Move the session, or skip it. Hip thrust 3 x 12 reps, rest 90 s.", "Move the session, or skip it."],
       ["Move the session, or skip it. Vill du ha dessa påminnelser mer sällan?", "Move the session, or skip it."],
+      ["Move it: [Knäböj](https://example.com/knaboj/) – 3 × 8, vila 2 min.", "Move it."],
+      ["Move it, or skip it. Helkropp A · 50 minuter Uppvärmning – 5 min cykel 1. Knäböj – 3 × 8, vila 2 min. Bröstet upp. 2. Latsdrag – 3 × 10. Armbågarna ned.", "Move it, or skip it."],
+      ["Move the match to December 1. or skip squats 3 × 8.", "Move the match to December 1."],
+      ["Choose: 1. Skip the dinner. 2. Leave at 20:00. Squats 3 × 8 can wait.", "Choose: 1. Skip the dinner. 2. Leave at 20:00."],
     ]) {
       const result = sent({ ...conflict, decision: text });
       assert.equal(lines(result)[2], `Decision needed: ${kept}`);

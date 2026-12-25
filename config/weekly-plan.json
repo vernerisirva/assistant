@@ -44,11 +44,11 @@
             ]
           },
           "exercises": [
-            { "name": "Knäböj", "sets": 3, "reps": 8, "restSeconds": 120, "legs": true, "cue": "Bröstet upp, knäna i linje med tårna och hela foten i golvet.", "alternative": "goblet squat med hantel" },
-            { "name": "Rumänska marklyft med hantlar", "sets": 3, "reps": 10, "restSeconds": 90, "legs": true, "cue": "Skjut höften bakåt med rak rygg och hantlarna nära benen." },
-            { "name": "Hantelpress på bänk", "sets": 3, "reps": 10, "restSeconds": 90, "cue": "Skulderbladen ihop och nedåt; sänk hantlarna kontrollerat." },
-            { "name": "Sittande kabelrodd", "sets": 3, "reps": 10, "restSeconds": 60, "cue": "Dra handtaget mot naveln och för skulderbladen bakåt.", "alternative": "hantelrodd med bröststöd" },
-            { "name": "Pallof press", "sets": 3, "reps": 12, "perSide": true, "restSeconds": 45, "cue": "Stå stilla och låt inte kabeln vrida dig.", "alternative": "gummiband fäst i en stolpe" }
+            { "name": "Knäböj", "link": "https://www.styrkelabbet.se/knaboj/", "sets": 3, "reps": 8, "restSeconds": 120, "legs": true, "cue": "Bröstet upp, knäna i linje med tårna och hela foten i golvet.", "alternative": "goblet squat med hantel", "alternativeLink": "https://www.styrkelabbet.se/goblet-squat/" },
+            { "name": "Rumänska marklyft med hantlar", "link": "https://www.styrkelabbet.se/rumanska-marklyft-med-hantlar/", "sets": 3, "reps": 10, "restSeconds": 90, "legs": true, "cue": "Skjut höften bakåt med rak rygg och hantlarna nära benen." },
+            { "name": "Hantelpress på bänk", "link": "https://www.styrkelabbet.se/liggande-hantelpress/", "sets": 3, "reps": 10, "restSeconds": 90, "cue": "Skulderbladen ihop och nedåt; sänk hantlarna kontrollerat." },
+            { "name": "Sittande kabelrodd", "link": "https://www.styrkelabbet.se/kabelrodd-med-smalt-grepp/", "sets": 3, "reps": 10, "restSeconds": 60, "cue": "Dra handtaget mot naveln och för skulderbladen bakåt.", "alternative": "hantelrodd med bröststöd", "alternativeLink": "https://www.strengthlog.com/chest-supported-dumbbell-row/" },
+            { "name": "Pallof press", "link": "https://limbra.se/ovningar/pallof-press/", "sets": 3, "reps": 12, "perSide": true, "restSeconds": 45, "cue": "Stå stilla och låt inte kabeln vrida dig.", "alternative": "gummiband fäst i en stolpe" }
           ]
         },
         {
@@ -65,12 +65,12 @@
             ]
           },
           "exercises": [
-            { "name": "Stående axelpress med hantlar", "sets": 3, "reps": 8, "restSeconds": 90, "cue": "Spänn magen och sätet och pressa rakt upp utan att svanka." },
-            { "name": "Latsdrag", "sets": 3, "reps": 10, "restSeconds": 90, "cue": "Dra stången mot övre delen av bröstet med armbågarna mot sidorna.", "alternative": "assisterade chins" },
-            { "name": "Bulgarisk utfallsböj", "sets": 3, "reps": 8, "perSide": true, "restSeconds": 60, "legs": true, "cue": "Bakre foten på en bänk; sänk dig rakt ned med knät över foten." },
-            { "name": "Enarmsrodd med hantel", "sets": 3, "reps": 10, "perSide": true, "restSeconds": 60, "cue": "Stöd handen mot en bänk och dra hanteln mot höften." },
-            { "name": "Kabelrotation", "sets": 3, "reps": 10, "perSide": true, "restSeconds": 45, "cue": "Raka armar; rotera från höfterna och bröstryggen i ett jämnt tempo.", "alternative": "gummiband" },
-            { "name": "Sidoplanka", "sets": 2, "seconds": 30, "perSide": true, "restSeconds": 30, "cue": "Rak linje från huvud till fötter." }
+            { "name": "Stående axelpress med hantlar", "link": "https://www.styrkelabbet.se/axelpress-med-hantlar/", "sets": 3, "reps": 8, "restSeconds": 90, "cue": "Spänn magen och sätet och pressa rakt upp utan att svanka." },
+            { "name": "Latsdrag", "link": "https://www.styrkelabbet.se/latsdrag/", "sets": 3, "reps": 10, "restSeconds": 90, "cue": "Dra stången mot övre delen av bröstet med armbågarna mot sidorna.", "alternative": "assisterade chins", "alternativeLink": "https://www.styrkelabbet.se/assisterade-chins/" },
+            { "name": "Bulgarisk utfallsböj", "link": "https://www.styrkelabbet.se/bulgarian-split-squat/", "sets": 3, "reps": 8, "perSide": true, "restSeconds": 60, "legs": true, "cue": "Bakre foten på en bänk; sänk dig rakt ned med knät över foten." },
+            { "name": "Enarmsrodd med hantel", "link": "https://www.styrkelabbet.se/hantelrodd/", "sets": 3, "reps": 10, "perSide": true, "restSeconds": 60, "cue": "Stöd handen mot en bänk och dra hanteln mot höften." },
+            { "name": "Kabelrotation", "link": "https://skadekompassen.se/ovningar/cablecross-horisontal-twist/", "sets": 3, "reps": 10, "perSide": true, "restSeconds": 45, "cue": "Raka armar; rotera från höfterna och bröstryggen i ett jämnt tempo.", "alternative": "gummiband" },
+            { "name": "Sidoplanka", "link": "https://www.styrkelabbet.se/sidoplanka/", "sets": 2, "seconds": 30, "perSide": true, "restSeconds": 30, "cue": "Rak linje från huvud till fötter." }
           ]
         }
       ]
@@ -84,49 +84,49 @@
           "id": "hofter-brostrygg",
           "name": "Höfter och bröstrygg",
           "movements": [
-            { "name": "Höftböjarstretch i utfallsställning", "sets": 2, "seconds": 45, "perSide": true, "cue": "Håll bäckenet neutralt och spänn sätet på det bakre benet." },
-            { "name": "Bröstryggsrotation på alla fyra", "reps": 10, "perSide": true, "cue": "Handen bakom huvudet; följ armbågen med blicken och andas ut när du roterar upp." },
-            { "name": "Sittande sätesstretch (figur 4)", "sets": 2, "seconds": 45, "perSide": true, "cue": "Vristen över motsatt knä; håll ryggen rak och luta dig fram från höften." },
-            { "name": "Katt–ko", "reps": 10, "slow": true, "cue": "Runda och svanka ryggen en kota i taget, i takt med andningen." },
-            { "name": "Bröststretch i dörröppning", "sets": 2, "seconds": 30, "perSide": true, "cue": "Underarmen mot karmen med armbågen i axelhöjd; luta dig fram tills det drar i bröstet." },
-            { "name": "Världens bästa stretch", "reps": 5, "perSide": true, "secondsPerRep": 10, "cue": "Från utfall: armbågen mot golvet innanför främre foten, rotera sedan upp med armen mot taket." }
+            { "name": "Höftböjarstretch i utfallsställning", "link": "https://limbra.se/ovningar/stretch-hoftledsbojare/", "sets": 2, "seconds": 45, "perSide": true, "cue": "Håll bäckenet neutralt och spänn sätet på det bakre benet." },
+            { "name": "Bröstryggsrotation på alla fyra", "link": "https://ca.physitrack.com/home-exercise-video/thoracic-rotation-in-quadruped---hand-behind-head", "reps": 10, "perSide": true, "cue": "Handen bakom huvudet; följ armbågen med blicken och andas ut när du roterar upp." },
+            { "name": "Sittande sätesstretch (figur 4)", "link": "https://skadekompassen.se/ovningar/sitting-ankle-knee-crossover/", "sets": 2, "seconds": 45, "perSide": true, "cue": "Vristen över motsatt knä; håll ryggen rak och luta dig fram från höften." },
+            { "name": "Katt–ko", "link": "https://limbra.se/ovningar/katt-ko/", "reps": 10, "slow": true, "cue": "Runda och svanka ryggen en kota i taget, i takt med andningen." },
+            { "name": "Bröststretch i dörröppning", "link": "https://limbra.se/ovningar/stretch-brostmuskel/", "sets": 2, "seconds": 30, "perSide": true, "cue": "Underarmen mot karmen med armbågen i axelhöjd; luta dig fram tills det drar i bröstet." },
+            { "name": "Världens bästa stretch", "link": "https://www.sats.se/ovningar/worlds-greatest-stretch", "reps": 5, "perSide": true, "secondsPerRep": 10, "cue": "Från utfall: armbågen mot golvet innanför främre foten, rotera sedan upp med armen mot taket." }
           ]
         },
         {
           "id": "baksida-axlar",
           "name": "Baksida lår och axlar",
           "movements": [
-            { "name": "Liggande hamstringsstretch med band eller handduk", "sets": 2, "seconds": 45, "perSide": true, "cue": "Håll knät nästan rakt och det andra benet kvar i golvet." },
-            { "name": "Open book (liggande bröstryggsrotation)", "reps": 10, "perSide": true, "secondsPerRep": 5, "cue": "Ligg på sidan med böjda knän; öppna den övre armen bakåt och följ handen med blicken." },
-            { "name": "Bröststretch i dörröppning", "sets": 2, "seconds": 30, "perSide": true, "cue": "Underarmen mot karmen med armbågen i axelhöjd; luta dig fram tills det drar i bröstet." },
-            { "name": "Djup knäböj, hållning", "sets": 3, "seconds": 30, "cue": "Håll i en dörrkarm om du behöver; hälarna i golvet och bröstet upp." },
-            { "name": "Sleeper stretch", "sets": 2, "seconds": 30, "perSide": true, "cue": "Ligg på sidan med överarmen i axelhöjd och tryck försiktigt ned underarmen mot golvet." },
-            { "name": "Barnets position", "sets": 2, "seconds": 45, "cue": "Sitt bakåt mot hälarna med armarna sträckta framåt och andas lugnt." }
+            { "name": "Liggande hamstringsstretch med band eller handduk", "link": "https://skadekompassen.se/ovningar/supine-calf-and-hamstring-stretch/", "sets": 2, "seconds": 45, "perSide": true, "cue": "Håll knät nästan rakt och det andra benet kvar i golvet." },
+            { "name": "Open book (liggande bröstryggsrotation)", "link": "https://nismat.org/2023/12/11/open-book-rotation-stretch/", "reps": 10, "perSide": true, "secondsPerRep": 5, "cue": "Ligg på sidan med böjda knän; öppna den övre armen bakåt och följ handen med blicken." },
+            { "name": "Bröststretch i dörröppning", "link": "https://limbra.se/ovningar/stretch-brostmuskel/", "sets": 2, "seconds": 30, "perSide": true, "cue": "Underarmen mot karmen med armbågen i axelhöjd; luta dig fram tills det drar i bröstet." },
+            { "name": "Djup knäböj, hållning", "link": "https://limbra.se/ovningar/sitta-pa-huk/", "sets": 3, "seconds": 30, "cue": "Håll i en dörrkarm om du behöver; hälarna i golvet och bröstet upp." },
+            { "name": "Sleeper stretch", "link": "https://www.healthline.com/health/sleeper-stretch", "sets": 2, "seconds": 30, "perSide": true, "cue": "Ligg på sidan med överarmen i axelhöjd och tryck försiktigt ned underarmen mot golvet." },
+            { "name": "Barnets position", "link": "https://skadekompassen.se/ovningar/barnets-position/", "sets": 2, "seconds": 45, "cue": "Sitt bakåt mot hälarna med armarna sträckta framåt och andas lugnt." }
           ]
         },
         {
           "id": "hoftrotation-vrister",
           "name": "Höftrotation och vrister",
           "movements": [
-            { "name": "90/90-höftrotation", "sets": 2, "reps": 8, "slow": true, "cue": "Sitt med båda knäna i 90 grader och vrid dem långsamt från sida till sida med rak rygg." },
-            { "name": "Grodställning", "sets": 2, "seconds": 45, "cue": "På alla fyra med knäna brett isär; för höften långsamt bakåt tills det drar på insidan av låren." },
-            { "name": "Vristmobilisering mot vägg", "reps": 10, "perSide": true, "cue": "Foten en handbredd från väggen; för knät mot väggen med hälen kvar i golvet." },
-            { "name": "Liggande höftrotation (vindrutetorkare)", "reps": 10, "perSide": true, "cue": "Ligg på rygg med böjda knän och fötterna brett isär; fäll knäna långsamt åt ena sidan och sedan åt den andra." },
-            { "name": "Höftböjarstretch med armsträck", "sets": 2, "seconds": 30, "perSide": true, "cue": "Från utfall: sträck armen på samma sida som det bakre benet upp och lite över mot motsatt sida." },
-            { "name": "Liggande sätesstretch", "sets": 2, "seconds": 30, "perSide": true, "cue": "Ligg på rygg och dra ena knät mot motsatt axel tills det drar i sätet." },
-            { "name": "Katt–ko", "reps": 10, "slow": true, "cue": "Runda och svanka ryggen en kota i taget, i takt med andningen." }
+            { "name": "90/90-höftrotation", "link": "https://www.rehabhero.ca/exercise/9090-rotation", "sets": 2, "reps": 8, "slow": true, "cue": "Sitt med båda knäna i 90 grader och vrid dem långsamt från sida till sida med rak rygg." },
+            { "name": "Grodställning", "link": "https://www.athletico.com/2017/11/22/stretch-week-frog-stretch/", "sets": 2, "seconds": 45, "cue": "På alla fyra med knäna brett isär; för höften långsamt bakåt tills det drar på insidan av låren." },
+            { "name": "Vristmobilisering mot vägg", "link": "https://au.physitrack.com/home-exercise-video/ankle-mobility---knee-to-wall", "reps": 10, "perSide": true, "cue": "Foten en handbredd från väggen; för knät mot väggen med hälen kvar i golvet." },
+            { "name": "Liggande höftrotation (vindrutetorkare)", "link": "https://www.athletico.com/2016/04/13/stretch-week-windshield-wiper-stretch/", "reps": 10, "perSide": true, "cue": "Ligg på rygg med böjda knän och fötterna brett isär; fäll knäna långsamt åt ena sidan och sedan åt den andra." },
+            { "name": "Höftböjarstretch med armsträck", "link": "https://www.sats.se/ovningar/hip-flexor-stretch", "sets": 2, "seconds": 30, "perSide": true, "cue": "Från utfall: sträck armen på samma sida som det bakre benet upp och lite över mot motsatt sida." },
+            { "name": "Liggande sätesstretch", "link": "https://www.sats.se/ovningar/figure-4-stretch", "sets": 2, "seconds": 30, "perSide": true, "cue": "Ligg på rygg och dra ena knät mot motsatt axel tills det drar i sätet." },
+            { "name": "Katt–ko", "link": "https://limbra.se/ovningar/katt-ko/", "reps": 10, "slow": true, "cue": "Runda och svanka ryggen en kota i taget, i takt med andningen." }
           ]
         },
         {
           "id": "rygg-sidor",
           "name": "Rygg och sidor",
           "movements": [
-            { "name": "Trä nålen", "sets": 2, "seconds": 30, "perSide": true, "cue": "På alla fyra: för ena armen under kroppen mot motsatt sida och låt axeln vila mot golvet." },
-            { "name": "Stående sidoböj", "sets": 2, "seconds": 30, "perSide": true, "cue": "Fötterna höftbrett; sträck armen över huvudet och luta dig åt sidan utan att vrida dig framåt." },
-            { "name": "Sittande rotation med en klubba över axlarna", "reps": 10, "perSide": true, "cue": "Sitt på en stol och rotera från bröstryggen med höfterna stilla." },
-            { "name": "Latsstretch på knä", "sets": 2, "seconds": 45, "cue": "Armbågarna på en bänk eller stol och händerna ihop; sänk bröstet mot golvet." },
-            { "name": "Höftböjarstretch i utfallsställning", "sets": 2, "seconds": 45, "perSide": true, "cue": "Håll bäckenet neutralt och spänn sätet på det bakre benet." },
-            { "name": "Katt–ko", "reps": 10, "slow": true, "cue": "Runda och svanka ryggen en kota i taget, i takt med andningen." }
+            { "name": "Trä nålen", "link": "https://www.athletico.com/2015/03/10/thread-the-needle/", "sets": 2, "seconds": 30, "perSide": true, "cue": "På alla fyra: för ena armen under kroppen mot motsatt sida och låt axeln vila mot golvet." },
+            { "name": "Stående sidoböj", "link": "https://www.ummhealth.org/health-library/the-side-bend-stretch-a-gentle-exercise", "sets": 2, "seconds": 30, "perSide": true, "cue": "Fötterna höftbrett; sträck armen över huvudet och luta dig åt sidan utan att vrida dig framåt." },
+            { "name": "Sittande rotation med en klubba över axlarna", "link": "https://na.physitrack.com/home-exercise-video/seated-thoracic-rotation-with-stick", "reps": 10, "perSide": true, "cue": "Sitt på en stol och rotera från bröstryggen med höfterna stilla." },
+            { "name": "Latsstretch på knä", "link": "https://skadekompassen.se/ovningar/kneeling-table-top-stretch/", "sets": 2, "seconds": 45, "cue": "Armbågarna på en bänk eller stol och händerna ihop; sänk bröstet mot golvet." },
+            { "name": "Höftböjarstretch i utfallsställning", "link": "https://limbra.se/ovningar/stretch-hoftledsbojare/", "sets": 2, "seconds": 45, "perSide": true, "cue": "Håll bäckenet neutralt och spänn sätet på det bakre benet." },
+            { "name": "Katt–ko", "link": "https://limbra.se/ovningar/katt-ko/", "reps": 10, "slow": true, "cue": "Runda och svanka ryggen en kota i taget, i takt med andningen." }
           ]
         }
       ]

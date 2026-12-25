@@ -20,8 +20,8 @@ const WEEK = "2026-09-28";
 
 /** Phrases that describe a session instead of prescribing it. */
 const VAGUE = /\ba (push|pull)\b|presses, rows|full-body strength|squat or deadlift variation|stretch for \d+ min|work on mobility|full-body stretching|stretch hips and back|\d+ min mobility/i;
-const EXERCISE_LINE = /^\d+\. [A-ZÅÄÖ].+? – \d+ × \d+( sek)?( per sida)?, vila \d+ (sek|min)\./;
-const MOVEMENT_LINE = /^\d+\. [A-ZÅÄÖ0-9].+? – (\d+ × )?\d+ (sek|(långsamma )?repetitioner)( per sida)?\. \S/;
+const EXERCISE_LINE = /^\d+\. \[[A-ZÅÄÖ][^\]]+\]\(https:\/\/[^\s()]+\) – \d+ × \d+( sek)?( per sida)?, vila \d+ (sek|min)\./;
+const MOVEMENT_LINE = /^\d+\. \[[A-ZÅÄÖ0-9][^\]]+\]\(https:\/\/[^\s()]+\) – (\d+ × )?\d+ (sek|(långsamma )?repetitioner)( per sida)?\. \S/;
 
 function planFor({ golf = GOLF_ANSWER, targets } = {}) {
   const inputs = buildInitialPlanInputs(targets ? { targets } : {}, { config, food, weekStart: WEEK });
@@ -32,6 +32,34 @@ function planFor({ golf = GOLF_ANSWER, targets } = {}) {
 describe("gym sessions", () => {
   it("are fully specified in config: named exercises, sets, repetitions or time, rest, warm-up and load", () => {
     assert.deepEqual(workoutConfigProblems(config.activities), []);
+  });
+
+  it("lead from every exercise and movement to a page that shows it, never to a search", () => {
+    const named = [...gym.sessions.flatMap((session) => session.exercises), ...stretch.routines.flatMap((routine) => routine.movements)];
+    const links = new Map();
+    for (const { name, link } of named) {
+      assert.match(link, /^https:\/\/[^\s()]+$/, name);
+      assert.ok(!links.has(name) || links.get(name) === link, `${name} has one page`);
+      links.set(name, link);
+    }
+    // What to do when the equipment is busy: another exercise has a page as well, the same one with a band hasn't.
+    for (const { name, alternative, alternativeLink } of named.filter((entry) => entry.alternative)) {
+      if (/^gummiband/.test(alternative)) continue;
+      assert.match(alternativeLink ?? "", /^https:\/\/[^\s()]+$/, `${name}: ${alternative}`);
+      links.set(alternative, alternativeLink);
+    }
+    assert.equal(links.size, 35);
+    assert.equal(new Set(links.values()).size, links.size, "a page of its own each");
+    const broken = (link) => workoutConfigProblems({ ...config.activities, gym: { ...gym, sessions: [{ ...gym.sessions[0], exercises: gym.sessions[0].exercises.map((exercise, index) => (index === 0 ? { ...exercise, link } : exercise)) }] } });
+    for (const link of [undefined, "", "http://example.com/knaboj", "knäböj", "https://www.google.com/search?q=kn%C3%A4b%C3%B6j", "https://www.youtube.com/results?search_query=squat", "https://example.com/sok?query=squat", "https://example.com/squat (video)"]) {
+      assert.deepEqual(broken(link), ["gym Knäböj: no page that shows it"], String(link));
+    }
+    assert.deepEqual(broken("https://example.com/exercises/squat"), []);
+    const searched = gym.sessions.map((session) => ({ ...session, exercises: session.exercises.map((exercise) => (exercise.name === "Latsdrag" ? { ...exercise, alternativeLink: "https://example.com/?s=chins" } : exercise)) }));
+    assert.deepEqual(workoutConfigProblems({ ...config.activities, gym: { ...gym, sessions: searched } }), ["gym Latsdrag: its alternative's page doesn't show it"]);
+    const [routine, ...others] = stretch.routines;
+    const unlinked = { ...routine, movements: routine.movements.map((movement, index) => (index === 3 ? { ...movement, link: undefined } : movement)) };
+    assert.deepEqual(workoutConfigProblems({ ...config.activities, stretch: { ...stretch, routines: [unlinked, ...others] } }), ["stretch Katt–ko: no page that shows it"]);
   });
 
   it("render every exercise with its sets × repetitions and rest, a warm-up, a length and load guidance", () => {
@@ -55,9 +83,9 @@ describe("gym sessions", () => {
 
   it("gives alternatives only where equipment may be busy, and states per-side work", () => {
     const task = gymTask(gym.sessions[0], gym, { weekdayIndex: 0 });
-    assert.match(task.description, /\n1\. Knäböj – 3 × 8, vila 2 min\. .+ Alternativ: goblet squat med hantel\.\n/);
-    assert.match(task.description, /\n5\. Pallof press – 3 × 12 per sida, vila 45 sek\./);
-    assert.doesNotMatch(task.description, /\n3\. Hantelpress på bänk – .*Alternativ/);
+    assert.match(task.description, /\n1\. \[Knäböj\]\(\S+\) – 3 × 8, vila 2 min\. .+ Alternativ: \[goblet squat med hantel\]\(https:\S+\)\.\n/);
+    assert.match(task.description, /\n5\. \[Pallof press\]\(\S+\) – 3 × 12 per sida, vila 45 sek\./);
+    assert.doesNotMatch(task.description, /\n3\. \[Hantelpress på bänk\].*Alternativ/);
   });
 
   it("estimates the session length from its work and rest", () => {
@@ -69,12 +97,12 @@ describe("gym sessions", () => {
   it("the day before a round or competition, cuts a set from each leg exercise and says why", () => {
     const round = gymTask(gym.sessions[0], gym, { weekdayIndex: 1, beforeGolf: "round" });
     assert.match(round.description, /\nGolfrunda i morgon: benövningarna \(knäböj, rumänska marklyft med hantlar\) har ett set mindre/);
-    assert.match(round.description, /\n1\. Knäböj – 2 × 8, vila 2 min\./);
-    assert.match(round.description, /\n2\. Rumänska marklyft med hantlar – 2 × 10, vila 90 sek\./);
-    assert.match(round.description, /\n3\. Hantelpress på bänk – 3 × 10, vila 90 sek\./);
+    assert.match(round.description, /\n1\. \[Knäböj\]\(\S+\) – 2 × 8, vila 2 min\./);
+    assert.match(round.description, /\n2\. \[Rumänska marklyft med hantlar\]\(\S+\) – 2 × 10, vila 90 sek\./);
+    assert.match(round.description, /\n3\. \[Hantelpress på bänk\]\(\S+\) – 3 × 10, vila 90 sek\./);
     const competition = gymTask(gym.sessions[1], gym, { weekdayIndex: 4, beforeGolf: "competition" });
     assert.match(competition.description, /\nTävling i morgon: benövningarna \(bulgarisk utfallsböj\)/);
-    assert.match(competition.description, /\n3\. Bulgarisk utfallsböj – 2 × 8 per sida/);
+    assert.match(competition.description, /\n3\. \[Bulgarisk utfallsböj\]\(\S+\) – 2 × 8 per sida/);
   });
 
   it("puts the session with less leg work on the day before golf", () => {
@@ -140,10 +168,10 @@ describe("stretching sessions", () => {
 
   it("writes the example movements the way the user asked for them", () => {
     const task = stretchTask(stretch.routines[0], stretch, { weekdayIndex: 1 });
-    assert.match(task.description, /\n1\. Höftböjarstretch i utfallsställning – 2 × 45 sek per sida\. Håll bäckenet neutralt/);
-    assert.match(task.description, /\n2\. Bröstryggsrotation på alla fyra – 10 repetitioner per sida\./);
-    assert.match(task.description, /\n4\. Katt–ko – 10 långsamma repetitioner\./);
-    assert.match(task.description, /\n5\. Bröststretch i dörröppning – 2 × 30 sek per sida\./);
+    assert.match(task.description, /\n1\. \[Höftböjarstretch i utfallsställning\]\(\S+\) – 2 × 45 sek per sida\. Håll bäckenet neutralt/);
+    assert.match(task.description, /\n2\. \[Bröstryggsrotation på alla fyra\]\(\S+\) – 10 repetitioner per sida\./);
+    assert.match(task.description, /\n4\. \[Katt–ko\]\(\S+\) – 10 långsamma repetitioner\./);
+    assert.match(task.description, /\n5\. \[Bröststretch i dörröppning\]\(\S+\) – 2 × 30 sek per sida\./);
   });
 
   it("rotates the routines through a week of daily stretching", () => {

@@ -2,7 +2,8 @@
  * Gym and mobility sessions for the weekly plan, rendered from the structured
  * sessions in config/weekly-plan.json. Every task names each exercise or
  * movement with its sets and repetitions or hold time, the rest, the side and
- * the session's length, so a task is never just "stretch for 15 minutes".
+ * the session's length, so a task is never just "stretch for 15 minutes", and
+ * each name leads to a page that shows how it is done.
  *
  * Load is described by repetitions in reserve, never by invented weights, and
  * nothing here adds medical advice or restrictions.
@@ -44,12 +45,17 @@ export function gymTask(session, settings, { weekdayIndex, beforeGolf = null }) 
   };
 }
 
-/** "Knäböj – 3 × 8, vila 2 min. Bröstet upp … Alternativ: goblet squat med hantel." */
+/** "[Knäböj](https://…) – 3 × 8, vila 2 min. Bröstet upp … Alternativ: goblet squat med hantel." */
 export function exerciseLine(exercise) {
-  const parts = [`${exercise.name} – ${volume(exercise)}, vila ${restText(exercise.restSeconds)}.`];
+  const parts = [`${linkedName(exercise)} – ${volume(exercise)}, vila ${restText(exercise.restSeconds)}.`];
   if (exercise.cue) parts.push(exercise.cue);
-  if (exercise.alternative) parts.push(`Alternativ: ${exercise.alternative}.`);
+  if (exercise.alternative) parts.push(`Alternativ: ${linkedName({ name: exercise.alternative, link: exercise.alternativeLink })}.`);
   return parts.join(" ");
+}
+
+/** The name, as a Markdown link when there is a page that shows it. */
+function linkedName({ name, link }) {
+  return link ? `[${name}](${link})` : name;
 }
 
 function volume(exercise) {
@@ -129,14 +135,14 @@ export function stretchTask(routine, settings, { weekdayIndex }) {
   };
 }
 
-/** "Höftböjarstretch – 2 × 45 sek per sida. Håll bäckenet neutralt." */
+/** "[Höftböjarstretch](https://…) – 2 × 45 sek per sida. Håll bäckenet neutralt." */
 export function movementLine(movement) {
   const side = movement.perSide ? " per sida" : "";
   const sets = movement.sets && movement.sets > 1 ? `${movement.sets} × ` : "";
   const dose = movement.seconds
     ? `${sets}${movement.seconds} sek${side}`
     : `${sets}${movement.reps} ${movement.slow ? "långsamma " : ""}repetitioner${side}`;
-  return `${movement.name} – ${dose}.${movement.cue ? ` ${movement.cue}` : ""}`;
+  return `${linkedName(movement)} – ${dose}.${movement.cue ? ` ${movement.cue}` : ""}`;
 }
 
 /** Holds and repetitions on each side, with a little time to switch and set up, in minutes. */
@@ -175,6 +181,8 @@ export function workoutConfigProblems(activities) {
         problems.push(`gym ${exercise.name}: no repetitions or time`);
       }
       if (!Number.isInteger(exercise.restSeconds) || exercise.restSeconds < 15) problems.push(`gym ${exercise.name}: no rest`);
+      if (!showsExercise(exercise.link)) problems.push(`gym ${exercise.name}: no page that shows it`);
+      if (exercise.alternativeLink !== undefined && !showsExercise(exercise.alternativeLink)) problems.push(`gym ${exercise.name}: its alternative's page doesn't show it`);
     }
   }
   if (!gym?.load || !gym?.goal || !gym?.beforeGolf?.text?.includes("{exercises}")) problems.push("gym: load, goal or before-golf text missing");
@@ -189,11 +197,20 @@ export function workoutConfigProblems(activities) {
       if (!(Number.isInteger(movement.seconds) && movement.seconds > 0) && !(Number.isInteger(movement.reps) && movement.reps > 0)) {
         problems.push(`stretch ${movement.name}: no hold time or repetitions`);
       }
+      if (!showsExercise(movement.link)) problems.push(`stretch ${movement.name}: no page that shows it`);
     }
     const minutes = estimateStretchMinutes(routine);
     if (Math.abs(minutes - stretch.minutes) > 2) problems.push(`stretch ${routine.name}: about ${minutes} min, not ${stretch.minutes}`);
   }
   return problems;
+}
+
+/** Whether a link can be the page for one exercise: an https address that fits in a Markdown link, and not a search. */
+function showsExercise(link) {
+  if (!URL.canParse(link ?? "") || /[\s()]/.test(link)) return false;
+  const { protocol, pathname, searchParams } = new URL(link);
+  const isSearch = /\/(?:search|results|sok|haku)\b/i.test(pathname) || ["q", "s", "query", "search_query"].some((key) => searchParams.has(key));
+  return protocol === "https:" && !isSearch;
 }
 
 function capitalize(value) {
