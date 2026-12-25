@@ -707,16 +707,18 @@ const NUMBER = "(?:\\d+ \\d\\/\\d|\\d\\/\\d|\\d+(?:[.,]\\d+)?(?: ?[½¼¾⅓⅔]
 /** A number in a step, as "2", "1 ½", "2–3" or "två". */
 const STEP_NUMBER = new RegExp(`(?<![\\p{L}\\p{N}.,/])(?:(${NUMBER})(?: ?[–-] ?(${NUMBER}))?|(${[...SMALL_NUMBERS.keys()].sort((a, b) => b.length - a.length).join("|")})(?![\\p{L}\\p{N}]))`, "giu");
 /** After a number: a time, temperature, size, share or a number of times, which are the same for any number of portions. */
-const NEVER_SCALED = /^\s*(?:(?:min|minut\p{L}*|sek|sekund\p{L}*|tim|timm\p{L}*|dag\p{L}*|dygn|gång\p{L}*|omgång\p{L}*|cm|mm|centimeter|millimeter|grader|procent|minuut\p{L}*|sekun\p{L}*|tunt\p{L}*|tunni\p{L}*|päiv\p{L}*|kert\p{L}*|asteessa|astetta|asteen|sent\p{L}*|erä\p{L}*|prosent\p{L}*)(?!\p{L})|°|%|[x×] ?\d)/iu;
-/** Before one: a step of the recipe, or what one package holds. */
-const NOT_AN_AMOUNT = /(?:\b(?:steg|vaihee\p{L}*|vaihe)\s*|(?:^|\s)[àáa@]\s*)$/iu;
-const PACKED = /(?:\p{L}*(?:burk|förp|paket|påse|tölk|pakkau|pussi)\p{L}*\.?)[^.;)]{0,30}\(\s*(?:à\s*)?$/iu;
+const NEVER_SCALED = /^\s*(?:(?:h|min|minut\p{L}*|sek|sekund\p{L}*|tim|timm\p{L}*|dag\p{L}*|dygn|veck\p{L}*|månad\p{L}*|gång\p{L}*|omgång\p{L}*|cm|mm|centimeter|millimeter|grader|procent|minuut\p{L}*|sekun\p{L}*|tunt\p{L}*|tunni\p{L}*|päiv\p{L}*|viik\p{L}*|kuukau\p{L}*|kert\p{L}*|asteessa|astetta|asteen|sent\p{L}*|milli\p{L}*|erä\p{L}*|prosent\p{L}*)(?!\p{L})|°|%|[x×] ?\d)/iu;
+/** Before one: a step of the recipe, or how big one piece or a dish is. */
+const NOT_AN_AMOUNT = /(?:(?<!\p{L})(?:steg|vaihe\p{L}*)\s*|(?:^|\s)[àáa@]\s*|(?:bit|filé|biff|skiv|boll|bull|form|gryt|kastrull|pann|bunk|skål)\p{L}*\s+(?:på|om)\s+(?:(?:ca|cirka|ungefär)\.?\s+)?)$/iu;
+const PACKAGE = "(?:burk|förp|paket|påse|tölk|purk|pakkau|pussi)";
+const PACKED = new RegExp(`${PACKAGE}\\p{L}*\\.?[^.;)]{0,30}\\(\\s*(?:à\\s*)?$`, "iu");
 /** After an amount: it is for each litre or portion, or one at a time. */
-const FOR_EACH = /^[^.;,()]{0,30}?(?:\bper\b|\/|\bi taget\b|\båt gången\b|\bkerrallaan\b)/iu;
+const FOR_EACH = /^[^.;,()]{0,40}?(?:\/|(?<!\p{L})(?:per|varje|vardera|i taget|åt gången|kerrallaan|kuhunkin|kukin|jokais\p{L}*)(?!\p{L}))/iu;
 /** "i 8 klyftor": how one is cut, not how many there are. */
 const CUT_INTO = /(?:^|\s)i\s*$/iu;
 const SHAPES = /^\s*(?:klyft|skiv|halv|strim|lohko|viipal|puolik|suikal)/iu;
-const PLURAL_PIECES = Object.freeze({ klyfta: "klyftor", kynsi: "kynttä", kappale: "kappaletta" });
+/** Words for a piece that change with how many there are. */
+const PIECE_FORMS = Object.freeze([["klyfta", "klyftor"], ["kynsi", "kynttä"], ["kappale", "kappaletta"]]);
 
 /**
  * A step of the user's own recipe for `factor` times its portions. What is
@@ -733,51 +735,79 @@ function scaleStep(step, { factor, ingredients, language }) {
     if (found.index < read) continue;
     const [match, first, second, inWords] = found;
     const [before, after] = [step.slice(0, found.index), step.slice(found.index + match.length)];
-    if (/\{[^}]*$/.test(before) || NEVER_SCALED.test(after) || NOT_AN_AMOUNT.test(before) || PACKED.test(before) || FOR_EACH.test(after)) continue;
+    // Finnish also writes a pinch as "1 mm", and only an ingredient tells it from a size.
+    const pinch = language === "fi" && /^\s*mm\s+(\p{L}+)/iu.exec(after);
+    if (NEVER_SCALED.test(after) && !(pinch && ingredientNamed(pinch[1], ingredients))) continue;
+    if (/\{[^}]*$/.test(before) || NOT_AN_AMOUNT.test(before) || PACKED.test(before) || FOR_EACH.test(after)) continue;
     if (CUT_INTO.test(before) && SHAPES.test(after)) continue;
     const amounts = inWords ? [SMALL_NUMBERS.get(inWords.toLowerCase())] : [first, second].filter(Boolean).map(parseAmountText);
-    const wanted = scaledAmount(amounts, after, { factor, ingredients, language });
+    const words = [...after.matchAll(/(?:^|\s)([\p{L}-]+)(?=[\s.,;:)]|$)/gu)].slice(0, 3);
+    const wanted = scaledAmount(amounts, after, { words, factor, ingredients, language });
     if (wanted) {
       text += step.slice(read, found.index) + wanted.text;
       read = found.index + match.length + wanted.length;
-    } else if (amounts[0] > 1) {
-      unsure.push(`${match}${/^\s*[\p{L}-]+/u.exec(after)?.[0] ?? ""}`);
+      continue;
     }
+    // "en" alone is an article, as in "en stor panna", unless it counts something from the list: "en skiva citron".
+    const named = words.slice(0, 2).findIndex(([, word]) => ingredientNamed(word, ingredients));
+    if (inWords && amounts[0] === 1 && named === -1) continue;
+    const last = words[OF_A_PACKAGE.test(after) ? 1 : Math.max(named, 0)];
+    unsure.push(`${match}${last ? after.slice(0, last.index + last[0].length) : ""}`);
   }
   return { text: text + step.slice(read), unsure };
 }
 
+/** "en 400 g burk": what one package holds, which is the same for any number of them. */
+const OF_A_PACKAGE = new RegExp(`^\\s*\\p{L}+[ -]${PACKAGE}`, "iu");
+
 /** An amount in a step for more or fewer portions: `{ text, length }`, with how much of what follows it that replaces. Null when it isn't sure to be one. */
-function scaledAmount(amounts, after, { factor, ingredients, language }) {
+function scaledAmount(amounts, after, { words, factor, ingredients, language }) {
   const [word = "", unitWord = ""] = /^\s*([\p{L}]+)\.?(?!\p{L})/u.exec(after) ?? [];
-  const words = [...after.matchAll(/(?:^|\s)([\p{L}-]+)(?=([\s.,;:)]|$))/gu)].slice(0, 3);
   const measure = convertSourceAmount(1, unitWord);
   const pieces = measure?.unit === "st";
   const scale = (amount, unit) => roundAmount(amount * factor, unit);
   const plain = (unit) => amounts.map((amount) => formatNumber(scale(amount, unit))).join("–");
   if (measure && !pieces) {
+    if (OF_A_PACKAGE.test(after)) return null;
     if (amounts.length === 2) return { text: `${plain(measure.unit)}${word}`, length: word.length };
     return { text: formatQuantity(scale(amounts[0] * measure.amount, measure.unit), measure.unit, language), length: word.length };
   }
-  for (const { index, 0: { length }, 1: noun } of pieces ? words.slice(1) : words) {
-    const ingredient = ingredients.find(({ forms }) => forms.some((form) => isSameNoun(noun, form.split(" ").at(-1))));
-    if (!ingredient) continue;
-    const amount = scale(amounts.at(-1), "st");
-    if (pieces) return { text: `${plain("st")} ${amount > 1 ? PLURAL_PIECES[unitWord.toLowerCase()] ?? unitWord : unitWord}`, length: word.length };
-    const phrase = after.slice(0, index + length);
-    const [one, other] = ingredient.forms;
-    const form = pluralForm([one, other], language, amount);
-    const sameForm = one === other || form === pluralForm([one, other], language, amounts.at(-1));
-    const wholeName = phrase.trim().split(/\s+/).length > 1;
-    return { text: `${plain("st")}${sameForm ? phrase : ` ${wholeName ? form : form.split(" ").at(-1)}`}`, length: phrase.length };
+  const [was, is] = [amounts.at(-1), scale(amounts.at(-1), "st")];
+  if (pieces) {
+    // "4 klyftor vitlök" of an ingredient called "vitlöksklyfta".
+    const isPartOf = (noun) => ingredients.some(({ forms }) => noun.length >= 4 && forms[0].toLowerCase().split(" ").at(-1).startsWith(noun.toLowerCase()));
+    if (!words.slice(1).some(([, noun]) => ingredientNamed(noun, ingredients) || isPartOf(noun))) return null;
+    const forms = PIECE_FORMS.find((names) => names.includes(unitWord.toLowerCase()));
+    return { text: `${plain("st")} ${forms ? pluralForm(forms, language, is) : unitWord}`, length: word.length };
   }
-  return null;
+  const found = words.find(([, noun]) => ingredientNamed(noun, ingredients));
+  if (!found) return null;
+  const phrase = after.slice(0, found.index + found[0].length);
+  const many = (amount) => pluralForm([false, true], language, amount);
+  if (many(was) === many(is)) return { text: `${plain("st")}${phrase}`, length: phrase.length };
+  // The other form is known for the ingredient's own name, not for the words around it: "1 stor lök", "en skiva citron".
+  const { forms } = ingredientNamed(found[1], ingredients);
+  const others = phrase.trim().split(/\s+/).slice(0, -1);
+  if (!others.every((other) => forms.some((form) => form.split(" ").some((part) => isSameNoun(part, other))))) return null;
+  const form = pluralForm(forms, language, is);
+  const unit = many(is) && forms[0] === forms[1] ? ` ${unitLabel("st", language, is)}` : "";
+  return { text: `${plain("st")}${unit} ${others.length > 0 ? form : form.split(" ").at(-1)}`, length: phrase.length };
 }
 
-/** "lökar" and "lök", "filéer" and "kycklingfiléer". */
+function ingredientNamed(noun, ingredients) {
+  return ingredients.find(({ forms }) => forms.some((form) => isSameNoun(noun, form.split(" ").at(-1))));
+}
+
+const NOUN_ENDINGS = "s n en et t r ar er or na arna erna orna a ä ta tä ia iä ja jä it ita itä eita eitä eja ejä oita öitä oja öjä in".split(" ");
+
+/** "lökar" and "lök", "paprikor" and "paprika", "filéer" and "kycklingfilé"; not "äggula" and "ägg". */
 function isSameNoun(a, b) {
-  const [short, long] = [a.toLowerCase(), b.toLowerCase()].sort((x, y) => x.length - y.length);
-  return short.length >= 3 && (long.startsWith(short) || (short.length >= 4 && long.endsWith(short)));
+  const stems = (word) => {
+    const text = word.toLowerCase();
+    return [text, ...NOUN_ENDINGS.filter((ending) => text.endsWith(ending) && text.length - ending.length >= 3).map((ending) => text.slice(0, -ending.length))];
+  };
+  const isTailOf = (tail, whole) => tail.length >= 4 && whole.endsWith(tail);
+  return stems(a).some((x) => stems(b).some((y) => x === y || isTailOf(x, y) || isTailOf(y, x)));
 }
 
 function ovenText(oven, language) {

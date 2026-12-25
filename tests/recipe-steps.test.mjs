@@ -13,6 +13,8 @@ const SWEDISH = {
     { name: "grädde", amount: 4, unit: "dl", section: "dairy" },
     { name: "krossade tomater", amount: 1, unit: "burk", section: "canned" },
     { name: "smör", amount: 2, unit: "msk", section: "dairy" },
+    { name: "ägg", amount: 2, unit: "st", section: "dairy" },
+    { name: ["citron", "citroner"], amount: 1, unit: "st", section: "produce" },
     { name: "salt", toTaste: true },
   ],
   steps: ["Skär kycklingen i bitar.", "Låt grytan sjuda."],
@@ -24,6 +26,7 @@ const FINNISH = {
     { name: ["broilerin fileesuikale", "broilerin fileesuikaleita"], amount: 600, unit: "g", section: "meat-fish" },
     { name: ["sipuli", "sipulia"], amount: 2, unit: "kpl", section: "produce" },
     { name: ["kerma", "kermaa"], amount: 4, unit: "dl", section: "dairy" },
+    { name: ["suola", "suolaa"], amount: 2, unit: "tl", section: "pantry", staple: true },
   ],
   steps: ["Kuori sipulit ja paista ne pannulla.", "Anna padan hautua kannen alla."],
 };
@@ -52,7 +55,16 @@ describe("the user's own recipe for another number of portions", () => {
       ["Hacka två lökar fint.", 8, "Hacka 4 lökar fint."],
       ["Strimla 1 röd paprika.", 8, "Strimla 2 röda paprikor."],
       ["Pressa ner 4 klyftor vitlök.", 2, "Pressa ner 2 klyftor vitlök."],
-      ["Pressa ner 2 klyftor vitlök.", 2, "Pressa ner 1 klyftor vitlök."],
+      ["Pressa ner 2 klyftor vitlök.", 2, "Pressa ner 1 klyfta vitlök."],
+      ["Pressa ner 1 klyfta vitlök.", 8, "Pressa ner 2 klyftor vitlök."],
+      ["Hacka en lök och strimla två paprikor.", 8, "Hacka 2 lökar och strimla 4 paprikor."],
+      ["Stek två kycklingfiléer i taget om 4 kycklingfiléer inte får plats.", 2, "Stek två kycklingfiléer i taget om 2 kycklingfiléer inte får plats."],
+      ["Skär 2 kycklingfiléer i strimlor.", 2, "Skär 1 kycklingfilé i strimlor."],
+      ["Skär en kycklingfilé i strimlor.", 8, "Skär 2 st kycklingfilé i strimlor."],
+      ["Skala 2 stora lökar.", 8, "Skala 4 stora lökar."],
+      ["Lägg i 2 filéer.", 8, "Lägg i 4 filéer."],
+      ["Lägg på 2 skivor citron.", 8, "Lägg på 4 skivor citron."],
+      ["Strö över en nypa salt.", 8, "Strö över 2 nypor salt."],
     ]) {
       const { text, unscaled } = cooked(SWEDISH, step, portions);
       assert.deepEqual([text, unscaled], [expected, []], `${step} for ${portions}`);
@@ -65,6 +77,8 @@ describe("the user's own recipe for another number of portions", () => {
       ["Kuori ja hienonna 2 sipulia.", 8, "Kuori ja hienonna 4 sipulia."],
       ["Kuori ja hienonna 2 sipulia.", 2, "Kuori ja hienonna 1 sipuli."],
       ["Kuori ja hienonna kaksi sipulia.", 8, "Kuori ja hienonna 4 sipulia."],
+      ["Kuori ja hienonna 2 kappaletta sipulia.", 2, "Kuori ja hienonna 1 kappale sipulia."],
+      ["Lisää puoli sipulia ja 1 mm suolaa.", 8, "Lisää 1 sipuli ja 2 mm suolaa."],
       ["Mittaa kattilaan puoli litraa vettä.", 8, "Mittaa kattilaan 1 l vettä."],
       ["Ruskista 600 g suikaleita 5 minuuttia 200 asteessa.", 2, "Ruskista 300 g suikaleita 5 minuuttia 200 asteessa."],
     ]) {
@@ -83,6 +97,10 @@ describe("the user's own recipe for another number of portions", () => {
       "Tillsätt tomaterna från burken (400 g) och såsen från steg 1.",
       "Häll i resten av grädden och hälften av smöret.",
       "Fördela i {portions} lådor.",
+      "Hetta upp en stor panna och ta fram ett durkslag.",
+      "Lägg en kycklingfilé på varje tallrik.",
+      "Banka ut filéer om 125 g och smörj en ugnsform på 2 liter.",
+      "Låt marinera i 2 h och skiva löken 5 mm tjock.",
     ]) {
       const { text, unscaled } = cooked(SWEDISH, step, 8);
       assert.deepEqual([text, unscaled], [step.replace("{portions}", "8"), []], step);
@@ -94,6 +112,16 @@ describe("the user's own recipe for another number of portions", () => {
     assert.equal(text, "Forma 8 bollar av 300 g kycklingfilé och lägg dem på 2 plåtar.");
     assert.deepEqual(unscaled, [{ text: "8 bollar", step: 2 }, { text: "2 plåtar", step: 2 }]);
     assert.match(task, /\n\nObs: receptet är skrivet för 4 portioner, och det här är inte omräknat: 8 bollar \(steg 2\), 2 plåtar \(steg 2\)\./);
+    for (const [step, named] of [
+      ["Forma 1 limpa och pensla med en halv äggula.", ["1 limpa", "en halv äggula"]],
+      ["Lägg en skiva citron på toppen.", ["en skiva citron"]],
+      ["Skala 1 stor lök.", ["1 stor lök"]],
+      ["Tillsätt en 400 g burk krossade tomater.", ["400 g burk"]],
+      ["Skär 2 morötter i slantar.", ["2 morötter"]],
+    ]) {
+      const { text: same, unscaled: numbers } = cooked(SWEDISH, step, 8);
+      assert.deepEqual([same, numbers.map(({ text: number }) => number)], [step, named]);
+    }
     assert.match(cooked(FINNISH, "Muotoile seoksesta 8 palloa.", 2).task, /\n\nHuom: resepti on kirjoitettu 4 annokselle, eikä näitä ole laskettu uudelleen: 8 palloa \(vaihe 2\)\./);
   });
 
