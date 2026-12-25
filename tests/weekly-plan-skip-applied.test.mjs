@@ -33,16 +33,16 @@ describe("an applied plan: only the day, or only the session, they mean", () => 
     ["skips Thursday's gym", { skip: [{ activity: "gym", day: "thursday" }] }, ["- gym:thu"]],
     ["skips both gym sessions", { skip: [{ activity: "gym", day: "saturday" }, { activity: "gym", day: "thursday" }] }, ["- gym:thu"]],
     ["skips Friday's stretching", { skip: [{ activity: "stretch", day: "friday" }] }, ["- stretch:fri"]],
-    ["skips Friday's cooking, and its groceries", { skip: [{ activity: "mealPrep", day: "friday" }] }, ["- mealPrep:fri", "shopping:tue"]],
+    ["skips Friday's cooking, and its groceries", { skip: [{ activity: "mealPrep", day: "friday" }] }, ["- mealPrep:fri", "shopping:mon → shopping:tue"]],
     ["skips Friday's golf", golf("Skip Friday's golf", { skip: ["friday"] }), ["- golf:fri"]],
-    ["skips the whole Friday", { skipDays: ["friday"] }, ["- golf:fri", "- mealPrep:fri", "- stretch:fri", "shopping:tue"]],
-    ["skips a trip", { skipDays: ["wednesday", "thursday", "friday"] }, ["- golf:fri", "- golf:thu", "- golf:wed", "- gym:thu", "- mealPrep:fri", "- stretch:fri", "- stretch:wed", "shopping:tue"]],
+    ["skips the whole Friday", { skipDays: ["friday"] }, ["- golf:fri", "- mealPrep:fri", "- stretch:fri", "shopping:mon → shopping:tue"]],
+    ["skips a trip", { skipDays: ["wednesday", "thursday", "friday"] }, ["- golf:fri", "- golf:thu", "- golf:wed", "- gym:thu", "- mealPrep:fri", "- stretch:fri", "- stretch:wed", "shopping:mon → shopping:tue"]],
     ["moves Thursday's gym", { moves: [{ activity: "gym", from: "thursday", to: "friday" }] }, ["gym:thu → gym:fri"]],
     ["adds a session", { add: [{ activity: "gym", day: "saturday" }] }, ["+ gym:sat"]],
-    ["skips Friday but for its golf", { skipDays: [{ day: "friday", except: ["golf"] }] }, ["- mealPrep:fri", "- stretch:fri", "shopping:tue"]],
+    ["skips Friday but for its golf", { skipDays: [{ day: "friday", except: ["golf"] }] }, ["- mealPrep:fri", "- stretch:fri", "shopping:mon → shopping:tue"]],
     ["skips Friday but for its cooking", { skipDays: [{ day: "friday", except: ["mealPrep"] }] }, ["- golf:fri", "- stretch:fri"]],
     ["skips Thursday and moves its gym", { skipDays: ["thursday"], moves: [{ activity: "gym", from: "thursday", to: "saturday" }] }, ["- golf:thu", "gym:thu → gym:sat"]],
-    ["skips Friday and moves its golf", { skipDays: ["friday"], ...golf("Skip Friday, golf on Sunday instead", { moves: [{ from: "friday", to: "sunday" }] }) }, ["- mealPrep:fri", "- stretch:fri", "golf:fri → golf:sun", "shopping:tue"]],
+    ["skips Friday and moves its golf", { skipDays: ["friday"], ...golf("Skip Friday, golf on Sunday instead", { moves: [{ from: "friday", to: "sunday" }] }) }, ["- mealPrep:fri", "- stretch:fri", "golf:fri → golf:sun", "shopping:mon → shopping:tue"]],
   ]) {
     it(title, async () => assert.deepEqual(await make(change), expected));
   }
@@ -53,7 +53,7 @@ describe("an applied plan: only the day, or only the session, they mean", () => 
       assert.deepEqual(await make(change), ["- golf:fri"]);
       assert.deepEqual(await make(golf("18 holes on Friday after all", { addRounds: [{ day: "friday", holes: 18 }] })), ["+ golf:fri"]);
     }
-    assert.deepEqual(await make({ dayLoads: { friday: "unavailable" } }), ["- golf:fri", "- mealPrep:fri", "- stretch:fri", "shopping:tue"]);
+    assert.deepEqual(await make({ dayLoads: { friday: "unavailable" } }), ["- golf:fri", "- mealPrep:fri", "- stretch:fri", "shopping:mon → shopping:tue"]);
   });
 
   it("moves a round off a skipped day, also onto a day with practice, and never puts golf on the skipped one", async () => {
@@ -61,7 +61,7 @@ describe("an applied plan: only the day, or only the session, they mean", () => 
     const holes = (opId) => week.task(opId).description + week.task(opId).content;
     await make(ROUND_ON_FRIDAY);
     // Saturday is practice: the round takes its place.
-    assert.deepEqual(await make({ skipDays: ["friday"], ...instead("saturday") }), ["- golf:fri", "- mealPrep:fri", "- stretch:fri", "golf:sat", "shopping:tue"]);
+    assert.deepEqual(await make({ skipDays: ["friday"], ...instead("saturday") }), ["- golf:fri", "- mealPrep:fri", "- stretch:fri", "golf:sat", "shopping:mon → shopping:tue"]);
     assert.match(holes("golf:sat"), /18/);
     for (const day of ["sunday", "saturday"]) {
       week.cleanup();
@@ -131,7 +131,7 @@ describe("an applied plan: only the day, or only the session, they mean", () => 
 
   it("follows a conversation about one Friday", async () => {
     // "Olen perjantaina reissussa." · "Tai no, lauantain salin voin tehdä perjantaina hotellilla." · "Unohda se sali."
-    assert.deepEqual(await make({ skipDays: ["friday"] }), ["- golf:fri", "- mealPrep:fri", "- stretch:fri", "shopping:tue"]);
+    assert.deepEqual(await make({ skipDays: ["friday"] }), ["- golf:fri", "- mealPrep:fri", "- stretch:fri", "shopping:mon → shopping:tue"]);
     assert.deepEqual(await make({ moves: [{ activity: "gym", from: "thursday", to: "friday" }] }), ["gym:thu → gym:fri"]);
     assert.deepEqual(await make({ skip: [{ activity: "gym", day: "friday" }] }), ["- gym:fri"]);
     const open = week.todoist.tasks.map((task) => dayOf(task.due.date));
@@ -249,7 +249,7 @@ describe("an applied plan: what they say holds, also when it changes no task", (
   });
 
   it("buys for a day that is off before it", async () => {
-    week.todoist.complete(week.task("shopping:tue").id);
+    week.todoist.complete(week.task("shopping:mon").id);
     await make({ skipDays: ["sunday"] });
     week.on("thu");
     assert.deepEqual(await make({ add: [{ activity: "mealPrep", day: "sunday" }] }), ["+ mealPrep:sun", "+ shopping:sat"]);

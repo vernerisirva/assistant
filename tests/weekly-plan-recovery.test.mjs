@@ -7,7 +7,7 @@ import { asksToCreate } from "../scripts/lib/weekly-plan-recovery.mjs";
 import { createWeek } from "./fixtures/applied-week.mjs";
 
 const SUNDAY = "2026-10-25T09:00:00.000Z";
-const WEEK = ["golf:fri", "golf:mon", "golf:sat", "golf:thu", "golf:tue", "golf:wed", "gym:mon", "gym:thu", "mealPrep:fri", "mealPrep:tue", "shopping:tue", "stretch:fri", "stretch:sun", "stretch:wed"];
+const WEEK = ["golf:fri", "golf:mon", "golf:sat", "golf:thu", "golf:tue", "golf:wed", "gym:mon", "gym:thu", "mealPrep:fri", "mealPrep:tue", "shopping:mon", "stretch:fri", "stretch:sun", "stretch:wed"];
 const without = (...ids) => WEEK.filter((id) => !ids.includes(id));
 const twice = (ids) => ids.filter((id, index) => ids.indexOf(id) !== index);
 const checksFor = (hours) => hours * 4;
@@ -418,11 +418,11 @@ describe("a weekly plan only some of whose tasks were created", () => {
 
   it("names what is missing and what an OK does", async () => {
     await week.apply(PARTLY);
-    assert.deepEqual(week.inTodoist(), without("gym:thu", "shopping:tue"));
+    assert.deepEqual(week.inTodoist(), without("gym:thu", "shopping:mon"));
     const text = (await week.show()).telegramText;
-    assert.match(text, /Created: 12 · Already existed: 0 · Failed: 2\n\nNot created:\n- Tue Matinköp för veckan\n- Thu Gym – Helkropp B, torsdag\nReason: Todoist API request failed: 500 Internal error\n\nNothing is tried again by itself\. Reply OK and I'll create the missing ones now\.$/);
+    assert.match(text, /Created: 12 · Already existed: 0 · Failed: 2\n\nNot created:\n- Mon Matinköp för veckan\n- Thu Gym – Helkropp B, torsdag\nReason: Todoist API request failed: 500 Internal error\n\nNothing is tried again by itself\. Reply OK and I'll create the missing ones now\.$/);
     week.at(SUNDAY);
-    assert.match((await week.status()).telegramText, /Last plan \(26 Oct–1 Nov\) was applied with errors at .*\nStill missing in Todoist: groceries Tue, gym Thu\. Say “create the missing ones” to get them\./);
+    assert.match((await week.status()).telegramText, /Last plan \(26 Oct–1 Nov\) was applied with errors at .*\nStill missing in Todoist: groceries Mon, gym Thu\. Say “create the missing ones” to get them\./);
     assert.equal(collectPendingActions({ stateDir: week.stateDir, now: new Date(SUNDAY) }).items.length, 1);
   });
 
@@ -451,7 +451,7 @@ describe("a weekly plan only some of whose tasks were created", () => {
   it("never tries the missing ones by itself", async () => {
     await week.apply(PARTLY);
     assert.deepEqual(await check("2026-10-24T19:30:00.000Z", 48), []);
-    assert.deepEqual(week.inTodoist(), without("gym:thu", "shopping:tue"));
+    assert.deepEqual(week.inTodoist(), without("gym:thu", "shopping:mon"));
   });
 
   it("leaves what the user did with the others: done, removed, moved and reworded", async () => {
@@ -561,7 +561,7 @@ describe("a weekly plan only some of whose tasks were created", () => {
     week.on("wed");
     const before = created();
     const proposal = await week.accept("Create the missing ones", 1);
-    assert.deepEqual([proposal.status, proposal.applied, week.changes(), created()], ["proposed", false, ["+ shopping:fri"], before]);
+    assert.deepEqual([proposal.status, proposal.applied, week.changes(), created()], ["proposed", false, ["+ shopping:thu"], before]);
     assert.match(proposal.message, /reconcile-apply/);
     await week.approve(proposal);
     const list = week.todoist.tasks.find((task) => /^Matinköp/.test(task.content));
@@ -604,7 +604,7 @@ describe("a weekly plan only some of whose tasks were created", () => {
     await week.approve(await week.reconcile({ moves: [{ activity: "stretch", from: "friday", to: "saturday" }] }));
     const proposal = await week.accept("Create the missing ones", 1);
     assert.equal(proposal.status, "proposed");
-    assert.deepEqual(week.changes(), ["+ gym:thu", "+ shopping:tue"]);
+    assert.deepEqual(week.changes(), ["+ gym:thu", "+ shopping:mon"]);
     await week.approve(proposal);
     assert.deepEqual(week.inTodoist(), [...without("stretch:fri"), "stretch:sat"].sort());
     assert.equal(week.task("gym:thu").content, "Gym – Helkropp B, torsdag");
@@ -616,7 +616,7 @@ describe("a weekly plan only some of whose tasks were created", () => {
     week.at(SUNDAY);
     await week.approve(await week.reconcile({ skip: [{ activity: "stretch", day: "friday" }], skipDays: ["thursday"] }));
     await week.accept("Create the missing ones", 1);
-    assert.deepEqual(week.changes(), ["+ shopping:tue"], "Thursday is off");
+    assert.deepEqual(week.changes(), ["+ shopping:mon"], "Thursday is off");
 
     const moved = createWeek();
     await moved.apply(PARTLY);
@@ -624,7 +624,7 @@ describe("a weekly plan only some of whose tasks were created", () => {
     await moved.approve(await moved.reconcile({ moves: [{ activity: "gym", from: "thursday", to: "saturday" }] }));
     assert.ok(moved.task("gym:sat"));
     await moved.accept("Create the missing ones", 1);
-    assert.deepEqual(moved.changes(), ["+ shopping:tue"], "the gym session is on Saturday already");
+    assert.deepEqual(moved.changes(), ["+ shopping:mon"], "the gym session is on Saturday already");
     moved.cleanup();
   });
 

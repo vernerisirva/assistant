@@ -729,7 +729,8 @@ export function beginRetry(document, { now }) {
   const outcomes = { ...document.apply.outcomes };
   const retried = Object.keys(outcomes).filter((opId) => outcomes[opId].status === "failed");
   for (const opId of retried) {
-    if (outcomes[opId].attempts > 0) outcomes[opId] = { status: "in_progress", attempts: outcomes[opId].attempts, updatedAt: at };
+    const { attempts, instead } = outcomes[opId];
+    if (attempts > 0) outcomes[opId] = { status: "in_progress", attempts, ...(instead ? { instead } : {}), updatedAt: at };
     else delete outcomes[opId];
   }
   return {
@@ -814,6 +815,9 @@ export function recordOutcome(document, opId, outcome, now) {
     },
   };
 }
+
+/** An operation as it was made or tried: a grocery list whose day had passed has another day, for the cooking that was left. */
+export const asMade = (operation, { instead } = {}) => (instead ? { ...operation, opId: instead.opId, date: instead.date, payload: instead.payload } : operation);
 
 export function isOutcomeDone(outcome) {
   return Boolean(outcome && DONE_OUTCOMES.has(outcome.status));

@@ -146,7 +146,7 @@ describe("an approval that was cut off before everything was made", () => {
     await cutOff();
     const closed = await answer("No, leave it");
     assert.equal(closed.status, "declined");
-    assert.match(closed.telegramText, /^OK, the rest stays as it is\.\n\nAlready made:\n• Tue Mat\S+ .*: removed$/);
+    assert.match(closed.telegramText, /^OK, the rest stays as it is\.\n\nAlready made:\n• Mon Matinköp för veckan: removed$/);
     assert.equal(cooking(), 2);
     assert.equal(waiting(monday), NOTHING);
     // The next change starts from what was made: the plan has one meal-prep task less, and no approval of the rest.

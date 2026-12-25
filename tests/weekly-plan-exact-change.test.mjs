@@ -11,7 +11,7 @@ describe("weekly plan: a change to an applied plan changes only what it says", (
   });
   afterEach(() => week.cleanup());
 
-  // The applied week: gym Mon and Thu, stretching Wed, Fri and Sun, cooking Tue and Fri with the shopping on Tue,
+  // The applied week: gym Mon and Thu, stretching Wed, Fri and Sun, cooking Tue and Fri with the shopping on Mon,
   // golf practice Mon–Sat, Sunday golf-free. Every change is asked for on Wednesday, with part of the week behind it.
   const EXACT = [
     ["a gym session to another day", { moves: [{ activity: "gym", from: "thursday", to: "saturday" }] }, ["gym:thu → gym:sat"]],
@@ -21,9 +21,9 @@ describe("weekly plan: a change to an applied plan changes only what it says", (
     ["gym on a named day", { activityDays: { gym: ["friday"] } }, ["gym:thu → gym:fri"]],
     ["a skipped day", { skipDays: ["friday"] }, ["- golf:fri", "- mealPrep:fri", "- stretch:fri"]],
     ["a day that can't be used", { dayLoads: { thursday: "unavailable" } }, ["- golf:thu", "- gym:thu"]],
-    ["one more dish", { targets: { mealPrep: 3 } }, ["+ mealPrep:sun", "+ shopping:sun"]],
+    ["one more dish", { targets: { mealPrep: 3 } }, ["+ mealPrep:sun", "+ shopping:sat"]],
     ["an ingredient only the dish already cooked has", { excludeIngredients: ["kyckling"] }, []],
-    ["an ingredient a dish still to cook has", { excludeIngredients: ["lax"] }, ["+ shopping:fri", "mealPrep:fri"]],
+    ["an ingredient a dish still to cook has", { excludeIngredients: ["lax"] }, ["+ shopping:thu", "mealPrep:fri"]],
     ["more portions of the dish already cooked", { mealPortions: { kyckling: 6 } }, []],
     ["a round on a practice day", golf("I play 18 holes on Saturday", { addRounds: [{ day: "saturday", holes: 18 }] }), ["golf:sat"]],
     ["a competition on the golf-free day", golf("18 hole competition on Sunday", { addRounds: [{ day: "sunday", holes: 18, competition: true }] }), ["+ golf:sun"]],
@@ -229,7 +229,7 @@ describe("weekly plan: groceries follow a change to the cooking", () => {
   it("updates the list in place while it can still change", async () => {
     week.on("mon");
     await make({ removeMeals: ["lax"] });
-    assert.deepEqual(week.changes(), ["mealPrep:fri", "shopping:tue"]);
+    assert.deepEqual(week.changes(), ["mealPrep:fri", "shopping:mon"]);
     assert.equal(lists().length, 1);
     assert.match(lists()[0].description, /Kycklingfilé[^]*Nötfärs/);
     assert.doesNotMatch(lists()[0].description, /[Ll]ax/);
@@ -237,41 +237,71 @@ describe("weekly plan: groceries follow a change to the cooking", () => {
 
   it("puts only what is new on a small list of its own once the week's list is done", async () => {
     week.on("tue");
-    week.todoist.complete(week.task("shopping:tue").id);
+    week.todoist.complete(week.task("shopping:mon").id);
     week.on("wed");
     await make({ removeMeals: ["lax"] });
-    assert.deepEqual(week.changes(), ["+ shopping:fri", "mealPrep:fri"]);
-    assert.deepEqual(lists().map((task) => [task.content, task.due.date]), [["Matinköp – komplettering", "2026-10-30"]]);
+    assert.deepEqual(week.changes(), ["+ shopping:thu", "mealPrep:fri"]);
+    assert.deepEqual(lists().map((task) => [task.content, task.due.date]), [["Matinköp – komplettering", "2026-10-29"]]);
     assert.match(lists()[0].description, /Nötfärs/);
     assert.doesNotMatch(lists()[0].description, /Kycklingfilé|[Ll]ax/, "nothing that was on the first list");
 
     // More for the same shopping goes on that list, and after it is done a new one has only the rest.
     await make({ addShopping: ["Kaffe"] });
-    assert.deepEqual(week.changes(), ["shopping:fri"]);
+    assert.deepEqual(week.changes(), ["shopping:thu"]);
     assert.match(lists()[0].description, /Nötfärs[^]*Kaffe/);
-    week.on("fri");
-    week.todoist.complete(week.task("shopping:fri").id);
+    week.on("thu");
+    week.todoist.complete(week.task("shopping:thu").id);
     await make({ addShopping: ["Bröd"] });
-    assert.deepEqual(week.changes(), ["+ shopping:fri:2"]);
+    assert.deepEqual(week.changes(), ["+ shopping:thu:2"]);
     assert.deepEqual(lists().map((task) => task.description), ["Övrigt\n- Bröd"]);
   });
 
   it("adds only the extra portions, next to a list the user has edited", async () => {
     week.on("mon");
-    const list = week.task("shopping:tue");
+    const list = week.task("shopping:mon");
     week.todoist.edit(list.id, { description: `${list.description}\n- Blommor` });
     await make({ mealPortions: { kyckling: 6 } });
-    assert.deepEqual(week.changes(), ["+ shopping:tue:2", "mealPrep:tue"]);
-    assert.match(week.task("shopping:tue").description, /Blommor/, "the user's list stays theirs");
+    assert.deepEqual(week.changes(), ["+ shopping:mon:2", "mealPrep:tue"]);
+    assert.match(week.task("shopping:mon").description, /Blommor/, "the user's list stays theirs");
     const extra = lists().find((task) => task.content === "Matinköp – komplettering");
     assert.match(extra.description, /Kycklingfilé – 450 g/, "three more portions");
   });
 
-  it("moves the list off a skipped day, to the first day that needs it", async () => {
+  it("moves the list off a skipped day, to a day in time for the cooking", async () => {
+    week.on("mon");
+    await make({ skipDays: ["monday"] });
+    assert.deepEqual(week.changes(), ["- golf:mon", "- gym:mon", "shopping:mon → shopping:tue"]);
+    assert.match(lists()[0].description, /Kyckling[^]*[Ll]ax/);
+  });
+
+  it("keeps the list on its day when the first cooking is skipped, without what that needed", async () => {
     week.on("mon");
     await make({ skipDays: ["tuesday"] });
-    assert.deepEqual(week.changes(), ["- golf:tue", "- mealPrep:tue", "shopping:tue → shopping:fri"]);
+    assert.deepEqual(week.changes(), ["- golf:tue", "- mealPrep:tue", "shopping:mon"]);
     assert.doesNotMatch(lists()[0].description, /Kyckling/);
+  });
+
+  it("moves a list that still waits to be bought to today, when it changes, and removes it when nothing is cooked", async () => {
+    week.on("tue");
+    const [list] = lists();
+    // Nothing about food: the list stays as it is, although its day has passed.
+    await make({ moves: [{ activity: "gym", from: "thursday", to: "saturday" }] });
+    assert.deepEqual(week.changes(), ["gym:thu → gym:sat"]);
+    await make({ addShopping: ["Kaffe"] });
+    assert.deepEqual(week.changes(), ["shopping:mon → shopping:tue"]);
+    assert.deepEqual(lists().map((task) => [task.id, task.due.date]), [[list.id, "2026-10-27"]]);
+    assert.match(lists()[0].description, /Kyckling[^]*[Ll]ax[^]*Kaffe/);
+
+    const other = createWeek();
+    try {
+      await other.apply();
+      other.on("tue");
+      await other.approve(await other.reconcile({ targets: { mealPrep: 0 } }));
+      assert.deepEqual(other.changes(), ["- mealPrep:fri", "- mealPrep:tue", "- shopping:mon"]);
+      assert.ok(!other.todoist.tasks.some((task) => /^Matinköp/.test(task.content)));
+    } finally {
+      other.cleanup();
+    }
   });
 
   it("changes no groceries when a dish that was shopped for is dropped", async () => {
@@ -340,7 +370,7 @@ describe("weekly plan: one change after another", () => {
     week.on("mon");
     const salmon = week.task("mealPrep:fri");
     const proposal = await week.reconcile({ excludeIngredients: ["lax"] });
-    assert.deepEqual(week.changes(), ["mealPrep:fri", "shopping:tue"]);
+    assert.deepEqual(week.changes(), ["mealPrep:fri", "shopping:mon"]);
     week.todoist.failing.add(salmon.id);
     assert.equal((await week.approve(proposal)).status, "applied_with_errors");
     week.todoist.failing.clear();
@@ -359,8 +389,8 @@ describe("weekly plan: one change after another", () => {
     week.todoist.remove(week.task("gym:thu").id);
     week.todoist.remove(week.task("mealPrep:fri").id);
     await week.approve(await week.reconcile({ moves: [...toSaturday.moves, { activity: "mealPrep", from: "friday", to: "sunday" }] }));
-    // The grocery list says which day each dish is for.
-    assert.deepEqual(week.changes(), ["+ gym:sat", "+ mealPrep:sun", "shopping:tue"]);
+    // The grocery list says which day each dish is for, and Tuesday's cooking still waits for it.
+    assert.deepEqual(week.changes(), ["+ gym:sat", "+ mealPrep:sun", "shopping:mon → shopping:tue"]);
     const next = await week.reconcile(golf("Competition on Sunday", { addRounds: [{ day: "sunday", competition: true }] }));
     assert.deepEqual(week.changes(), ["+ golf:sun"]);
     assert.doesNotMatch(next.telegramText, /removed from Todoist/, "nothing is said about tasks that were replaced");
@@ -378,7 +408,7 @@ describe("weekly plan: one change after another", () => {
     week.on("wed");
     // Tuesday's chicken is cooked; only the turkey is left for Friday.
     await week.approve(await week.reconcile({ excludeIngredients: ["lax", "kyckling", "nötfärs"] }));
-    assert.deepEqual(week.changes(), ["+ shopping:fri", "mealPrep:fri"]);
+    assert.deepEqual(week.changes(), ["+ shopping:thu", "mealPrep:fri"]);
     assert.match(week.task("mealPrep:fri").content, /[Kk]alkon/);
     week.on("sat");
     const again = await week.reconcile({ addMeals: ["turkey-pasta"] });

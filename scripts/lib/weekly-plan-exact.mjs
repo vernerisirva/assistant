@@ -210,9 +210,10 @@ export function holdGolfWeek(golf, { before, days, scope, today }) {
  * @param replan the user asked for the rest of the week to be planned again
  * @param retry the user asked for the tasks that couldn't be created
  * @param openTasks the user's open Todoist tasks, to plan around
- * @returns `{ inputs, plan, operations, moves, notes }`: the week a later
- *   change starts from, its tasks, the sessions that go to another day, and
- *   what the change asked for that the week can't have
+ * @returns `{ inputs, plan, operations, moves, dropped, notes }`: the week a
+ *   later change starts from, its tasks, the sessions that go to another day,
+ *   tasks of a day that has passed which nothing needs any more, and what the
+ *   change asked for that the week can't have
  */
 export function exactWeek({ base, changes, changed: asked, named, canChange, today, config, food, replan = false, retry = false, openTasks = [] }) {
   const { plan: before } = base;
@@ -288,6 +289,7 @@ export function exactWeek({ base, changes, changed: asked, named, canChange, tod
     },
     operations: operations.sort((a, b) => a.date.localeCompare(b.date) || a.opId.localeCompare(b.opId)),
     moves: [...moves, ...(groceries.moves ?? [])],
+    dropped: groceries.dropped ?? [],
     notes: [...(scope?.notes ?? []), ...(changed.notes ?? []), ...after.notes.filter((note) => !(before.notes ?? []).includes(note))],
   };
 }
@@ -312,8 +314,10 @@ function isAboutFood(changes) {
 /**
  * The grocery tasks after a change. Each of the plan's lists records what it
  * covers, so the one that can still change holds what the week needs beyond
- * the ones that can't, and nothing is ever listed twice. When the rest of the
- * week is planned again, a list that wasn't bought in time goes with it.
+ * the ones that can't, and nothing is ever listed twice. One whose day has
+ * passed can still change while nothing on it was to be cooked yet, and then
+ * gets a new day: it is open, so it still waits to be bought. When the rest of
+ * the week is planned again, any list that wasn't bought in time goes with it.
  *
  * What an earlier change needed but couldn't put on a list is still not on
  * one: it comes when they ask for that change again (`asked`: this one is
@@ -324,10 +328,11 @@ function groceryTasks({ base, after, inputs, canChange, today, food, replan, ret
   const lists = groceryLists(base.plan, base.inputs);
   // A list that was never made covers nothing once what is missing is wanted.
   const unmade = (list) => (replan || retry) && !tasks.some((operation) => operation.opId === list.opId);
-  const open = lists.findLast((list) => unmade(list) || ((list.date >= today || replan) && canChange.has(list.opId))) ?? null;
+  const waits = (list) => base.plan.food.prep.every((entry) => entry.date >= today || !(entry.mealId in list.dishes));
+  const open = lists.findLast((list) => unmade(list) || ((list.date >= today || replan || waits(list)) && canChange.has(list.opId))) ?? null;
   const overdue = Boolean(open) && open.date < today;
   const free = (date, from = inputs) => !keepsOff(from, "shopping", date);
-  const displaced = overdue || (Boolean(open) && !free(open.date) && free(open.date, base.inputs));
+  const displaced = (overdue && (replan || unmade(open))) || (Boolean(open) && !free(open.date) && free(open.date, base.inputs));
   // The same cooking and the same own items need the same groceries. The user's own grocery task, if they made one, covers the week.
   const needs = (plan, { food: { extraShopping, removedShopping } }) => JSON.stringify([plan.food.language, plan.food.prep.map(({ date, mealId, portions }) => [date, mealId, portions]), extraShopping, removedShopping]);
   const same = needs(base.plan, base.inputs) === needs(after, inputs) && !displaced && !(open && unmade(open));
@@ -339,12 +344,12 @@ function groceryTasks({ base, after, inputs, canChange, today, food, replan, ret
   const covers = { dishes: portionsOf(sessions), items: items.map((item) => item.name) };
   const isListed = isDeepStrictEqual(covers, { dishes: open?.dishes ?? {}, items: open?.items ?? [] });
   if ((same && (isListed || !(asked || replan || retry))) || inputs.existing.some((entry) => entry.activity === "shopping")) return { operations: tasks, lists };
-  if (sessions.length === 0 && items.length === 0) return overdue ? { operations: tasks, lists } : { operations: others, lists: closed };
+  if (sessions.length === 0 && items.length === 0) return overdue && !waits(open) ? { operations: tasks, lists } : { operations: others, lists: closed, ...(overdue ? { dropped: [open.opId] } : {}) };
 
   // The list keeps its day while the change leaves that free, but shopping comes no later than the first cooking it is for.
   const cooking = sessions[0]?.date;
-  const day = shoppingDay({ dates: after.schedule.map((entry) => entry.date), inputs, cooking, today });
-  const date = !open || displaced || (cooking && day < open.date) ? day : open.date;
+  const day = shoppingDay({ dates: after.schedule.map((entry) => entry.date), inputs, golf: after.golf, cooking, today });
+  const date = !open || overdue || displaced || (cooking && day < open.date) ? day : open.date;
   const opId = freeOpId(`shopping:${date}`, (id) => closed.some((list) => list.opId === id));
   const extra = closed.length > 0;
   const task = planGroceryTask({ inputs, sessions, items, food, extra });

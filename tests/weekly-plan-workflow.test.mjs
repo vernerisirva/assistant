@@ -810,9 +810,11 @@ describe("weekly plan workflow", () => {
       await run(["apply-due"]);
       const outcomes = plan().apply.outcomes;
       for (const operation of versionEntry(plan(), 2).plan.operations) {
-        const expected = operation.date < "2026-09-30" ? "skipped_past_date" : "created";
+        // Friday's cooking still needs its groceries (weekly-plan-groceries.test.mjs).
+        const expected = operation.date < "2026-09-30" && operation.activity !== "shopping" ? "skipped_past_date" : "created";
         assert.equal(outcomes[operation.opId].status, expected, operation.opId);
       }
+      assert.ok(todoist.calls.addTask.every(({ payload }) => payload.due_string >= "2026-09-30"), "no overdue task");
     });
 
     it("classifies only rate limits, server errors and network failures as transient", () => {

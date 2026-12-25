@@ -102,7 +102,7 @@ import {
 } from "./lib/weekly-plan-store.mjs";
 import { applyWeeklyPlan, createWeeklyPlanTodoistGateway, describeError, putOffApply, readOpenTasksWithRetry } from "./lib/weekly-plan-apply.mjs";
 import { exactWeek, withSessionNames } from "./lib/weekly-plan-exact.mjs";
-import { asksToCreate, canCreateAsShown, lastFailedChange, missingTasks, namesMissing, planDaysLeft, recoverablePlans } from "./lib/weekly-plan-recovery.mjs";
+import { asksToCreate, canCreateAsShown, lastFailedChange, missingTasks, namesMissing, planDaysLeft, recoverablePlans, withFoundList } from "./lib/weekly-plan-recovery.mjs";
 import { asksToReplan } from "./lib/weekly-plan-replan.mjs";
 import {
   addReconciliation,
@@ -1233,6 +1233,10 @@ async function createMissing(document, options, context) {
     const { asShown } = await planAgain(document, tasks, context);
     if (!asShown) return { ...(await display(planId, { reply: true, tasks }, context)), applied: false };
   } else {
+    if (withFoundList(document, tasks, { now: context.now() })) {
+      await context.store.mutatePlan(planId, async (current) => withFoundList(current, tasks, { now: context.now() }), { waitMs: context.lockWaitMs });
+      return createMissing(context.store.readPlan(planId), options, context);
+    }
     const { asShown, own } = canCreateAsShown(document, { missing, tasks, today });
     const notes = own.map((task) => `${shortWeekday(task.date)} has your own ${task.title}`);
     if (!asShown) return { ...(await proposeChanges({ planId, changes: {}, retry: true, notes }, context)), applied: false };
@@ -1714,7 +1718,7 @@ async function proposeChanges({ planId, changes, replan = false, retry = false, 
   const named = namedOperations(changes, document.weekStart);
   const week = exactWeek({ base, changes, changed, named, canChange: changeableOperations(base, openTasks), today, config, food, replan, retry, openTasks });
   await resolveConfiguredTarget(week, config, context);
-  const planned = planReconciliation({ expected: base.expected, target: week.operations, openTasks, closed, named, moves: week.moves, today });
+  const planned = planReconciliation({ expected: base.expected, target: week.operations, openTasks, closed, named, moves: week.moves, dropped: week.dropped, today });
   const asked = [...(replan ? ["The rest of the week, planned again"] : []), ...(retry ? ["The tasks that couldn't be created"] : [])];
   const summary = [...new Set([...changed.summary, ...asked, ...notes, ...week.notes])];
   const record = createReconciliationRecord(document, { base, summary, usualStays: changed.usualStays, targetInputs: week.inputs, targetPlan: week.plan, targetOperations: week.operations, planned, now });

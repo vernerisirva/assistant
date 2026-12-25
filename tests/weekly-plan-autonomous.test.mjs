@@ -127,7 +127,7 @@ describe("weekly plan without answers", () => {
     // The message shows the actual schedule and sessions, labels the defaults and asks, optionally.
     const message = sent[0];
     assert.match(message, /\nMon — Wedges · \d+ min\n/);
-    assert.match(message, /\nMon — Gym \(Helkropp A\)\n/);
+    assert.match(message, /\nMon — Shop · Gym \(Helkropp A\)\nTue — Meal prep\n/);
     assert.match(message, /Stretch \(Höfter och bröstrygg\)/);
     assert.match(message, /\nFood\n• Kyckling med ris och grönsaker ×3 \(prep [A-Z][a-z]{2}\)\n/);
     assert.match(message, /\nShopping \([A-Z][a-z]{2}\)\n/);
@@ -348,7 +348,7 @@ describe("weekly plans stored while waiting for golf answers", () => {
     assert.equal(shown.status, "pending");
     assert.equal(shown.reviewDeadline, "2026-10-20T23:00:00.000Z");
     assert.match(shown.telegramText, /^This week's plan · 19 Oct–25 Oct · v1\n/);
-    assert.match(shown.telegramText, /\nTuesday's tasks would be overdue by then, so they are only created if you reply OK before Tuesday ends\.\n/);
+    assert.match(shown.telegramText, /\nTuesday's tasks would be overdue by then, so they are only created if you reply OK before Tuesday ends\. The grocery list comes anyway, on Wednesday\.\n/);
     assert.match(shown.telegramText, /\nNote: The week has already started, so the 6 days left get 5 golf days and keep a golf-free day; missed golf days aren't caught up\.\n/);
 
     const document = store().readPlan("wp-2026-W43-abc123");
@@ -364,11 +364,13 @@ describe("weekly plans stored while waiting for golf answers", () => {
     // At the deadline (01:00 Wednesday) Tuesday has passed: its tasks are skipped, never created overdue.
     at("2026-10-20T23:00:00.000Z");
     const applied = await run(["apply-due"]);
-    assert.match(applied.text, /^Applied weekly plan · 19 Oct–25 Oct · v1\nCreated: \d+ · Already existed: 0 · Failed: 0 · Skipped \(date passed\): \d+$/);
+    assert.match(applied.text, /^Applied weekly plan · 19 Oct–25 Oct · v1\nCreated: \d+ · Already existed: 0 · Failed: 0 · Skipped \(date passed\): \d+\nThe grocery list is on Wednesday, since Tuesday has passed\.$/);
     assert.ok(todoist.tasks.every((task) => task.due.date >= "2026-10-21"));
     const outcomes = store().readPlan("wp-2026-W43-abc123").apply.outcomes;
     for (const operation of v1.operations) {
-      assert.equal(outcomes[operation.opId].status, operation.date < "2026-10-21" ? "skipped_past_date" : "created", operation.opId);
+      // The grocery list is made on Wednesday instead, for the cooking that is left.
+      const passed = operation.date < "2026-10-21" && operation.activity !== "shopping";
+      assert.equal(outcomes[operation.opId].status, passed ? "skipped_past_date" : "created", operation.opId);
     }
   });
 

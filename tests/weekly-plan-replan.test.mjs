@@ -18,7 +18,7 @@ describe("weekly plan: planning the rest of the week again, only when the user a
 
   it("changes nothing when nothing was missed and the rest still fits", async () => {
     await week.apply();
-    done("gym:mon", "golf:mon", "golf:tue", "shopping:tue", "mealPrep:tue");
+    done("gym:mon", "golf:mon", "golf:tue", "shopping:mon", "mealPrep:tue");
     week.on("wed");
     const before = structuredClone(week.todoist.tasks);
     const result = await week.reconcile(REPLAN);
@@ -29,7 +29,7 @@ describe("weekly plan: planning the rest of the week again, only when the user a
 
   it("gives a missed gym session a day among those left, and leaves the rest", async () => {
     await week.apply();
-    done("golf:mon", "golf:tue", "shopping:tue", "mealPrep:tue");
+    done("golf:mon", "golf:tue", "shopping:mon", "mealPrep:tue");
     week.on("wed");
     const missed = week.task("gym:mon");
     const before = structuredClone(week.todoist.tasks);
@@ -55,9 +55,9 @@ describe("weekly plan: planning the rest of the week again, only when the user a
     await week.apply();
     done("gym:mon", "golf:mon", "golf:tue");
     week.on("wed");
-    const [list, dish] = [week.task("shopping:tue"), week.task("mealPrep:tue")];
+    const [list, dish] = [week.task("shopping:mon"), week.task("mealPrep:tue")];
     const proposal = await week.reconcile(REPLAN);
-    assert.deepEqual(week.changes(), ["mealPrep:tue → mealPrep:wed", "shopping:tue → shopping:wed"]);
+    assert.deepEqual(week.changes(), ["mealPrep:tue → mealPrep:wed", "shopping:mon → shopping:wed"]);
     assert.equal((await week.approve(proposal)).status, "applied");
     assert.equal(week.task("shopping:wed").id, list.id);
     assert.equal(week.task("mealPrep:wed").id, dish.id);
@@ -67,7 +67,7 @@ describe("weekly plan: planning the rest of the week again, only when the user a
 
   it("leaves the groceries alone when they are bought and only the cooking was missed", async () => {
     await week.apply();
-    done("gym:mon", "golf:mon", "golf:tue", "shopping:tue");
+    done("gym:mon", "golf:mon", "golf:tue", "shopping:mon");
     week.on("wed");
     await week.reconcile(REPLAN);
     assert.deepEqual(week.changes(), ["mealPrep:tue → mealPrep:wed"]);
@@ -75,7 +75,7 @@ describe("weekly plan: planning the rest of the week again, only when the user a
 
   it("finds another day for what a blocked day held, where an exact change only takes it away", async () => {
     await week.apply();
-    done("gym:mon", "golf:mon", "golf:tue", "shopping:tue", "mealPrep:tue");
+    done("gym:mon", "golf:mon", "golf:tue", "shopping:mon", "mealPrep:tue");
     week.on("wed");
     const change = { dayLoads: { thursday: "unavailable" } };
     await week.reconcile(change);
@@ -88,7 +88,7 @@ describe("weekly plan: planning the rest of the week again, only when the user a
 
   it("moves a session away from a day that got heavy", async () => {
     await week.apply();
-    done("gym:mon", "golf:mon", "golf:tue", "shopping:tue", "mealPrep:tue");
+    done("gym:mon", "golf:mon", "golf:tue", "shopping:mon", "mealPrep:tue");
     week.on("wed");
     await week.reconcile({ dayLoads: { thursday: "heavy" } });
     assert.deepEqual(week.changes().filter((change) => change.includes("gym")), []);
@@ -98,7 +98,7 @@ describe("weekly plan: planning the rest of the week again, only when the user a
 
   it("keeps the days the user chose, and plans around them", async () => {
     await week.apply();
-    done("golf:mon", "golf:tue", "shopping:tue", "mealPrep:tue");
+    done("golf:mon", "golf:tue", "shopping:mon", "mealPrep:tue");
     week.on("wed");
     await week.approve(await week.reconcile({ moves: [{ activity: "gym", from: "thursday", to: "friday" }] }));
     const chosen = structuredClone(week.task("gym:fri"));
@@ -109,7 +109,7 @@ describe("weekly plan: planning the rest of the week again, only when the user a
 
   it("makes the exact changes in the same message too", async () => {
     await week.apply();
-    done("golf:mon", "golf:tue", "shopping:tue", "mealPrep:tue");
+    done("golf:mon", "golf:tue", "shopping:mon", "mealPrep:tue");
     week.on("wed");
     await week.reconcile({ moves: [{ activity: "gym", from: "monday", to: "friday" }], targets: { stretch: 4 }, replan: "Gym on Friday instead of Monday, one more stretching, and re-plan the rest of the week" });
     const changes = week.changes();
@@ -120,7 +120,7 @@ describe("weekly plan: planning the rest of the week again, only when the user a
 
   it("never touches what is done, changed or removed by the user, or the user's own", async () => {
     await week.apply();
-    done("gym:mon", "golf:mon", "shopping:tue", "mealPrep:tue");
+    done("gym:mon", "golf:mon", "shopping:mon", "mealPrep:tue");
     week.on("wed");
     week.todoist.edit(week.task("gym:thu").id, { due: { date: "2026-10-30T18:00:00", string: "Friday 18:00" } });
     week.todoist.remove(week.task("stretch:wed").id);
@@ -137,7 +137,7 @@ describe("weekly plan: planning the rest of the week again, only when the user a
 
   it("finds a day the user hasn't filled with the same activity themselves", async () => {
     await week.apply();
-    done("golf:mon", "golf:tue", "shopping:tue", "mealPrep:tue");
+    done("golf:mon", "golf:tue", "shopping:mon", "mealPrep:tue");
     week.on("wed");
     week.todoist.addOwn("Gym with Pekka", "2026-10-31");
     await week.reconcile(REPLAN);
@@ -149,7 +149,7 @@ describe("weekly plan: planning the rest of the week again, only when the user a
 
   it("uses a day the user opens again", async () => {
     await week.apply({ revise: { skipDays: ["saturday"] } });
-    done("golf:mon", "golf:tue", "shopping:tue", "mealPrep:tue");
+    done("golf:mon", "golf:tue", "shopping:mon", "mealPrep:tue");
     week.on("wed");
     await week.reconcile(REPLAN);
     const closed = week.changes().find((change) => change.startsWith("gym:mon"));
@@ -161,7 +161,7 @@ describe("weekly plan: planning the rest of the week again, only when the user a
 
   it("counts a session the user moved themselves on the day it is on now", async () => {
     await week.apply();
-    done("golf:mon", "golf:tue", "shopping:tue", "mealPrep:tue");
+    done("golf:mon", "golf:tue", "shopping:mon", "mealPrep:tue");
     week.on("wed");
     week.todoist.edit(week.task("gym:thu").id, { due: { date: "2026-10-31", string: "Saturday" } });
     await week.reconcile(REPLAN);
@@ -170,7 +170,7 @@ describe("weekly plan: planning the rest of the week again, only when the user a
 
   it("makes practice full again when a week of golf every day gets a day off", async () => {
     await week.apply({ revise: { golf: { replyText: "Golf every day", activeDays: 7 } } });
-    done("gym:mon", "golf:mon", "golf:tue", "shopping:tue", "mealPrep:tue");
+    done("gym:mon", "golf:mon", "golf:tue", "shopping:mon", "mealPrep:tue");
     week.on("wed");
     const golfOf = () => week.changes().filter((change) => change.includes("golf"));
     await week.reconcile({ skipDays: ["friday"] });
@@ -183,7 +183,7 @@ describe("weekly plan: planning the rest of the week again, only when the user a
   it("makes a task that could never be created, which an unrelated exact change leaves out", async () => {
     await week.apply({ failing: /^Gym .*torsdag/ });
     assert.equal(week.plan().status, "applied_with_errors");
-    done("gym:mon", "golf:mon", "golf:tue", "shopping:tue", "mealPrep:tue");
+    done("gym:mon", "golf:mon", "golf:tue", "shopping:mon", "mealPrep:tue");
     week.on("wed");
     await week.reconcile({ targets: { stretch: 4 } });
     assert.deepEqual(week.changes(), ["+ stretch:sat"]);
@@ -204,7 +204,7 @@ describe("weekly plan: planning the rest of the week again, only when the user a
 
   it("says that missed golf isn't caught up, and leaves those tasks", async () => {
     await week.apply();
-    done("gym:mon", "shopping:tue", "mealPrep:tue");
+    done("gym:mon", "shopping:mon", "mealPrep:tue");
     week.on("wed");
     const result = await week.reconcile(REPLAN);
     assert.equal(result.status, "unchanged", result.telegramText);
@@ -213,7 +213,7 @@ describe("weekly plan: planning the rest of the week again, only when the user a
 
   it("drops a session that has no dish left, instead of failing", async () => {
     await week.apply();
-    done("gym:mon", "golf:mon", "golf:tue", "shopping:tue");
+    done("gym:mon", "golf:mon", "golf:tue", "shopping:mon");
     week.on("wed");
     // Every dish but the one that was missed is ruled out, so there is nothing to cook a second time.
     const proposal = await week.reconcile({ excludeIngredients: ["lax", "köttfärs", "nötfärs", "kalkon", "nöt", "pasta", "ris"], skipDays: ["friday"], ...REPLAN });
@@ -223,7 +223,7 @@ describe("weekly plan: planning the rest of the week again, only when the user a
 
   it("fits practice to a round that is added along with it, where an exact change leaves the day before alone", async () => {
     await week.apply();
-    done("gym:mon", "golf:mon", "golf:tue", "shopping:tue", "mealPrep:tue");
+    done("gym:mon", "golf:mon", "golf:tue", "shopping:mon", "mealPrep:tue");
     week.on("wed");
     const replyText = "18 hole competition on Saturday, re-plan the rest of the week";
     const change = { golf: { replyText, addRounds: [{ day: "saturday", holes: 18, competition: true }] } };
