@@ -114,7 +114,7 @@ function harness({ settings = SETTINGS, policy = POLICY } = {}) {
   const cycle = async (iso, { delivered = true, ...extra } = {}) => {
     const now = new Date(iso);
     agent.now = now;
-    await runStockMonitor({ ...stores, settings: MONITOR_SETTINGS, policy, sources: list, fetcher: { requestsUsed: () => 0, robots: {} }, now, scheduled: true, force: true });
+    await runStockMonitor({ ...stores, settings: MONITOR_SETTINGS, policy: extra.policy ?? policy, sources: list, fetcher: { requestsUsed: () => 0, robots: {} }, now, scheduled: true, force: true });
     const result = await runStockAlerts({ ...stores, settings, policy, sources: list, now, runAgent: agent.run, readRuns: async () => runs.map(normalizeCronRun), scheduled: true, random, ...extra });
     const printed = result.text !== "NO_REPLY";
     runs.unshift({ runAtMs: now.getTime() - 30_000, durationMs: 90_000, delivered: printed ? delivered : false, deliveryStatus: printed ? (delivered ? "delivered" : "failed") : "not-requested" });
@@ -174,6 +174,45 @@ const rightsAnalysis = (brief) => {
 };
 
 const ADVICE = /\b(?:buy|sell)\b(?! rights)|buying opportunity|will rise|increase your position|price target/i;
+
+describe("stock alerts: the end of the permission", () => {
+  const until = (authorizedUntil, enabled = true) => ({ stockMonitoring: { enabled, authorizedUntil } });
+
+  it("is told two weeks ahead and when it is over, by day, once each and until that has arrived", async () => {
+    const h = harness({ policy: until("2026-11-30") });
+    try {
+      h.follow(EXAMPLE);
+      const silent = async (iso) => assert.equal((await h.cycle(iso)).text, "NO_REPLY", iso);
+      await silent("2026-11-15T12:07:00Z");
+      await silent("2026-11-16T02:07:00Z");
+      assert.match((await h.cycle("2026-11-16T09:07:00Z")).text, /^\*\*Stock alerts end soon\*\*\nYour permission for them ends on 30 Nov\. After that I won't check your stocks for news\./);
+      for (const iso of ["2026-11-16T10:07:00Z", "2026-11-30T12:07:00Z", "2026-12-01T02:07:00Z"]) await silent(iso);
+
+      const calls = h.sources.exchange.calls;
+      const ended = await h.cycle("2026-12-01T09:07:00Z", { delivered: false });
+      assert.match(ended.text, /^\*\*Stock alerts have stopped\*\*\nYour permission for them ended on 30 Nov, so I no longer check your stocks for news\./);
+      assert.equal((await h.cycle("2026-12-01T10:07:00Z")).text, ended.text, "it didn't arrive the first time");
+      for (const iso of ["2026-12-01T11:07:00Z", "2026-12-20T09:07:00Z"]) await silent(iso);
+      assert.equal(h.sources.exchange.calls, calls, "and no source is asked without it");
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it("isn't mentioned while alerts are paused or when they are switched off, but afterwards", async () => {
+    const h = harness({ policy: until("2026-11-30") });
+    try {
+      h.follow(EXAMPLE);
+      changePreferences({ store: h.stores.preferencesStore, input: { alertsPaused: true }, now: new Date("2026-11-20T09:00:00Z"), today: "2026-11-20" });
+      assert.equal((await h.cycle("2026-12-01T09:07:00Z")).text, "NO_REPLY");
+      changePreferences({ store: h.stores.preferencesStore, input: { alertsPaused: false }, now: new Date("2026-12-02T09:00:00Z"), today: "2026-12-02" });
+      assert.equal((await h.cycle("2026-12-02T09:07:00Z", { policy: until("2026-11-30", false) })).text, "NO_REPLY");
+      assert.match((await h.cycle("2026-12-02T10:07:00Z")).text, /Stock alerts have stopped/);
+    } finally {
+      h.cleanup();
+    }
+  });
+});
 
 describe("stock alerts: importance from rules and context", () => {
   const official = (type, title, extra = {}) => ({ id: `ev-${String(Math.random()).slice(2, 14).padEnd(12, "0")}`, type, title, evidence: "official_disclosure", prefilter: "informational", insideInformation: false, publishedAt: "2026-10-22T06:00:00.000Z", discoveredAt: "2026-10-22T06:07:00.000Z", baseline: false, sources: [], keys: [], ...extra });

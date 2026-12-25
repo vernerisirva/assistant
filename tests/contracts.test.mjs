@@ -474,6 +474,51 @@ describe("contract register: finding and changing one contract", () => {
     }
   });
 
+  it("keeps the day of the month through short months and leap years", () => {
+    const { store, approve, cleanup } = withRegister();
+    const term = { category: "gym", provider: "Exempel Gym", autoRenewal: "yes" };
+    const renewals = (label, dates, extendBy) => {
+      const { id } = approve("add", { ...term, label, ...dates }).contract;
+      return Array.from({ length: 4 }, () => {
+        approve("renew", { id, extendBy, currentPrice: "unchanged" });
+        return store.read(id).renewalDate;
+      });
+    };
+    const month = { value: 1, unit: "months" };
+    const year = { value: 1, unit: "years" };
+    try {
+      assert.deepEqual(renewals("31st", { renewalDate: "2027-01-31" }, month), ["2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31"]);
+      assert.deepEqual(renewals("30th", { renewalDate: "2027-12-30" }, month), ["2028-01-30", "2028-02-29", "2028-03-30", "2028-04-30"]);
+      assert.deepEqual(renewals("28th", { renewalDate: "2027-01-28" }, month), ["2027-02-28", "2027-03-28", "2027-04-28", "2027-05-28"]);
+      assert.deepEqual(renewals("from its start", { startDate: "2027-01-31", renewalDate: "2027-02-28" }, month), ["2027-03-31", "2027-04-30", "2027-05-31", "2027-06-30"]);
+      assert.deepEqual(renewals("leap day", { renewalDate: "2028-02-29" }, year), ["2029-02-28", "2030-02-28", "2031-02-28", "2032-02-29"]);
+      assert.deepEqual(renewals("quarters", { renewalDate: "2026-11-30" }, { value: 3, unit: "months" }), ["2027-02-28", "2027-05-30", "2027-08-30", "2027-11-30"]);
+      // A date the user corrected is the day from then on, not the one from before.
+      const { id } = approve("add", { ...term, label: "corrected", renewalDate: "2027-01-31" }).contract;
+      approve("update", { id, changes: { renewalDate: "2027-02-28" } });
+      approve("renew", { id, extendBy: month, currentPrice: "unchanged" });
+      assert.equal(store.read(id).renewalDate, "2027-03-28");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("says so when a contract is saved after its last day to give notice, or without a date to watch", () => {
+    const { approve, cleanup } = withRegister();
+    const gym = { category: "gym", provider: "Exempel Gym", monitor: true, noticePeriod: { value: 3, unit: "months", verified: true } };
+    try {
+      const saved = (label, dates) => approve("add", { ...gym, label, ...dates }).telegramText;
+      assert.match(saved("late", { renewalDate: "2026-12-01", autoRenewal: "yes" }), /Next: renews 1 Dec\.\nIts last day to give notice 1 Sep \(3 months' notice\) has passed, so it renews 1 Dec\./);
+      assert.match(saved("unsure", { renewalDate: "2026-12-01" }), /so it may renew 1 Dec\./);
+      assert.doesNotMatch(saved("in time", { renewalDate: "2027-12-01", autoRenewal: "yes" }), /has passed/);
+      const past = saved("past", { renewalDate: "2026-06-01", autoRenewal: "yes" });
+      assert.match(past, /It has no upcoming dates yet; tell me when it renews or ends/);
+      assert.doesNotMatch(past, /watch its dates|Renewal alerts/, "there is nothing to watch");
+    } finally {
+      cleanup();
+    }
+  });
+
   it("marks a contract ended without deleting it, and stops watching it", () => {
     const { store, run, approve, cleanup } = withRegister();
     try {

@@ -539,7 +539,6 @@ async function monitor(options, context) {
     // The checks leave room for the run's analysis turns.
     reserveSeconds: alertSettings.analysis.agentTimeoutSeconds * alertSettings.analysis.maxTurnsPerRun + 60,
   });
-  if (!checks.report.authorized) return { text: "NO_REPLY", report: { monitor: checks.report } };
   const alerts = await runStockAlerts({
     watchlistStore: context.store,
     monitorStore: context.monitorStore,

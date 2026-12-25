@@ -42,6 +42,8 @@ function offer(overrides = {}) {
     provider: "Provider A",
     evidence: "published",
     price: sek(399, "month"),
+    oneTimeFees: [],
+    recurringFees: [],
     terms: {},
     equivalence: "equivalent",
     eligibility: "open",
@@ -113,7 +115,7 @@ describe("contract offers: insurance", () => {
 
   it("never recommends a cheaper premium with a higher deductible", () => {
     const comparison = ok(compare(car, [offer({ evidence: "indicative", price: sek(4800), terms: { coverage: "Helförsäkring", deductible: { amount: 3500, currency: "SEK" } } })]));
-    assert.equal(comparison.offers[0].worse, true);
+    assert.equal(comparison.offers[0].match, "different");
     assert.match(comparison.offers[0].gaps[0], /^higher deductible \(3 500 SEK vs 2 000 SEK\)$/);
     assert.equal(comparison.recommendation.kind, "negotiate", "the price rises, and the only cheaper offer gives less");
   });
@@ -191,7 +193,7 @@ describe("contract offers: electricity", () => {
 describe("contract offers: like for like", () => {
   it("treats a slower line or less data as less, and a faster one as like for like", () => {
     const comparison = ok(compare(broadband, [offer({ terms: { downloadMbps: 100, uploadMbps: 100 } }), offer({ id: "B", provider: "Provider B", price: sek(449, "month"), terms: { downloadMbps: 500, uploadMbps: 500 }, equivalence: "better" })]));
-    assert.equal(comparison.offers[0].worse, true);
+    assert.equal(comparison.offers[0].match, "different");
     assert.deepEqual(comparison.offers[0].gaps, ["slower than your current connection"]);
     assert.equal(comparison.offers[1].likeForLike, true);
     assert.equal(comparison.recommendation.offer, "B", "the slower, cheaper line is never the pick");
@@ -280,7 +282,7 @@ describe("contract offers: evidence and sources", () => {
   it("is pure: no network, files or processes, and nothing that could act for the user", () => {
     const source = readFileSync("scripts/lib/contract-offers.mjs", "utf8");
     const imports = [...source.matchAll(/^import [\s\S]*? from "([^"]+)";$/gm)].map((match) => match[1]);
-    assert.deepEqual(imports.sort(), ["./contract-dates.mjs", "./contracts.mjs", "./travel-deals.mjs"]);
+    assert.deepEqual(imports.sort(), ["./contract-dates.mjs", "./contracts.mjs", "./travel-deals.mjs", "./word-forms.mjs"]);
     assert.doesNotMatch(source, /\bfetch\(|child_process|node:fs|node:net|todoist|sendMessage/);
   });
 });

@@ -61,9 +61,9 @@ export function addDays(date, days) {
   return new Date(toUtcMs(date) + days * DAY_MS).toISOString().slice(0, 10);
 }
 
-/** N calendar months later (or earlier), on the same day, or the month's last day when it is shorter. */
-export function addMonths(date, months) {
-  const [year, month, day] = parts(date);
+/** N calendar months later (or earlier), on the same day of the month or on `day`, or the month's last day when it is shorter. */
+export function addMonths(date, months, { day = dayOf(date) } = {}) {
+  const [year, month] = parts(date);
   const index = year * 12 + (month - 1) + months;
   const targetYear = Math.floor(index / 12);
   const targetMonth = (index % 12) + 1;
@@ -73,6 +73,27 @@ export function addMonths(date, months) {
 /** 29 Feb plus a year is 28 Feb. */
 export function addYears(date, years) {
   return addMonths(date, years * 12);
+}
+
+/**
+ * The day of the month a contract renews on. One that renews on the 31st does
+ * so on the last day of a shorter month, and on the 31st again after that. So
+ * for a month's last day the terms before it tell, back to one the user
+ * corrected.
+ */
+export function renewalDay(record) {
+  let { renewalDate: date, startDate: start } = record;
+  let day = dayOf(date);
+  for (const entry of [...(record.history ?? [])].reverse()) {
+    if (lastDayOfMonth(date) !== date) return day;
+    const from = (field) => entry.changes.find((change) => change.field === field)?.from;
+    if (!isIsoDate(from("renewalDate"))) continue;
+    if (entry.kind !== "renewed") return day;
+    date = from("renewalDate");
+    start = from("startDate") ?? start;
+    day = Math.max(day, dayOf(date));
+  }
+  return lastDayOfMonth(date) === date && isIsoDate(start) ? Math.max(day, dayOf(start)) : day;
 }
 
 /** Whole days from `from` to `to`; negative when `to` is earlier. */
@@ -189,6 +210,8 @@ function firstOfMonth(date) {
   const [year, month] = parts(date);
   return isoFrom(year, month, 1);
 }
+
+const dayOf = (date) => parts(date)[2];
 
 function parts(date) {
   if (!isIsoDate(date)) throw new Error(`Not a calendar date: ${date}`);
