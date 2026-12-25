@@ -32,6 +32,7 @@
  *
  * Nothing here calls a model or trades. Reading pages is the caller's job.
  */
+import { MONTH_NAMES } from "./date-words.mjs";
 import { CURRENCIES } from "./stock-identity.mjs";
 import { canonicalUrl, decodeEntities, isOfficial, monthRange, periodName } from "./stock-events.mjs";
 import { cleanLine, comparableText, readsLikeInstructions } from "./text-safety.mjs";
@@ -328,17 +329,11 @@ export function numberOnPage(value, numbers, unit = null) {
   return Boolean(units) && (unit === null || units.has(null) || units.has(unit));
 }
 
-export const DATE_MONTHS = {
-  en: ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"],
-  sv: ["januari", "februari", "mars", "april", "maj", "juni", "juli", "augusti", "september", "oktober", "november", "december"],
-  fi: ["tammikuuta", "helmikuuta", "maaliskuuta", "huhtikuuta", "toukokuuta", "kesäkuuta", "heinäkuuta", "elokuuta", "syyskuuta", "lokakuuta", "marraskuuta", "joulukuuta"],
-};
-
 /** Whether a page states a date (YYYY-MM-DD) in one of the ways English, Swedish and Finnish releases write it. */
 export function dateOnPage(date, text) {
   const [year, month, day] = date.split("-").map(Number);
   const page = ` ${String(text ?? "").toLowerCase().replace(/\s+/g, " ")} `;
-  const names = [...new Set(Object.values(DATE_MONTHS).map((list) => list[month - 1]))];
+  const names = [...new Set(Object.values(MONTH_NAMES).map((list) => list[month - 1]))];
   const forms = [
     date,
     `${day}.${month}.${year}`,
@@ -351,7 +346,7 @@ export function dateOnPage(date, text) {
 // --- A figure beside its name ------------------------------------------------------------------
 
 const CURRENCY = "(?:sek|eur|nok|dkk|usd|gbp|kr|€|\\$)";
-const MONTHS = Object.values(DATE_MONTHS).flat();
+const MONTHS = Object.values(MONTH_NAMES).flat();
 const SCALE_WORDS = {
   billions: "bn(?!\\p{L})|billion|miljard|md(?:r|kr|sek)(?!\\p{L})|mrd",
   millions: `m(?:n|${CURRENCY})?(?!\\p{L})|million|miljon|miljoon|(?:milj|mill|mio)(?!\\p{L})`,

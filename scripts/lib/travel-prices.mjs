@@ -19,7 +19,8 @@
  */
 import { lookup as dnsLookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
-import { DATE_MONTHS, numberOnPage, numbersBeside, pageNumbers, pageText } from "./stock-analysis.mjs";
+import { monthOf } from "./date-words.mjs";
+import { numberOnPage, numbersBeside, pageNumbers, pageText } from "./stock-analysis.mjs";
 import { createSourceFetcher } from "./stock-http.mjs";
 import { cleanLine, readsLikeInstructions } from "./text-safety.mjs";
 import { checkLink, isGoogleFlightsLink, isIsoDate } from "./travel-deals.mjs";
@@ -224,14 +225,8 @@ function lacking({ dates, people, rooms }, { said, months, row }) {
   return isOtherSeason || said.slice(Math.min(...named, forPeople, forRooms), row + 1 + DETAILS_BELOW).some(hasOther) ? "By the price the page names other dates or another party" : null;
 }
 
-const MONTHS = DATE_MONTHS.en.map((en, index) => {
-  const [sv, fi] = [DATE_MONTHS.sv[index], DATE_MONTHS.fi[index].slice(0, -2)];
-  return { full: new RegExp(`^(?:${en}|${sv}|${fi}\\p{L}*)$`, "iu"), short: new RegExp(`^(?:${en.slice(0, 3)}|${sv.slice(0, 3)}|${fi.slice(0, -3)}${index === 8 ? "|sept" : ""})$`, "iu") };
-});
-/** The number of the month a word names, or 0. */
-const monthOf = (word, { isFull = false } = {}) => MONTHS.findIndex(({ full, short }) => full.test(word) || (!isFull && short.test(word))) + 1;
 /** The months a line names. In English "may" is mostly another word. */
-const monthsIn = (line) => [...line.matchAll(/\p{L}{3,}/gu)].map(([word]) => (word === "may" ? 0 : monthOf(word, { isFull: true }))).filter(Boolean);
+const monthsIn = (line) => [...line.matchAll(/\p{L}{3,}/gu)].map(([word]) => (word === "may" ? null : monthOf(word, { isWhole: true }))).filter(Boolean);
 const yearsIn = (line) => [...line.matchAll(/(?<!\d)20[2-4]\d(?!\d)/g)].map(([year]) => Number(year));
 
 const DAYS = (dot) => `(\\d{1,2})${dot}(?:\\s?[–—-]\\s?(\\d{1,2})${dot})?`;

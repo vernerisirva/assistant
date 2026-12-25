@@ -32,7 +32,10 @@ export const supportedTaskFields = Object.freeze([
 ]);
 
 const fieldAliases = Object.freeze({
+  title: "content",
   due: "dueString",
+  dueDate: "dueString",
+  due_date: "dueString",
   due_string: "dueString",
   due_lang: "dueLang",
   project_id: "projectId",
@@ -48,6 +51,7 @@ export function normalizeTaskFieldKeys(input = {}) {
   }
 
   const normalized = {};
+  const names = {};
   for (const [key, value] of Object.entries(input)) {
     const field = fieldAliases[key] ?? key;
     if (!supportedTaskFields.includes(field)) {
@@ -55,6 +59,8 @@ export function normalizeTaskFieldKeys(input = {}) {
         `Unsupported Todoist task field: ${key}. Supported fields: ${supportedTaskFields.join(", ")}.`,
       );
     }
+    if (names[field]) throw new Error(`The Todoist task has ${names[field]} and ${key} both. Give one of them.`);
+    names[field] = key;
     normalized[field] = value;
   }
 
@@ -111,11 +117,10 @@ export function formatTodoistTaskPlan(plan, { dryRun = false } = {}) {
   const payload = plan.payload ?? {};
   const descriptionLines = plan.descriptionLines ?? [];
   const lines = [
-    dryRun
-      ? `Todoist ${plan.command} dry run. Nothing was sent to Todoist.`
-      : plan.confirmation,
+    dryRun ? `Todoist ${plan.command} dry run. Nothing was sent to Todoist.` : plan.confirmation,
+    plan.mode === "clarify" ? plan.reason : null,
     `- Title: ${payload.content ?? "(unchanged)"}`,
-  ];
+  ].filter(Boolean);
 
   if (descriptionLines.length > 0) {
     lines.push("- Description:");
@@ -222,9 +227,10 @@ function describeDuplicateCheck(plan) {
     .map((match) => `${match.content}${match.dueString ? ` (due ${match.dueString})` : ""}`)
     .join("; ");
 
-  return status === "duplicate"
-    ? `matched ${matches.length} existing task${matches.length === 1 ? "" : "s"}: ${names}`
-    : `found ${matches.length} task${matches.length === 1 ? "" : "s"} with this title but a different due date: ${names}`;
+  const tasks = `task${matches.length === 1 ? "" : "s"}`;
+  if (status === "duplicate") return `matched ${matches.length} existing ${tasks}: ${names}`;
+  const differs = matches.every(({ dueComparison }) => (dueComparison ?? "due_text_differs") === "due_text_differs");
+  return `found ${matches.length} ${tasks} with this title${differs ? " but a different due date" : ""}: ${names}`;
 }
 
 function describeUpdateDescription(input, task) {

@@ -22,14 +22,19 @@ Do not commit or paste the token into chats, issues, logs, or docs. `npm run doc
 
 ## Local Commands
 
+`npm run --silent todoist -- help` says what every command takes and prints, and `add --help` or `help add` what one does. An unknown command or option is answered with what there is, and an option the command doesn't take is refused instead of left out: `tasks --project Work` used to give every task there is.
+
 Read-only examples:
 
 ```bash
 npm run todoist -- projects
 npm run todoist -- tasks --filter today
-npm run todoist -- tasks --filter 'overdue | today'
+npm run todoist -- tasks --filter 'overdue | today' --project Work
+npm run todoist -- tasks --task-id TASK_ID
 npm run todoist -- completed --since YYYY-MM-DD
 ```
+
+`tasks`, also called `list`, prints `count`, how many tasks there are, and one line per task, the ones due first: what names, finds or changes it, and nothing for what it doesn't have. It stays under 30,000 characters, because a longer output is cut off before the agent has read it. To fit, it first cuts the descriptions short and then leaves out the tasks due last, and its `note` says so. `--project` and `--section` (names, or `--project-id` and `--section-id`) and `--label` narrow it down, together with a filter too, and `--task-id` gives one task with everything Todoist has of it. `scripts/lib/todoist-help.mjs` holds the commands and their options, `scripts/lib/todoist-list.mjs` the list.
 
 `completed` lists what was completed from that day to today, or to `--until YYYY-MM-DD`, on your own days (`ASSISTANT_TIMEZONE`), for at most 12 weeks at a time. Todoist lists a repeating task there only when it is completed for good, not each time it is done.
 
@@ -88,7 +93,7 @@ Individual flags, `--task-json`, and `--task-json-stdin` all feed the same norma
 
 `--dry-run` prints the exact payload without changing anything in Todoist. Add `--text` for a readable preview that shows the description line by line plus any `Adjusted:` and `Check:` notes. The dry-run payload is byte-for-byte what a real `add` sends.
 
-Supported `--task-json` fields: `content`, `description`, `dueString`, `dueLang`, `priority`, `projectId`, `sectionId`, `parentId`, `labels`, `deadlineDate`. Common aliases such as `due`, `due_string`, and `project_id` are accepted. Anything else is rejected instead of being forwarded to Todoist.
+Supported `--task-json` fields: `content`, `description`, `dueString`, `dueLang`, `priority`, `projectId`, `sectionId`, `parentId`, `labels`, `deadlineDate`. Common aliases such as `title`, `due`, `dueDate`, `due_string`, and `project_id` are accepted. Anything else is rejected instead of being forwarded to Todoist.
 
 ## Projects And Sections By Name
 
@@ -153,26 +158,27 @@ match, and there is no fuzzy distance, no embedding and no model judgement:
 wrongly blocking a genuinely new task is worse than missing a vague duplicate.
 Completed and deleted tasks are ignored.
 
-Due dates are compared only as faithfully as the API allows. A new task carries
-a natural-language `due_string`, while Todoist stores the resolved `due.date`
-and the original `due.string`. Comparing those two strings reflects what was
-asked for without inventing date equivalence, so `tomorrow` is never treated as
-equal to the date it happens to resolve to.
+A new task carries words such as `tomorrow`, while Todoist stores the day and a
+short text of its own, such as `22 Dec`. So the plain forms of a due text are
+read as a day on the user's clock and compared with the day and time of the
+existing task (`scripts/lib/todoist-due.mjs`): today, tomorrow and the day
+after, a weekday, a date, each with or without a time, in English, Swedish and
+Finnish. What can be read two ways (`friday` on a Friday, `3/5`) or not at all
+(`in 4 days`) is never guessed. It is only compared; Todoist gets the words.
 
 | Request | Existing task with the same title | Result |
 | --- | --- | --- |
 | no due date | no due date | duplicate, nothing created |
-| same due text | same due text | duplicate, nothing created |
+| same due text, or the same day and time | any due date | duplicate, nothing created |
 | has a due date | no due date | uncertain, nothing created |
 | no due date | has a due date | uncertain, nothing created |
-| different due text | different due text | uncertain, nothing created |
+| another day or time | has a due date | uncertain, nothing created |
+| a due text that can't be read here | has a due date | uncertain: the reason gives the day the task has |
 | carries a deadline | any | uncertain, nothing created |
 
-A recurring task never silently blocks a one-off request with the same title.
-Because the request's natural-language due date is not resolved locally, timing
-overlap cannot be determined, so a recurring match is reported as uncertain
-unless the due text is identical, in which case it is the same request and
-counts as a duplicate.
+A recurring task never silently blocks a one-off request with the same title: a
+recurring match is reported as uncertain unless the due text is identical, in
+which case it is the same request and counts as a duplicate.
 
 Uncertainty and failure both fail closed. An uncertain match returns a
 clarification naming the existing tasks rather than guessing either way, and a
@@ -195,9 +201,18 @@ one, and if individual entries in an otherwise valid list cannot be read, the
 result is uncertain rather than "no duplicate", because the unreadable part
 could have held the match.
 
-When the result is uncertain, the message names the actual cause: differing due
-text, a due date on only one side, a recurring existing task, or a deadline that
-cannot be compared. It never blames the due date for something else.
+When the result is uncertain, the message names the actual cause: another due
+date, one that can't be read here, a due date on only one side, a recurring
+existing task, or a deadline that cannot be compared. It never blames the due
+date for something else.
+
+### A Create That Was Cut Off
+
+When Todoist doesn't answer, or answers with an error of its own, the task may
+have been created all the same. The error says so, and that the same command
+can be run once more: the check then finds the task, or it is created now. A
+task that was added within the last half hour is said to be most likely an
+earlier try of the same request, so the user isn't asked about a second one.
 
 ### Known limitation: the check is not atomic
 
