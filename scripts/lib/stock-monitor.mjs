@@ -928,58 +928,5 @@ export function buildStockMonitorJob(schedules, { telegramUserId, projectRoot, n
   };
 }
 
-/** `openclaw cron add|edit` arguments. Delivery is not best-effort, so a failed delivery fails the run. */
-export function stockMonitorJobArgs(job, { edit = false } = {}) {
-  return [
-    "--name",
-    job.name,
-    "--description",
-    job.description,
-    "--cron",
-    job.schedule.expr,
-    "--tz",
-    job.schedule.tz,
-    "--exact",
-    "--timeout-seconds",
-    String(job.timeoutSeconds),
-    "--announce",
-    "--channel",
-    job.delivery.channel,
-    "--to",
-    job.delivery.to,
-    "--account",
-    job.delivery.accountId,
-    ...(edit ? ["--no-best-effort-deliver", "--enable"] : []),
-    "--command-argv",
-    JSON.stringify(job.argv),
-    "--command-cwd",
-    job.cwd,
-  ];
-}
-
-/** How a live job differs from the one this repo installs; an empty list means it matches. */
-export function stockMonitorJobMismatches(live, job) {
-  const mismatches = [];
-  if (!live.enabled) mismatches.push("enabled");
-  if (live.payload?.kind !== "command") mismatches.push("payload.kind");
-  if (JSON.stringify(live.payload?.argv ?? null) !== JSON.stringify(job.argv)) mismatches.push("payload.argv");
-  if (live.payload?.cwd !== job.cwd) mismatches.push("payload.cwd");
-  if (live.payload?.timeoutSeconds !== job.timeoutSeconds) mismatches.push("payload.timeoutSeconds");
-  if (live.schedule?.kind !== "cron" || live.schedule.expr !== job.schedule.expr || live.schedule.timezone !== job.schedule.tz) mismatches.push("schedule");
-  if (live.delivery?.mode !== "announce" || live.delivery.channel !== job.delivery.channel || live.delivery.to !== job.delivery.to || live.delivery.accountId !== job.delivery.accountId) mismatches.push("delivery");
-  if (live.delivery?.bestEffort) mismatches.push("delivery.bestEffort");
-  return mismatches;
-}
-
-/** Add, update or leave the job; more than one job with its name is refused, never guessed at. */
-export function planStockMonitorInstall(existingJobs, job) {
-  const matches = existingJobs.filter((candidate) => candidate.name === job.name);
-  if (matches.length > 1) return { action: "refuse", problem: `${matches.length} live jobs are named ${job.name}; remove the extra ones first.` };
-  if (matches.length === 0) return { action: "add", args: stockMonitorJobArgs(job) };
-  const [live] = matches;
-  const mismatches = stockMonitorJobMismatches(live, job);
-  return mismatches.length === 0 ? { action: "unchanged", jobId: live.id } : { action: "edit", jobId: live.id, mismatches, args: stockMonitorJobArgs(job, { edit: true }) };
-}
-
 /** "Investor AB (INVE B, Nasdaq Stockholm)" for texts; re-exported so the CLI needs one import. */
 export { describeSecurity };

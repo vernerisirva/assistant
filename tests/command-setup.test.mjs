@@ -2,7 +2,7 @@ import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { codexHomeFiles } from "../scripts/lib/codex-home.mjs";
@@ -31,8 +31,11 @@ describe("npm run render:config and npm run doctor", () => {
   let root;
   const ON = "PASS command-check: on. Commands in the last 7 days: 0, not on the list: 0";
   const home = (agent) => join(root, `.openclaw/agents/${agent}/agent/codex-home`);
+  // An OpenClaw of its own, so that no test asks the Gateway on this computer.
+  const openclaw = () => join(root, "openclaw");
+  const setJobs = (jobs) => writeFileSync(join(root, "jobs.json"), JSON.stringify({ jobs: jobs.map((job, index) => ({ id: `job-${index}`, enabled: true, schedule: { kind: "cron", expr: "0 9 * * *" }, ...job })) }));
   const doctor = (check = "command-check") => {
-    const { stdout } = spawnSync(process.execPath, ["scripts/doctor.mjs"], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH, HOME: join(root, "home") } });
+    const { stdout } = spawnSync(process.execPath, ["scripts/doctor.mjs"], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH, HOME: join(root, "home"), OPENCLAW_CLI: openclaw() } });
     return new RegExp(`^(?:PASS|WARN) ${check}.*$`, "m").exec(stdout)?.[0];
   };
   before(() => {
@@ -41,8 +44,34 @@ describe("npm run render:config and npm run doctor", () => {
     setStage(root, "enforce");
     mkdirSync(home("personal"), { recursive: true });
     writeFileSync(join(home("personal"), "config.toml"), OWN);
+    writeFileSync(openclaw(), `#!/bin/sh\nif [ "$1" = --version ]; then echo "OpenClaw 2026.7.1-2 (0790d9f)"; else cat "${root}/jobs.json"; fi\n`, { mode: 0o755 });
+    setJobs([]);
   });
   after(() => rmSync(root, { recursive: true, force: true }));
+
+  it("name the jobs that are left from something the repository doesn't have, and only count the user's own", () => {
+    writeOpenClawConfig(ENV, root);
+    const ours = [{ name: "Assistant routine: weekly-review" }, { name: "Assistant stocks: watch monitor" }, { name: "Dentist", enabled: false }];
+    setJobs(ours);
+    assert.equal(doctor("scheduled-jobs"), "PASS scheduled-jobs: 3, none left over");
+    setJobs([...ours, { name: "Assistant weather: morning", enabled: false }, { name: "Assistant routine: old-one" }]);
+    assert.equal(doctor("scheduled-jobs"), `WARN scheduled-jobs: left over from something the repository doesn't have: "Assistant weather: morning" (off), "Assistant routine: old-one" (on). npm run quiet:audit gives the ids`);
+    writeFileSync(join(root, "jobs.json"), "gateway closed");
+    assert.match(doctor("scheduled-jobs"), /^WARN scheduled-jobs: \S/);
+    setJobs([]);
+    rmSync(join(root, ".openclaw/openclaw.json"));
+  });
+
+  it("say how much old data may go, and leave it where it is", () => {
+    assert.equal(doctor("housekeeping"), "PASS housekeeping: nothing old lies around");
+    const old = join(root, ".openclaw/state/tmp/node-compile-cache/v24/a");
+    mkdirSync(dirname(old), { recursive: true });
+    writeFileSync(old, "x".repeat(2_000_000));
+    utimesSync(old, new Date(0), new Date(0));
+    assert.equal(doctor("housekeeping"), "PASS housekeeping: 2 MB may go. npm run housekeeping shows what");
+    assert.ok(existsSync(old));
+    rmSync(old);
+  });
 
   it("say what the agents can reach besides the helpers, and when a change of it isn't in use yet", () => {
     const file = join(root, "config/agent-access.json");

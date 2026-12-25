@@ -9,6 +9,7 @@ import { mergedEnv, requiredEnvReport, REQUIRED_ENV_KEYS } from "./lib/env.mjs";
 import { codexHomeFiles } from "./lib/codex-home.mjs";
 import { loadCommandPolicy } from "./lib/command-policy.mjs";
 import { readJson, projectPath, safeGeneratedPath, safeOpenClawPath } from "./lib/config.mjs";
+import { setAside } from "./lib/housekeeping.mjs";
 import { RETRY_AFTER_MINUTES } from "./lib/live-cron.mjs";
 import { reportCliError } from "./lib/redact.mjs";
 
@@ -25,6 +26,12 @@ const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhi
 // OpenClaw shows every skill installed on this Mac, also coding skills that tell
 // the agent to use them first.
 const SHARED_SKILLS = ["browser-automation", "gog", "weather"];
+
+// What an agent reads besides AGENTS.md. OpenClaw has its own texts for these, which ask the agent to make itself up and to
+// write down what it learns, past the memory helper. Only the repository's count.
+const AGENT_TEXTS = ["BOOTSTRAP.md", "IDENTITY.md", "SOUL.md", "TOOLS.md", "USER.md"];
+// OpenClaw gives an agent a turn every half hour, unless this file is there with nothing but comments in it.
+const HEARTBEAT = "# Empty on purpose: with a task in this file, or without the file, the agent takes turns by itself.\n";
 
 // How the Codex program behind the agents is started. It looks for skills on
 // this Mac by itself and would show the coding skills again, so its own list is
@@ -151,6 +158,8 @@ export function buildOpenClawConfig(env, root = projectRoot) {
           mode: "off",
         },
         skills: SHARED_SKILLS,
+        // OpenClaw writes none of its own texts for an agent (AGENT_TEXTS).
+        skipBootstrap: true,
         // OpenClaw's own notes would go around the memory helper and its questions.
         compaction: {
           memoryFlush: {
@@ -219,10 +228,12 @@ export function prepareAgentWorkspaces(root, stateDir) {
 
     copyTextFile(projectPath(promptDir, "AGENTS.md"), projectPath(workspace, "AGENTS.md"));
 
-    const soulPath = projectPath(promptDir, "SOUL.md");
-    if (existsSync(soulPath)) {
-      copyTextFile(soulPath, projectPath(workspace, "SOUL.md"));
+    for (const name of AGENT_TEXTS) {
+      const [ours, theirs] = [projectPath(promptDir, name), projectPath(workspace, name)];
+      if (existsSync(ours)) copyTextFile(ours, theirs);
+      else if (existsSync(theirs)) setAside(theirs, { openclawDir: projectPath(root, ".openclaw") });
     }
+    if (!existsSync(projectPath(workspace, "HEARTBEAT.md"))) writeTextFile(projectPath(workspace, "HEARTBEAT.md"), HEARTBEAT);
 
     copyAgentSkills(projectPath(promptDir, "skills"), projectPath(workspace, "skills"));
 

@@ -1,0 +1,16 @@
+{
+  "purpose": "How long Hilla's local data under .openclaw/ is kept. npm run housekeeping shows what may go by these rules and changes nothing. How it works: docs/operations/housekeeping.md.",
+  "keptDays": {
+    "about": "caches: what comes back by itself, counted from its last change. records: the technical record of each turn; what was said in the chat stays. oldSettings: copies of settings and stores that nothing reads any more. setAside: what the rules have moved to .openclaw/cleanup/, before it is deleted.",
+    "caches": 30,
+    "records": 60,
+    "oldSettings": 90,
+    "setAside": 30
+  },
+  "monthly": {
+    "about": "Whether a job may do this by itself once a month. npm run housekeeping -- install sets it up.",
+    "on": false,
+    "day": 1,
+    "time": "10:40"
+  }
+}

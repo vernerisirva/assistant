@@ -43,6 +43,7 @@
     "quiet:set-time": "node scripts/quiet-ops.mjs set-time",
     "quiet:reschedule": "node scripts/quiet-ops.mjs reschedule",
     "start:openclaw": "node scripts/start-openclaw.mjs",
+    "housekeeping": "node scripts/housekeeping.mjs",
     "install:launchd": "node scripts/install-launchd.mjs"
   },
   "engines": {

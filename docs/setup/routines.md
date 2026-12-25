@@ -186,6 +186,7 @@ npm run quiet:audit -- --json
 
 `quiet:status` lists all live jobs, enabled or not, with category, schedule, and next and last run state. `quiet:audit` flags:
 
+- jobs named like the assistant's own that this repository doesn't set up;
 - enabled jobs that fire at the same time;
 - disabled installed jobs;
 - upcoming one-shot reminders;
