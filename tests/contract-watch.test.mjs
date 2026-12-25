@@ -51,7 +51,7 @@ const carInsurance = Object.freeze({
 
 function offersFor(record, now) {
   const checkedAt = new Date(now.getTime() - 10 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
-  const base = { equivalence: "unknown", eligibility: "open", checkedAt, terms: {}, oneTimeFees: [] };
+  const base = { equivalence: "unknown", eligibility: "open", checkedAt, terms: {}, oneTimeFees: [], recurringFees: [] };
   if (record.category === "electricity") {
     return [{ ...base, id: "A", provider: "Grön El", evidence: "published", equivalence: "equivalent", terms: { priceModel: "spot", markupOrePerKwh: 2.9, monthlyFeeSek: 29, pricesIncludeVat: true }, source: "https://gronel.se/avtal" }];
   }
@@ -940,7 +940,7 @@ describe("renewal watch: CLI and scheduler reads", () => {
         calls.push(message);
         const brief = await runContractsCli(["research-brief", "--request", requestId, "--selftest"], { env: {}, stateDir: h.stateDir, now: morning("2026-12-01"), policy: POLICY, schedules: SCHEDULES });
         assert.equal(brief.contract.provider, "Selftest Fiber");
-        const offers = [{ id: "A", provider: "Provider A", evidence: "published", price: sek(399, "month"), oneTimeFees: [], terms: { downloadMbps: 250, uploadMbps: 250 }, equivalence: "equivalent", eligibility: "open", source: "https://provider-a.se/pris", checkedAt: "2026-12-01T08:20:00Z" }];
+        const offers = [{ id: "A", provider: "Provider A", evidence: "published", price: sek(399, "month"), oneTimeFees: [], recurringFees: [], terms: { downloadMbps: 250, uploadMbps: 250 }, equivalence: "equivalent", eligibility: "open", source: "https://provider-a.se/pris", checkedAt: "2026-12-01T08:20:00Z" }];
         const stdin = Readable.from([JSON.stringify({ request: requestId, checkedAt: "2026-12-01T08:25:00Z", offers })]);
         const submitted = await runContractsCli(["research-submit", "--json-stdin", "--selftest"], { env: {}, stateDir: h.stateDir, now: morning("2026-12-01"), stdin, policy: POLICY, schedules: SCHEDULES });
         assert.equal(submitted.status, "stored");

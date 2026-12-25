@@ -43,6 +43,7 @@ function offer(overrides = {}) {
     evidence: "published",
     price: sek(399, "month"),
     oneTimeFees: [],
+    recurringFees: [],
     terms: {},
     equivalence: "equivalent",
     eligibility: "open",

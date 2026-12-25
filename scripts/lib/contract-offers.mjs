@@ -278,7 +278,7 @@ function normalizeOffer(raw, index, { contract, origin, now, problems }) {
     intro,
     oneTimeFees: oneTimeFees ?? [],
     recurringFees: recurringFees ?? [],
-    feesStated: oneTimeFees !== null,
+    unstatedFees: [...(oneTimeFees === null ? ["one-time"] : []), ...(recurringFees === null ? ["regular"] : [])],
     binding,
     noticePeriod,
     terms: offerTerms,
@@ -499,13 +499,15 @@ function offerGaps(offer, contract, current) {
     if (access && !namesSameThing(...access)) gaps.push(`access: ${access[0]}, yours is ${access[1]}`);
   }
   if (contract.category === "electricity") {
-    if (current.model && offer.model && current.model !== offer.model) differs(offer.model === "fixed" ? "a fixed price, not market-linked like yours" : "market-linked, not fixed like yours");
+    const isOtherModel = current.model && offer.model && current.model !== offer.model;
+    if (isOtherModel) differs(offer.model === "fixed" ? "a fixed price, not market-linked like yours" : "market-linked, not fixed like yours");
     else if (offer.model === "market" && MARKET_MODELS.has(mine.priceModel) && theirs.priceModel !== mine.priceModel) {
       differs(theirs.priceModel === "spot" ? "the market price hour by hour, yours is a monthly average" : "a monthly average of the market price, yours goes hour by hour");
-    } else if (offer.model === "fixed") {
-      const areas = both("priceArea", "price area");
-      if (areas && areas[0] !== areas[1]) differs(`for price area ${areas[0]}, not your ${areas[1]}`);
     }
+    // What a supplier adds to a market price is the same everywhere, unless the page names an area. A fixed price is for one.
+    const isForArea = offer.model === "fixed" || (theirs.priceArea && mine.priceArea);
+    const areas = isForArea && !isOtherModel ? both("priceArea", "price area") : null;
+    if (areas && areas[0] !== areas[1]) differs(`for price area ${areas[0]}, not your ${areas[1]}`);
     if (typeof mine.pricesIncludeVat !== "boolean") gaps.push("whether your current prices include VAT isn't known");
     else if (isOtherVatBasis(offer, contract)) gaps.push("prices on a different VAT basis");
   }
@@ -515,12 +517,18 @@ function offerGaps(offer, contract, current) {
   }
   if (offer.equivalence === "worse") gaps.push("less cover or service than now");
   if (offer.equivalence === "unknown" && !gaps.includes("cover not confirmed")) gaps.push("cover or service not confirmed");
-  if (offer.evidence !== "unavailable" && !offer.feesStated) gaps.push("start and other one-time fees not stated");
+  if (offer.evidence !== "unavailable" && offer.unstatedFees.length > 0) gaps.push(UNSTATED_FEES[offer.unstatedFees.join(" and ")]);
   if (offer.eligibility === "conditions_apply") gaps.push("conditions apply");
   if (offer.eligibility === "unknown") gaps.push("who qualifies isn't confirmed");
   if (offer.eligibility === "new_customers_only" && offer.isCurrentProvider) differs("only for new customers, and you already are one of theirs");
   return { gaps, isDifferent };
 }
+
+const UNSTATED_FEES = Object.freeze({
+  "one-time": "start and other one-time fees not stated",
+  regular: "invoice and other regular fees not stated",
+  "one-time and regular": "fees not stated",
+});
 
 const isOtherVatBasis = ({ terms }, contract) => [terms.pricesIncludeVat, contract.terms?.pricesIncludeVat].every((value) => typeof value === "boolean") && terms.pricesIncludeVat !== contract.terms.pricesIncludeVat;
 

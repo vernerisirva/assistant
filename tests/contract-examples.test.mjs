@@ -29,6 +29,7 @@ function compare(record, offers, { origin = "watch", ...research } = {}) {
     id: "ABC"[index],
     evidence: "published",
     oneTimeFees: [],
+    recurringFees: [],
     terms: {},
     equivalence: "equivalent",
     eligibility: "open",
@@ -72,6 +73,13 @@ describe("electricity in Sweden", () => {
     assert.deepEqual([offer("Annan El").cost.amount, offer("Annan El").difference], [828, 720]);
     assert.match(text, /Comparable with what you have:\n- Annan El: 828 SEK a year on top of the market price \(markup 3 öre\/kWh, 39 SEK a month\) \(published price\)\. About 720 SEK less than your supplier's charges\./);
     assert.match(text, /Not the same as what you have:\n- Rörliga El: .* A monthly average of the market price, yours goes hour by hour\.[^\n]*\n- Fasta El: .* A fixed price, not market-linked like yours; 12-month binding period\./);
+  });
+
+  it("takes a market price for another area for another offer, but doesn't miss an area the page leaves out", () => {
+    const { match, advice, text } = compare(spot, [{ provider: "Annan El", terms: { ...terms, priceArea: "SE4" } }]);
+    assert.deepEqual([match["Annan El"], advice[0]], ["different", "insufficient_information"]);
+    assert.match(text, /For price area SE4, not your SE3\./);
+    assert.equal(compare(spot, [{ provider: "Annan El", terms }]).match["Annan El"], "comparable", "the supplier's charges are the same everywhere");
   });
 
   it("claims no saving when the prices hold VAT on one side only", () => {
@@ -210,6 +218,20 @@ describe("internet", () => {
     ]);
     assert.deepEqual(match, { "Annat Bredband": "incomplete", "Långsamma Nätet": "different" });
     assert.deepEqual(offer("Annat Bredband").gaps, ["upload speed not confirmed", "start and other one-time fees not stated"]);
+  });
+
+  it("in Sweden: fees nobody looked for are not stated, once or each month, and never zero", () => {
+    const free = contract({ ...pick(fibre), bindingEndDate: null });
+    const fees = (stated) => compare(free, [{ provider: "Annat Bredband", price: kr(329), terms: line, ...stated }]);
+    for (const [stated, gap] of [
+      [{ recurringFees: undefined }, "invoice and other regular fees not stated"],
+      [{ oneTimeFees: undefined }, "start and other one-time fees not stated"],
+      [{ oneTimeFees: undefined, recurringFees: undefined }, "fees not stated"],
+    ]) {
+      const { match, offer, advice } = fees(stated);
+      assert.deepEqual([match["Annat Bredband"], offer("Annat Bredband").gaps, advice[0]], ["incomplete", [gap], "request_quote"]);
+    }
+    assert.deepEqual(fees({}).advice, ["consider_switching", "Annat Bredband"], "a page that has none is complete");
   });
 
   it("in Sweden: a line can't be told to be as fast while the user's own upload speed isn't saved, unless it can't be slower", () => {
