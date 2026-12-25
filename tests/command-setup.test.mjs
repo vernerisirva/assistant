@@ -48,12 +48,18 @@ describe("npm run render:config and npm run doctor", () => {
     const file = join(root, "config/agent-access.json");
     const access = JSON.parse(readFileSync(file, "utf8"));
     writeOpenClawConfig(ENV, root);
-    assert.equal(doctor("agent-access"), "PASS agent-access: services connected to the ChatGPT account are off, 13 tools are left out");
+    assert.equal(doctor("agent-access"), "PASS agent-access: services connected to the ChatGPT account are off, except 8 functions of gmail, 13 tools are left out");
 
-    writeFileSync(file, JSON.stringify({ ...access, connectedServices: "on", toolsLeftOut: [] }));
-    assert.match(doctor("agent-access"), /^WARN agent-access: config\/agent-access\.json has changed\. Run npm run render:config and restart the Gateway/);
-    writeOpenClawConfig(ENV, root);
-    assert.equal(doctor("agent-access"), "PASS agent-access: services connected to the ChatGPT account are on, 0 tools are left out");
+    for (const [change, says] of [
+      [{ except: [] }, "off, 13 tools are left out"],
+      [{ connectedServices: "on" }, "on, 13 tools are left out"],
+      [{ connectedServices: "on", toolsLeftOut: [] }, "on, 0 tools are left out"],
+    ]) {
+      writeFileSync(file, JSON.stringify({ ...access, ...change }));
+      assert.match(doctor("agent-access"), /^WARN agent-access: config\/agent-access\.json has changed\. Run npm run render:config and restart the Gateway/);
+      writeOpenClawConfig(ENV, root);
+      assert.equal(doctor("agent-access"), `PASS agent-access: services connected to the ChatGPT account are ${says}`);
+    }
 
     writeFileSync(file, JSON.stringify({ ...access, connectedServices: "yes" }));
     assert.match(doctor("agent-access"), /^WARN agent-access: .*has to be "on" or "off"/);

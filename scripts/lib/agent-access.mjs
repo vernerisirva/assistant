@@ -5,27 +5,48 @@
  * use for. Both are Hilla's settings alone; the account and other programs on
  * this Mac keep theirs. docs/operations/daily-operation.md says how to give
  * something back.
+ *
+ * With the services off, `except` keeps single functions of one, by name. A
+ * service says itself which of its functions change something, and "send" or
+ * "archive" can be missing there, so that isn't relied on. One that a service
+ * adds later stays off.
  */
 import { resolve } from "node:path";
 import { readJson } from "./config.mjs";
 
-/** `connectedServices` is on or off for all of them: the Codex program has one switch. */
+const FILE = "config/agent-access.json";
+const isName = (name) => typeof name === "string" && /^[a-z][a-z0-9_]*$/.test(name);
+const isList = (list) => Array.isArray(list) && list.length > 0 && list.every(isName);
+
 export function loadAgentAccess(root) {
-  const { connectedServices, toolsLeftOut } = readJson(resolve(root, "config/agent-access.json"));
-  if (!["on", "off"].includes(connectedServices)) throw new Error('config/agent-access.json: "connectedServices" has to be "on" or "off".');
-  if (!Array.isArray(toolsLeftOut) || !toolsLeftOut.every(({ tools } = {}) => Array.isArray(tools) && tools.every((tool) => /^[a-z][a-z_]*$/.test(tool)))) {
-    throw new Error('config/agent-access.json: "toolsLeftOut" has to be a list of { "tools": ["name of a tool", …] }.');
+  const { connectedServices, except = [], toolsLeftOut } = readJson(resolve(root, FILE));
+  if (!["on", "off"].includes(connectedServices)) throw new Error(`${FILE}: "connectedServices" has to be "on" or "off".`);
+  if (!Array.isArray(except) || !except.every((one) => isName(one?.service) && isName(one.id) && isList(one.functions))) {
+    throw new Error(`${FILE}: "except" has to be a list of { "service": "name", "id": "connector_…", "functions": ["name of a function", …] }.`);
   }
-  return { hasServices: connectedServices === "on", toolsLeftOut: toolsLeftOut.flatMap(({ tools }) => tools) };
+  if (!Array.isArray(toolsLeftOut) || !toolsLeftOut.every((some) => Array.isArray(some?.tools) && some.tools.every(isName))) {
+    throw new Error(`${FILE}: "toolsLeftOut" has to be a list of { "tools": ["name of a tool", …] }.`);
+  }
+  return { hasServices: connectedServices === "on", except, toolsLeftOut: toolsLeftOut.flatMap(({ tools }) => tools) };
 }
 
-/** The same two things as a rendered config has them. */
-export function agentAccessOf(config) {
+/** What Codex is started with, so that its agents get these services and no others ("apps" are what it calls them). */
+export function serviceArgs({ hasServices, except }) {
+  if (hasServices) return [];
+  if (except.length === 0) return ["-c", "features.apps=false"];
+  const kept = except.map(({ service, id, functions }) => `${id}={enabled=true,default_tools_enabled=false,tools={${functions.map((name) => `"${service}.${name}"={enabled=true}`).join(",")}}}`);
+  return ["-c", `apps={_default={enabled=false},${kept.join(",")}}`];
+}
+
+/** Whether a rendered config gives the agents what the file says. */
+export function isInUse(config, access) {
   const args = config.plugins?.entries?.codex?.config?.appServer?.args ?? [];
-  return { hasServices: !args.includes("features.apps=false"), toolsLeftOut: config.tools?.deny ?? [] };
+  const about = (all) => all.filter((arg) => /^(?:features\.)?apps=/.test(arg)).join();
+  return about(args) === about(serviceArgs(access)) && (config.tools?.deny ?? []).join() === access.toolsLeftOut.join();
 }
 
 /** In one line, for `npm run doctor`. */
-export function describeAgentAccess({ hasServices, toolsLeftOut }) {
-  return `services connected to the ChatGPT account are ${hasServices ? "on" : "off"}, ${toolsLeftOut.length} tools are left out`;
+export function describeAgentAccess({ hasServices, except, toolsLeftOut }) {
+  const kept = hasServices ? "" : except.map(({ service, functions }) => `, except ${functions.length} functions of ${service}`).join("");
+  return `services connected to the ChatGPT account are ${hasServices ? "on" : "off"}${kept}, ${toolsLeftOut.length} tools are left out`;
 }

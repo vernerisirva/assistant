@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseEnvText } from "../scripts/lib/env.mjs";
 import { namedCredentials } from "../scripts/lib/redact.mjs";
+import { serviceArgs } from "../scripts/lib/agent-access.mjs";
 import { buildOpenClawConfig, writeOpenClawConfig } from "../scripts/render-openclaw-config.mjs";
 
 const env = {
@@ -30,6 +31,8 @@ const completeEnv = {
   ...env,
 };
 
+const READS_MAIL = ["search_emails", "search_email_ids", "read_email", "read_email_thread", "batch_read_email", "batch_read_email_threads", "list_labels", "list_drafts"];
+const READS_MAIL_ONLY = `apps={_default={enabled=false},connector_2128aebfecb84f64a069897515042a44={enabled=true,default_tools_enabled=false,tools={${READS_MAIL.map((name) => `"gmail.${name}"={enabled=true}`).join(",")}}}}`;
 const projectRoot = resolve(".");
 const renderScriptUrl = pathToFileURL(resolve("scripts/render-openclaw-config.mjs")).href;
 
@@ -171,8 +174,17 @@ describe("buildOpenClawConfig", () => {
       ...["-c", "project_root_markers=[]"],
       ...["-c", "features.shell_snapshot=false"],
       ...["-c", "allow_login_shell=false"],
-      ...["-c", "features.apps=false"],
+      ...["-c", READS_MAIL_ONLY],
     ]);
+  });
+
+  it("keeps of the connected services only the functions that read mail, each by its name", () => {
+    const { except } = JSON.parse(readFileSync("config/agent-access.json", "utf8"));
+
+    assert.deepEqual(except.map(({ service, functions }) => [service, functions]), [["gmail", READS_MAIL]]);
+    assert.deepEqual(serviceArgs({ hasServices: false, except }), ["-c", READS_MAIL_ONLY]);
+    // Whatever isn't named stays off: another service, and a function that this one gets later.
+    assert.match(READS_MAIL_ONLY, /^apps=\{_default=\{enabled=false\},\w+=\{enabled=true,default_tools_enabled=false,/);
   });
 
   it("leaves out the tools Hilla has no use for, and none of those it works with", () => {
@@ -204,7 +216,12 @@ describe("buildOpenClawConfig", () => {
     const now = rendered({});
     const before = structuredClone(now);
     const { appServer } = before.plugins.entries.codex.config;
-    appServer.args.splice(appServer.args.indexOf("features.apps=false") - 1, 2);
+    const at = appServer.args.indexOf(READS_MAIL_ONLY);
+    // Without the exception, all of them are off.
+    appServer.args[at] = "features.apps=false";
+    assert.deepEqual(rendered({ except: [] }), before);
+    assert.deepEqual(rendered({ except: undefined }), before);
+    appServer.args.splice(at - 1, 2);
     assert.deepEqual(rendered({ connectedServices: "on" }), before);
 
     before.tools.deny = [];
@@ -212,6 +229,10 @@ describe("buildOpenClawConfig", () => {
     assert.deepEqual(rendered({ toolsLeftOut: access.toolsLeftOut.map(({ tools, because }) => ({ tools: tools.filter((tool) => tool !== "tts"), because })) }).tools.deny, now.tools.deny.filter((tool) => tool !== "tts"));
 
     assert.throws(() => rendered({ connectedServices: "yes" }), /"connectedServices" has to be "on" or "off"/);
+    const [mail] = access.except;
+    for (const except of ["gmail", ["gmail"], [{ ...mail, id: undefined }], [{ ...mail, functions: [] }], [{ ...mail, functions: ['read"={enabled=true},x'] }], [{ ...mail, service: "g.mail" }]]) {
+      assert.throws(() => rendered({ except }), /"except" has to be a list/, JSON.stringify(except));
+    }
     for (const toolsLeftOut of [undefined, "tts", ["tts"], [{ tools: "tts" }], [{ tools: ["TTS!"] }]]) {
       assert.throws(() => rendered({ toolsLeftOut }), /"toolsLeftOut" has to be a list/, JSON.stringify(toolsLeftOut));
     }
