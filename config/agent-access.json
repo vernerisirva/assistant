@@ -1,6 +1,14 @@
 {
   "version": 1,
   "connectedServices": "off",
+  "except": [
+    {
+      "service": "gmail",
+      "id": "connector_2128aebfecb84f64a069897515042a44",
+      "functions": ["search_emails", "search_email_ids", "read_email", "read_email_thread", "batch_read_email", "batch_read_email_threads", "list_labels", "list_drafts"],
+      "because": "reads mail, which gog is not signed in for; none of these changes or sends anything"
+    }
+  ],
   "toolsLeftOut": [
     { "tools": ["gateway"], "because": "changes the Gateway's own configuration" },
     { "tools": ["nodes", "canvas", "node_inference", "file_fetch", "file_write", "dir_fetch", "dir_list"], "because": "works on other paired devices" },

@@ -364,7 +364,9 @@ OpenClaw writes the plist, its protected service environment and its log path (`
 
 ### Giving A Tool Or The Connected Services Back
 
-`config/agent-access.json` says what Hilla's agents can reach besides her own helpers. The services connected to the ChatGPT account are off, all of them together, since the Codex program has one switch for them. The tools of OpenClaw that Hilla has no use for are left out one by one. This is Hilla's setting only: the ChatGPT account, the Codex app and other programs on the Mac keep theirs, and nothing is disconnected there.
+`config/agent-access.json` says what Hilla's agents can reach besides her own helpers. The services connected to the ChatGPT account are off, and `except` keeps single functions of one by name. The tools of OpenClaw that Hilla has no use for are left out one by one. This is Hilla's setting only: the ChatGPT account, the Codex app and other programs on the Mac keep theirs, and nothing is disconnected there.
+
+The one exception reads mail: `gog` is signed in for the calendar and not for Gmail. The functions listed there search and read, and none sends or changes anything. Once `gog` is signed in for reading Gmail too (`docs/setup/google.md`), the exception can go: `"except": []`.
 
 To go back, set `"connectedServices": "on"`, or take a tool's name off `toolsLeftOut`. Then:
 

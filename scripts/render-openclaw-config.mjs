@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { loadAgentAccess } from "./lib/agent-access.mjs";
+import { loadAgentAccess, serviceArgs } from "./lib/agent-access.mjs";
 import { mergedEnv, requiredEnvReport, REQUIRED_ENV_KEYS } from "./lib/env.mjs";
 import { codexHomeFiles } from "./lib/codex-home.mjs";
 import { loadCommandPolicy } from "./lib/command-policy.mjs";
@@ -47,15 +47,15 @@ const CODEX_APP_SERVER = {
 };
 
 /**
- * Codex's "apps" are the services connected to the ChatGPT account, which act past
- * Hilla's helpers and their checks (config/agent-access.json).
+ * The services connected to the ChatGPT account act past Hilla's helpers and their
+ * checks, so config/agent-access.json says which the agents get.
  *
  * With the check of commands on, Codex asks about each one ("untrusted") and
  * scripts/command-check.mjs answers. Codex's own words to the agent on that are
  * left out: they say that the user has to agree to most commands.
  */
 export function codexAppServer(root = projectRoot) {
-  const args = [...CODEX_APP_SERVER.args, ...(loadAgentAccess(root).hasServices ? [] : ["-c", "features.apps=false"])];
+  const args = [...CODEX_APP_SERVER.args, ...serviceArgs(loadAgentAccess(root))];
   if (loadCommandPolicy(root).stage.now === "off") return { ...CODEX_APP_SERVER, args };
   return {
     ...CODEX_APP_SERVER,

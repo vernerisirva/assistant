@@ -14,7 +14,7 @@ import {
 } from "./lib/commands.mjs";
 import { codexHomeFiles } from "./lib/codex-home.mjs";
 import { commandLog, namesOf, troubleIn } from "./lib/command-log.mjs";
-import { agentAccessOf, describeAgentAccess, loadAgentAccess } from "./lib/agent-access.mjs";
+import { describeAgentAccess, isInUse, loadAgentAccess } from "./lib/agent-access.mjs";
 import { loadCommandPolicy } from "./lib/command-policy.mjs";
 import { projectPath, readJson, safeGeneratedPath } from "./lib/config.mjs";
 import { mergedEnv, requiredEnvReport, REQUIRED_ENV_KEYS } from "./lib/env.mjs";
@@ -72,9 +72,9 @@ try {
 
 let accessCheck;
 try {
-  const inUse = agentAccessOf(readJson(resolveOpenClawConfigPath(env, projectRoot)));
-  const isCurrent = isDeepStrictEqual(inUse, loadAgentAccess(projectRoot));
-  accessCheck = ["agent-access", isCurrent, isCurrent ? describeAgentAccess(inUse) : "config/agent-access.json has changed. Run npm run render:config and restart the Gateway"];
+  const access = loadAgentAccess(projectRoot);
+  const isCurrent = isInUse(readJson(resolveOpenClawConfigPath(env, projectRoot)), access);
+  accessCheck = ["agent-access", isCurrent, isCurrent ? describeAgentAccess(access) : "config/agent-access.json has changed. Run npm run render:config and restart the Gateway"];
 } catch (error) {
   accessCheck = ["agent-access", false, error.message];
 }

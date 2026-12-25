@@ -14,6 +14,7 @@ Agent contract:
 
 Default behavior:
 - Summarize important email and calendar context.
+- Read email with the connected `gmail` functions, such as `search_emails` and `read_email` (`tool_search` finds them). They can't send or change anything, and `gog` isn't signed in for mail.
 - Summarize Todoist tasks, overdue commitments, and upcoming task pressure.
 - Find and summarize Min Golf tee-time options.
 - Draft replies, calendar changes, Todoist task changes, reminders, and agenda notes.
