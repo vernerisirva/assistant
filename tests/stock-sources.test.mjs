@@ -377,6 +377,21 @@ describe("ESMA's FIRDS register", () => {
     assert.deepEqual(parsed.ended.map((listing) => [listing.companyName, listing.endedOn]), [["Gone AB", "2025-07-24"]]);
   });
 
+  it("knows First North Finland by the code its shares have had since 2019, and doesn't take the old code's end for the company's", async () => {
+    const share = { isin: isin("FI000000004"), gnr_full_name: "Esimerkki Oyj", gnr_short_name: "ESIMERKKI/SH", gnr_notional_curr_code: "EUR" };
+    const docs = [record({ ...share, mic: "FNFI", status: "TERM", mrkt_trdng_trmination_date: "2019-05-17T23:59:59Z" }), record({ ...share, mic: "FSME" })];
+    const fetcher = { get: async (url) => (url.startsWith(FIRDS_SELECT) ? { status: "ok", body: answer(docs) } : { status: "not_found", reason: "not found" }) };
+    assert.match(new URL(firdsUrl("Esimerkki")).searchParams.get("q"), /\bFSME\b/);
+    const found = await resolveSecurity("Esimerkki", { fetcher, now: new Date("2026-10-22T00:00:00Z") });
+    assert.equal(found.status, "resolved", JSON.stringify(found));
+    assert.deepEqual([found.candidates[0].exchange, found.candidates[0].country, found.ended], ["FNFI", "FI", []]);
+    const both = [record({ ...share, mic: "FNFI", status: "TERM", mrkt_trdng_trmination_date: "2019-05-17T23:59:59Z" }), record({ ...share, mic: "FSME", status: "TERM", mrkt_trdng_trmination_date: "2025-03-14T23:59:59Z" })];
+    for (const records of [both, both.toReversed()]) {
+      const { ended } = parseFirds(answer(records), { now: new Date("2026-10-22T00:00:00Z") });
+      assert.deepEqual(ended.map(({ endedOn }) => endedOn), ["2025-03-14"], "a listing that has ended under both codes ended with the later one");
+    }
+  });
+
   it("resolves the named share class, asks without one, and says when a listing has ended", async () => {
     const docs = [record({}), record({ isin: isin("SE000000001"), gnr_full_name: "Example AB ser. A", gnr_cfi_code: "ESVUFR" }), record({ isin: isin("SE000000017"), gnr_full_name: "Gone AB", status: "TERM", mrkt_trdng_trmination_date: "2025-07-24T23:59:59Z" })];
     const fetcher = {

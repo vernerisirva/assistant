@@ -384,8 +384,9 @@ function alertStateProblem(document, watchId) {
 
 // --- Importance ---------------------------------------------------------------------------
 
-const CRITICAL_TYPES = { trading_suspension: "a trading halt", delisting: "a delisting", insolvency: "insolvency proceedings", profit_warning: "a profit warning", takeover_offer: "a takeover offer, with a deadline to act", rights_issue: "a rights issue, with a subscription deadline" };
+const CRITICAL_TYPES = { trading_suspension: "a trading halt", observation_status: "observation status, the exchange's mark for special circumstances", delisting: "a delisting", insolvency: "insolvency proceedings", profit_warning: "a profit warning", takeover_offer: "a takeover offer, with a deadline to act", rights_issue: "a rights issue, with a subscription deadline" };
 const IMPORTANT_REASONS = {
+  trading_resumed: "trading starting again",
   guidance_upgrade: "raised guidance",
   guidance_change: "changed guidance",
   preliminary_results: "figures ahead of the report",
@@ -400,8 +401,9 @@ const IMPORTANT_REASONS = {
 const ROUTINE_NOTICES =
   /\b(?:transactions? in own shares|share buy-?back transactions|repurchases? of (?:own )?shares during|återköp av (?:egna )?aktier under vecka|omien osakkeiden hankinta \d|total number of shares and votes|antal aktier och röster|osakkeiden ja äänten kokonaismäärä|osakkeiden kokonaismäärä)/i;
 const DEPARTURE = /\b(?:resign|steps? down|stepping down|leaves|leaving|to leave|depart|dismiss|lämnar|avgår|avgång|frånträd|entledig|eroaa|eroamaan|eronnut|jättää|irtisano)/i;
+const OBSERVATION_OVER = /(?:remov|lift|no longer|häv[sdt]|tas bort|borttag|upphör|poist|päätty)/i;
 const IMMEDIATE = /\b(?:with immediate effect|effective immediately|med omedelbar verkan|omedelbart|välittömästi)/i;
-const CRISIS_TYPES = { profit_warning: "a profit warning", insolvency: "insolvency proceedings", trading_suspension: "a trading halt", rights_issue: "a rights issue", delisting: "a delisting" };
+const CRISIS_TYPES = { profit_warning: "a profit warning", insolvency: "insolvency proceedings", trading_suspension: "a trading halt", observation_status: "observation status", rights_issue: "a rights issue", delisting: "a delisting" };
 const ROUTINE_WHEN_REPEATED = new Set(["acquisition", "divestment", "major_order", "regulatory", "litigation"]);
 const eventTime = (event) => Date.parse(event.publishedAt ?? event.discoveredAt) || 0;
 
@@ -439,6 +441,7 @@ export function triageEvent(event, { events = [] } = {}) {
     if (crisis) return { level: "critical", reason: `a management departure within three months of ${CRISIS_TYPES[crisis.type]} (${shortDate(new Date(eventTime(crisis)).toISOString().slice(0, 10))})` };
     return { level: "important", reason: IMMEDIATE.test(event.title) ? "a management departure with immediate effect" : "a management departure" };
   }
+  if (event.type === "observation_status" && OBSERVATION_OVER.test(event.title)) return { level: "important", reason: "the end of observation status" };
   if (CRITICAL_TYPES[event.type]) return { level: "critical", reason: CRITICAL_TYPES[event.type] };
   if (ROUTINE_WHEN_REPEATED.has(event.type) && !event.insideInformation) {
     const similar = earlier(180, (other) => other.type === event.type);
@@ -464,8 +467,8 @@ export function routeFor(level, record, event = {}) {
   return level === "informational" && record.notificationLevel === "all" ? "also" : "digest";
 }
 
-// A release about a coming report has nothing more to read.
-const needsAnalysis = (event) => isOfficial(event) && event.type !== "report_notice";
+// A release about a coming report has nothing more to read, and neither has the end of a halt.
+const needsAnalysis = (event) => isOfficial(event) && !["report_notice", "trading_resumed"].includes(event.type);
 
 // --- Rendering --------------------------------------------------------------------------------
 
@@ -476,6 +479,7 @@ function shortName(security) {
 const HEADINGS = {
   report_date_changed: "report date moved",
   trading_suspension: "trading halted",
+  trading_resumed: "trading resumes",
   delisting: "delisting announced",
   insolvency: "insolvency proceedings",
   guidance_upgrade: "guidance raised",
@@ -523,6 +527,8 @@ const SUGGESTIONS = {
   share_issue: "Check how many new shares there are and whether the dilution changes your assumptions.",
   takeover_offer: "Read the offer document and the board's statement before the acceptance period ends.",
   trading_suspension: "Read the official notice for the reason and what happens next.",
+  trading_resumed: "Read the company's latest release for what the halt was about.",
+  observation_status: "Read the official notice for the reason and what happens next.",
   delisting: "Read the official notice for the timetable and what it means for shareholders.",
   insolvency: "Read the official notice for what the proceedings mean for shareholders.",
   management_change: "Read the release for the reason and the succession plan.",
