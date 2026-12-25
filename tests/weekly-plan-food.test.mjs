@@ -281,6 +281,20 @@ describe("weekly plan food: cooking tasks and the grocery list come from the sam
     assert.match(shopping.description, /\n\nLiha, broileri ja kala\n- Broilerin rintafilee – 450 g\n- Lohifilee – 250 g\n/);
   });
 
+  it("scales the steps of the user's own dish with its portions, also when these change later", () => {
+    const stew = {
+      name: "Kycklinggryta",
+      servings: 4,
+      ingredients: [{ name: "kycklingfilé", amount: 600, unit: "g", section: "meat-fish" }, { name: "grädde", amount: 4, unit: "dl", section: "dairy" }],
+      steps: ["Bryn 600 g kycklingfilé i en gryta.", "Häll i 2 dl grädde, forma 8 knyten av resten och låt sjuda i 20 minuter."],
+    };
+    const added = revise(planFor(), { addMeals: [stew] });
+    const later = revise(added, { mealPortions: { kycklinggryta: 2 } });
+    const cooking = (plan) => opsOf(plan, "mealPrep").find((operation) => /Kycklinggryta/.test(operation.payload.content)).payload.description;
+    assert.match(cooking(added.plan), /- 4 dl grädde\n[^]*1\. Bryn 600 g [^]*2\. Häll i 2 dl grädde, forma 8 knyten/);
+    assert.match(cooking(later.plan), /Portioner: 2\n[^]*- 2 dl grädde\n[^]*1\. Bryn 300 g kycklingfilé[^]*2\. Häll i 1 dl grädde, forma 8 knyten av resten och låt sjuda i 20 minuter\.\n\nObs: receptet är skrivet för 4 portioner, och det här är inte omräknat: 8 knyten \(steg 2\)\./);
+  });
+
   it("refuses to switch languages while a supplied recipe exists only in the old one", () => {
     const withRecipe = revise(planFor(), {
       addMeals: [{ name: "Kycklinggryta", servings: 2, ingredients: [{ name: "kycklingfilé", amount: 300, unit: "g", section: "meat-fish" }], steps: ["Skär kycklingen i bitar och bryn den i en gryta.", "Låt grytan sjuda under lock i 20 minuter."] }],

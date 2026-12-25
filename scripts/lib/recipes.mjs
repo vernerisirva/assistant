@@ -383,9 +383,6 @@ const CUSTOM_RECIPE_KEYS = Object.freeze([
 const CUSTOM_INGREDIENT_KEYS = Object.freeze(["id", "name", "amount", "unit", "section", "staple", "toTaste"]);
 const OVEN_KEYS = Object.freeze(["temperature", "unit", "mode"]);
 const OVEN_MODES = Object.freeze(["fan", "conventional"]);
-/** Numbers a step may keep when the recipe is scaled: times, temperatures, sizes and percentages. */
-const UNSCALED_NUMBER =
-  /(?<![\p{L}\p{N}])\d+(?:[.,]\d+)?(?:\s*[–-]\s*\d+(?:[.,]\d+)?)?\s*(?:minuter|minut|min|sekunder|sek|timmar|timme|tim|minuuttia|minuutin|minuutti|sekuntia|tuntia|tunnin|tunti|°\s*C|°|grader|astetta|cm|mm|%)(?![\p{L}\p{N}])/giu;
 const PLACEHOLDER = /\{([^{}]+)\}/g;
 
 /**
@@ -440,12 +437,6 @@ export function normalizeCustomRecipe(raw, { language = DEFAULT_RECIPE_LANGUAGE 
       if (key === "oven" && !oven) problems.push("A step uses {oven} but the recipe has no oven temperature.");
     }
   }
-  // "Häll i 2 dl grädde" or "Skär 2 lökar" would be wrong once the recipe is scaled.
-  const fixedAmount = (step) => /\d/.test(step.replace(PLACEHOLDER, "").replace(UNSCALED_NUMBER, ""));
-  if (Number.isInteger(servings) && Number.isInteger(portions) && servings !== portions && steps.some(fixedAmount)) {
-    problems.push("The steps contain fixed amounts, so they would be wrong after scaling; write them as {ingredient-id} placeholders or keep the recipe's own portions.");
-  }
-
   const storage = typeof raw.storage === "string" && raw.storage.trim() ? raw.storage.replace(/\s+/g, " ").trim().slice(0, 400) : null;
   const texts = [name, ...steps, storage ?? ""];
   if (texts.some((text) => IMPERIAL_TEXT.test(text))) {
@@ -563,7 +554,7 @@ function normalizeCustomIngredients(raw, problems) {
 
 /** "1 1/2", "1½", "0,5", "3/4" → number; anything else → NaN. */
 function parseAmountText(text) {
-  const value = String(text).trim().replace(",", ".").replace("½", " 1/2").replace("¼", " 1/4").replace("¾", " 3/4").trim();
+  const value = String(text).trim().replace(",", ".").replace(/[½¼¾⅓⅔]/, (sign) => ` ${{ "½": "1/2", "¼": "1/4", "¾": "3/4", "⅓": "1/3", "⅔": "2/3" }[sign]}`).trim();
   const mixed = /^(\d+)\s+(\d+)\/(\d+)$/.exec(value);
   if (mixed) return Number(mixed[1]) + Number(mixed[2]) / Number(mixed[3]);
   const fraction = /^(\d+)\/(\d+)$/.exec(value);
@@ -680,7 +671,10 @@ export function resolveRecipe(meal, { language, portions }) {
   });
   const byId = new Map(ingredients.map((ingredient) => [ingredient.id, ingredient]));
   const oven = meal.oven ? ovenText(meal.oven, language) : null;
-  const steps = view.steps.map((step) =>
+  // The user's own recipe may repeat amounts in its steps; the catalog's never do.
+  const scaled = view.steps.map((step) => (meal.custom && factor !== 1 ? scaleStep(step, { factor, ingredients, language }) : { text: step, unsure: [] }));
+  const unscaled = scaled.flatMap(({ unsure }, index) => unsure.map((text) => ({ text, step: index + 1 })));
+  const steps = scaled.map(({ text: step }) =>
     step.replace(PLACEHOLDER, (match, key) => {
       if (key === "oven" && oven) return oven;
       if (key === "portions") return String(planned);
@@ -697,9 +691,123 @@ export function resolveRecipe(meal, { language, portions }) {
     oven,
     ingredients,
     steps,
+    ...(unscaled.length > 0 ? { unscaled, servings } : {}),
     // A supplied recipe without its own advice gets the general rule, nothing source-specific.
     storage: view.storage ?? (meal.custom ? LABELS[language].defaultStorage : null),
   };
+}
+
+const SMALL_NUMBERS = new Map(
+  Object.entries({
+    ...{ en: 1, ett: 1, två: 2, tre: 3, fyra: 4, fem: 5, sex: 6, sju: 7, åtta: 8, nio: 9, tio: 10, tolv: 12, "en halv": 0.5, "ett halvt": 0.5, "en och en halv": 1.5, "ett och ett halvt": 1.5 },
+    ...{ yksi: 1, yhden: 1, kaksi: 2, kolme: 3, neljä: 4, viisi: 5, kuusi: 6, seitsemän: 7, kahdeksan: 8, yhdeksän: 9, kymmenen: 10, puoli: 0.5, puolitoista: 1.5 },
+  }),
+);
+const NUMBER = "(?:\\d+ \\d\\/\\d|\\d\\/\\d|\\d+(?:[.,]\\d+)?(?: ?[½¼¾⅓⅔])?|[½¼¾⅓⅔])";
+/** A number in a step, as "2", "1 ½", "2–3" or "två". */
+const STEP_NUMBER = new RegExp(`(?<![\\p{L}\\p{N}.,/])(?:(${NUMBER})(?: ?[–-] ?(${NUMBER}))?|(${[...SMALL_NUMBERS.keys()].sort((a, b) => b.length - a.length).join("|")})(?![\\p{L}\\p{N}]))`, "giu");
+/** After a number: a time, temperature, size, share or a number of times, which are the same for any number of portions. */
+const NEVER_SCALED = /^\s*(?:(?:h|min|minut\p{L}*|sek|sekund\p{L}*|tim|timm\p{L}*|dag\p{L}*|dygn|veck\p{L}*|månad\p{L}*|gång\p{L}*|omgång\p{L}*|cm|mm|centimeter|millimeter|grader|procent|minuut\p{L}*|sekun\p{L}*|tunt\p{L}*|tunni\p{L}*|päiv\p{L}*|viik\p{L}*|kuukau\p{L}*|kert\p{L}*|asteessa|astetta|asteen|sent\p{L}*|milli\p{L}*|erä\p{L}*|prosent\p{L}*)(?!\p{L})|°|%|[x×] ?\d)/iu;
+/** Before one: a step of the recipe, or how big one piece or a dish is. */
+const NOT_AN_AMOUNT = /(?:(?<!\p{L})(?:steg|vaihe\p{L}*)\s*|(?:^|\s)[àáa@]\s*|(?:bit|filé|biff|skiv|boll|bull|form|gryt|kastrull|pann|bunk|skål)\p{L}*\s+(?:på|om)\s+(?:(?:ca|cirka|ungefär)\.?\s+)?)$/iu;
+const PACKAGE = "(?:burk|förp|paket|påse|tölk|purk|pakkau|pussi)";
+const PACKED = new RegExp(`${PACKAGE}\\p{L}*\\.?[^.;)]{0,30}\\(\\s*(?:à\\s*)?$`, "iu");
+/** After an amount: it is for each litre or portion, or one at a time. */
+const FOR_EACH = /^[^.;,()]{0,40}?(?:\/|(?<!\p{L})(?:per|varje|vardera|i taget|åt gången|kerrallaan|kuhunkin|kukin|jokais\p{L}*)(?!\p{L}))/iu;
+/** "i 8 klyftor": how one is cut, not how many there are. */
+const CUT_INTO = /(?:^|\s)i\s*$/iu;
+const SHAPES = /^\s*(?:klyft|skiv|halv|strim|lohko|viipal|puolik|suikal)/iu;
+/** Words for a piece that change with how many there are. */
+const PIECE_FORMS = Object.freeze([["klyfta", "klyftor"], ["kynsi", "kynttä"], ["kappale", "kappaletta"]]);
+
+/**
+ * A step of the user's own recipe for `factor` times its portions. What is
+ * sure to be an amount of food goes with them: a number with a kitchen
+ * measure ("2 dl grädde"), or with the name of an ingredient ("två lökar").
+ * Times, temperatures and sizes never do. Any other number ("8 bollar") may or
+ * may not, so it stays, and comes back as `unsure` to be said.
+ */
+function scaleStep(step, { factor, ingredients, language }) {
+  const unsure = [];
+  let text = "";
+  let read = 0;
+  for (const found of step.matchAll(STEP_NUMBER)) {
+    if (found.index < read) continue;
+    const [match, first, second, inWords] = found;
+    const [before, after] = [step.slice(0, found.index), step.slice(found.index + match.length)];
+    // Finnish also writes a pinch as "1 mm", and only an ingredient tells it from a size.
+    const pinch = language === "fi" && /^\s*mm\s+(\p{L}+)/iu.exec(after);
+    if (NEVER_SCALED.test(after) && !(pinch && ingredientNamed(pinch[1], ingredients))) continue;
+    if (/\{[^}]*$/.test(before) || NOT_AN_AMOUNT.test(before) || PACKED.test(before) || FOR_EACH.test(after)) continue;
+    if (CUT_INTO.test(before) && SHAPES.test(after)) continue;
+    const amounts = inWords ? [SMALL_NUMBERS.get(inWords.toLowerCase())] : [first, second].filter(Boolean).map(parseAmountText);
+    const words = [...after.matchAll(/(?:^|\s)([\p{L}-]+)(?=[\s.,;:)]|$)/gu)].slice(0, 3);
+    const wanted = scaledAmount(amounts, after, { words, factor, ingredients, language });
+    if (wanted) {
+      text += step.slice(read, found.index) + wanted.text;
+      read = found.index + match.length + wanted.length;
+      continue;
+    }
+    // "en" alone is an article, as in "en stor panna", unless it counts something from the list: "en skiva citron".
+    const named = words.slice(0, 2).findIndex(([, word]) => ingredientNamed(word, ingredients));
+    if (inWords && amounts[0] === 1 && named === -1) continue;
+    const last = words[OF_A_PACKAGE.test(after) ? 1 : Math.max(named, 0)];
+    unsure.push(`${match}${last ? after.slice(0, last.index + last[0].length) : ""}`);
+  }
+  return { text: text + step.slice(read), unsure };
+}
+
+/** "en 400 g burk": what one package holds, which is the same for any number of them. */
+const OF_A_PACKAGE = new RegExp(`^\\s*\\p{L}+[ -]${PACKAGE}`, "iu");
+
+/** An amount in a step for more or fewer portions: `{ text, length }`, with how much of what follows it that replaces. Null when it isn't sure to be one. */
+function scaledAmount(amounts, after, { words, factor, ingredients, language }) {
+  const [word = "", unitWord = ""] = /^\s*([\p{L}]+)\.?(?!\p{L})/u.exec(after) ?? [];
+  const measure = convertSourceAmount(1, unitWord);
+  const pieces = measure?.unit === "st";
+  const scale = (amount, unit) => roundAmount(amount * factor, unit);
+  const plain = (unit) => amounts.map((amount) => formatNumber(scale(amount, unit))).join("–");
+  if (measure && !pieces) {
+    if (OF_A_PACKAGE.test(after)) return null;
+    if (amounts.length === 2) return { text: `${plain(measure.unit)}${word}`, length: word.length };
+    return { text: formatQuantity(scale(amounts[0] * measure.amount, measure.unit), measure.unit, language), length: word.length };
+  }
+  const [was, is] = [amounts.at(-1), scale(amounts.at(-1), "st")];
+  if (pieces) {
+    // "4 klyftor vitlök" of an ingredient called "vitlöksklyfta".
+    const isPartOf = (noun) => ingredients.some(({ forms }) => noun.length >= 4 && forms[0].toLowerCase().split(" ").at(-1).startsWith(noun.toLowerCase()));
+    if (!words.slice(1).some(([, noun]) => ingredientNamed(noun, ingredients) || isPartOf(noun))) return null;
+    const forms = PIECE_FORMS.find((names) => names.includes(unitWord.toLowerCase()));
+    return { text: `${plain("st")} ${forms ? pluralForm(forms, language, is) : unitWord}`, length: word.length };
+  }
+  const found = words.find(([, noun]) => ingredientNamed(noun, ingredients));
+  if (!found) return null;
+  const phrase = after.slice(0, found.index + found[0].length);
+  const many = (amount) => pluralForm([false, true], language, amount);
+  if (many(was) === many(is)) return { text: `${plain("st")}${phrase}`, length: phrase.length };
+  // The other form is known for the ingredient's own name, not for the words around it: "1 stor lök", "en skiva citron".
+  const { forms } = ingredientNamed(found[1], ingredients);
+  const others = phrase.trim().split(/\s+/).slice(0, -1);
+  if (!others.every((other) => forms.some((form) => form.split(" ").some((part) => isSameNoun(part, other))))) return null;
+  const form = pluralForm(forms, language, is);
+  const unit = many(is) && forms[0] === forms[1] ? ` ${unitLabel("st", language, is)}` : "";
+  return { text: `${plain("st")}${unit} ${others.length > 0 ? form : form.split(" ").at(-1)}`, length: phrase.length };
+}
+
+function ingredientNamed(noun, ingredients) {
+  return ingredients.find(({ forms }) => forms.some((form) => isSameNoun(noun, form.split(" ").at(-1))));
+}
+
+const NOUN_ENDINGS = "s n en et t r ar er or na arna erna orna a ä ta tä ia iä ja jä it ita itä eita eitä eja ejä oita öitä oja öjä in".split(" ");
+
+/** "lökar" and "lök", "paprikor" and "paprika", "filéer" and "kycklingfilé"; not "äggula" and "ägg". */
+function isSameNoun(a, b) {
+  const stems = (word) => {
+    const text = word.toLowerCase();
+    return [text, ...NOUN_ENDINGS.filter((ending) => text.endsWith(ending) && text.length - ending.length >= 3).map((ending) => text.slice(0, -ending.length))];
+  };
+  const isTailOf = (tail, whole) => tail.length >= 4 && whole.endsWith(tail);
+  return stems(a).some((x) => stems(b).some((y) => x === y || isTailOf(x, y) || isTailOf(y, x)));
 }
 
 function ovenText(oven, language) {
@@ -726,6 +834,7 @@ export function cookingTask(recipe, { shopFirst = false } = {}) {
   if (shopFirst) lines.push("", labels.shopFirst);
   lines.push("", labels.ingredients, ...recipe.ingredients.map((ingredient) => `- ${ingredientLine(ingredient, recipe.language)}`));
   lines.push("", labels.steps, ...recipe.steps.map((step, index) => `${index + 1}. ${step}`));
+  if (recipe.unscaled) lines.push("", labels.unscaled(recipe.servings, recipe.unscaled));
   if (recipe.storage) lines.push("", labels.storage, recipe.storage);
   return { content: `${labels.cookingTitle} – ${recipe.name}`, description: lines.join("\n") };
 }
@@ -889,6 +998,7 @@ const LABELS = Object.freeze({
     ingredients: "Ingredienser",
     steps: "Gör så här",
     storage: "Förvaring",
+    unscaled: (servings, amounts) => `Obs: receptet är skrivet för ${servings} portioner, och det här är inte omräknat: ${amounts.map(({ text, step }) => `${text} (steg ${step})`).join(", ")}.`,
     defaultStorage: "Kyl ned maten skyndsamt och förvara den i kylen. Frys det du inte äter inom ett par dagar, och värm tills maten är rykande het.",
     toTaste: "efter smak",
     asNeeded: "efter behov",
@@ -919,6 +1029,7 @@ const LABELS = Object.freeze({
     ingredients: "Ainekset",
     steps: "Valmistus",
     storage: "Säilytys",
+    unscaled: (servings, amounts) => `Huom: resepti on kirjoitettu ${servings} annokselle, eikä näitä ole laskettu uudelleen: ${amounts.map(({ text, step }) => `${text} (vaihe ${step})`).join(", ")}.`,
     defaultStorage: "Jäähdytä ruoka nopeasti ja säilytä se jääkaapissa. Pakasta se, mitä et syö parin päivän kuluessa, ja kuumenna ruoka höyryävän kuumaksi.",
     toTaste: "maun mukaan",
     asNeeded: "tarpeen mukaan",
