@@ -14,6 +14,7 @@ import {
 } from "./lib/commands.mjs";
 import { codexHomeFiles } from "./lib/codex-home.mjs";
 import { commandLog, namesOf, troubleIn } from "./lib/command-log.mjs";
+import { agentAccessOf, describeAgentAccess, loadAgentAccess } from "./lib/agent-access.mjs";
 import { loadCommandPolicy } from "./lib/command-policy.mjs";
 import { projectPath, readJson, safeGeneratedPath } from "./lib/config.mjs";
 import { mergedEnv, requiredEnvReport, REQUIRED_ENV_KEYS } from "./lib/env.mjs";
@@ -69,6 +70,15 @@ try {
   commandsCheck = ["command-check", false, error.message];
 }
 
+let accessCheck;
+try {
+  const inUse = agentAccessOf(readJson(resolveOpenClawConfigPath(env, projectRoot)));
+  const isCurrent = isDeepStrictEqual(inUse, loadAgentAccess(projectRoot));
+  accessCheck = ["agent-access", isCurrent, isCurrent ? describeAgentAccess(inUse) : "config/agent-access.json has changed. Run npm run render:config and restart the Gateway"];
+} catch (error) {
+  accessCheck = ["agent-access", false, error.message];
+}
+
 const checks = [
   ["node", commandExists("node")],
   ["npm", commandExists("npm") || commandExists("/opt/homebrew/bin/npm")],
@@ -81,6 +91,7 @@ const checks = [
     ? ["todoist-token", true, "set (never shown)"]
     : ["todoist-token", false, "TODOIST_API_TOKEN is not set, so Todoist can't be used"],
   savedShellsCheck,
+  accessCheck,
   commandsCheck,
 ];
 

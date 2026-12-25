@@ -362,6 +362,20 @@ It never guesses an nvm install path, and if nothing qualifies it fails and list
 
 OpenClaw writes the plist, its protected service environment and its log path (`~/Library/Logs/openclaw/gateway.log`). It leaves an installation that already matches alone, and the installer restarts the service only when the wrapper changed. The installer does not pass `.env` values to OpenClaw's installer, so they are not copied into the service environment. `assistant:status` reads the log path from the installed plist, so the two always agree. Use `--dry-run` rather than reinstalling a healthy Gateway just to check the installer.
 
+### Giving A Tool Or The Connected Services Back
+
+`config/agent-access.json` says what Hilla's agents can reach besides her own helpers. The services connected to the ChatGPT account are off, all of them together, since the Codex program has one switch for them. The tools of OpenClaw that Hilla has no use for are left out one by one. This is Hilla's setting only: the ChatGPT account, the Codex app and other programs on the Mac keep theirs, and nothing is disconnected there.
+
+To go back, set `"connectedServices": "on"`, or take a tool's name off `toolsLeftOut`. Then:
+
+```bash
+npm run render:config
+~/.openclaw/bin/openclaw gateway restart
+npm run doctor
+```
+
+A running turn is cut off by the restart, so do it when none runs. `agent-access` in the doctor's answer says what is in use. The services act past Hilla's helpers and their questions, so giving them back means that the assistant can send or delete something in them without asking.
+
 ### Signing In To The Model Again
 
 When an agent's sign-in to its model has expired, its scheduled turns fail and it doesn't answer in chat. Hilla says so once in Telegram, since that needs no model. The Gateway's wrapper runs any OpenClaw command with this project's settings, so these list the agent's sign-ins and sign in again:
