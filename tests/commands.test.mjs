@@ -1,6 +1,6 @@
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -16,6 +16,16 @@ import {
   resolveOpenClawStateDir,
 } from "../scripts/lib/commands.mjs";
 
+const folders = [];
+after(() => folders.forEach((folder) => rmSync(folder, { recursive: true, force: true })));
+
+/** An empty folder that is gone after the tests. */
+function newFolder(prefix) {
+  const folder = mkdtempSync(join(tmpdir(), prefix));
+  folders.push(folder);
+  return folder;
+}
+
 describe("buildOpenClawGatewayArgs", () => {
   it("uses OPENCLAW_CONFIG_PATH from the environment and verbose gateway mode", () => {
     assert.deepEqual(buildOpenClawGatewayArgs(".openclaw/openclaw.json"), [
@@ -27,13 +37,13 @@ describe("buildOpenClawGatewayArgs", () => {
 
 describe("resolveOpenClawStateDir", () => {
   it("resolves the default state directory under the project root", () => {
-    const root = mkdtempSync(join(tmpdir(), "openclaw-state-test-"));
+    const root = newFolder("openclaw-state-test-");
 
     assert.equal(resolveOpenClawStateDir({}, root), join(root, ".openclaw/state"));
   });
 
   it("rejects state directories outside the generated OpenClaw directory", () => {
-    const root = mkdtempSync(join(tmpdir(), "openclaw-state-test-"));
+    const root = newFolder("openclaw-state-test-");
 
     assert.throws(
       () => resolveOpenClawStateDir({ OPENCLAW_STATE_DIR: "../state" }, root),
@@ -56,7 +66,7 @@ describe("commandExists", () => {
   });
 
   it("detects an executable file by exact path", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "openclaw-command-test-"));
+    const cwd = newFolder("openclaw-command-test-");
     const commandPath = join(cwd, "assistant-test-command");
     writeFileSync(commandPath, "#!/bin/sh\nexit 0\n");
     chmodSync(commandPath, 0o755);
@@ -74,7 +84,7 @@ describe("OpenClaw runtime resolution", () => {
   }
 
   function machine() {
-    const home = mkdtempSync(join(tmpdir(), "openclaw-home-test-"));
+    const home = newFolder("openclaw-home-test-");
     const managed = join(home, ".openclaw/bin/openclaw");
     const nvmBin = join(home, ".nvm/versions/node/v22.22.2/bin");
     return { home, managed, nvmBin };
@@ -181,7 +191,7 @@ describe("OpenClaw runtime resolution", () => {
 
 describe("resolveOpenClawConfigPath", () => {
   it("resolves the default config path under the project root", () => {
-    const root = mkdtempSync(join(tmpdir(), "openclaw-config-test-"));
+    const root = newFolder("openclaw-config-test-");
 
     assert.equal(
       resolveOpenClawConfigPath({}, root),
@@ -190,7 +200,7 @@ describe("resolveOpenClawConfigPath", () => {
   });
 
   it("rejects config paths outside the generated OpenClaw directory", () => {
-    const root = mkdtempSync(join(tmpdir(), "openclaw-config-test-"));
+    const root = newFolder("openclaw-config-test-");
 
     assert.throws(
       () => resolveOpenClawConfigPath({ OPENCLAW_CONFIG_PATH: "../openclaw.json" }, root),

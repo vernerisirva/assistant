@@ -183,7 +183,7 @@ describe("weekly plan: a change after the plan was applied", () => {
     const before = todoist.mutations();
     const stale = await approve(proposal.proposalId);
     assert.equal(stale.status, "stale");
-    assert.match(stale.telegramText, /^Todoist changed since I proposed this, so nothing was changed:\n• .+ was changed\.\n\nAsk me again and I'll compare the tasks afresh\.$/);
+    assert.match(stale.telegramText, /^This can't be done as I proposed it any more, so nothing was changed:\n• .+ was changed\.\n\nAsk me again and I'll compare the tasks afresh\.$/);
     assert.equal(todoist.mutations(), before);
     assert.equal(plan().reconciliations[0].status, "stale");
     assert.equal((await approve(proposal.proposalId)).status, "stale", "a stale proposal stays refused");
