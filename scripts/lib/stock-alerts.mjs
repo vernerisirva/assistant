@@ -46,7 +46,6 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { addDays, localDate } from "./contract-dates.mjs";
-import { isUndelivered, reconcileOutbox } from "./contract-watch.mjs";
 import { lateText } from "./outbox.mjs";
 import { inQuietHours } from "./quiet-hours.mjs";
 import { ACCEPTED, GUIDANCE_TEXT, IMPORTANCE_LEVELS, THESIS_TEXT, analysisSources, metricLine, pageNumbers, pageText, refineLevel, sourceKey, validateAnalysis } from "./stock-analysis.mjs";
@@ -57,6 +56,7 @@ import { outageNews, outageRefs, outagesStand, renderOutages } from "./stock-out
 import { EVIDENCE_TEXT, TYPE_TEXT } from "./stock-sources.mjs";
 import { WATCH_ID_PATTERN, assertPlainDir, checkStockText, ensurePrivateDir, isLink, resolveStockWatchDir, resolveWatched } from "./stock-watchlist.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
+import { isUnsettled, reconcileOutbox, tellOfLastDay } from "./watch-messages.mjs";
 
 export const ALERTS_SCHEMA_VERSION = 1;
 export const ALERT_REQUEST_PATTERN = /^rq-[0-9a-f]{8}$/;
@@ -1071,7 +1071,7 @@ export async function runStockAlerts({
   if (!authorization.authorized) {
     report.authorized = false;
     report.issues.push(authorization.reason);
-    return { text: "NO_REPLY", report };
+    if (!authorization.hasEnded) return { text: "NO_REPLY", report, sections: [] };
   }
   let global = alertStore.readGlobal();
   if (scheduled && !global.startedAt) global = alertStore.mutateGlobal((current) => ({ ...current, startedAt: current.startedAt ?? now.toISOString() }));
@@ -1079,10 +1079,11 @@ export async function runStockAlerts({
 
   // Deliveries of earlier runs, read only when something is waiting for confirmation, and what is to be sent again.
   let resends = [];
+  let runs = null;
   const isPrinted = ({ status }) => status === "printed";
-  if (scheduled && readRuns && global.outbox.some((entry) => isPrinted(entry) || isUndelivered(entry))) {
-    let runs = null;
-    if (global.outbox.some(isPrinted)) {
+  const sent = [...global.outbox, ...(global.notices.lastDay ? [global.notices.lastDay] : [])];
+  if (scheduled && readRuns && sent.some(isUnsettled)) {
+    if (sent.some(isPrinted)) {
       try {
         runs = await readRuns();
         report.deliveryCheck = "checked";
@@ -1109,6 +1110,16 @@ export async function runStockAlerts({
   }
   const paused = preferencesProblem !== null || alertsPausedNow(preferences, { today });
   const quiet = !ignoreQuietHours && inQuietHours(now, settings);
+
+  // Its own end is all that is left to say without a permission.
+  const lastDay =
+    paused || quiet
+      ? { told: global.notices.lastDay ?? null, text: null }
+      : tellOfLastDay(global.notices.lastDay, { entry: policy.stockMonitoring, today, now, runs, maxAttempts: settings.delivery.maxAttempts, messages: "Stock alerts", work: "check your stocks for news" });
+  if (!authorization.authorized) {
+    if (scheduled) alertStore.mutateGlobal((current) => ({ ...current, notices: { ...current.notices, lastDay: lastDay.told } }));
+    return { text: lastDay.text ?? "NO_REPLY", report, sections: [] };
+  }
 
   // New events get their first sorting; lifecycles of events the monitor no longer keeps go.
   const { records, issues } = watchlistStore.listWithIssues();
@@ -1307,10 +1318,10 @@ export async function runStockAlerts({
 
   // Unreadable notes: said once per count, again only after it was fixed and broke again.
   const unreadable = issues.length + unreadableNotes + (preferencesProblem ? 1 : 0);
-  const notice = unreadable > 0 && global.notices.unreadable !== unreadable ? renderUnreadableNotice(unreadable) : null;
+  const notices = [lastDay.text, unreadable > 0 && global.notices.unreadable !== unreadable && renderUnreadableNotice(unreadable)].filter(Boolean);
 
   if (!scheduled) {
-    const text = [...sections.map((section) => section.text), ...(notice ? [notice] : [])].join("\n\n");
+    const text = [...sections.map((section) => section.text), ...notices].join("\n\n");
     return { text: text || "NO_REPLY", report, sections: sections.map(({ kind, text: sectionText }) => ({ kind, text: sectionText })) };
   }
 
@@ -1365,12 +1376,12 @@ export async function runStockAlerts({
       ...current,
       outbox: [...current.outbox, ...outboxEntries].slice(-OUTBOX_LIMIT).filter((entry) => now.getTime() - Date.parse(entry.printedAt) < OUTBOX_KEPT_MS),
       digest: digestKey ? { lastKey: digestKey, lastSentAt: report.digest === "sent" ? printedAt : current.digest.lastSentAt } : current.digest,
-      notices: { ...current.notices, unreadable: unreadable > 0 ? unreadable : null },
+      notices: { ...current.notices, unreadable: unreadable > 0 ? unreadable : null, lastDay: lastDay.told },
       lastRunAt: printedAt,
       lastRun,
     };
   });
-  const texts = [...sections.map((section) => section.text), ...resendSections.map(({ at, printedAt: before, text }) => lateText({ at: at ?? before, text }, { now, timezone })), ...(notice ? [notice] : [])];
+  const texts = [...sections.map((section) => section.text), ...resendSections.map(({ at, printedAt: before, text }) => lateText({ at: at ?? before, text }, { now, timezone })), ...notices];
   return { text: texts.length > 0 ? texts.join("\n\n") : "NO_REPLY", report };
 }
 

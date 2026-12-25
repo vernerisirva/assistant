@@ -15,7 +15,6 @@ import {
   contractWatchSettings,
   createWatchStore,
   planContractWatchInstall,
-  reconcileOutbox,
   recentAlerts,
   researchBrief,
   researchHandoffMessage,
@@ -24,6 +23,7 @@ import {
   watchAuthorization,
 } from "../scripts/lib/contract-watch.mjs";
 import { createContractStore, runContractAction } from "../scripts/lib/contracts.mjs";
+import { reconcileOutbox } from "../scripts/lib/watch-messages.mjs";
 import { classifyQuietJob } from "../scripts/lib/quiet-ops.mjs";
 import { createLiveCron, normalizeCronRun } from "../scripts/lib/live-cron.mjs";
 import { parseContractsArgs, runContractsCli } from "../scripts/contracts.mjs";
@@ -51,7 +51,7 @@ const carInsurance = Object.freeze({
 
 function offersFor(record, now) {
   const checkedAt = new Date(now.getTime() - 10 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
-  const base = { equivalence: "unknown", eligibility: "open", checkedAt, terms: {} };
+  const base = { equivalence: "unknown", eligibility: "open", checkedAt, terms: {}, oneTimeFees: [] };
   if (record.category === "electricity") {
     return [{ ...base, id: "A", provider: "Grön El", evidence: "published", equivalence: "equivalent", terms: { priceModel: "spot", markupOrePerKwh: 2.9, monthlyFeeSek: 29, pricesIncludeVat: true }, source: "https://gronel.se/avtal" }];
   }
@@ -160,7 +160,7 @@ describe("renewal watch: milestones", () => {
       assert.match(research.text, /^\*\*Car insurance \(Example Försäkring\) — notice deadline coming up\*\*\nThe last day to give notice is 30 Jan 2027, in 60 days/);
       assert.match(research.text, /It renews 1 Mar 2027\./);
       assert.match(research.text, /Now 5 400 SEK a year; after the discount 6 300 SEK a year \(renewal notice\)\./);
-      assert.match(research.text, /Alternatives \(checked 1 Dec\):\n- Provider A, Helförsäkring: about 5 100 SEK over 12 months \(indicative, not a quote\)/);
+      assert.match(research.text, /Alternatives \(checked 1 Dec\):\nNot everything is confirmed:\n- Provider A, Helförsäkring: about 5 100 SEK over 12 months \(indicative, not a quote\)/);
       assert.match(research.text, /My recommendation: request a quote from Provider A, then ask Example Försäkring whether it can match it\.\nDecide before 30 Jan 2027\./);
       assert.match(research.text, /Reply “keep it”, “I've renewed it” or “remind me in two weeks”\. Say “add a task” and I'll add a Todoist reminder to deal with it before 30 Jan 2027\.$/);
       quiet(await h.watchAt("2026-12-02"));
@@ -367,13 +367,11 @@ describe("renewal watch: the user's answers", () => {
 });
 
 describe("renewal watch: pausing and authorization", () => {
-  it("sends nothing for a contract whose watch is off or past its own end date", async () => {
+  it("sends nothing for a contract whose watch is off", async () => {
     const h = harness();
     try {
       const id = h.add(carInsurance, morning("2026-11-01"));
       runContractAction("monitor", { id, enabled: false }, { store: h.store, now: morning("2026-11-02"), today: "2026-11-02" });
-      quiet(await h.watchAt("2026-12-01"));
-      runContractAction("monitor", { id, enabled: true, until: "2026-11-30" }, { store: h.store, now: morning("2026-11-03"), today: "2026-11-03" });
       quiet(await h.watchAt("2026-12-01"));
       assert.equal(h.research.calls.length, 0);
     } finally {
@@ -381,8 +379,8 @@ describe("renewal watch: pausing and authorization", () => {
     }
   });
 
-  it("sends nothing when the policy switches the watch off or its authorization has expired", async () => {
-    for (const policy of [{}, { contractRenewalWatch: { enabled: false } }, { contractRenewalWatch: { enabled: true, authorizedUntil: "2026-11-30" } }]) {
+  it("sends nothing when the policy switches the watch off", async () => {
+    for (const policy of [{}, { contractRenewalWatch: { enabled: false } }, { contractRenewalWatch: { enabled: false, authorizedUntil: "2026-11-30" } }]) {
       const h = harness({ policy });
       try {
         h.add(carInsurance, morning("2026-11-01"));
@@ -395,6 +393,56 @@ describe("renewal watch: pausing and authorization", () => {
       }
     }
     assert.deepEqual(watchAuthorization({ contractRenewalWatch: { enabled: true, authorizedUntil: "2027-01-01" } }, { today: "2026-12-01" }), { authorized: true, reason: null });
+  });
+
+  it("says that its permission is about to end, and that it has, each once and until that has arrived", async () => {
+    const h = harness({ policy: { contractRenewalWatch: { enabled: true, authorizedUntil: "2026-11-30" } } });
+    try {
+      h.add(carInsurance, morning("2026-11-10"));
+      quiet(await h.watchAt("2026-11-15"));
+      const warning = await h.watchAt("2026-11-16");
+      assert.match(warning.text, /^\*\*Contract reminders end soon\*\*\nYour permission for them ends on 30 Nov\./);
+      h.recordRun("2026-11-16", { delivered: true });
+      for (const day of ["2026-11-17", "2026-11-30"]) quiet(await h.watchAt(day));
+
+      const ended = await h.watchAt("2026-12-01");
+      assert.match(ended.text, /^\*\*Contract reminders have stopped\*\*\nYour permission for them ended on 30 Nov, so I no longer warn you about renewals and deadlines\./);
+      assert.equal(ended.report.authorized, false);
+      assert.equal(h.research.calls.length, 0, "nothing else happens without the permission");
+      h.recordRun("2026-12-01", { delivered: false });
+      assert.equal((await h.watchAt("2026-12-02")).text, ended.text, "it didn't arrive, so it is said again");
+      h.recordRun("2026-12-02", { delivered: true });
+      for (const day of ["2026-12-03", "2027-01-30"]) quiet(await h.watchAt(day));
+
+      // A new date starts the watch again, and has an end of its own.
+      const renewed = { policy: { contractRenewalWatch: { enabled: true, authorizedUntil: "2027-12-31" } } };
+      assert.match((await h.watchAt("2027-01-31", renewed)).text, /Your discount ends 1 Mar, in 29 days/);
+      assert.match((await h.watchAt("2027-12-20", renewed)).text, /Contract reminders end soon/);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it("says once when a contract's own watch has ended with a date still ahead", async () => {
+    const h = harness();
+    try {
+      const id = h.add(carInsurance, morning("2026-10-01"));
+      runContractAction("monitor", { id, enabled: true, until: "2026-10-31" }, { store: h.store, now: morning("2026-10-02"), today: "2026-10-02" });
+      quiet(await h.watchAt("2026-10-31"));
+      const ended = await h.watchAt("2026-11-01");
+      assert.match(ended.text, /^\*\*Car insurance \(Example Försäkring\) — no longer watched\*\*\nYou asked me to watch it until 31 Oct\. Still ahead: last day to give notice 30 Jan 2027 \(30 days' notice\)\./);
+      h.recordRun("2026-11-01", { delivered: false });
+      assert.equal((await h.watchAt("2026-11-02")).text, ended.text);
+      h.recordRun("2026-11-02", { delivered: true });
+      for (const day of ["2026-11-03", "2026-12-01", "2027-01-23"]) quiet(await h.watchAt(day));
+      assert.equal(h.research.calls.length, 0);
+
+      const over = h.add({ category: "gym", provider: "Example Gym", currentPrice: sek(499, "month"), renewalDate: "2026-10-20", autoRenewal: "no" }, morning("2026-10-01"));
+      runContractAction("monitor", { id: over, enabled: true, until: "2026-10-31" }, { store: h.store, now: morning("2026-10-02"), today: "2026-10-02" });
+      quiet(await h.watchAt("2026-11-10"), "nothing ahead that it would miss");
+    } finally {
+      h.cleanup();
+    }
   });
 });
 
@@ -574,7 +622,7 @@ describe("renewal watch: failures and bounds", () => {
     }
   });
 
-  it("asks once for new terms when every date has passed, then waits", async () => {
+  it("asks for new terms when every date has passed, and once more three weeks later", async () => {
     const h = harness();
     try {
       h.add({ category: "gym", provider: "Example Gym", currentPrice: sek(499, "month"), discountEndDate: "2027-01-15", renewalDate: "none", monitor: true }, morning("2026-11-01"));
@@ -582,7 +630,10 @@ describe("renewal watch: failures and bounds", () => {
       const lapse = await h.watchAt("2027-01-16");
       assert.match(lapse.text, /^\*\*Gym \(Example Gym\) — dates passed\*\*\nIts key date, 15 Jan, has passed and I have no newer one\./);
       quiet(await h.watchAt("2027-01-17"));
-      quiet(await h.watchAt("2027-03-01"));
+      quiet(await h.watchAt("2027-02-05"));
+      // Without an answer nothing would ever come again for it, so it is said a second and last time.
+      assert.match((await h.watchAt("2027-02-06")).text, /^\*\*Gym \(Example Gym\) — not watched any more\*\*\nI still have no date after 15 Jan for it, so I can't warn you/);
+      for (const day of ["2027-02-07", "2027-03-01", "2028-01-15"]) quiet(await h.watchAt(day));
     } finally {
       h.cleanup();
     }
@@ -671,10 +722,16 @@ describe("renewal watch: security", () => {
   });
 
   it("reaches nothing but its own folder, the injected research turn and the scheduler's history", () => {
-    const source = readFileSync("scripts/lib/contract-watch.mjs", "utf8");
-    const imports = [...source.matchAll(/^import [\s\S]*? from "([^"]+)";$/gm)].map((match) => match[1]).sort();
-    assert.deepEqual(imports, ["./contract-dates.mjs", "./contract-offers.mjs", "./contracts.mjs", "./state-file.mjs", "node:crypto", "node:fs", "node:path"]);
-    assert.doesNotMatch(source, /createTodoistClient|todoist\.mjs|memory\.mjs|preferences\.json|gmail|fetch\(|"message", "send"|"--deliver"/);
+    const allowed = {
+      "contract-watch": ["./contract-dates.mjs", "./contract-offers.mjs", "./contracts.mjs", "./state-file.mjs", "./watch-messages.mjs", "node:crypto", "node:fs", "node:path"],
+      "watch-messages": ["./contract-dates.mjs"],
+    };
+    for (const [name, modules] of Object.entries(allowed)) {
+      const source = readFileSync(`scripts/lib/${name}.mjs`, "utf8");
+      const imports = [...source.matchAll(/^import [\s\S]*? from "([^"]+)";$/gm)].map((match) => match[1]).sort();
+      assert.deepEqual(imports, modules, name);
+      assert.doesNotMatch(source, /createTodoistClient|todoist\.mjs|memory\.mjs|preferences\.json|gmail|fetch\(|"message", "send"|"--deliver"/, name);
+    }
   });
 });
 
@@ -883,7 +940,7 @@ describe("renewal watch: CLI and scheduler reads", () => {
         calls.push(message);
         const brief = await runContractsCli(["research-brief", "--request", requestId, "--selftest"], { env: {}, stateDir: h.stateDir, now: morning("2026-12-01"), policy: POLICY, schedules: SCHEDULES });
         assert.equal(brief.contract.provider, "Selftest Fiber");
-        const offers = [{ id: "A", provider: "Provider A", evidence: "published", price: sek(399, "month"), terms: { downloadMbps: 250, uploadMbps: 250 }, equivalence: "equivalent", eligibility: "open", source: "https://provider-a.se/pris", checkedAt: "2026-12-01T08:20:00Z" }];
+        const offers = [{ id: "A", provider: "Provider A", evidence: "published", price: sek(399, "month"), oneTimeFees: [], terms: { downloadMbps: 250, uploadMbps: 250 }, equivalence: "equivalent", eligibility: "open", source: "https://provider-a.se/pris", checkedAt: "2026-12-01T08:20:00Z" }];
         const stdin = Readable.from([JSON.stringify({ request: requestId, checkedAt: "2026-12-01T08:25:00Z", offers })]);
         const submitted = await runContractsCli(["research-submit", "--json-stdin", "--selftest"], { env: {}, stateDir: h.stateDir, now: morning("2026-12-01"), stdin, policy: POLICY, schedules: SCHEDULES });
         assert.equal(submitted.status, "stored");

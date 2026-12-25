@@ -37,6 +37,7 @@ import { retryAfterMs } from "./stock-http.mjs";
 import { describeSecurity } from "./stock-identity.mjs";
 import { WATCH_ID_PATTERN, assertPlainDir, ensurePrivateDir, isLink, resolveStockWatchDir, sourcesSetByUser } from "./stock-watchlist.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
+import { standingPermission } from "./watch-messages.mjs";
 
 export const STOCK_MONITOR_JOB = "Assistant stocks: watch monitor";
 export const MONITOR_SCHEMA_VERSION = 1;
@@ -119,15 +120,8 @@ export function stockMonitorSettings(schedules = {}) {
   return settings;
 }
 
-/** The monitor runs only while the policy's authorization stands: enabled, and not past `authorizedUntil` when one is set. */
-export function monitorAuthorization(policy, { today }) {
-  const entry = policy?.stockMonitoring;
-  if (!entry || entry.enabled !== true) return { authorized: false, reason: "stock monitoring is switched off in the approval policy" };
-  if (entry.authorizedUntil && (!/^\d{4}-\d{2}-\d{2}$/.test(entry.authorizedUntil) || entry.authorizedUntil < today)) {
-    return { authorized: false, reason: "stock monitoring's authorization has expired" };
-  }
-  return { authorized: true, reason: null };
-}
+/** The monitor runs only while the policy's authorization stands. */
+export const monitorAuthorization = (policy, { today }) => standingPermission(policy?.stockMonitoring, { today, name: "stock monitoring" });
 
 // --- State -------------------------------------------------------------------------
 

@@ -38,30 +38,42 @@ import {
   formatContractDate,
   isIsoDate,
   nextKeyDate,
+  renewalDay,
 } from "./contract-dates.mjs";
 import { checkApproval } from "./shown-proposal.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
 import { cleanLine, comparableText, namesAccount, namesCredential, readsLikeInstructions } from "./text-safety.mjs";
+import { isFormOf } from "./word-forms.mjs";
 
 export const CONTRACT_SCHEMA_VERSION = 1;
 export const CONTRACT_ID_PATTERN = /^ct-[0-9a-f]{8}$/;
 export const CONTRACT_ACTIONS = Object.freeze(["add", "update", "renew", "end", "remove", "monitor"]);
 
 const INSURANCE = ["car_insurance", "home_insurance", "pet_insurance", "other_insurance"];
-const INSURANCE_WORDS = ["insurance", "försäkring", "vakuutus"];
+const INSURANCE_WORDS = ["insurance", "policy", "försäkring", "vakuutus"];
+const SUBSCRIPTION_WORDS = ["subscription", "abonnemang", "prenumeration", "tilaus"];
 
+/** What each kind is called, and the words the user may use for it; their other forms count too (word-forms.mjs). */
 export const CONTRACT_CATEGORIES = Object.freeze({
-  car_insurance: { label: "Car insurance", words: ["car", "bil", "bilförsäkring", "auto", "autovakuutus", ...INSURANCE_WORDS] },
-  home_insurance: { label: "Home insurance", words: ["home", "house", "hem", "hemförsäkring", "villaförsäkring", "kotivakuutus", ...INSURANCE_WORDS] },
-  pet_insurance: { label: "Pet insurance", words: ["pet", "dog", "cat", "djurförsäkring", "hundförsäkring", "kattförsäkring", "lemmikkivakuutus", ...INSURANCE_WORDS] },
+  car_insurance: { label: "Car insurance", words: ["car", "vehicle", "bil", "fordon", "bilförsäkring", "trafikförsäkring", "auto", "autovakuutus", "liikennevakuutus", "kasko", ...INSURANCE_WORDS] },
+  home_insurance: { label: "Home insurance", words: ["home", "house", "contents", "hem", "hus", "villa", "hemförsäkring", "villaförsäkring", "koti", "asunto", "kotivakuutus", ...INSURANCE_WORDS] },
+  pet_insurance: {
+    label: "Pet insurance",
+    words: ["pet", "dog", "cat", "hund", "katt", "husdjur", "djurförsäkring", "hundförsäkring", "kattförsäkring", "koira", "kissa", "lemmikki", "lemmikkivakuutus", "koiravakuutus", "kissavakuutus", ...INSURANCE_WORDS],
+  },
   other_insurance: { label: "Insurance", words: INSURANCE_WORDS },
-  electricity: { label: "Electricity", words: ["electricity", "power", "el", "elavtal", "elhandel", "elnät", "sähkö", "sähkösopimus"] },
-  broadband: { label: "Broadband", words: ["broadband", "internet", "fiber", "fibre", "bredband", "laajakaista", "wifi"] },
-  mobile: { label: "Mobile", words: ["mobile", "phone", "cell", "mobil", "mobilabonnemang", "sim", "liittymä", "puhelin"] },
-  gym: { label: "Gym", words: ["gym", "membership", "gymkort", "träning", "kuntosali", "sali"] },
-  streaming: { label: "Streaming", words: ["streaming", "tv", "music", "film"] },
-  other: { label: "Subscription", words: ["subscription", "abonnemang", "tilaus"] },
+  electricity: { label: "Electricity", words: ["electricity", "power", "energy", "el", "ström", "elavtal", "strömavtal", "elhandel", "elnät", "sähkö", "sähkösopimus", "sähkönsiirto"] },
+  broadband: { label: "Broadband", words: ["broadband", "internet", "fiber", "fibre", "bredband", "netti", "nettiliittymä", "laajakaista", "valokuitu", "wifi"] },
+  mobile: {
+    label: "Mobile",
+    words: ["mobile", "phone", "cell", "mobil", "telefon", "mobilabonnemang", "mobilavtal", "sim", "abonnemang", "liittymä", "puhelin", "kännykkä", "puhelinliittymä", "matkapuhelinliittymä"],
+  },
+  gym: { label: "Gym", words: ["gym", "membership", "gymkort", "träning", "träningskort", "medlemskap", "kuntosali", "sali", "salikortti", "jäsenyys"] },
+  streaming: { label: "Streaming", words: ["streaming", "tv", "music", "film", "musik", "strömning", "strömningstjänst", "suoratoisto", "suoratoistopalvelu", "musiikki", "elokuva", ...SUBSCRIPTION_WORDS] },
+  other: { label: "Subscription", words: ["medlemskap", "jäsenyys", ...SUBSCRIPTION_WORDS] },
 });
+/** Kinds for what has no kind of its own, and the ones it may turn out to be. */
+const GENERAL_KINDS = Object.freeze({ other_insurance: INSURANCE, other: ["broadband", "mobile", "gym", "streaming"] });
 
 export const PRICE_PERIODS = Object.freeze({ month: 12, quarter: 4, year: 1 });
 export const CURRENCIES = Object.freeze(["SEK", "EUR", "NOK", "DKK", "USD", "GBP"]);
@@ -124,13 +136,15 @@ export const TERM_FIELDS = Object.freeze({
   addOns: { kind: "list", max: 6, itemMax: 60, categories: INSURANCE, label: "Add-ons" },
   insuredItem: { kind: "text", max: 60, categories: INSURANCE, label: "Insured" },
   agreement: { kind: "enum", values: ["supply", "grid"], categories: ["electricity"], label: "Agreement" },
+  // The prices per kWh are in hundredths of the contract's currency, and the monthly fee is in that currency.
+  currency: { kind: "enum", values: ["SEK", "EUR"], categories: ["electricity"], label: "Currency" },
   priceModel: { kind: "enum", values: ["fixed", "variable", "spot"], categories: ["electricity"], label: "Price model" },
-  fixedPriceOrePerKwh: { kind: "number", min: 0, max: 1000, categories: ["electricity"], label: "Fixed price", unit: "öre/kWh" },
-  markupOrePerKwh: { kind: "number", min: 0, max: 500, categories: ["electricity"], label: "Markup", unit: "öre/kWh" },
-  monthlyFeeSek: { kind: "number", min: 0, max: 2000, categories: ["electricity"], label: "Monthly fee", unit: "SEK" },
+  fixedPriceOrePerKwh: { kind: "number", min: 0, max: 1000, categories: ["electricity"], label: "Fixed price", unit: "per_kwh" },
+  markupOrePerKwh: { kind: "number", min: 0, max: 500, categories: ["electricity"], label: "Markup", unit: "per_kwh" },
+  monthlyFeeSek: { kind: "number", min: 0, max: 2000, categories: ["electricity"], label: "Monthly fee", unit: "currency" },
   pricesIncludeVat: { kind: "boolean", categories: ["electricity"], label: "Prices include VAT" },
   annualConsumptionKwh: { kind: "integer", min: 100, max: 200_000, categories: ["electricity"], label: "Yearly use", unit: "kWh" },
-  priceArea: { kind: "enum", values: ["SE1", "SE2", "SE3", "SE4"], categories: ["electricity"], label: "Price area" },
+  priceArea: { kind: "enum", values: ["SE1", "SE2", "SE3", "SE4", "FI"], categories: ["electricity"], label: "Price area" },
   downloadMbps: { kind: "number", min: 0.1, max: 100_000, categories: ["broadband", "mobile"], label: "Download", unit: "Mbit/s" },
   uploadMbps: { kind: "number", min: 0.1, max: 100_000, categories: ["broadband", "mobile"], label: "Upload", unit: "Mbit/s" },
   dataGb: { kind: "data", categories: ["mobile"], label: "Data" },
@@ -359,6 +373,7 @@ export function contractConsistencyProblems(fields) {
   if (fields.currentPrice && fields.nextPrice && fields.currentPrice.currency !== fields.nextPrice.currency) {
     problems.push("nextPrice: must use the same currency as currentPrice");
   }
+  if (fields.terms?.currency && fields.terms.currency !== contractCurrency(fields)) problems.push("terms.currency: must be the currency of the prices");
   return problems;
 }
 
@@ -574,18 +589,26 @@ function unreadableRecord(id, reason) {
 
 // --- Finding one contract ----------------------------------------------------------
 
-const STOP_WORDS = new Set(["my", "the", "a", "an", "our", "this", "that", "for", "with", "at", "of", "min", "mitt", "mina", "minun", "contract", "contracts", "agreement", "avtal", "avtalet", "sopimus", "one"]);
+// In the form comparableText gives them: lower case and without accents.
+const STOP_WORDS = new Set(
+  [
+    "my the a an our this that for with at of on from in one contract contracts agreement",
+    "min mitt mina var vart vara den det de pa for med hos fran till i av avtal avtalet",
+    "minun meidan oma tama se sopimus sopimuksen sopimukseni",
+  ].flatMap((words) => words.split(" ")),
+);
 
-function tokens(text) {
-  return String(text ?? "")
-    .normalize("NFC")
-    .toLowerCase()
+/** The words of a text as `comparableText` gives them. */
+export function tokens(text) {
+  // "DNA:n" is a form of "DNA", not two words.
+  return comparableText(String(text ?? "").replace(/(\p{L}):\p{Ll}{1,5}(?!\p{L})/gu, "$1"))
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean);
 }
 
 function recordTokens(record) {
-  return [record.id, ...CONTRACT_CATEGORIES[record.category].words, ...tokens(CONTRACT_CATEGORIES[record.category].label), ...tokens(record.provider), ...tokens(record.product), ...tokens(record.label)];
+  const { words, label } = CONTRACT_CATEGORIES[record.category];
+  return [record.id, ...[...words, label, record.provider, record.product, record.label].flatMap(tokens)];
 }
 
 /**
@@ -607,18 +630,43 @@ export function resolveContract(records, selector = {}, { includeEnded = false }
     ? pool
     : pool.filter((record) => {
         const hay = recordTokens(record);
-        return words.every((word) => hay.some((candidate) => candidate === word || (word.length >= 3 && candidate.startsWith(word))));
+        return words.every((word) => hay.some((candidate) => isFormOf(word, candidate) || (word.length >= 3 && candidate.startsWith(word))));
       });
   if (matches.length === 1) return { status: "resolved", record: matches[0], candidates: matches };
   return { status: matches.length === 0 ? "none" : "ambiguous", candidates: matches };
 }
 
-/** Active contracts the new one would duplicate: same type, provider and label. */
+// What a company is, not what it is called: "Exempel AB (publ)", "Oy Esimerkki Ab", "exempel.se".
+const COMPANY_FORMS = new Set("ab aktiebolag aktiebolaget publ hb kb oy oyj osk osuuskunta ky as asa aps ltd limited plc inc llc gmbh se fi com".split(" "));
+const COUNTRY_WORDS = new Set("sverige sweden svenska suomi finland suomen nordic nordics norden".split(" "));
+
+/** The words of a company's name that tell it from another one. */
+function companyWords(provider, extra = new Set()) {
+  const words = tokens(provider);
+  const own = words.filter((word) => !COMPANY_FORMS.has(word) && !extra.has(word));
+  return own.length > 0 ? own : words;
+}
+
+/** Whether two names are one company, or with `loosely` may be: "Exempel" and "Exempel Mobil". */
+export function isSameProvider(left, right, { loosely = false } = {}) {
+  const [a, b] = [left, right].map((provider) => companyWords(provider, COUNTRY_WORDS));
+  if (a.join("") === b.join("")) return true;
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  return loosely && short.length < long.length && short.every((word, index) => word === long[index]);
+}
+
+/**
+ * Active contracts that the described one may be: the same kind and company,
+ * and nothing that tells them apart. A second contract with one company gets a
+ * label of its own, so one without a label is asked about.
+ */
 export function findDuplicates(records, fields) {
-  const same = (left, right) => String(left ?? "").toLowerCase() === String(right ?? "").toLowerCase();
-  return records.filter(
-    (record) => record.status === "active" && record.category === fields.category && same(record.provider, fields.provider) && same(record.label, fields.label),
-  );
+  const labelOf = ({ label }) => tokens(label).join(" ");
+  const sameKind = (record) =>
+    record.category === fields.category
+      ? isSameProvider(record.provider, fields.provider, { loosely: true })
+      : (GENERAL_KINDS[record.category]?.includes(fields.category) || GENERAL_KINDS[fields.category]?.includes(record.category)) && isSameProvider(record.provider, fields.provider);
+  return records.filter((record) => record.status === "active" && (labelOf(fields) === "" || labelOf(record) === labelOf(fields)) && sameKind(record));
 }
 
 // --- Actions -----------------------------------------------------------------------
@@ -669,7 +717,7 @@ function addContract(payload, context) {
   const draft = { ...value, monitoring: { enabled: monitor === true } };
   const { records } = context.store.listWithIssues();
   const duplicates = findDuplicates(records, draft);
-  if (duplicates.length > 0) return duplicateResult(draft, duplicates);
+  if (duplicates.length > 0) return duplicateResult(duplicates);
   const { digest, refusal } = context.consent("add", { draft });
   if (digest) {
     return {
@@ -686,7 +734,7 @@ function addContract(payload, context) {
 
   return context.store.withLock(() => {
     const again = findDuplicates(context.store.listWithIssues().records, draft);
-    if (again.length > 0) return duplicateResult(draft, again);
+    if (again.length > 0) return duplicateResult(again);
     const at = context.now.toISOString();
     const record = {
       schemaVersion: CONTRACT_SCHEMA_VERSION,
@@ -763,7 +811,7 @@ function renewContract(payload, context) {
       if (!extend || !Number.isInteger(extend.value) || extend.value < 1 || extend.value > 60 || !["months", "years"].includes(extend.unit)) {
         return { problems: ["extendBy: must be {value: 1-60, unit: months or years}"] };
       }
-      renewalDate = addMonths(record.renewalDate, extend.unit === "years" ? extend.value * 12 : extend.value);
+      renewalDate = addMonths(record.renewalDate, extend.unit === "years" ? extend.value * 12 : extend.value, { day: renewalDay(record) });
     }
     const changes = { renewalDate, startDate: record.renewalDate };
     // Dates that belonged to the old term no longer apply; they become unknown unless given.
@@ -881,6 +929,11 @@ function changeRecord(action, payload, context, build) {
   const consistency = contractConsistencyProblems(built.next);
   if (consistency.length > 0) return invalid(consistency);
   const changes = [...changedFields(record, built.next), ...systemChanges(record, built.next)];
+  // A new kind, company or label must not make it the same as another contract.
+  if (changes.some(({ field }) => ["category", "provider", "label"].includes(field))) {
+    const duplicates = findDuplicates(context.store.listWithIssues().records.filter(({ id }) => id !== record.id), built.next);
+    if (duplicates.length > 0) return duplicateResult(duplicates, { changing: true });
+  }
   if (changes.length === 0) {
     return { ok: true, status: "unchanged", action, contract: summarizeContract(record, context), telegramText: `That doesn't change anything stored for ${describeContractName(record)}.` };
   }
@@ -945,13 +998,18 @@ function changedSincePreview() {
   };
 }
 
-function duplicateResult(draft, duplicates) {
+function duplicateResult(duplicates, { changing = false } = {}) {
+  const name = describeContractName(duplicates[0]);
   return {
     ok: false,
     status: "duplicate",
     candidates: duplicates.map((record) => ({ id: record.id, name: describeContractName(record) })),
-    telegramText: `You already have ${describeContractName(duplicates[0])} in your register. Is this the same contract (I'll update it), or a second one (give it a label, such as the car or the address)?`,
-    guidance: "Nothing was saved. Update the existing contract, or add this one with a distinguishing label.",
+    telegramText: changing
+      ? `That would make it the same as ${name}, which is already in your register. Is it the same contract (I'll keep one of them), or a second one (give it a label, such as the car or the address)?`
+      : `You already have ${name} in your register. Is this the same contract (I'll update it), or a second one (give it a label, such as the car or the address)?`,
+    guidance: changing
+      ? "Nothing was saved. Remove the one that is too many, or save the change with a distinguishing label."
+      : "Nothing was saved. Update the existing contract, or add this one with a distinguishing label.",
   };
 }
 
@@ -999,6 +1057,18 @@ export function formatMoney({ amount, currency }) {
   const cents = Math.round(amount * 100);
   const whole = formatInt(Math.trunc(cents / 100));
   return `${cents % 100 === 0 ? whole : `${whole},${String(Math.abs(cents % 100)).padStart(2, "0")}`} ${currency}`;
+}
+
+/** The currency a contract is paid in. */
+export function contractCurrency({ currentPrice, nextPrice, terms }) {
+  return currentPrice?.currency ?? nextPrice?.currency ?? terms?.currency ?? "SEK";
+}
+
+const PER_KWH = Object.freeze({ SEK: "öre/kWh", NOK: "øre/kWh", DKK: "øre/kWh" });
+
+/** "89,5 öre/kWh", or "8,9 c/kWh" for euros. */
+export function formatPerKwh(amount, currency) {
+  return `${String(amount).replace(".", ",")} ${PER_KWH[currency] ?? "c/kWh"}`;
 }
 
 /** A price per year, or null when unknown. */
@@ -1066,15 +1136,19 @@ export function formatContractLines(fields, { today }) {
   if (fields.noticePeriod) {
     lines.push(`Notice period: ${describeNoticeLength(fields.noticePeriod)}${fields.noticePeriod.verified ? "" : " (not checked against the terms)"}`);
   }
-  const terms = Object.entries(fields.terms ?? {}).map(([key, value]) => `${TERM_FIELDS[key].label}: ${formatTermValue(key, value)}`);
+  const terms = Object.entries(fields.terms ?? {})
+    .filter(([key]) => key !== "currency")
+    .map(([key, value]) => `${TERM_FIELDS[key].label}: ${formatTermValue(key, value, contractCurrency(fields))}`);
   if (terms.length > 0) lines.push(terms.join(" · "));
   if (fields.startDate) lines.push(`Started: ${formatContractDate(fields.startDate, { today })}`);
   if (fields.notes) lines.push(`Notes: ${fields.notes}`);
   return lines;
 }
 
-function formatTermValue(key, value) {
+function formatTermValue(key, value, currency) {
   const spec = TERM_FIELDS[key];
+  if (spec.unit === "per_kwh") return formatPerKwh(value, currency);
+  if (spec.unit === "currency") return formatMoney({ amount: value, currency });
   if (spec.kind === "money") return formatMoney(value);
   if (spec.kind === "list") return value.join(", ");
   if (spec.kind === "boolean") return value ? "yes" : "no";
@@ -1114,8 +1188,12 @@ function formatSaved(record, { today, watchRunning }) {
   const next = nextKeyDate(record, { today });
   const lines = [`Saved to your private contract register: ${describeContractName(record)}.`];
   if (next) lines.push(`Next: ${describeKeyDate(next, { record, today })}.`);
-  else if (!isIsoDate(record.renewalDate)) lines.push("It has no upcoming dates yet; tell me when it renews or ends and I'll add it.");
-  if (record.monitoring.enabled) {
+  else lines.push("It has no upcoming dates yet; tell me when it renews or ends and I'll add it.");
+  const missed = contractKeyDates(record).find(({ kind, date }) => ["cancellation_deadline", "notice_deadline"].includes(kind) && date < today);
+  if (missed && record.autoRenewal !== "no" && isIsoDate(record.renewalDate) && record.renewalDate >= today) {
+    lines.push(`Its ${describeKeyDate(missed, { record, today })} has passed, so it ${record.autoRenewal === "yes" ? "renews" : "may renew"} ${formatContractDate(record.renewalDate, { today })}.`);
+  }
+  if (record.monitoring.enabled && next) {
     lines.push(watchRunning
       ? "I'll watch its dates and message you before the deadline, with current offers compared."
       : "Renewal alerts aren't running yet. Until they are, ask me any time what's coming up.");
@@ -1123,7 +1201,7 @@ function formatSaved(record, { today, watchRunning }) {
   return lines.join("\n");
 }
 
-function formatChangeValue(field, value, { today }) {
+function formatChangeValue(field, value, { today, currency }) {
   if (value === null || value === undefined) return "unknown";
   if (value === "none") return "none";
   if (DATE_FIELDS.includes(field) || field === "endedOn") return formatContractDate(value, { today });
@@ -1131,7 +1209,7 @@ function formatChangeValue(field, value, { today }) {
   if (field === "noticePeriod") return `${describeNoticeLength(value)}${value.verified ? "" : " (not checked)"}`;
   if (field === "terms") {
     const entries = Object.entries(value);
-    return entries.length === 0 ? "none" : entries.map(([key, term]) => `${TERM_FIELDS[key].label} ${formatTermValue(key, term)}`).join(", ");
+    return entries.length === 0 ? "none" : entries.map(([key, term]) => `${TERM_FIELDS[key].label} ${formatTermValue(key, term, currency)}`).join(", ");
   }
   if (field === "category") return CONTRACT_CATEGORIES[value].label;
   if (field === "monitoring") return value.enabled ? "on" : "off";
@@ -1152,7 +1230,8 @@ function formatChangePreview(action, before, after, changes, { today }) {
       continue;
     }
     if (change.field === "endedOn") continue;
-    lines.push(`- ${FIELD_LABELS[change.field]}: ${formatChangeValue(change.field, change.from, { today })} → ${formatChangeValue(change.field, change.to, { today })}`);
+    const value = (side, record) => formatChangeValue(change.field, change[side], { today, currency: contractCurrency(record) });
+    lines.push(`- ${FIELD_LABELS[change.field]}: ${value("from", before)} → ${value("to", after)}`);
   }
   if (action === "end") lines.push("This only updates your register; it doesn't cancel anything with the provider.");
   lines.push("", "Save this? Reply yes to save, or tell me what to change.");
