@@ -41,11 +41,11 @@ export function buildTodoistTaskPayload(input = {}, { requireContent = true } = 
   return payload;
 }
 
-/** What it says when a page of a list can't be read. */
-const UNREADABLE_PAGE = Object.freeze({
-  tasks: t`Todoist returned an unreadable page of tasks, so the task list is incomplete.`,
-  projects: t`Todoist returned an unreadable page of projects, so the project list is incomplete.`,
-  sections: t`Todoist returned an unreadable page of sections, so the section list is incomplete.`,
+/** What the lists have in them, and what is said when a page of one can't be read. In English, as every error is until it is told. */
+const LISTS = Object.freeze({
+  tasks: { of: t`tasks`, unreadable: t`Todoist returned an unreadable page of tasks, so the task list is incomplete.` },
+  projects: { of: t`projects`, unreadable: t`Todoist returned an unreadable page of projects, so the project list is incomplete.` },
+  sections: { of: t`sections`, unreadable: t`Todoist returned an unreadable page of sections, so the section list is incomplete.` },
 });
 
 export function createTodoistClient({
@@ -113,7 +113,7 @@ export function createTodoistClient({
    * open tasks in a duplicate check, a project from its 51st on. So a list that can't be read completely fails instead of
    * looking complete.
    */
-  async function readAll(path, query, name) {
+  async function readAll(path, query, list) {
     const entries = [];
     let cursor = null;
     for (let page = 0; page < TODOIST_MAX_TASK_PAGES; page += 1) {
@@ -121,18 +121,18 @@ export function createTodoistClient({
       if (Array.isArray(response)) return [...entries, ...response];
       if (!Array.isArray(response?.results)) {
         if (page === 0) return response;
-        throw new Error(UNREADABLE_PAGE[name]);
+        throw new Error(list.unreadable);
       }
       entries.push(...response.results);
       cursor = response.next_cursor;
       if (!cursor) return entries;
     }
-    throw new Error(t`Todoist has more than ${TODOIST_MAX_TASK_PAGES * TODOIST_TASK_PAGE_LIMIT} matching ${name}, so the list could not be read completely.`);
+    throw new Error(t`Todoist has more than ${TODOIST_MAX_TASK_PAGES * TODOIST_TASK_PAGE_LIMIT} matching ${list.of}, so the list could not be read completely.`);
   }
 
   return {
     getProjects() {
-      return readAll("/projects", {}, t`projects`);
+      return readAll("/projects", {}, LISTS.projects);
     },
     /** Whose account it is: only the id, which tells the user's own tasks from what others have to do. */
     async getUser() {
@@ -145,7 +145,7 @@ export function createTodoistClient({
       return request(`/projects/${encodeURIComponent(projectId)}`);
     },
     getTasks({ filter, projectId, sectionId, label } = {}) {
-      return filter ? readAll("/tasks/filter", { query: filter }, t`tasks`) : readAll("/tasks", { project_id: projectId, section_id: sectionId, label }, t`tasks`);
+      return filter ? readAll("/tasks/filter", { query: filter }, LISTS.tasks) : readAll("/tasks", { project_id: projectId, section_id: sectionId, label }, LISTS.tasks);
     },
     /** Everything completed from `since` up to `until`, both UTC moments. A list that can't be read completely fails. */
     async getCompletedTasks({ since, until }) {
@@ -163,7 +163,7 @@ export function createTodoistClient({
       throw new Error("Todoist's list of completed tasks could not be read completely.");
     },
     getSections({ projectId } = {}) {
-      return readAll("/sections", { project_id: projectId }, t`sections`);
+      return readAll("/sections", { project_id: projectId }, LISTS.sections);
     },
     getSection(sectionId) {
       return request(`/sections/${encodeURIComponent(sectionId)}`);
