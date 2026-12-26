@@ -4,7 +4,7 @@
  */
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { formatDecisionsResult, runDecisionsCli } from "../scripts/decisions.mjs";
 import { capabilityById } from "../scripts/lib/capabilities.mjs";
@@ -285,13 +285,26 @@ describe("once the user has allowed them", () => {
       assert.match(await (chat.on("2026-12-31"), wait()), /I don't bring decisions up by myself yet/);
     }));
 
-  it("one that is ready at night waits for the morning", () =>
+  it("nothing comes at night, and in the morning it says what is true then", () =>
     withDecisions(async (chat) => {
       chat.allows(true);
       await chat.track(CHAMPIONSHIP);
-      const { printed, text } = await chat.check("2026-12-30", "22:30");
-      assert.equal(printed, "NO_REPLY");
-      assert.deepEqual(createOutbox({ stateDir: chat.stateDir }).read().map(({ text: kept, status }) => [kept, status]), [[text, "held"]]);
+      // The computer slept all day, so the job runs late.
+      for (const time of ["21:05", "02:00", "05:55"]) assert.equal((await chat.check("2026-12-30", time)).printed, "NO_REPLY", time);
+      assert.deepEqual(readdirSync(chat.stateDir), ["decisions"]);
+      assert.deepEqual(readdirSync(join(chat.stateDir, "decisions")), ["register.json"]);
+      assert.match((await chat.check("2026-12-31")).printed, /^Today is the last day for “Club championship”\./);
+    }));
+
+  it("one that can't be kept until it has arrived is said again the next day, rather than never", () =>
+    withDecisions(async (chat) => {
+      chat.allows(true);
+      chat.events = [DENTIST, MEETING];
+      writeFileSync(join(chat.stateDir, "outbox"), "not a folder");
+      for (const day of ["2026-12-27", "2026-12-28"]) assert.match((await chat.check(day)).printed, /^“Dentist” and “Team meeting”/, day);
+      rmSync(join(chat.stateDir, "outbox"));
+      assert.match((await chat.check("2026-12-29")).printed, /^“Dentist” and “Team meeting”/);
+      assert.equal((await chat.check("2026-12-30")).printed, "NO_REPLY");
     }));
 
   it("one that Telegram didn't take comes later, once", async () => {
@@ -332,6 +345,19 @@ describe("what is kept about it", () => {
       await chat.check("2027-03-15");
       assert.deepEqual(notes(chat).shadow.days.map(({ on }) => on), ["2027-03-15"]);
       assert.equal(Object.keys(notes(chat).shadow.matters).length, 1);
+    }));
+
+  it("goes with what they said about a clash too, as the events are named in it", () =>
+    withDecisions(async (chat) => {
+      chat.events = [DENTIST, MEETING];
+      await chat.check("2026-12-27");
+      const { decision } = await chat.say((await chat.run("list")).decisions[0].id, "Let's wait until Friday");
+      await chat.check("2026-12-28");
+      assert.match(JSON.stringify(notes(chat)), /Dentist/);
+      await chat.run(`forget --id ${decision.id}`);
+      assert.doesNotMatch(JSON.stringify(notes(chat)), /Dentist|clash:/);
+      // It is a matter like any other again.
+      assert.equal((await chat.check("2026-12-29")).reasons.length, 1);
     }));
 
   it("is put aside when it can't be read, and the check goes on", () =>

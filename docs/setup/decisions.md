@@ -78,10 +78,10 @@ It is silent, and notes why, when:
 
 - another watch writes about it: a watched contract and the weekly plan have their own;
 - it comes up in Todoist in time: a linked task with a day no later than the last one. One that only has a like name isn't trusted with the last call. A linked task that they complete settles the decision;
-- they have heard of it often enough: at most two messages about one matter that they don't answer, four days apart unless the last day comes first. The day they put it off to, and news, always count as a reason;
+- they have heard of it often enough: at most two messages of the check about one matter that they don't answer, four days apart unless the last day comes first. The day they put it off to, and news, always count as a reason;
 - one of two clashing events is an invitation they haven't answered.
 
-Everything of one morning is one message, through the gate of every scheduled message, the most pressing first and three in full. Between 22:00 and 07:00 it waits. What the Sunday review or this check has just told them isn't told again.
+Everything of one morning is one message, through the gate of every scheduled message, the most pressing first and three in full. A check that runs late, between 22:00 and 07:00, says and notes nothing; the next one looks anew. What the Sunday review or this check has just told them isn't told again.
 
 ### The shadow, and how to end it
 

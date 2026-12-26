@@ -117,6 +117,8 @@ export const SCENARIOS = Object.freeze([
   { what: "the same when nobody watches that contract", begin: async (chat) => (await chat.track({ kind: "decision", subject: "Electricity contract", question: "Switch?", deadline: "2027-02-01" }), contract(chat, { ...ELECTRICITY, monitor: false })), until: "2027-02-10", expected: ["2027-01-25 open", "2027-01-30 last_day"] },
   { what: "a weekly plan they can still change", begin: (chat) => proposePlan(chat), until: "2027-01-05", expected: [] },
   { what: "what the Sunday review has just told them", begin: (chat) => chat.track({ ...CHAMPIONSHIP, deadline: "2026-12-30" }), then: { "2026-12-27": (chat) => reviewTold(chat, "The registration for the club championship closes on Wednesday") }, until: "2027-01-10", expected: ["2026-12-30 last_day"] },
+  { what: "new advice after the Sunday review has mentioned it", begin: (chat) => chat.track(INSURANCE), then: { "2026-12-27": (chat) => reviewTold(chat, "The car insurance renews on 15 February"), "2027-01-10": (chat, id) => chat.run("update", { id, told: false, recommendation: { choice: "renew" } }) }, until: "2027-02-20", expected: ["2027-01-11 changed", "2027-02-10 last_day"] },
+  { what: "new advice that the Sunday review has given them itself", begin: (chat) => chat.track(INSURANCE), then: { "2027-01-10": async (chat, id) => { await chat.run("update", { id, told: false, recommendation: { choice: "renew" } }); reviewTold(chat, "The car insurance is cheaper to renew after all"); } }, until: "2027-02-20", expected: ["2027-02-05 open", "2027-02-10 last_day"] },
 
   // --- Todoist
   { what: "a decision with a task that comes up in time", begin: (chat) => linked(chat, { ...TASK, due: { date: "2027-02-08" } }), until: "2027-02-20", expected: [] },

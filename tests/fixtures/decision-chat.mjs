@@ -51,11 +51,14 @@ export async function withDecisions(run, { day = "2026-12-26", env = {} } = {}) 
     },
     /**
      * The morning's check on a day.
-     * @returns `printed`, what the job printed; and of what it noted `text`, `reasons` (id and reason) and `held`
+     * @returns `printed`, what the job printed; and of what it noted, if anything, `text`, `reasons` (id and reason) and `held`
      */
     async check(day, time = "07:40") {
+      const noted = async () => (await chat.run("check-log")).days;
+      const before = JSON.stringify(await noted());
       const { text: printed } = await chat.on(day, time).run("check --scheduled");
-      const { text, told, held } = (await chat.run("check-log")).days.at(-1);
+      const days = await noted();
+      const { text, told, held } = JSON.stringify(days) === before ? { text: null, told: [], held: [] } : days.at(-1);
       return { printed, text, reasons: told, held };
     },
     /** Tracks one and gives its id. */

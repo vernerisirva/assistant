@@ -208,7 +208,7 @@
     "speaksWhen": ["the-user-wanted-to-come-back-today", "the-last-day-is-near", "advice-they-got-no-longer-holds", "an-answer-they-wait-for-is-late", "something-approved-failed", "two-accepted-events-clash"],
     "staysSilentWhen": ["another-watch-writes-about-it", "it-comes-up-in-todoist-in-time", "they-heard-of-it-twice-without-answering", "it-rests-or-is-settled"],
     "atMost": { "messagesPerDay": 1, "timesPerMatterWithoutAnAnswer": 2 },
-    "quietHours": "held-until-morning",
+    "quietHours": "silent-and-looked-at-anew-in-the-morning",
     "neverDoes": ["act-on-a-decision", "ask-for-an-approval", "create-todoist-tasks", "contact-anyone"]
   },
   "contractRegister": {

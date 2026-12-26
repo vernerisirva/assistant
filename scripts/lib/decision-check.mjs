@@ -79,12 +79,17 @@ export function decisionsToTell(views, { records, memory, sent, tasks, contractA
 }
 const URGENCY = { last_day: 0, undone: 0, late: 0, changed: 1, new: 1, resumed: 2, open: 2 };
 
-/** The last time the user heard of it, from anybody here: `on`, and what they were told then where that is known (`facts`). */
+/**
+ * When the user last heard of it, from anybody here (`on`), and what they know (`facts`), to see what is news to them. What
+ * another message told them isn't known in detail, so it is taken to have held everything that had changed by its day.
+ */
 function lastHeard(view, record, { memory, sent }) {
   const byOthers = sent.filter(({ whatChanged }) => likeness(view.subject, whatChanged) >= SAME_NAME).map(({ day }) => ({ on: day }));
   const here = memory[view.id] ? [{ on: memory[view.id].on.at(-1), facts: memory[view.id].facts }] : [];
-  const [last = { on: null }] = [...(record?.told ? [record.told] : []), ...here, ...byOthers].toSorted((a, b) => b.on.localeCompare(a.on));
-  return last;
+  const times = [...(record?.told ? [record.told] : []), ...here, ...byOthers].toSorted((a, b) => b.on.localeCompare(a.on));
+  const on = times[0]?.on ?? null;
+  const known = times.find(({ facts }) => facts);
+  return { on, facts: known && (known.on === on || record?.updatedOn > on) ? known.facts : null };
 }
 
 /** @param unanswered the days this check has brought it up on since they last said something about it */
@@ -269,15 +274,18 @@ export function createCheckMemory({ stateDir, mode }) {
         writeFileAtomicSync(path, `${JSON.stringify(document, null, 2)}\n`);
       });
     },
-    /** What was noted about one matter goes with it, in both kinds of notes, and so do the messages it was in. */
-    forget(id) {
+    /** What was noted about one matter goes with it, in both kinds of notes, and so do the messages it was in. @param ids its own, and what it is linked to */
+    forget(ids) {
       try {
         written();
       } catch {
         return;
       }
       withFileLockSync(path, () => {
-        const without = ({ matters: { [id]: gone, ...matters }, days }) => ({ matters, days: days.filter(({ told, held }) => ![...told, ...held].some((each) => each.id === id)) });
+        const without = ({ matters, days }) => ({
+          matters: Object.fromEntries(Object.entries(matters).filter(([id]) => !ids.includes(id))),
+          days: days.filter(({ told, held }) => ![...told, ...held].some(({ id }) => ids.includes(id))),
+        });
         const document = written();
         writeFileAtomicSync(path, `${JSON.stringify({ version: 1, shadow: without(document.shadow), live: without(document.live) }, null, 2)}\n`);
       });

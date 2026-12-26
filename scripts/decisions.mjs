@@ -116,8 +116,9 @@ export async function runDecisionsCli(argv, { root = projectRoot, env, stateDir,
     });
   }
   if (command === "forget") {
+    const links = store.read({ today }).find(({ id }) => id === options.id)?.links ?? [];
     const result = inLanguage(language(), () => forgetDecision(options.id, { store, today }));
-    if (result.ok) memory.forget(options.id);
+    if (result.ok) memory.forget([options.id, ...links]);
     return result;
   }
 
@@ -180,9 +181,11 @@ const readSchedules = (root) => readJson(projectPath(root, "config/schedules.jso
 
 /**
  * The daily check. By hand it says what there would be to say, and changes nothing. As the scheduled job it prints the message,
- * or NO_REPLY; while reminders aren't allowed, it is NO_REPLY whatever there is, and only noted.
+ * or NO_REPLY; while reminders aren't allowed, it is NO_REPLY whatever there is, and only noted. At night, when the job runs
+ * late, it does nothing: a "tomorrow" that waits for the morning would be wrong by then, so the next check looks anew.
  */
 async function check({ isScheduled, isLive, store, memory, listed, todoist, log, outbox, isQuiet, contractAbout: aboutContract, spoken, now, today, timezone }) {
+  if (isScheduled && (await isQuiet())) return { text: "NO_REPLY" };
   const { language } = spoken;
   const tasks = await todoist.tasks();
   const { views, records, unread } = await openNow({ isScheduled, store, listed, todoist, tasks, language, today });
@@ -199,13 +202,15 @@ async function check({ isScheduled, isLive, store, memory, listed, todoist, log,
     note();
     return { text: "NO_REPLY" };
   }
-  const waits = await isQuiet();
-  const isKept = outbox.keep({ from: DECISION_CHECK_JOB, text, status: waits ? "held" : "printed", now });
-  log.note({ routineId: DECISION_CHECK, notice, submitted: found.told.length, status: "printed", kept: isKept, now });
-  note();
-  const heard = told.flatMap(({ record }) => (record ? [record.id] : []));
-  if (heard.length > 0) store.change((current) => ({ records: current.map((record) => (heard.includes(record.id) ? withTold(record, today) : record)) }), { today });
-  return { text: waits && isKept ? "NO_REPLY" : text };
+  // What the outbox keeps is sent until it has arrived, so it counts as told. What it can't keep is said again tomorrow: twice
+  // is better than never.
+  if (outbox.keep({ from: DECISION_CHECK_JOB, text, status: "printed", now })) {
+    log.note({ routineId: DECISION_CHECK, notice, submitted: found.told.length, status: "printed", kept: true, now });
+    note();
+    const heard = told.flatMap(({ record }) => (record ? [record.id] : []));
+    if (heard.length > 0) store.change((current) => ({ records: current.map((record) => (heard.includes(record.id) ? withTold(record, today) : record)) }), { today });
+  }
+  return { text };
 }
 
 /** What is open today, after what the user completed in Todoist. A register that can't be read is a matter of its own. */
