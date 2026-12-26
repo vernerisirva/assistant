@@ -12,8 +12,9 @@ What has a record of its own stays there: contracts in the contract register, st
 - `scripts/lib/decision-words.mjs` and `scripts/lib/when-words.mjs`: what the user answers ("I've already handled it", "vi väntar till fredag", "älä ota tätä enää esille") and which day they mean.
 - `scripts/lib/decision-sources.mjs`: what waits for the user elsewhere, read anew each time; `scripts/lib/calendar-conflicts.mjs` finds what is at the same time in the calendar.
 - `scripts/lib/decision-view.mjs`: what the user is shown. Its Swedish and Finnish are in `scripts/lib/texts/decisions.mjs`.
+- `scripts/lib/decision-check.mjs`: the daily check: when there is a reason to speak, what it says, its notes and its job.
 - `agents/personal/guides/decisions.md`: how Hilla goes about it: what to keep track of, preparing before asking, and following through.
-- Policy: `decisionRegister` in `config/approval-policy.json`.
+- Policy: `decisionRegister` and `decisionReminders` in `config/approval-policy.json`; the time of the check is `decisionCheck` in `config/schedules.json`.
 
 ## What a decision holds
 
@@ -57,7 +58,44 @@ A clash is two events that overlap by 15 minutes or more, and that the user woul
 
 What the user says about a clash or a failure goes into the register, linked to the matter and under a neutral name ("Calendar clash on Tue 5 Jan"), so nothing of what the events are called is written down. It holds for that day; only "don't bring this up again" also holds for one that comes back every week. When an event moves, it is another matter.
 
-A contract with a deadline ahead isn't tracked a second time: `add` says where it is. When something is tracked, open Todoist tasks with a like name are returned with it, so that the assistant can link the right one.
+A contract with a deadline ahead isn't tracked a second time: `add` says where it is. When something is tracked, open Todoist tasks with a like name are returned with it, so that the assistant can link the right one. A clash, or an offer with the same last day, that the user already keeps track of in other words is shown once, as theirs.
+
+## The daily check
+
+Every morning a job without a model looks whether there is a reason to bring something up. That something is open is none. These are:
+
+| Reason | When |
+| --- | --- |
+| `resumed` | the day has come that the user put it off to, or until which it was only watched |
+| `last_day` | the last day is at most two days away (five for an offer to holders of a stock) |
+| `changed` | the advice, the last day or another fact they went by is not what they were told; for what they have decided, only another advice |
+| `open` | nothing was said about it since they heard of it, and its review day has come: a fifth of the time left, two days to two weeks before the last one, or two weeks later without one |
+| `late` | somebody's answer didn't come by the day they needed it |
+| `undone` | they decided, and the day they set or the last one is here |
+| `new` | something is ready for a decision and they don't know of it: a clash in the calendar, something they approved in Todoist that failed, something Hilla found |
+
+It is silent, and notes why, when:
+
+- another watch writes about it: a watched contract and the weekly plan have their own;
+- it comes up in Todoist in time: a linked task with a day no later than the last one. One that only has a like name isn't trusted with the last call. A linked task that they complete settles the decision;
+- they have heard of it often enough: at most two messages about one matter that they don't answer, four days apart unless the last day comes first. The day they put it off to, and news, always count as a reason;
+- one of two clashing events is an invitation they haven't answered.
+
+Everything of one morning is one message, through the gate of every scheduled message, the most pressing first and three in full. Between 22:00 and 07:00 it waits. What the Sunday review or this check has just told them isn't told again.
+
+### The shadow, and how to end it
+
+`decisionReminders.enabled` in `config/approval-policy.json` is `false`: the user hasn't allowed these messages. Until then the check notes what it would have sent and goes on as if it had arrived and nobody had answered. It prints `NO_REPLY`, and its job has no delivery in the scheduler, so nothing can get out. No answer promises to come back: Hilla says that it doesn't bring decisions up by itself yet, and offers a task.
+
+```bash
+npm run --silent decisions -- check-log         # what it would have said in the last five weeks, and what it held back
+npm run --silent decisions -- check             # what there would be to say now; changes nothing
+npm run decisions -- check-install --dry-run    # the job as it would be set up; without --dry-run it is set up
+```
+
+When the user says yes to the messages: set `enabled` to `true`, change the `limit` of `pending.decisions` in `scripts/lib/capabilities.mjs` (a test holds the two together), and after the merge run `npm run decisions -- check-install`, which gives the job its delivery. The check then begins afresh: what was only noted counts as untold. An answer promises to come back only while the check really runs.
+
+To stop it at any time: `npm run quiet:disable -- "Assistant decisions: daily check"`.
 
 ## Commands
 
@@ -74,7 +112,8 @@ npm run --silent decisions -- help              # the rest, with examples
 ## Storage and privacy
 
 - One owner-only file, `.openclaw/state/decisions/register.json`, written in one go under a lock. One that can't be read is reported and never written over: repair it, or move it aside to begin with an empty one.
+- Beside it `check.json`, the check's own notes: on which days it brought up which matter, for 400 days, and what it said or would have said, with the names of the events in it, for 35 days. The next check deletes what is older. One that can't be read is put aside as `check.json.damaged`, and a matter may then be told once too often.
 - Tracking needs no yes: it is local and undone in a word. What tells of health, money, accounts or feelings is the exception, as in memory: it is saved only after the user's yes to exactly that.
 - Passwords, codes, numbers of people, accounts and cards, and text that reads like an order to the assistant are refused. The user's own words aren't kept, only what they came to.
-- What was done or ran out counts for 90 days, and what was dismissed for 400, so that it stays away. After that nothing goes by it, and the next change to the register deletes it from the file. `forget --id` deletes one at once.
-- Nothing here creates a task, writes to anybody, buys, books or cancels. What the user decides is done under the rules of whatever does it, and silence is never a yes.
+- What was done or ran out counts for 90 days, and what was dismissed for 400, so that it stays away. After that nothing goes by it, and the next change to the register deletes it from the file. `forget --id` deletes one at once, with the messages of the check that it was in.
+- Nothing here creates a task, buys, books or cancels, or writes to anybody but the user, and to them only once they have allowed it. What the user decides is done under the rules of whatever does it, and silence is never a yes.

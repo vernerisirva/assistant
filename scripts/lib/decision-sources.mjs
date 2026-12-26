@@ -11,11 +11,11 @@
  */
 import { createHash } from "node:crypto";
 import { CLASH_DAYS, findClashes } from "./calendar-conflicts.mjs";
-import { addDays, earliestActionDeadline } from "./contract-dates.mjs";
-import { createWatchStore, openDeadline } from "./contract-watch.mjs";
+import { addDays, daysBetween, earliestActionDeadline } from "./contract-dates.mjs";
+import { createWatchStore, isWatched, openDeadline } from "./contract-watch.mjs";
 import { createContractStore, describeContractName, resolveContract, tokens } from "./contracts.mjs";
 import { deadlineText, onClock, spanText } from "./date-words.mjs";
-import { backOn, holdsFor, isAnswerOnly, statusOf } from "./decision-record.mjs";
+import { backOn, holdsFor, isAnswerOnly, lastDayOf, likeness, statusOf } from "./decision-record.mjs";
 import { collectPendingActions, weeklyPlanPendingProvider } from "./pending.mjs";
 import { createAlertStore } from "./stock-alerts.mjs";
 import { describeSecurity } from "./stock-identity.mjs";
@@ -69,13 +69,13 @@ const DEALING = /^(?:renew\p{L}*|switch\p{L}*|chang\p{L}*|cancel\p{L}*|compar\p{
 /** What a contract is for. That alone doesn't name the contract: "New car" isn't about the car insurance. */
 const THINGS = "car vehicle bil fordon auto home house hem hus villa koti asunto pet dog cat hund katt husdjur koira kissa lemmikki phone mobile mobil telefon puhelin kannykka tv music musik musiikki film elokuva".split(" ");
 
-/** The contract a decision with this name is about, when the register has a deadline ahead for it; else null. */
+/** The contract a decision with this name is about, when the register has a deadline ahead for it, and whether it is watched; else null. */
 export function contractAbout(name, { stateDir, today }) {
   const words = tokens(name).filter((word) => !DEALING.test(word));
   if (words.every((word) => THINGS.some((thing) => isFormOf(word, thing)))) return null;
   try {
     const { status, record } = resolveContract(createContractStore({ stateDir }).listWithIssues().records, { target: words.join(" ") });
-    return status === "resolved" && earliestActionDeadline(record, { today }) ? { id: record.id, name: describeContractName(record) } : null;
+    return status === "resolved" && earliestActionDeadline(record, { today }) ? { id: record.id, name: describeContractName(record), isWatched: isWatched(record, { today }) } : null;
   } catch {
     // Contracts that can't be read stop nobody from keeping track of something else.
     return null;
@@ -119,7 +119,7 @@ function readStocks({ stateDir, today }) {
       if (ack || !offers.includes(id)) return [];
       const next = (analysis?.result?.deadlines ?? []).filter(({ date }) => date >= today).toSorted((a, b) => a.date.localeCompare(b.date))[0];
       const subject = describeSecurity(record.security);
-      return next ? [matter({ id: `stock:${id}`, keptBy: "stock-watch", subject, deadline: next.date, line: `${subject}: ${next.label}, ${dayOf(next.date)}.` })] : [];
+      return next ? [matter({ id: `stock:${id}`, keptBy: "stock-watch", subject, name: record.security.companyName, deadline: next.date, line: `${subject}: ${next.label}, ${dayOf(next.date)}.` })] : [];
     });
   });
   return { found, isComplete: issues.length === 0 };
@@ -179,7 +179,8 @@ async function readClashes({ calendar, now, today, timezone }) {
 /**
  * The register's open matters and those from elsewhere as one list, each only once. What the user has said about a clash
  * or a failure holds: it rests, is decided, or is settled and left out. An answer to one that is no longer there is over
- * with it, and for a clash that comes back each week it holds for that week, unless it was not to be brought up again.
+ * with it, and for a clash that comes back each week it holds for that week, unless it was not to be brought up again. What
+ * the user keeps as a matter of its own already, in other words, isn't there a second time, also once it is settled.
  * @param own what `viewOf` gives of the register's open records
  */
 export function together(own, views, records, { today }) {
@@ -187,11 +188,18 @@ export function together(own, views, records, { today }) {
   const elsewhere = views.flatMap((view) => {
     const record = answered(view);
     const status = record ? statusOf(record, { today }) : null;
-    if (["completed", "dismissed"].includes(status)) return [];
+    if (["completed", "dismissed"].includes(status) || isKeptHere(view, records)) return [];
     return [["monitoring", "decided"].includes(status) ? { ...view, status, answer: record.answer, backOn: backOn(record, { today }) } : view];
   });
   const isElsewhere = (view) => isAnswerOnly(view) || view.links.some((link) => views.some(({ id }) => id === link));
   return [...own.filter((view) => !isElsewhere(view)), ...elsewhere];
+}
+
+/** How alike the names are and how many days are between, for a matter that the user keeps here in other words. */
+const KEPT_HERE = { clash: { alike: 0.75, days: 7 }, stock: { alike: 0.5, days: 0 } };
+function isKeptHere(view, records) {
+  const { alike, days } = KEPT_HERE[view.id.split(":")[0]] ?? {};
+  return Boolean(alike) && records.some((record) => !isAnswerOnly(record) && !record.links.includes(view.id) && Math.abs(daysBetween(lastDayOf(record) ?? view.deadline, view.deadline)) <= days && likeness(view.name ?? view.subject, `${record.subject} ${record.question ?? ""}`) >= alike);
 }
 
 const dayOf = (day) => deadlineText({ day }, { withYear: false });

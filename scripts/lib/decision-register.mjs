@@ -124,7 +124,7 @@ const ACTIONS = {
     const { value, problems } = readDecision(input, { today });
     if (problems) return invalid(...problems);
     const contract = contractAbout(value.subject);
-    if (contract) return { ok: false, status: "kept_elsewhere", keptBy: "contract-renewals", message: `${contract.name} (${contract.id}) is in the contract register, which has its deadlines: follow the contract-renewals skill. If this is about something else, name it so that the two can be told apart.` };
+    if (contract) return { ok: false, status: "kept_elsewhere", keptBy: "contract-renewals", message: `${contract.name} (${contract.id}) is in the contract register, which has its deadlines: follow the contract-renewals skill.${contract.isWatched ? "" : " It isn't watched, so nothing is said before its deadline: offer to watch it."} If this is about something else, name it so that the two can be told apart.` };
     const record = newDecision(value, { id: newId(records), today, language, told: told !== false });
     const same = alike(records, record, { today });
     if (same && isOpen(same, { today })) return { ok: false, status: "already_tracked", decision: viewOf(same, { today }), message: "This is tracked already. Use update with its id for what is new, and don't raise it as a new matter. If it is another one, name it so that the two can be told apart." };
@@ -181,7 +181,9 @@ const ACTIONS = {
     if (problem) return invalid(`how: what shows it, in a few words, such as "read back from Todoist". It ${problem}`);
     const { record: next, problem: notNow } = applyOutcome(record, { result, how: text }, { today });
     if (notNow) return { ok: false, status: notNow, decision: viewOf(record, { today }), message: "Only what the user has decided can fail. Record their decision with answer first." };
-    return { ok: true, status: result, records: replaced(records, next), decision: viewOf(next, { today }), message: result === "done" ? "Say in a few words that it is done and how you know, unless they told you." : "It isn't done. Say so plainly, with what you know about why, and what they can do now." };
+    // Whoever notes that it failed tells the user in the same reply.
+    const saved = result === "done" ? next : withTold(next, today);
+    return { ok: true, status: result, records: replaced(records, saved), decision: viewOf(saved, { today }), message: result === "done" ? "Say in a few words that it is done and how you know, unless they told you." : "It isn't done. Say so plainly, with what you know about why, and what they can do now." };
   },
 };
 

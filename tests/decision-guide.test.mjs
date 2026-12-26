@@ -1,25 +1,16 @@
 /** The guide the assistant goes by for open decisions, and the pointer to it in its standing orders. */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { DECISIONS_GUIDE_PATH, formatDecisionsResult, parseDecisionsArgs } from "../scripts/decisions.mjs";
 import { KINDS } from "../scripts/lib/decision-record.mjs";
-import { CHAMPIONSHIP, calendarEvent, withDecisions } from "./fixtures/decision-chat.mjs";
+import { CHAMPIONSHIP, calendarEvent, withDecisions, withGuide } from "./fixtures/decision-chat.mjs";
 
 const guide = readFileSync(DECISIONS_GUIDE_PATH, "utf8");
 const prompt = readFileSync("agents/personal/AGENTS.md", "utf8");
 const from = prompt.indexOf("\nOpen decisions:\n");
 const pointer = prompt.slice(from, prompt.indexOf("\n\n", from + 1));
-
-/** A chat whose project folder has the guide. */
-const withGuide = (run) =>
-  withDecisions((chat) => {
-    const path = join(chat.stateDir, DECISIONS_GUIDE_PATH);
-    mkdirSync(dirname(path), { recursive: true });
-    copyFileSync(DECISIONS_GUIDE_PATH, path);
-    return run(chat);
-  });
 
 describe("the guide for open decisions", () => {
   it("begins with what is open and the ids, and then says how to go about it", () =>

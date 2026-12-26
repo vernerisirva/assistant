@@ -250,7 +250,9 @@ The register of open decisions keeps what the user has to choose or waits for, a
 
 The overview of what is open also reads what has a record of its own: the contract register, the weekly plan, the alerts about followed stocks, the log of decisions, and the user's calendar for the next two weeks. It copies nothing from them. The calendar is read with `gog`, limited to that one reading command, and when a matter is tracked, the titles of the user's open Todoist tasks are compared with it. Both are only read. What the user answers about a clash in the calendar is kept without what the events are called.
 
-An answer changes only whether and when Hilla comes back to a matter. It approves nothing: what the user decides is done by the helper that does such things, with that helper's own question. Silence, a passed deadline or a decision that was put off is never a yes to anything. Details: `docs/setup/decisions.md`.
+An answer changes only whether and when Hilla comes back to a matter. It approves nothing: what the user decides is done by the helper that does such things, with that helper's own question. Silence, a passed deadline or a decision that was put off is never a yes to anything.
+
+Bringing a decision up unasked is a permission of its own, `decisionReminders`, and it is off until the user says yes to it. While it is off, the daily check only notes what it would have sent, and its job has no delivery. When it is on, it sends the allowlisted Telegram user at most one message a day, never asks for an approval, and never acts on a decision. Hilla doesn't switch it on or off by itself: it is a change to the repository. Details: `docs/setup/decisions.md`.
 
 ## Stock Watchlist
 

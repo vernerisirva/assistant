@@ -6,36 +6,13 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { createWatchStore, acknowledgeAlert } from "../scripts/lib/contract-watch.mjs";
-import { createContractStore, runContractAction } from "../scripts/lib/contracts.mjs";
+import { createContractStore } from "../scripts/lib/contracts.mjs";
 import { contractAbout } from "../scripts/lib/decision-sources.mjs";
-import { liveDecisions } from "../scripts/lib/open-questions.mjs";
-import { createAlertStore, emptyAlertState } from "../scripts/lib/stock-alerts.mjs";
-import { MONITOR_SCHEMA_VERSION, createMonitorStore } from "../scripts/lib/stock-monitor.mjs";
-import { createWatchlistStore, runStockAction } from "../scripts/lib/stock-watchlist.mjs";
+import { createWatchlistStore } from "../scripts/lib/stock-watchlist.mjs";
 import { createWeeklyPlanStore, recordApplyHold } from "../scripts/lib/weekly-plan-store.mjs";
-import { runWeeklyPlanCli } from "../scripts/weekly-plan.mjs";
 import { chatRecord } from "./fixtures/chat-record.mjs";
-import { CHAMPIONSHIP, INSURANCE, calendarEvent, withDecisions } from "./fixtures/decision-chat.mjs";
+import { CHAMPIONSHIP, ELECTRICITY, INSURANCE, answerContract, approved, calendarEvent, contract, offer, proposePlan, withDecisions } from "./fixtures/decision-chat.mjs";
 import { englishIn } from "./fixtures/english-left.mjs";
-import { GOLF_ANSWER } from "./fixtures/golf-answers.mjs";
-import { EXAMPLE } from "./fixtures/stock-world.mjs";
-
-const sek = (amount) => ({ amount, currency: "SEK", period: "month" });
-const ELECTRICITY = { category: "electricity", provider: "Exempel Energi", currentPrice: sek(399), nextPrice: sek(480), renewalDate: "2027-02-15", autoRenewal: "yes", cancellationDeadline: "2027-02-01", monitor: true };
-const todayOf = (chat) => chat.now().toISOString().slice(0, 10);
-
-/** Saves a contract as the user would, with their yes to the preview. */
-function contract(chat, fields = ELECTRICITY) {
-  const context = { store: createContractStore({ stateDir: chat.stateDir }), now: chat.now(), today: todayOf(chat) };
-  const { digest } = runContractAction("add", fields, context);
-  return runContractAction("add", { ...fields, approval: { digest, replyText: "yes" } }, context).contract.id;
-}
-const answerContract = (chat, input) => acknowledgeAlert({ store: createContractStore({ stateDir: chat.stateDir }), watchStore: createWatchStore({ stateDir: chat.stateDir }), input, today: todayOf(chat) });
-
-/** What the user agreed to, and how it turned out, as the helper that did it notes it. */
-const approved = (chat, action, outcome, at, proposal = "ok-abcd-0123456789abcdef") =>
-  liveDecisions({ env: { ASSISTANT_MEMORY_PATH: join(chat.stateDir, "memory/preferences.json") }, stateDir: chat.stateDir }).add({ action, proposal, decision: "yes", outcome }, new Date(at));
 
 const textOf = async (chat, command = "list") => (await chat.run(command)).telegramText;
 const NOTHING = "No decisions are open.";
@@ -74,6 +51,7 @@ describe("a contract", () => {
       const { status, message } = await chat.run("add", { kind: "decision", subject: "Renew the electricity contract", question: "Switch?" });
       assert.equal(status, "kept_elsewhere");
       assert.match(message, new RegExp(`Electricity \\(Exempel Energi\\) \\(${id}\\)`));
+      assert.doesNotMatch(message, /isn't watched/);
       assert.throws(() => readFileSync(chat.file), /ENOENT/);
     }));
 
@@ -85,6 +63,12 @@ describe("a contract", () => {
       for (const name of ["Electricity", "Switch electricity", "Byta elavtal", "Elavtalet", "Sähkösopimus", "Sähkösopimuksen vaihto"]) assert.equal(about(name), "Electricity (Exempel Energi)", name);
       for (const name of ["Car insurance", "Renew the car insurance", "Säga upp bilförsäkringen", "Autovakuutuksen uusiminen", "Cancel Exempel Försäkring"]) assert.equal(about(name), "Car insurance (Exempel Försäkring)", name);
       for (const name of ["Club championship", "Renew passport", "New car", "Ny bil", "Bilen", "Uusi puhelin", "Electric bike", "Byta däck", "Exempel", "Switch", "Car insurance for Anna"]) assert.equal(about(name), null, name);
+    }));
+
+  it("is offered a watch when it has none, as nobody would say anything before its deadline", () =>
+    withDecisions(async (chat) => {
+      contract(chat, { ...ELECTRICITY, monitor: false });
+      assert.match((await chat.run("add", { kind: "decision", subject: "Electricity contract", question: "Switch?" })).message, /It isn't watched, so nothing is said before its deadline: offer to watch it\./);
     }));
 
   it("that can't be read stops nothing else from being tracked", () =>
@@ -103,15 +87,9 @@ describe("a contract", () => {
 });
 
 describe("the weekly plan", () => {
-  const propose = (chat) => {
-    const nobody = async () => [];
-    const todoistClient = { getTasks: nobody, getProjects: nobody, getSections: nobody, addTask: () => assert.fail("nothing is created here") };
-    return runWeeklyPlanCli(["propose", "--reply", "--input-json", JSON.stringify({ golf: GOLF_ANSWER })], { stateDir: chat.stateDir, env: {}, schedules: JSON.parse(readFileSync("config/schedules.json", "utf8")), todoistClient, now: chat.now, random: () => "abc123" });
-  };
-
   it("is in it while it can be changed, and gone once its time is over", () =>
     withDecisions(async (chat) => {
-      await propose(chat);
+      await proposePlan(chat);
       assert.match(await textOf(chat), /^• Weekly plan for .+ \(v1\): I'll create the tasks at 22:00 on Saturday 26 Dec unless you change or cancel it\.$/);
       assert.equal((await chat.say((await chat.run("list")).decisions[0].id, "OK")).status, "kept_elsewhere");
       // For half an hour it is being created. After that something is wrong.
@@ -121,7 +99,7 @@ describe("the weekly plan", () => {
 
   it("that waits for a yes is in it until the week is over", () =>
     withDecisions(async (chat) => {
-      const { planId } = await propose(chat);
+      const { planId } = await proposePlan(chat);
       const store = createWeeklyPlanStore({ stateDir: chat.stateDir });
       store.writePlan(recordApplyHold(store.readPlan(planId), { now: chat.now(), reason: "tasks" }));
       assert.match(await textOf(chat.on("2026-12-28"), "list --week"), /Weekly plan for .+ \(v1\): It waits for your OK: .+ Reply OK to create it as shown, ask for a change, or cancel it\.$/);
@@ -129,17 +107,6 @@ describe("the weekly plan", () => {
 });
 
 describe("a stock they follow", () => {
-  const offer = (chat, { ownership = "owns", type = "rights_issue", ack, deadlines } = {}) => {
-    const stores = { watch: createWatchlistStore({ stateDir: chat.stateDir }), monitor: createMonitorStore({ stateDir: chat.stateDir }), alerts: createAlertStore({ stateDir: chat.stateDir }) };
-    const context = { store: stores.watch, now: chat.now() };
-    const { digest } = runStockAction("add", { security: EXAMPLE, ownership }, context);
-    const { security } = runStockAction("add", { security: EXAMPLE, ownership, approval: { digest, replyText: "yes" } }, context);
-    const event = "ev-0123456789ab";
-    stores.monitor.write({ schemaVersion: MONITOR_SCHEMA_VERSION, watchId: security.id, sources: {}, calendar: { entries: [] }, events: [{ id: event, type, title: "A rights issue", sources: [], keys: [] }] });
-    const result = { deadlines: deadlines ?? [{ label: "Subscription period ends", date: "2027-01-19", source: { url: "https://example.com/release" } }, { label: "Record date", date: "2026-12-20", source: { url: "https://example.com/release" } }] };
-    stores.alerts.write({ ...emptyAlertState(security.id), events: { [event]: { level: "critical", route: "alert", analysis: { status: "completed", result }, ...(ack ? { ack } : {}) } } });
-  };
-
   it("with an offer to its holders is in it, with the next checked day and no advice", () =>
     withDecisions(async (chat) => {
       offer(chat);
@@ -310,14 +277,7 @@ describe("a source that can't be read", () => {
 });
 
 describe("a task for it in Todoist", () => {
-  const withTasks = (run, tasks) =>
-    withDecisions((chat) => {
-      chat.fetchImpl = async (url) => {
-        assert.match(String(url), /\/tasks\?/);
-        return tasks ? new Response(JSON.stringify({ results: tasks, next_cursor: null }), { headers: { "content-type": "application/json" } }) : Promise.reject(new Error("offline"));
-      };
-      return run(chat);
-    }, { env: { TODOIST_API_TOKEN: "a-test-token" } });
+  const withTasks = (run, tasks) => withDecisions((chat) => run(Object.assign(chat, { tasks })));
 
   it("is named when one is tracked, so that they aren't offered another", () =>
     withTasks(async (chat) => {

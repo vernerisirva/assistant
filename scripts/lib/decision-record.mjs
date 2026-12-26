@@ -171,7 +171,7 @@ const isWhole = shaped({
   answer: orNull(isAnswer),
   history: listOf(isAnswer),
   outcome: orNull(shaped({ result: oneOf("done", "failed", "unknown"), how: isText, on: isIsoDate })),
-  told: orNull(shaped({ on: isIsoDate, facts: isText })),
+  told: orNull(shaped({ on: isIsoDate, facts: isText }, { advice: orNull(isText), lastDay: orNull(isIsoDate) })),
   identifiedOn: isIsoDate,
   updatedOn: isIsoDate,
   closedOn: orNull(isIsoDate),
@@ -180,8 +180,8 @@ const isWhole = shaped({
 export const isDecision = (entry) =>
   isWhole(entry) && (entry.kind === "commitment" ? entry.waitingFor : entry.question) !== null && (entry.closedOn !== null) === ["completed", "dismissed"].includes(entry.state);
 
-/** A record with the user told of it as it is now. */
-export const withTold = (record, today) => ({ ...record, told: { on: today, facts: factsOf(record) } });
+/** A record with the user told of it as it is now. The advice and the last day they heard stay with it, to say later what is new. */
+export const withTold = (record, today) => ({ ...record, told: { on: today, facts: factsOf(record), advice: record.recommendation?.choice ?? null, lastDay: lastDayOf(record) } });
 
 /** One line of text as it may be kept: no credential, no number of a person or an account, nothing that reads like an order to the assistant, no link. */
 export function readText(value, max) {

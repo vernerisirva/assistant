@@ -2,11 +2,13 @@
  * A job in the live scheduler that runs one command, without a model, and announces what it prints to the user: the
  * contract watch, the stock monitor and the monthly clean-up. Each of them says what its job is, as `{ name, description,
  * argv, cwd, schedule: { expr, tz }, timeoutSeconds, delivery: { channel, to, accountId } }`. This sets it up and proves it.
+ * With `delivery: null` nobody gets what it prints, as with a check that isn't allowed to write to the user yet.
  */
 import { changedJobs, publicCronJob } from "./live-cron.mjs";
 
 /** `openclaw cron add|edit` arguments. Delivery is not best-effort: a failed delivery fails the run, so the next run sees it. */
 export function commandJobArgs(job, { edit = false } = {}) {
+  const { delivery } = job;
   return [
     "--name",
     job.name,
@@ -19,14 +21,9 @@ export function commandJobArgs(job, { edit = false } = {}) {
     "--exact",
     "--timeout-seconds",
     String(job.timeoutSeconds),
-    "--announce",
-    "--channel",
-    job.delivery.channel,
-    "--to",
-    job.delivery.to,
-    "--account",
-    job.delivery.accountId,
-    ...(edit ? ["--no-best-effort-deliver", "--enable"] : []),
+    ...(delivery ? ["--announce", "--channel", delivery.channel, "--to", delivery.to, "--account", delivery.accountId] : ["--no-deliver"]),
+    ...(edit && delivery ? ["--no-best-effort-deliver"] : []),
+    ...(edit ? ["--enable"] : []),
     "--command-argv",
     JSON.stringify(job.argv),
     "--command-cwd",
@@ -43,6 +40,7 @@ export function commandJobMismatches(live, job) {
   if (live.payload?.cwd !== job.cwd) mismatches.push("payload.cwd");
   if (live.payload?.timeoutSeconds !== job.timeoutSeconds) mismatches.push("payload.timeoutSeconds");
   if (live.schedule?.kind !== "cron" || live.schedule.expr !== job.schedule.expr || live.schedule.timezone !== job.schedule.tz) mismatches.push("schedule");
+  if (!job.delivery) return live.delivery?.mode === "none" ? mismatches : [...mismatches, "delivery"];
   if (live.delivery?.mode !== "announce" || live.delivery.channel !== job.delivery.channel || live.delivery.to !== job.delivery.to || live.delivery.accountId !== job.delivery.accountId) mismatches.push("delivery");
   if (live.delivery?.bestEffort) mismatches.push("delivery.bestEffort");
   return mismatches;
@@ -67,7 +65,7 @@ export async function installCommandJob(cron, job, { dryRun = false } = {}) {
   const plan = planCommandJobInstall(before, job);
   const preview = {
     action: plan.action,
-    job: { name: job.name, schedule: job.schedule, argv: job.argv, cwd: job.cwd, timeoutSeconds: job.timeoutSeconds, delivery: { channel: job.delivery.channel, to: "<the allowlisted Telegram user>", bestEffort: false } },
+    job: { name: job.name, schedule: job.schedule, argv: job.argv, cwd: job.cwd, timeoutSeconds: job.timeoutSeconds, delivery: job.delivery && { channel: job.delivery.channel, to: "<the allowlisted Telegram user>", bestEffort: false } },
     mismatches: plan.mismatches ?? [],
   };
   if (plan.action === "refuse") return { ok: false, ...preview, problem: plan.problem };
@@ -78,7 +76,7 @@ export async function installCommandJob(cron, job, { dryRun = false } = {}) {
   let live = after.filter((candidate) => candidate.name === job.name);
   // `cron add` has no --no-best-effort-deliver; its default is a delivery that fails the run. Should a new job
   // come back best-effort anyway, the edit that does take the flag corrects it, and the result is read again.
-  if (plan.action === "add" && live.length === 1 && live[0].delivery?.bestEffort) {
+  if (plan.action === "add" && job.delivery && live.length === 1 && live[0].delivery?.bestEffort) {
     await cron.edit(live[0].id, ["--no-best-effort-deliver"]);
     after = await cron.list();
     live = after.filter((candidate) => candidate.name === job.name);

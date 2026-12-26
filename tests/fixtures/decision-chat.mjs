@@ -1,13 +1,24 @@
 /**
  * A register of open decisions in a folder of its own, used through the command as the assistant uses it. Every command
- * reads the file anew, so whatever holds from one to the next holds over a restart as well. The calendar is a list the test
- * fills in (`chat.events`), or one that can't be read.
+ * reads the file anew, so whatever holds from one to the next holds over a restart as well. The calendar (`chat.events`) and
+ * Todoist (`chat.tasks`) are lists the test fills in, or `null` while they can't be read.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
-import { runDecisionsCli } from "../../scripts/decisions.mjs";
+import { DECISIONS_GUIDE_PATH, runDecisionsCli } from "../../scripts/decisions.mjs";
+import { runWeeklyPlanCli } from "../../scripts/weekly-plan.mjs";
+import { acknowledgeAlert, createWatchStore } from "../../scripts/lib/contract-watch.mjs";
+import { createContractStore, runContractAction } from "../../scripts/lib/contracts.mjs";
+import { liveDecisions } from "../../scripts/lib/open-questions.mjs";
+import { createAlertStore, emptyAlertState } from "../../scripts/lib/stock-alerts.mjs";
+import { MONITOR_SCHEMA_VERSION, createMonitorStore } from "../../scripts/lib/stock-monitor.mjs";
+import { createWatchlistStore, runStockAction } from "../../scripts/lib/stock-watchlist.mjs";
+import { GOLF_ANSWER } from "./golf-answers.mjs";
+import { EXAMPLE } from "./stock-world.mjs";
+
+const SCHEDULES = JSON.parse(readFileSync("config/schedules.json", "utf8"));
 
 /** @param run gets the chat; its day starts at 10:00 in Stockholm on `day` */
 export async function withDecisions(run, { day = "2026-12-26", env = {} } = {}) {
@@ -17,6 +28,12 @@ export async function withDecisions(run, { day = "2026-12-26", env = {} } = {}) 
     stateDir,
     events: [],
     calendar: { events: async () => chat.events ?? Promise.reject(new Error("the calendar isn't signed in")) },
+    /** Their open tasks; those they have completed are in `done`. Without a list, Todoist isn't set up. */
+    tasks: undefined,
+    done: [],
+    /** Whether they have allowed messages about decisions. */
+    allows: (isAllowed) => (chat.policy = { decisionReminders: { enabled: isAllowed } }),
+    policy: {},
     file: join(stateDir, "decisions/register.json"),
     now: () => new Date(now),
     /** It is another day, as after a restart. */
@@ -29,7 +46,17 @@ export async function withDecisions(run, { day = "2026-12-26", env = {} } = {}) 
       now += 60_000;
       const [name, ...options] = command.split(" ");
       const argv = input === undefined ? [name, ...options] : [name, "--json-stdin", ...options];
-      return runDecisionsCli(argv, { root: stateDir, env: { ASSISTANT_MEMORY_PATH: join(stateDir, "memory/preferences.json"), ...env }, stateDir, now: new Date(now), stdin: Readable.from([JSON.stringify(input ?? {})]), calendar: chat.calendar, fetchImpl: chat.fetchImpl });
+      const resolvedEnv = { ASSISTANT_MEMORY_PATH: join(stateDir, "memory/preferences.json"), ...(chat.tasks === undefined ? {} : { TODOIST_API_TOKEN: "a-test-token" }), ...env };
+      return runDecisionsCli(argv, { root: stateDir, env: resolvedEnv, stateDir, now: new Date(now), stdin: Readable.from([JSON.stringify(input ?? {})]), calendar: chat.calendar, fetchImpl: (url) => answerFrom(chat, String(url)), policy: chat.policy, schedules: SCHEDULES, cron: chat.cron });
+    },
+    /**
+     * The morning's check on a day.
+     * @returns `printed`, what the job printed; and of what it noted `text`, `reasons` (id and reason) and `held`
+     */
+    async check(day, time = "07:40") {
+      const { text: printed } = await chat.on(day, time).run("check --scheduled");
+      const { text, told, held } = (await chat.run("check-log")).days.at(-1);
+      return { printed, text, reasons: told, held };
     },
     /** Tracks one and gives its id. */
     async track(input) {
@@ -48,6 +75,74 @@ export async function withDecisions(run, { day = "2026-12-26", env = {} } = {}) 
     rmSync(stateDir, { recursive: true, force: true });
   }
 }
+
+/** A chat whose project folder has the guide. */
+export const withGuide = (run) =>
+  withDecisions((chat) => {
+    const path = join(chat.stateDir, DECISIONS_GUIDE_PATH);
+    mkdirSync(dirname(path), { recursive: true });
+    copyFileSync(DECISIONS_GUIDE_PATH, path);
+    return run(chat);
+  });
+
+/** Todoist's answers for `chat.tasks` and `chat.done`. */
+async function answerFrom({ tasks, done }, url) {
+  if (!tasks) throw new Error("offline");
+  const answer = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const { pathname } = new URL(url);
+  if (pathname.endsWith("/tasks")) return answer({ results: tasks, next_cursor: null });
+  const id = pathname.split("/").at(-1);
+  const task = tasks.find((each) => each.id === id) ?? done.find((each) => each.id === id);
+  return task ? answer({ ...task, checked: done.includes(task) }) : answer({ error: "Task not found" }, 404);
+}
+
+/** The user has asked for messages in a language. */
+export function speaks(chat, language) {
+  mkdirSync(join(chat.stateDir, "memory"), { recursive: true });
+  const at = "2026-12-01T08:00:00.000Z";
+  writeFileSync(join(chat.stateDir, "memory/preferences.json"), JSON.stringify({ version: 1, entries: [{ id: "m-0", category: "tone", key: "message-language", value: language, sensitivity: "low", source: "telegram", createdAt: at, updatedAt: at }] }));
+}
+
+// --- What has a record of its own elsewhere ------------------------------------------------
+
+const sek = (amount) => ({ amount, currency: "SEK", period: "month" });
+export const ELECTRICITY = Object.freeze({ category: "electricity", provider: "Exempel Energi", currentPrice: sek(399), nextPrice: sek(480), renewalDate: "2027-02-15", autoRenewal: "yes", cancellationDeadline: "2027-02-01", monitor: true });
+const todayOf = (chat) => chat.now().toISOString().slice(0, 10);
+
+/** Saves a contract as the user would, with their yes to the preview. @returns its id */
+export function contract(chat, fields = ELECTRICITY) {
+  const context = { store: createContractStore({ stateDir: chat.stateDir }), now: chat.now(), today: todayOf(chat) };
+  const { digest } = runContractAction("add", fields, context);
+  return runContractAction("add", { ...fields, approval: { digest, replyText: "yes" } }, context).contract.id;
+}
+export const answerContract = (chat, input) => acknowledgeAlert({ store: createContractStore({ stateDir: chat.stateDir }), watchStore: createWatchStore({ stateDir: chat.stateDir }), input, today: todayOf(chat) });
+
+/** What the user agreed to, and how it turned out, as the helper that did it notes it. */
+export const approved = (chat, action, outcome, at, proposal = "ok-abcd-0123456789abcdef") =>
+  liveDecisions({ env: { ASSISTANT_MEMORY_PATH: join(chat.stateDir, "memory/preferences.json") }, stateDir: chat.stateDir }).add({ action, proposal, decision: "yes", outcome }, new Date(at));
+
+/** A weekly plan that is shown and can still be changed. */
+export function proposePlan(chat) {
+  const nobody = async () => [];
+  const todoistClient = { getTasks: nobody, getProjects: nobody, getSections: nobody, addTask: () => Promise.reject(new Error("nothing is created here")) };
+  return runWeeklyPlanCli(["propose", "--reply", "--input-json", JSON.stringify({ golf: GOLF_ANSWER })], { stateDir: chat.stateDir, env: {}, schedules: SCHEDULES, todoistClient, now: chat.now, random: () => "abc123" });
+}
+
+/** An alert about a stock they follow, with the days its analysis checked at the source. */
+export function offer(chat, { ownership = "owns", type = "rights_issue", ack, deadlines } = {}) {
+  const stores = { watch: createWatchlistStore({ stateDir: chat.stateDir }), monitor: createMonitorStore({ stateDir: chat.stateDir }), alerts: createAlertStore({ stateDir: chat.stateDir }) };
+  const context = { store: stores.watch, now: chat.now() };
+  const { digest } = runStockAction("add", { security: EXAMPLE, ownership }, context);
+  const { security } = runStockAction("add", { security: EXAMPLE, ownership, approval: { digest, replyText: "yes" } }, context);
+  const event = "ev-0123456789ab";
+  stores.monitor.write({ schemaVersion: MONITOR_SCHEMA_VERSION, watchId: security.id, sources: {}, calendar: { entries: [] }, events: [{ id: event, type, title: "A rights issue", sources: [], keys: [] }] });
+  const result = { deadlines: deadlines ?? [{ label: "Subscription period ends", date: "2027-01-19", source: { url: "https://example.com/release" } }, { label: "Record date", date: "2026-12-20", source: { url: "https://example.com/release" } }] };
+  const note = (answer) => stores.alerts.write({ ...emptyAlertState(security.id), events: { [event]: { level: "critical", route: "alert", analysis: { status: "completed", result }, ...(answer ? { ack: answer } : {}) } } });
+  note(ack);
+  return { answer: () => note({ decision: "seen" }) };
+}
+
+// --- What the tests talk about ----------------------------------------------------------
 
 /** An event as gog gives it, on the clock in Stockholm in winter. */
 export const calendarEvent = (summary, day, from, to, more = {}) => ({
