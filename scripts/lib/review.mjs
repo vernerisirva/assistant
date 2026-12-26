@@ -24,7 +24,7 @@ export const MASKED_FOR_REVIEW = "<masked credential>";
 const MIN_REFUSED_LENGTH = 8;
 
 export const DEFAULT_OBJECTIVE = [
-  "This is Hilla, a local multi-agent personal assistant driven from Telegram.",
+  "This is Hilla, a local personal assistant driven from Telegram.",
   "It is safety-first and confirm-before-action: side effects on email, calendar,",
   "tasks, bookings and shell state are gated by an approval policy.",
   "Changes must be correct, must not alter or lose user content, must not weaken",

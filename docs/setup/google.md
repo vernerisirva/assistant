@@ -17,10 +17,10 @@ Verify or create the Gmail Pub/Sub topic and subscription according to the OpenC
 
 The assistant may summarize Gmail and draft responses. Sending, archiving, deleting, labeling, or moving email requires Telegram approval.
 
-The agents read mail in one of two ways:
+Hilla reads mail in one of two ways:
 
-- **Through the ChatGPT account.** If Gmail is connected there, `config/agent-access.json` gives the agents the functions that search and read, and none that send or change anything. This is what is in use.
-- **Through `gog`.** `gog auth list` says what it is signed in for. To let it read mail as well, run `gog auth add you@example.com --services calendar,gmail --gmail-scope readonly` and sign in in the browser. Then set `"except": []` in `config/agent-access.json`, as `docs/operations/daily-operation.md` describes, and take the sentence about reading email out of `agents/personal/AGENTS.md` and `agents/admin/AGENTS.md`.
+- **Through the ChatGPT account.** If Gmail is connected there, `config/agent-access.json` gives Hilla the functions that search and read, and none that send or change anything. This is what is in use.
+- **Through `gog`.** `gog auth list` says what it is signed in for. To let it read mail as well, run `gog auth add you@example.com --services calendar,gmail --gmail-scope readonly` and sign in in the browser. Then set `"except": []` in `config/agent-access.json`, as `docs/operations/daily-operation.md` describes, and take the sentence about reading email out of `agents/personal/AGENTS.md`.
 
 ## Google Calendar
 

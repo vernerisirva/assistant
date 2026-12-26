@@ -142,11 +142,10 @@ describe("the same request once more", () => {
 });
 
 describe("what the agent is told about it", () => {
-  it("is to try once more after a lost answer, and not to ask about its own earlier try", () => {
-    const [personal, admin] = ["personal", "admin"].map((agent) => readFileSync(new URL(`../agents/${agent}/AGENTS.md`, import.meta.url), "utf8"));
-    assert.match(personal, /ask whether they want a second copy, unless the result says it is an earlier try of the same request: then only say it's on the list\. Do not retry the create, and do not change the task that matched\./);
-    assert.match(admin, /its error says the task may have been created all the same, run the same command once more: it finds the task or creates it, and never makes a second one\./);
-    for (const prompt of [personal, admin]) assert.match(prompt, /`npm run --silent todoist -- help`.*`COMMAND --help`/);
+  it("is not to ask about its own earlier try; the error itself says to try once more after a lost answer", () => {
+    const prompt = readFileSync(new URL("../agents/personal/AGENTS.md", import.meta.url), "utf8");
+    assert.match(prompt, /ask whether they want a second copy, unless the result says it is an earlier try of the same request: then only say it's on the list\. Do not retry the create, and do not change the task that matched\./);
+    assert.match(prompt, /`npm run --silent todoist -- help`.*`COMMAND --help`/);
   });
 });
 

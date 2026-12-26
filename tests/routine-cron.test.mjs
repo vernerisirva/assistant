@@ -27,13 +27,13 @@ const schedules = {
     },
     {
       id: "midday-check-in",
-      agent: "health",
+      agent: "personal",
       time: "12:30",
       purpose: "Food, movement, energy, and schedule pressure check.",
     },
     {
       id: "workout-window",
-      agent: "health",
+      agent: "personal",
       window: {
         start: "16:00",
         end: "19:00",
@@ -99,8 +99,8 @@ describe("routine job specs", () => {
       jobs.map((job) => [job.routineId, job.agentId, job.schedule.expr, job.enabled]),
       [
         ["morning-brief", "personal", "0 8 * * *", false],
-        ["midday-check-in", "health", "30 12 * * *", true],
-        ["workout-window", "health", "30 17 * * *", true],
+        ["midday-check-in", "personal", "30 12 * * *", true],
+        ["workout-window", "personal", "30 17 * * *", true],
         ["evening-review", "personal", "0 21 * * *", false],
         ["weekly-review", "personal", "0 19 * * 0", true],
       ],
@@ -204,7 +204,7 @@ describe("routine install plan against live jobs", () => {
 
   it("previews a session change without printing the session key", async () => {
     const fake = createFakeOpenClawCron({
-      jobs: gatewayWithRoutines({ "midday-check-in": { sessionKey: "agent:health:telegram:main:direct:987654321" } }),
+      jobs: gatewayWithRoutines({ "midday-check-in": { sessionKey: "agent:personal:telegram:main:direct:987654321" } }),
     });
     const plan = await cli(["plan"], fake);
     const midday = plan.steps.find((step) => step.routineId === "midday-check-in");
@@ -213,7 +213,25 @@ describe("routine install plan against live jobs", () => {
       { field: "session", before: "isolated wake=now session key set (not shown)", after: "isolated wake=now session key set (not shown)" },
     ]);
     assert.match(midday.display, /--session-key=<redacted>/);
-    assert.doesNotMatch(JSON.stringify(plan), /agent:health:telegram|987654321|123456789/);
+    assert.doesNotMatch(JSON.stringify(plan), /agent:personal:telegram|987654321|123456789/);
+  });
+
+  it("gives a routine of an agent that is gone to the one that is left, and leaves it switched off", async () => {
+    const off = { ...schedules, daily: schedules.daily.map((routine) => ({ ...routine, enabled: false })) };
+    const gone = { agentId: "health", sessionKey: `agent:health:telegram:main:direct:${FAKE_TELEGRAM_ID}`, enabled: false };
+    const fake = createFakeOpenClawCron({ jobs: gatewayWithRoutines({ "midday-check-in": gone, "workout-window": gone }) });
+    const plan = await cli(["plan"], fake, { schedules: off });
+
+    assert.deepEqual(
+      plan.steps.filter((step) => step.action !== "unchanged").map((step) => [step.routineId, step.action, step.changes.map((change) => change.field)]),
+      ["midday-check-in", "workout-window"].map((id) => [id, "edit", ["agentId", "session"]]),
+    );
+    await cli(["install"], fake, { schedules: off });
+    for (const id of ["midday-check-in", "workout-window"]) {
+      const { agentId, sessionKey, enabled } = fake.jobs.find((job) => job.id === `live-${id}`);
+      assert.deepEqual([agentId, sessionKey, enabled], ["personal", `agent:personal:telegram:main:direct:${FAKE_TELEGRAM_ID}`, false], id);
+    }
+    assert.deepEqual((await cli(["plan"], fake, { schedules: off })).steps.map((step) => step.action), Array(5).fill("unchanged"));
   });
 
   it("stops before any change when a routine name matches two live jobs", () => {

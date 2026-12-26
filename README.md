@@ -1,6 +1,6 @@
 # Assistant
 
-Local OpenClaw multi-agent assistant accessed through one Telegram bot.
+Local OpenClaw assistant accessed through one Telegram bot.
 
 ## Start Here
 

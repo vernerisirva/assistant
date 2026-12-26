@@ -7,7 +7,7 @@ import { dirname, join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { installCommandJob } from "../scripts/lib/command-job.mjs";
-import { HOUSEKEEPING_JOB, buildHousekeepingJob, cleanUp, lookAround, putBack, sizeText } from "../scripts/lib/housekeeping.mjs";
+import { HOUSEKEEPING_JOB, buildHousekeepingJob, cleanUp, lookAround, putBack, setAside, sizeText } from "../scripts/lib/housekeeping.mjs";
 import { runHousekeepingCli } from "../scripts/housekeeping.mjs";
 
 const NOW = new Date("2026-12-25T17:30:20Z");
@@ -295,6 +295,18 @@ describe("cleaning up", () => {
     assert.equal(readFileSync(join(home.openclawDir, records, "rollout-b.jsonl"), "utf8"), "new");
     assert.ok(existsSync(join(home.openclawDir, "cleanup/2026-12-25", records, "rollout-b.jsonl")));
     for (const day of ["2026-12-24", "../state", ""]) assert.throws(() => putBack({ ...home, day }), /Nothing was set aside on .*Days: 2026-12-25\./);
+  });
+
+  it("puts back whole folders, such as those of an agent that is gone, hidden files and permissions included", () => {
+    const home = project(Object.fromEntries(["agents/gone/agent/auth.json", "agents/gone/agent/codex-home/.state.json", "agents/gone/agent/codex-home/sessions/2026/05/01/rollout-a.jsonl", "workspace-gone/.openclaw/state.json", "workspace-gone/AGENTS.md", "workspace-personal/AGENTS.md"].map((path) => [path, 5])));
+    chmodSync(join(home.openclawDir, "agents/gone/agent/auth.json"), 0o600);
+    const all = () => filesOf(home.openclawDir).map((path) => [path, readFileSync(join(home.openclawDir, path), "utf8"), statSync(join(home.openclawDir, path)).mode, statSync(join(home.openclawDir, path)).mtimeMs]);
+    const before = all();
+
+    for (const folder of ["agents/gone", "workspace-gone"]) assert.equal(setAside(join(home.openclawDir, folder), { ...home, now: NOW }), true);
+    assert.deepEqual(filesOf(home.openclawDir).filter((path) => !path.startsWith("cleanup/2026-12-25/")), ["workspace-personal/AGENTS.md"]);
+    assert.deepEqual(putBack({ ...home, day: "2026-12-25" }), { day: "2026-12-25", files: 5, left: [] });
+    assert.deepEqual(all(), before);
   });
 
   it("deletes for good what has been set aside for 30 days", () => {

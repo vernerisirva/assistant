@@ -222,9 +222,9 @@ describe("capability registry", () => {
       "coaching.sleep": () => coachingSkill.includes("## Sleep"),
       "coaching.debrief": () => coachingSkill.includes("- Debrief, after a round"),
       "email.summary": () => readFileSync("docs/setup/google.md", "utf8").includes("The assistant may summarize Gmail and draft responses."),
-      "health.food": () => readFileSync("agents/health/AGENTS.md", "utf8").includes("Grocery behavior:"),
-      "health.training": () => readFileSync("agents/health/AGENTS.md", "utf8").includes("Encourage workouts and movement"),
-      "research.lookup": () => readFileSync("agents/research/AGENTS.md", "utf8").includes("Cite sources"),
+      "health.food": () => personalPrompt.includes("- A grocery list holds only what planned dishes need"),
+      "health.training": () => personalPrompt.includes("A workout or mobility session names every exercise"),
+      "research.lookup": () => personalPrompt.includes("Look up what may have changed since you learned it, at the primary source where there is one, link the source"),
     };
     for (const [id, check] of Object.entries(defined)) assert.ok(check(), id);
 

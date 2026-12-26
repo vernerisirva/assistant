@@ -427,7 +427,7 @@ describe("proactive notifications: a scheduled run", () => {
 
 describe("proactive notifications: what the user asks for", () => {
   it("still shows a workout or a check-in in full when the user asks", async () => {
-    // `npm run routine -- workout-window` is what the health agent runs for "Show my workout" or a workout nudge.
+    // `npm run routine -- workout-window` is what runs for "Show my workout" or a workout nudge.
     const workout = await runRoutineCli(["workout-window"], { schedules, food, memoryEntries: [], now: "2026-10-20T15:30:00.000Z" });
     assert.equal(workout.scheduled, false);
     assert.match(workout.telegramPrompt, /suggest one primary workout and one lighter fallback, each with named exercises, sets × reps or time, rest and total minutes/);
@@ -436,10 +436,8 @@ describe("proactive notifications: what the user asks for", () => {
     const midday = await runRoutineCli(["midday-check-in"], { schedules, food, memoryEntries: [], now: "2026-10-20T10:30:00.000Z" });
     assert.deepEqual(midday.sections.map((section) => section.id), ["food", "movement", "energy", "schedule-pressure"]);
 
-    const health = readFileSync("agents/health/AGENTS.md", "utf8");
-    assert.match(health, /Use `npm run routine -- midday-check-in` and `npm run routine -- workout-window` when the user asks for the daily health loop or a workout nudge\./);
     const personal = readFileSync("agents/personal/AGENTS.md", "utf8");
-    assert.match(personal, /For a briefing, run `npm run routine -- ROUTINE_ID`/);
+    assert.match(personal, /For a briefing, run `npm run routine -- ROUTINE_ID` \(`morning-brief`, `midday-check-in`, `workout-window`, /);
     const soul = readFileSync("agents/personal/SOUL.md", "utf8");
     assert.match(soul, /When the user asks, for example what is in Todoist today, to see a workout, to be reminded to train tonight, or for help planning the day, answer normally and use Todoist freely\./);
   });
