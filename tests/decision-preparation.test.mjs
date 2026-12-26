@@ -62,7 +62,7 @@ describe("a matter that is due and has no advice", () => {
       await chat.check("2026-12-30");
       const [{ message, brief }] = chat.turns;
       const looks = brief.slice(0, brief.indexOf("Then look up what a public page can tell"));
-      for (const place of [/`gog calendar events --from/, /`npm run --silent todoist -- tasks --filter/, /`npm run --silent memory -- list`/, /`search_emails`/]) assert.match(looks, place);
+      for (const place of [/`gog calendar events --from/, /by one plain word of letters only[^`]+`npm run --silent todoist -- tasks --filter/, /`npm run --silent memory -- list`/, /`search_emails`/]) assert.match(looks, place);
       const commands = [...`${message}\n${brief}`.matchAll(/(?:gog|npm run) [^`\n]+?(?= --json-stdin|`|\n)/g)].map(([command]) => command);
       assert.equal(commands.length, 6);
       const policy = loadCommandPolicy(".");

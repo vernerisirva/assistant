@@ -141,7 +141,7 @@ export function preparationBrief(view, { request, guide, language, today, selfte
     [
       "- Look first, every time and all in one step, at what may settle or change it:",
       "  - their calendar on the days it touches, where both days count: `gog calendar events --from YYYY-MM-DD --to YYYY-MM-DD --all-pages --json`",
-      "  - their tasks about it and on those days, which are written like 4 Jan: `npm run --silent todoist -- tasks --filter 'search: WORD | DD MMM'`",
+      "  - their tasks about it and on those days, by one plain word of letters only, so that no apostrophe ends the quotes, and a day like 4 Jan: `npm run --silent todoist -- tasks --filter 'search: WORD | DD MMM'`",
       "  - what they have said they prefer: `npm run --silent memory -- list`",
       "  - mail about it, with `search_emails`",
       "- Then look up what a public page can tell, such as opening hours, a date, a price, the rules, or whether there is room left. For a small matter one or two pages do. Compare offers only when real money, time or a commitment hangs on it.",
