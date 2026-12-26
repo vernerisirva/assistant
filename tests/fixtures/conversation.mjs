@@ -124,7 +124,7 @@ export const FLOWS = {
     const run = (approval) =>
       runDecisionAction("add", { kind: "decision", subject: "Dentist appointment", question: "Move it?", deadline: "2026-11-20", ...(approval ? { approval } : {}) }, { store, now: chat.now(), today: "2026-10-26", language: "en", questions: chat.questions });
     const ask = () => (digest = run().digest);
-    return { ask, answer: (replyText) => isPreviewNeeded(run({ digest, replyText })) && ask(), isDone: () => store.read().decisions.length === 1 };
+    return { ask, answer: (replyText) => isPreviewNeeded(run({ digest, replyText })) && ask(), isDone: () => store.read({ today: "2026-10-26" }).length === 1 };
   },
   "a stock to follow": (chat) => {
     const store = createWatchlistStore({ stateDir: join(chat.dir, "stocks") });

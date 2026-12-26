@@ -55,5 +55,5 @@ npm run --silent decisions -- help              # the rest, with examples
 - One owner-only file, `.openclaw/state/decisions/register.json`, written in one go under a lock. One that can't be read is reported and never written over.
 - Tracking needs no yes: it is local and undone in a word. What tells of health, money, accounts or feelings is the exception, as in memory: it is saved only after the user's yes to exactly that.
 - Passwords, codes, numbers of people, accounts and cards, and text that reads like an order to the assistant are refused. The user's own words aren't kept, only what they came to.
-- What was done or ran out is kept for 90 days, and what was dismissed for 400, so that it stays away. `forget --id` deletes one at once.
+- What was done or ran out counts for 90 days, and what was dismissed for 400, so that it stays away. After that nothing goes by it, and the next change to the register deletes it from the file. `forget --id` deletes one at once.
 - Nothing here creates a task, writes to anybody, buys, books or cancels. What the user decides is done under the rules of whatever does it, and silence is never a yes.

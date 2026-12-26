@@ -25,6 +25,7 @@ import {
   lastDayOf,
   likeness,
   newDecision,
+  overSince,
   readDecision,
   readText,
   statusOf,
@@ -48,8 +49,8 @@ export function createDecisionStore({ stateDir, lockTimeoutMs }) {
   const dir = join(stateDir, "decisions");
   const path = join(dir, "register.json");
 
-  /** @throws with the code REGISTER_UNREADABLE when there is one and it can't be used */
-  function read() {
+  /** What was written, as it is. @throws with the code REGISTER_UNREADABLE when there is something and it can't be used */
+  function written() {
     if (!existsSync(path) && !isLink(path)) return { version: VERSION, decisions: [] };
     try {
       assertPlainDir(dir, { base: stateDir });
@@ -65,16 +66,16 @@ export function createDecisionStore({ stateDir, lockTimeoutMs }) {
   return {
     dir,
     path,
-    read,
-    /** Hands `work` the records and writes what it returns as `records`, if any, in one go. @returns what `work` returned */
+    /** What there is on that day. What was settled too long ago is gone, also while it still stands in the file. */
+    read: ({ today }) => kept(written().decisions, today),
+    /** Hands `work` what there is, and writes what it returns as `records`, if any, in one go. @returns what `work` returned */
     change(work, { today }) {
       ensurePrivateDir(dir, { base: stateDir });
       return withFileLockSync(
         path,
         () => {
-          const document = read();
-          const result = work(document.decisions);
-          if (result.records) writeFileAtomicSync(path, `${JSON.stringify({ ...document, decisions: kept(result.records, today) }, null, 2)}\n`);
+          const result = work(kept(written().decisions, today));
+          if (result.records) writeFileAtomicSync(path, `${JSON.stringify({ version: VERSION, decisions: kept(result.records, today) }, null, 2)}\n`);
           return result;
         },
         lockTimeoutMs === undefined ? {} : { timeoutMs: lockTimeoutMs },
@@ -91,7 +92,7 @@ export function createDecisionStore({ stateDir, lockTimeoutMs }) {
 function kept(records, today) {
   const isStillKept = (record) => {
     const status = statusOf(record, { today });
-    return !CLOSED.includes(status) || addDays(record.closedOn ?? lastDayOf(record) ?? record.updatedOn, KEPT_DAYS[status]) >= today;
+    return !CLOSED.includes(status) || addDays(overSince(record), KEPT_DAYS[status]) >= today;
   };
   const stay = records.filter(isStillKept);
   // Should something ever add them in a loop. What is open goes last.

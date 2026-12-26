@@ -220,6 +220,8 @@ export function statusOf(record, { today }) {
 }
 
 export const isOpen = (record, { today }) => !CLOSED.includes(statusOf(record, { today }));
+/** The day one that is over was closed, or was open for the last time. */
+export const overSince = (record) => record.closedOn ?? endsOn(record);
 
 /**
  * The last day it is kept open. A choice is gone with its deadline. What somebody else owes the user, and what they chose

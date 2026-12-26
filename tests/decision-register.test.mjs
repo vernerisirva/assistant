@@ -72,6 +72,9 @@ describe("from coming up to being settled", () => {
       const id = await chat.track(without(ERIK, "deadline"));
       assert.equal(await chat.on("2027-04-20").status(id), "waiting_for_information");
       assert.equal(await chat.on("2027-04-26").status(id), "expired");
+      // Its 90 days begin when it ran out.
+      assert.equal(await chat.on("2027-07-24").status(id), "expired");
+      assert.equal((await chat.on("2027-07-25").run(`show --id ${id}`)).status, "not_found");
     }));
 });
 
@@ -409,6 +412,19 @@ describe("the file", () => {
       assert.deepEqual(ids(), [never, next]);
       const last = await chat.on("2028-02-01").track({ ...CHAMPIONSHIP, deadline: "2028-05-31" });
       assert.deepEqual(ids(), [last]);
+    }));
+
+  it("what was settled too long ago is gone at once, whatever the file still holds", () =>
+    withDecisions(async (chat) => {
+      const link = ["contract:ct-1a2b3c4d"];
+      const id = await chat.track({ ...without(INSURANCE, "deadline", "actBy"), links: link });
+      await chat.say(id, "I've already handled it");
+      const again = () => chat.run("add", { ...without(INSURANCE, "deadline", "actBy"), links: link });
+      assert.equal((await chat.on("2027-03-26").run("list --all")).settled.length, 1);
+      assert.equal((await again()).status, "settled");
+      assert.deepEqual((await chat.on("2027-03-27").run("list --all")).settled, []);
+      assert.equal((await chat.run(`show --id ${id}`)).status, "not_found");
+      assert.equal((await again()).status, "tracked");
     }));
 
   it("one is deleted for good when the user asks for that", () =>

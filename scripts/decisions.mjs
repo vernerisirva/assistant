@@ -72,7 +72,7 @@ export async function runDecisionsCli(argv, { root = projectRoot, env, stateDir,
   }
   if (command === "forget") return inLanguage(language(), () => forgetDecision(options.id, { store, today }));
 
-  const { decisions } = store.read();
+  const decisions = store.read({ today });
   if (command === "status") {
     const count = (status) => decisions.filter((record) => statusOf(record, { today }) === status).length;
     return { counts: Object.fromEntries(STATUSES.map((status) => [status, count(status)])), permissionProblems: store.permissionProblems() };
