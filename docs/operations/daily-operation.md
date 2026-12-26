@@ -388,3 +388,17 @@ When an agent's sign-in to its model has expired, its scheduled turns fail and i
 ```
 
 Without the wrapper OpenClaw looks in its own folder, where it knows none of the agents.
+
+### Turns The Agent Takes By Itself
+
+OpenClaw can give the agent of the chat a turn every half hour, day and night, to see whether something is to be done. That is off, because nothing needs it. The chat, scheduled jobs, reminders, the watches of contracts and stocks, approvals, and messages that are sent again all have a way of their own.
+
+It goes by `HEARTBEAT.md` in the agent's workspace: with nothing but comments in it, OpenClaw skips the turn before it calls the model (`empty-heartbeat-file`). What has a reason still wakes the agent: a reminder in the chat, a job that failed, a command that has finished, a restart. Only OpenClaw's note that a background task is done waits for the next message then, and Hilla starts no such tasks. OpenClaw's setting for the interval, `heartbeat.every`, isn't used, because 0 silences those as well.
+
+To give the agent these turns again, write down what it should look at:
+
+```bash
+echo "- See whether anything needs the user today." >> .openclaw/workspace-personal/HEARTBEAT.md
+```
+
+They start within half an hour, without a restart. `render:config` leaves such a line alone, and `npm run doctor` says that the turns are on (`own-turns`). To stop them, take the line out again.

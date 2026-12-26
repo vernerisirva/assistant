@@ -413,15 +413,22 @@ describe("buildOpenClawConfig", () => {
     assert.equal(readFileSync(join(aside, "USER.md"), "utf8"), "Make it yours.\n");
   });
 
-  it("gives an agent the empty file that keeps it from taking turns by itself, and leaves one that is there", () => {
+  it("keeps every agent from taking turns by itself, also where OpenClaw's old text is, and leaves a task that someone wrote", () => {
     const root = createTempProjectRoot();
     const file = join(root, ".openclaw/workspace-personal/HEARTBEAT.md");
-    writeOpenClawConfig(completeEnv, root);
+    const render = () => {
+      writeOpenClawConfig(completeEnv, root);
+      return readFileSync(file, "utf8");
+    };
     // What OpenClaw takes for empty: blank lines, headings and comments.
-    assert.match(readFileSync(file, "utf8"), /^(?:#[^\n]*\n|\n)+$/);
-    writeFileSync(file, "<!-- OpenClaw's own -->\n");
-    writeOpenClawConfig(completeEnv, root);
-    assert.equal(readFileSync(file, "utf8"), "<!-- OpenClaw's own -->\n");
+    const onlyComments = /^(?:#[^\n]*\n|\n)+$/;
+    assert.match(render(), onlyComments);
+    writeFileSync(file, "```markdown\n# Keep this file empty (or with only comments) to skip heartbeat API calls.\n\n# Add tasks below when you want the agent to check something periodically.\n```\n\n## Related\n\n- [Heartbeat config](/gateway/config-agents)\n");
+    assert.match(render(), onlyComments);
+    for (const theirs of ["<!-- OpenClaw's own -->\n", "- Look at the calendar\n"]) {
+      writeFileSync(file, theirs);
+      assert.equal(render(), theirs);
+    }
   });
 
   it("reads the default env file from the project root instead of cwd", () => {
