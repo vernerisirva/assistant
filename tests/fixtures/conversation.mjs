@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApprovalLog, withDecisions } from "../../scripts/lib/approval-log.mjs";
 import { createContractStore, runContractAction } from "../../scripts/lib/contracts.mjs";
+import { createDecisionStore, runDecisionAction } from "../../scripts/lib/decision-register.mjs";
 import { listMemoryEntries, saveMemory, unprotectMemory } from "../../scripts/lib/memory.mjs";
 import { createQuestionLog } from "../../scripts/lib/open-questions.mjs";
 import { listPlaybooks, savePlaybook } from "../../scripts/lib/playbooks.mjs";
@@ -116,6 +117,14 @@ export const FLOWS = {
     const run = (approval) => runContractAction("remove", { id: saved.id, ...(approval ? { approval } : {}) }, { ...context(), questions: chat.questions });
     const ask = () => (digest = run().digest);
     return { ask, answer: (replyText) => isPreviewNeeded(run({ digest, replyText })) && ask(), isDone: () => store.listWithIssues().records.length === 0 };
+  },
+  "a private decision": (chat) => {
+    const store = createDecisionStore({ stateDir: join(chat.dir, "open") });
+    let digest;
+    const run = (approval) =>
+      runDecisionAction("add", { kind: "decision", subject: "Dentist appointment", question: "Move it?", deadline: "2026-11-20", ...(approval ? { approval } : {}) }, { store, now: chat.now(), today: "2026-10-26", language: "en", questions: chat.questions });
+    const ask = () => (digest = run().digest);
+    return { ask, answer: (replyText) => isPreviewNeeded(run({ digest, replyText })) && ask(), isDone: () => store.read().decisions.length === 1 };
   },
   "a stock to follow": (chat) => {
     const store = createWatchlistStore({ stateDir: join(chat.dir, "stocks") });

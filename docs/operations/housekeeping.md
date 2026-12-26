@@ -23,7 +23,7 @@ There is no rule, and so nothing ever goes, for:
 
 - what was said in the chat (`<session>.jsonl` and the ones kept when a session starts afresh);
 - sessions that are in use, however long they have been silent, and Codex's record of the thread each of them goes on with. When OpenClaw's index of an agent's sessions or its store can't be read, all of that agent's records stay;
-- what Hilla keeps for the user: memory, weekly plans, contracts, the stock watch, feedback, the approval log;
+- what Hilla keeps for the user: memory, weekly plans, contracts, open decisions, the stock watch, feedback, the approval log;
 - credentials, the Gateway's own databases and installed plugins;
 - anything outside `.openclaw/`, also behind a link that leads there.
 
