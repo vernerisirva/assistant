@@ -142,11 +142,11 @@ export function newDecision(value, { id, today, language, told = true }) {
   return told ? withTold(record, today) : record;
 }
 
-const isText = (value) => typeof value === "string" && value !== "";
+export const isText = (value) => typeof value === "string" && value !== "";
 const oneOf = (...values) => (value) => values.includes(value);
-const orNull = (fits) => (value) => value === null || fits(value);
-const listOf = (fits) => (value) => Array.isArray(value) && value.every(fits);
-const shaped = (needed, optional = {}) => (value) =>
+export const orNull = (fits) => (value) => value === null || fits(value);
+export const listOf = (fits) => (value) => Array.isArray(value) && value.every(fits);
+export const shaped = (needed, optional = {}) => (value) =>
   isPlainObject(value) && Object.entries(needed).every(([key, fits]) => fits(value[key])) && Object.entries(optional).every(([key, fits]) => value[key] === undefined || fits(value[key]));
 const isAnswer = shaped({ kind: oneOf(...ANSWERS), on: isIsoDate }, { until: isIsoDate, choice: isText });
 const isWhole = shaped({

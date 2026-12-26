@@ -363,7 +363,10 @@ describe("what is kept about it", () => {
   it("is put aside when it can't be read, and the check goes on", () =>
     withDecisions(async (chat) => {
       await chat.track(CHAMPIONSHIP);
-      for (const damaged of ["{", "[]", JSON.stringify({ version: 1, shadow: { matters: { a: null }, days: [] }, live: { matters: {}, days: [] } })]) {
+      const whole = { version: 1, shadow: { matters: {}, days: [] }, live: { matters: {}, days: [] } };
+      const matters = [null, {}, { on: [] }, { on: ["soon"] }, { on: "2026-12-29" }].map((told) => ({ ...whole, shadow: { matters: { "dc-1": told }, days: [] } }));
+      const days = [null, {}, { on: "2026-12-29" }, { on: "2026-12-29", text: null, told: [null], held: [] }, { on: 5, text: null, told: [], held: [] }].map((day) => ({ ...whole, live: { matters: {}, days: [day] } }));
+      for (const damaged of ["{", "[]", "null", ...[{ ...whole, version: 2 }, { version: 1 }, { ...whole, shadow: { days: [] } }, ...matters, ...days].map((notes) => JSON.stringify(notes))]) {
         writeFileSync(join(chat.stateDir, "decisions/check.json"), damaged);
         assert.equal((await chat.check("2026-12-30")).reasons.length, 1, damaged);
         assert.equal(readFileSync(join(chat.stateDir, "decisions/check.json.damaged"), "utf8"), damaged);

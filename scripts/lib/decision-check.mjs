@@ -15,10 +15,10 @@
  */
 import { readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { addDays, daysBetween } from "./contract-dates.mjs";
+import { addDays, daysBetween, isIsoDate } from "./contract-dates.mjs";
 import { ensurePrivateDir } from "./contracts.mjs";
 import { deadlineText } from "./date-words.mjs";
-import { factsOf, holdsFor, lastDayOf, likeness, usualReview } from "./decision-record.mjs";
+import { factsOf, holdsFor, isText, lastDayOf, likeness, listOf, orNull, shaped, usualReview } from "./decision-record.mjs";
 import { sentence } from "./decision-view.mjs";
 import { maskCredentialShapes } from "./redact.mjs";
 import { NOTICE_LIMITS, buildRoutineNotice } from "./routine-notice.mjs";
@@ -293,7 +293,11 @@ export function createCheckMemory({ stateDir, mode }) {
   };
 }
 const emptyNotes = () => ({ matters: {}, days: [] });
-const isNotes = (notes) => Boolean(notes?.matters) && typeof notes.matters === "object" && Object.values(notes.matters).every(({ on }) => Array.isArray(on) && on.length > 0) && Array.isArray(notes.days);
+const isTold = shaped({ on: (days) => days?.length > 0 && listOf(isIsoDate)(days) }, { facts: isText });
+const isNotes = shaped({
+  matters: (matters) => shaped({})(matters) && Object.values(matters).every(isTold),
+  days: listOf(shaped({ on: isIsoDate, text: orNull(isText), told: listOf(shaped({ id: isText, reason: isText })), held: listOf(shaped({ id: isText, why: isText })) })),
+});
 
 /** The last message of the past week, `{ on, text }`, or null: the chat doesn't see what a scheduled job sends. */
 export const lastMessage = ({ days }, { today }) => days.findLast(({ on, text }) => text && addDays(on, 7) >= today) ?? null;
