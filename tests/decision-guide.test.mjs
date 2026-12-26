@@ -64,7 +64,7 @@ describe("the guide for open decisions", () => {
     for (const kind of KINDS) assert.ok(guide.includes(`- \`${kind}\`: `), kind);
     assert.match(guide, /Not a task \(it goes in Todoist\), news \(it goes in the reply\), a yes that some helper needs \(it asks itself\), or anything the list has already, such as a contract, a stock, the weekly plan or a clash in the calendar/);
     assert.match(guide, /and what a scheduled review asked them\. What couldn't be read is named in it/);
-    assert.match(guide, /With the first answer to it, name what it is about, in two to five words of their language: `"subject": "Club championship"`/);
+    assert.match(guide, /With the first answer to it, name what it is about, in at most five words of their language: `"subject": "Club championship"`/);
     assert.match(guide, /ask with a recommendation, not with an open question/);
     assert.match(guide, /For a small choice take the sensible default, say which, and go on without research/);
     assert.match(guide, /Ask only for what would change the advice, in one question\. Until they answer, go on with what doesn't depend on it/);
