@@ -135,7 +135,18 @@ npm run --silent pending             # the same as JSON: items, notes, checked a
 npm run --silent pending -- --answered --text   # what you agreed to and declined in the last 90 days
 ```
 
-It covers a weekly plan awaiting review, a change to an applied plan that waits for approval, and a running focus session. An unreadable source shows up under `unavailable`, not as an empty list.
+It covers a weekly plan awaiting review, a change to an applied plan that waits for approval, the open decisions Hilla keeps track of, and a running focus session. An unreadable source shows up under `unavailable`, not as an empty list.
+
+### Open Decisions
+
+What you have to choose or wait for, kept until it is settled:
+
+```bash
+npm run --silent decisions -- list      # what is open (--week, --waiting, --all)
+npm run --silent decisions -- status    # counts and permissions, without what they are about
+```
+
+The list also has what is kept elsewhere: contracts within two months of a deadline, the weekly plan, an offer to the holders of a followed stock, something you approved in Todoist that failed, and clashes in the calendar. What can't be read now is named. How it works: [`docs/setup/decisions.md`](../setup/decisions.md).
 
 ## Capabilities
 

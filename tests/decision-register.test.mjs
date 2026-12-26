@@ -317,6 +317,14 @@ describe("the same thing from two sides", () => {
     assert.ok(!same(["Car insurance", "2027-02-15"], ["Car insurance", "2028-02-15"]));
   });
 
+  it("small words don't make two matters one, in any of the three languages", () =>
+    withDecisions(async (chat) => {
+      for (const [one, other] of [["Boka bord för Anna", "Boka hotell för Anna"], ["Lahja Annalle ennen sekä jälkeen", "Kukat Annalle ennen sekä jälkeen"], ["Table for Anna before the party", "Taxi for Anna before the party"]]) {
+        const [first, second] = [await chat.track({ kind: "decision", subject: one, question: "Which?" }), await chat.track({ kind: "decision", subject: other, question: "Which?" })];
+        assert.notEqual(first, second);
+      }
+    }));
+
   it("two that fit the user's words are asked about", () =>
     withDecisions(async (chat) => {
       await chat.track(INSURANCE);

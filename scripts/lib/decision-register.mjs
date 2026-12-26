@@ -19,6 +19,7 @@ import {
   applyOutcome,
   backOn,
   changedFacts,
+  holdsFor,
   isDecision,
   isOpen,
   isSameMatter,
@@ -59,7 +60,7 @@ export function createDecisionStore({ stateDir, lockTimeoutMs }) {
       if (document?.version !== VERSION || !Array.isArray(document.decisions) || !document.decisions.every(isDecision)) throw new Error("not a register");
       return document;
     } catch {
-      throw Object.assign(new Error("The register of open decisions can't be read, so nothing in it was changed or left out silently. Run npm run doctor."), { code: "REGISTER_UNREADABLE" });
+      throw Object.assign(new Error("The register of open decisions can't be read, so nothing in it was changed. docs/setup/decisions.md says where it is and what to do."), { code: "REGISTER_UNREADABLE" });
     }
   }
 
@@ -104,22 +105,26 @@ function kept(records, today) {
 /**
  * @param action one of `DECISION_ACTIONS`
  * @param input what the assistant handed in
+ * @param elsewhere the matters that have a record of their own (decision-sources.mjs), for what is said about one of them
+ * @param contractAbout tells which contract in the register a name means, if any
  * @param questions where a question for a yes is noted (open-questions.mjs)
  * @param reminds whether Hilla brings a decision up by itself. While it doesn't, no reply promises that
  * @returns `{ ok, status, … }`, with a `telegramText` for the user, in the language of now, where there is one
  */
-export function runDecisionAction(action, input, { store, now, today, language, questions, reminds = false }) {
+export function runDecisionAction(action, input, { store, now, today, language, questions, elsewhere = [], contractAbout = () => null, reminds = false }) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return invalid("a JSON object is needed");
-  const context = { now, today, language, questions, reminds };
+  const context = { now, today, language, questions, elsewhere, contractAbout, reminds };
   return withoutRecords(store.change((records) => ACTIONS[action](input, records, context), { today }));
 }
 const withoutRecords = ({ records, ...result }) => result;
 const invalid = (...problems) => ({ ok: false, status: "invalid", problems });
 
 const ACTIONS = {
-  add({ approval, told = true, ...input }, records, { now, today, language, questions }) {
+  add({ approval, told = true, ...input }, records, { now, today, language, questions, contractAbout }) {
     const { value, problems } = readDecision(input, { today });
     if (problems) return invalid(...problems);
+    const contract = contractAbout(value.subject);
+    if (contract) return { ok: false, status: "kept_elsewhere", keptBy: "contract-renewals", message: `${contract.name} (${contract.id}) is in the contract register, which has its deadlines: follow the contract-renewals skill. If this is about something else, name it so that the two can be told apart.` };
     const record = newDecision(value, { id: newId(records), today, language, told: told !== false });
     const same = alike(records, record, { today });
     if (same && isOpen(same, { today })) return { ok: false, status: "already_tracked", decision: viewOf(same, { today }), message: "This is tracked already. Use update with its id for what is new, and don't raise it as a new matter. If it is another one, name it so that the two can be told apart." };
@@ -146,12 +151,12 @@ const ACTIONS = {
     return { ok: true, status: "updated", records: replaced(records, saved), changed, decision: viewOf(saved, { today }), ...(changed.length > 0 ? { message: WHEN_CHANGED[record.state] } : {}) };
   },
 
-  answer({ id, target, replyText, answer: given, until, choice, ...extra }, records, { today, reminds }) {
+  answer({ id, target, replyText, answer: given, until, choice, ...extra }, records, { today, language, elsewhere, reminds }) {
     if (Object.keys(extra).length > 0) return invalid(`unknown: ${Object.keys(extra).join(", ")}. It takes id or target, replyText, and where their words don't say it answer, until and choice`);
     if (typeof replyText !== "string" || !replyText.trim()) return invalid("replyText: the user's exact words");
     if (given !== undefined && !ANSWERS.includes(given)) return invalid(`answer: ${ANSWERS.join(", ")}`);
     if (until !== undefined && !(isIsoDate(until) && until > today)) return invalid("until: a day after today, YYYY-MM-DD");
-    const { record, refusal } = findDecision(records, { id, target }, { today });
+    const { record, refusal } = findMatter(records, { id, target }, { today, language, elsewhere });
     if (refusal) return refusal;
     const chosen = choice === undefined ? { text: null } : noteOn(record, choice, LIMITS.choice);
     if (chosen.problem) return invalid(`choice: ${chosen.problem}`);
@@ -166,10 +171,10 @@ const ACTIONS = {
     return { ok: true, status: statusOf(next, { today }), answer, records: replaced(records, next), decision: viewOf(next, { today }), telegramText: answerText(answer, next, { today, note, reminds, before: record }) };
   },
 
-  outcome({ id, target, result, how, ...extra }, records, { today }) {
+  outcome({ id, target, result, how, ...extra }, records, { today, language, elsewhere }) {
     if (Object.keys(extra).length > 0) return invalid(`unknown: ${Object.keys(extra).join(", ")}. It takes id or target, result and how`);
     if (!["done", "failed", "unknown"].includes(result)) return invalid("result: done, failed or unknown");
-    const { record, refusal } = findDecision(records, { id, target }, { today });
+    const { record, refusal } = findMatter(records, { id, target }, { today, language, elsewhere });
     if (refusal) return refusal;
     if (!isOpen(record, { today })) return { ok: false, status: "closed", decision: viewOf(record, { today }), message: "It is closed already, so there is nothing to record." };
     const { text, problem } = noteOn(record, how, LIMITS.how);
@@ -210,7 +215,22 @@ export const forgetDecision = (id, { store, today }) =>
     }, { today }),
   );
 
-const replaced = (records, next) => records.map((record) => (record.id === next.id ? next : record));
+const replaced = (records, next) => (records.some(({ id }) => id === next.id) ? records.map((record) => (record.id === next.id ? next : record)) : [...records, next]);
+
+/** The one they mean, also when it is a matter from elsewhere. One that another skill keeps is refused, with its name. */
+function findMatter(records, { id, target }, { today, language, elsewhere }) {
+  const matter = elsewhere.find((each) => each.id === id);
+  if (matter?.keptBy) return { refusal: { ok: false, status: "kept_elsewhere", keptBy: matter.keptBy, message: `${matter.subject} has its record there: follow ${matter.keptBy} for this.` } };
+  return matter ? { record: recordFor(matter, records, { today, language }) } : findDecision(records, { id, target }, { today });
+}
+
+/** The record that holds what is said about a matter from elsewhere: the one there is, or a new one. */
+function recordFor({ id, deadline, asRecord }, records, { today, language }) {
+  const known = records.find(({ links }) => links.includes(id));
+  if (known) return { ...known, deadline, ...(holdsFor(known, { deadline }) ? {} : { state: "open", restsUntil: null, closedOn: null, outcome: null }) };
+  const { value } = readDecision({ kind: "decision", ...asRecord, deadline, links: [id] }, { today });
+  return newDecision(value, { id: newId(records), today, language });
+}
 
 function newId(records) {
   for (;;) {

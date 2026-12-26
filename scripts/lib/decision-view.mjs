@@ -8,17 +8,20 @@ import { dayText, deadlineText } from "./date-words.mjs";
 import { lastDayOf } from "./decision-record.mjs";
 import { t } from "./wording.mjs";
 
-/** What waits for the user to choose. */
 const FOR_THE_USER = ["ready", "waiting_for_response", "researching"];
+/** Whether it waits for the user to choose. */
+export const needsTheUser = ({ status }) => FOR_THE_USER.includes(status);
 const WEEK_DAYS = 7;
 const MOST_SHOWN = 12;
 
 const dayOf = (day) => deadlineText({ day }, { withYear: false });
 const sentence = (text) => (/[.!?…]$/.test(text) ? text : `${text}.`);
-const bySoonest = (a, b) => (lastDayOf(a) ?? "9999").localeCompare(lastDayOf(b) ?? "9999") || a.subject.localeCompare(b.subject);
+/** The day it is about: its last one, or without one the day to come back to it. */
+const dueOn = (view) => lastDayOf(view) ?? view.backOn ?? "9999";
+const bySoonest = (a, b) => dueOn(a).localeCompare(dueOn(b)) || a.subject.localeCompare(b.subject);
 
 /** Those that need the user within a week: their last day is that near, or it is time to come back to them. */
-export const thisWeek = (views, { today }) => views.filter((view) => FOR_THE_USER.includes(view.status) && [lastDayOf(view), view.backOn].some((day) => day && day <= addDays(today, WEEK_DAYS)));
+export const thisWeek = (views, { today }) => views.filter((view) => needsTheUser(view) && [lastDayOf(view), view.backOn].some((day) => day && day <= addDays(today, WEEK_DAYS)));
 
 /**
  * @param views what `viewOf` gives of each that is open
@@ -55,7 +58,10 @@ function bullets(views, lineOf) {
   return views.length > MOST_SHOWN ? [...shown, t`And ${views.length - MOST_SHOWN} more.`] : shown;
 }
 
-function openLine(view) {
+/** One that waits for the user, in a line: what it is, what to choose, by when, and what Hilla recommends. */
+export function openLine(view) {
+  // One from elsewhere comes with its own words.
+  if (view.line) return view.line;
   const last = lastDayOf(view);
   return [
     `${view.subject}: ${sentence(view.question)}`,
