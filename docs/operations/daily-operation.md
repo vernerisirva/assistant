@@ -148,6 +148,12 @@ npm run --silent decisions -- status    # counts and permissions, without what t
 
 The list also has what is kept elsewhere: contracts within two months of a deadline, the weekly plan, an offer to the holders of a followed stock, something you approved in Todoist that failed, and clashes in the calendar. What can't be read now is named. How it works: [`docs/setup/decisions.md`](../setup/decisions.md).
 
+Every morning at 08:40 the job `Assistant decisions: daily check` looks, without a model, whether there is a reason to bring one of them up. You haven't allowed such messages, so it sends nothing and only notes what it would have said:
+
+```bash
+npm run --silent decisions -- check-log   # what it would have said in the last five weeks, and what it held back
+```
+
 ## Capabilities
 
 See what Hilla tells the user it can do. The list comes from the registry in `scripts/lib/capabilities.mjs`, and the command is read-only:

@@ -142,11 +142,11 @@ export function newDecision(value, { id, today, language, told = true }) {
   return told ? withTold(record, today) : record;
 }
 
-const isText = (value) => typeof value === "string" && value !== "";
+export const isText = (value) => typeof value === "string" && value !== "";
 const oneOf = (...values) => (value) => values.includes(value);
-const orNull = (fits) => (value) => value === null || fits(value);
-const listOf = (fits) => (value) => Array.isArray(value) && value.every(fits);
-const shaped = (needed, optional = {}) => (value) =>
+export const orNull = (fits) => (value) => value === null || fits(value);
+export const listOf = (fits) => (value) => Array.isArray(value) && value.every(fits);
+export const shaped = (needed, optional = {}) => (value) =>
   isPlainObject(value) && Object.entries(needed).every(([key, fits]) => fits(value[key])) && Object.entries(optional).every(([key, fits]) => value[key] === undefined || fits(value[key]));
 const isAnswer = shaped({ kind: oneOf(...ANSWERS), on: isIsoDate }, { until: isIsoDate, choice: isText });
 const isWhole = shaped({
@@ -171,7 +171,7 @@ const isWhole = shaped({
   answer: orNull(isAnswer),
   history: listOf(isAnswer),
   outcome: orNull(shaped({ result: oneOf("done", "failed", "unknown"), how: isText, on: isIsoDate })),
-  told: orNull(shaped({ on: isIsoDate, facts: isText })),
+  told: orNull(shaped({ on: isIsoDate, facts: isText }, { advice: orNull(isText), lastDay: orNull(isIsoDate) })),
   identifiedOn: isIsoDate,
   updatedOn: isIsoDate,
   closedOn: orNull(isIsoDate),
@@ -180,8 +180,8 @@ const isWhole = shaped({
 export const isDecision = (entry) =>
   isWhole(entry) && (entry.kind === "commitment" ? entry.waitingFor : entry.question) !== null && (entry.closedOn !== null) === ["completed", "dismissed"].includes(entry.state);
 
-/** A record with the user told of it as it is now. */
-export const withTold = (record, today) => ({ ...record, told: { on: today, facts: factsOf(record) } });
+/** A record with the user told of it as it is now. The advice and the last day they heard stay with it, to say later what is new. */
+export const withTold = (record, today) => ({ ...record, told: { on: today, facts: factsOf(record), advice: record.recommendation?.choice ?? null, lastDay: lastDayOf(record) } });
 
 /** One line of text as it may be kept: no credential, no number of a person or an account, nothing that reads like an order to the assistant, no link. */
 export function readText(value, max) {

@@ -197,7 +197,19 @@
     "neverStored": ["passwords-or-codes", "identity-account-or-card-numbers", "the-users-exact-words", "instruction-like-text"],
     "keptDaysWhenSettled": { "completed": 90, "expired": 90, "dismissed": 400 },
     "silenceIs": "never-approval",
-    "neverDoes": ["act-on-a-decision", "create-todoist-tasks", "write-calendar", "send-messages", "purchase-or-pay", "book-or-cancel"]
+    "neverDoes": ["act-on-a-decision", "create-todoist-tasks", "write-calendar", "write-to-anybody-but-the-user", "purchase-or-pay", "book-or-cancel"]
+  },
+  "decisionReminders": {
+    "enabled": false,
+    "switchedOnBy": "the-users-explicit-yes-then-enabled-true-here-and-decisions-check-install",
+    "whileOff": "the-daily-check-notes-what-it-would-have-sent-and-has-no-delivery",
+    "job": "Assistant decisions: daily check",
+    "deterministic": true,
+    "speaksWhen": ["the-user-wanted-to-come-back-today", "the-last-day-is-near", "advice-they-got-no-longer-holds", "an-answer-they-wait-for-is-late", "something-approved-failed", "two-accepted-events-clash"],
+    "staysSilentWhen": ["another-watch-writes-about-it", "it-comes-up-in-todoist-in-time", "they-heard-of-it-twice-without-answering", "it-rests-or-is-settled"],
+    "atMost": { "messagesPerDay": 1, "timesPerMatterWithoutAnAnswer": 2 },
+    "quietHours": "silent-and-looked-at-anew-in-the-morning",
+    "neverDoes": ["act-on-a-decision", "ask-for-an-approval", "create-todoist-tasks", "contact-anyone"]
   },
   "contractRegister": {
     "storage": "private-local-register",

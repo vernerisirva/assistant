@@ -99,6 +99,12 @@
     "jobTimeoutSeconds": 1800,
     "purpose": "Every morning, check the contracts the user asked Hilla to watch and message them before the earliest action deadline (a notice deadline, a discount or price guarantee ending, a binding period or the renewal), once with current public offers compared. No model unless research is due; it never changes a contract."
   },
+  "decisionCheck": {
+    "id": "decision-check",
+    "time": "08:40",
+    "jobTimeoutSeconds": 120,
+    "purpose": "Every morning, look for a reason to bring up an open decision: the user wanted to come back to it today, its last day is near, the advice they got no longer holds, somebody's answer is late, something they approved failed, or two events clash. No model. Until decisionReminders in config/approval-policy.json is switched on, it sends nothing and notes what it would have sent."
+  },
   "stockWatch": {
     "id": "stock-watch",
     "minute": 7,

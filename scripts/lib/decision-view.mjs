@@ -15,7 +15,7 @@ const WEEK_DAYS = 7;
 const MOST_SHOWN = 12;
 
 const dayOf = (day) => deadlineText({ day }, { withYear: false });
-const sentence = (text) => (/[.!?…]$/.test(text) ? text : `${text}.`);
+export const sentence = (text) => (/[.!?…]$/.test(text) ? text : `${text}.`);
 /** The day it is about: its last one, or without one the day to come back to it. */
 const dueOn = (view) => lastDayOf(view) ?? view.backOn ?? "9999";
 const bySoonest = (a, b) => dueOn(a).localeCompare(dueOn(b)) || a.subject.localeCompare(b.subject);
