@@ -220,6 +220,7 @@ const ACTIONS = {
     if (problems) return invalid(...problems);
     const last = lastDayOf(record);
     if (last && value.actBy !== undefined && !(value.actBy <= last)) return invalid(`actBy: ${last} is the last day to act as it is noted, and only an earlier one can take its place; leave it out otherwise`);
+    if (value.recommendation && !value.evidence?.some(({ basis }) => basis === "verified")) return invalid("evidence: advice has to rest on something you read at its source, so at least one that is verified: the calendar, a mail, a task or a page. Look there first; when there is nothing to read about it, hand in only what is missing");
     if (!value.recommendation && value.missing.length === 0) return invalid("recommendation: the choice you advise, and why; or, when you can't advise, missing: what one would have to know");
     if (privateReason(...textsOf(value))) return invalid("it tells something private, which isn't kept without the user's yes; say it without that");
     return { ok: true, status: "prepared", records: replaced(records, { ...record, ...value, updatedOn: today }) };
