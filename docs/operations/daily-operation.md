@@ -389,6 +389,19 @@ When an agent's sign-in to its model has expired, its scheduled turns fail and i
 
 Without the wrapper OpenClaw looks in its own folder, where it knows none of the agents.
 
+### Not Announced On The Local Network
+
+OpenClaw can announce the Gateway on the local network (Bonjour), so that its phone and Mac apps find it. Every device there can then see that OpenClaw runs on this Mac, and the Mac's name. That is off, because nothing needs it: Hilla uses none of those apps, and the Gateway takes connections from this Mac only. Telegram connects from here to the outside, and the scheduled jobs and all commands use the address `ws://127.0.0.1:18789`.
+
+`discovery.mdns.mode` in `scripts/render-openclaw-config.mjs` says so, for Hilla's Gateway alone. Other OpenClaw installations and what macOS itself announces have nothing to do with it. To bring the announcement back:
+
+```bash
+sed -i '' '/mdns: {/,/}/ s/"off"/"minimal"/' scripts/render-openclaw-config.mjs
+npm run render:config
+```
+
+The Gateway notices the change and restarts by itself; it waits up to five minutes for running turns to end. `dns-sd -B _openclaw-gw._tcp` lists what is announced on the network, until Ctrl-C.
+
 ### Turns The Agent Takes By Itself
 
 OpenClaw can give the agent of the chat a turn every half hour, day and night, to see whether something is to be done. That is off, because nothing needs it. The chat, scheduled jobs, reminders, the watches of contracts and stocks, approvals, and messages that are sent again all have a way of their own.
