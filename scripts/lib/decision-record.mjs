@@ -29,8 +29,12 @@ export const STATUSES = Object.freeze([
 ]);
 export const CLOSED = Object.freeze(["completed", "dismissed", "expired"]);
 export const DECISION_ID = /^dc-[0-9a-f]{8}$/;
-/** What a decision is about when that has a record of its own, by kind and id. */
-const LINK = /^(?:contract|stock|todoist|event|plan|trip):[\w@.:-]{1,120}$/;
+/** What a decision is about when that has a record of its own, by kind and id. The last two are matters from decision-sources.mjs. */
+const LINK = /^(?:contract|stock|todoist|event|plan|trip|clash|approval):[\w@.:-]{1,120}$/;
+/** Whether it only holds the user's answer to a matter from there. Whether that is still open, only its source knows. */
+export const isAnswerOnly = ({ links }) => links.some((link) => /^(?:clash|approval):/.test(link));
+/** Whether that answer is about the matter as it is now. A clash that comes back each week is a new one each time, unless it was never to be brought up again. */
+export const holdsFor = (record, { deadline }) => record.state === "dismissed" || !(deadline > record.deadline);
 export const LIMITS = Object.freeze({
   // In characters.
   ...{ subject: 80, question: 200, option: 60, note: 160, choice: 160, why: 240, ifNothing: 200, missing: 120, who: 60, what: 120, evidence: 200, source: 80, url: 300, how: 160 },
@@ -320,7 +324,7 @@ export function applyOutcome(record, { result, how }, { today }) {
 
 // --- Whether two are about the same thing -------------------------------------------
 
-const SMALL_WORDS = new Set("the and for from with that this your our about before after until och att den det som för från med till efter före innan om sekä että joka tämä ennen jälkeen kanssa".split(" "));
+const SMALL_WORDS = new Set("the and for from with that this your our about before after until och att den det som för från med till efter före innan om sekä että joka tämä ennen jälkeen kanssa".split(" ").map(comparableText));
 const wordsOf = (text) => [...new Set((comparableText(text).match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter((word) => !SMALL_WORDS.has(word)))];
 
 /** How much two subjects say the same: 1 when every word of the shorter one is in the other, in any form of it. */

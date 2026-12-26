@@ -209,7 +209,7 @@ A project named for the session (`I'm working on my thesis`) stays in the conver
 
 ## Pending Actions View
 
-`npm run --silent pending` is read-only. It reads the weekly plan store and the focus record (with `--answered` the log of decisions instead), and writes, locks, and creates nothing. It lists a weekly plan awaiting review, a change to an applied plan that waits for approval or was cut off, and a running focus session. Stored payloads, ids, and secret-shaped text never appear. A source that cannot be read is reported as unchecked, never as "nothing pending". Approving, changing, or cancelling an item still goes through that item's own flow. Other approval prompts asked in chat are not stored, so the view cannot list them. The policy entry is `pendingActions` in `config/approval-policy.json`.
+`npm run --silent pending` is read-only. It reads the weekly plan store, the register of open decisions and the focus record (with `--answered` the log of decisions instead), and writes, locks, and creates nothing. It lists a weekly plan awaiting review, a change to an applied plan that waits for approval or was cut off, what the user has to decide, and a running focus session. Stored payloads, ids, and secret-shaped text never appear. A source that cannot be read is reported as unchecked, never as "nothing pending". Approving, changing, or cancelling an item still goes through that item's own flow. Other approval prompts asked in chat are not stored, so the view cannot list them. The policy entry is `pendingActions` in `config/approval-policy.json`.
 
 ## Capability Help
 
@@ -247,6 +247,8 @@ The watch stops sending when the user turns a contract's watch off, when its job
 ## Open Decisions
 
 The register of open decisions keeps what the user has to choose or waits for, and what they answered, in one owner-only file. It is asked for by the user (2026-12-26) and recorded as `decisionRegister` in `config/approval-policy.json`. Writing in it needs no yes, because it is local, changes nothing outside and is undone in a word. A matter that tells of the user's health, money, accounts or feelings is saved only after their yes to exactly that, under the rules for sensitive memory.
+
+The overview of what is open also reads what has a record of its own: the contract register, the weekly plan, the alerts about followed stocks, the log of decisions, and the user's calendar for the next two weeks. It copies nothing from them. The calendar is read with `gog`, limited to that one reading command, and when a matter is tracked, the titles of the user's open Todoist tasks are compared with it. Both are only read. What the user answers about a clash in the calendar is kept without what the events are called.
 
 An answer changes only whether and when Hilla comes back to a matter. It approves nothing: what the user decides is done by the helper that does such things, with that helper's own question. Silence, a passed deadline or a decision that was put off is never a yes to anything. Details: `docs/setup/decisions.md`.
 

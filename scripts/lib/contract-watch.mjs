@@ -416,6 +416,26 @@ function recommendationReminder(record, research, { today }) {
   return formatRecommendation(record, research.comparison, { from: when });
 }
 
+const priceLine = ({ currentPrice, nextPrice }) => (currentPrice ? (nextPrice ? t`You pay ${formatPrice(currentPrice)}, then ${formatPrice(nextPrice)}.` : t`You pay ${formatPrice(currentPrice)}.`) : null);
+
+/**
+ * The next deadline as something the user has to decide, for the overview of their open decisions (decision-sources.mjs).
+ * @returns `{ date, daysLeft, restsUntil, text }`, or null when there is none or they have answered for this one
+ */
+export function openDeadline(record, state, { today }) {
+  const deadline = record.status === "active" ? earliestActionDeadline(record, { today }) : null;
+  if (!deadline) return null;
+  const cycle = state?.cycle?.key === `${deadline.kind}:${deadline.date}` ? state.cycle : null;
+  if (cycle?.resolution) return null;
+  const daysLeft = daysBetween(today, deadline.date);
+  return {
+    date: deadline.date,
+    daysLeft,
+    restsUntil: cycle?.snoozedUntil > today ? cycle.snoozedUntil : null,
+    text: sentences(deadlineSentence(record, deadline, daysLeft, { today }), recommendationReminder(record, state?.research, { today }) ?? priceLine(record)),
+  };
+}
+
 /** The alert text for one event. Every value comes from the record, the watch state or a checked comparison. */
 export function renderAlert(record, { cycle, deadline, event, research, researchFailed }, { today }) {
   const name = describeContractName(record);
@@ -465,7 +485,7 @@ export function renderAlert(record, { cycle, deadline, event, research, research
     else if (researchFailed || event.research === "exhausted") lines.push(t`I couldn't check current offers this time, so there's no comparison.`);
     const reminder = recommendationReminder(record, research, { today });
     if (reminder) lines.push(reminder);
-    if (record.currentPrice && !reminder) lines.push(record.nextPrice ? t`You pay ${formatPrice(record.currentPrice)}, then ${formatPrice(record.nextPrice)}.` : t`You pay ${formatPrice(record.currentPrice)}.`);
+    if (record.currentPrice && !reminder) lines.push(priceLine(record));
   }
   lines.push("", replyHint(deadline, { today }));
   return lines.join("\n");

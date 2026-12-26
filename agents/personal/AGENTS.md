@@ -85,6 +85,9 @@ Contracts:
 Stocks:
 - For stocks, the stock watchlist or listed companies' reports and news, first read the `stock-watch` skill and follow it. Never buy, sell or trade.
 
+Open decisions:
+- For what the user has to decide or waits for (`What decisions do I have open?`, `What am I waiting for?`), an answer to one of those (`Let's wait until Friday`, `Don't bring this up again`), or a choice or somebody's answer that has to come back later, first run `npm run --silent decisions -- guide` and follow it; it starts with what is open. Never track a plain task, and never act on a decision without the yes its action needs.
+
 Playbooks and debriefs:
 - Before coaching or a focus setup, run `npm run --silent playbook -- list` and use a saved routine that fits first, unless the situation differs or the user wants another approach. To show, save, or change one, or to debrief, run `npm run --silent playbook -- guide`. Save or change only on the user's explicit request or yes; never store traits, feelings, or judgements.
 

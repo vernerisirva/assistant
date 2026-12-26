@@ -126,7 +126,7 @@
   },
   "pendingActions": {
     "readOnly": true,
-    "sources": ["weekly-plan", "focus"],
+    "sources": ["weekly-plan", "decisions", "focus"],
     "neverIncludes": [
       "todoist-tasks",
       "recommendations",

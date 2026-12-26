@@ -7,7 +7,8 @@
  * deadline, one waiting for an explicit OK, one held for a change the user
  * asked for (with the plan's question, if any), one whose tasks couldn't be
  * created, an older one waiting for golf answers, or a change to an applied
- * plan that waits for approval, and the focus record gives a running session.
+ * plan that waits for approval, the register of open decisions gives those that
+ * need the user, and the focus record gives a running session.
  * Other approval prompts and clarifying questions asked in chat are not stored
  * anywhere, so this view cannot list them and says so. Recommendations,
  * Todoist tasks, and memory are not pending actions and are never read here.
@@ -18,6 +19,9 @@
  *
  * Read-only: no provider writes, locks, renames, or creates anything.
  */
+import { isAnswerOnly, lastDayOf } from "./decision-record.mjs";
+import { createDecisionStore, viewOf } from "./decision-register.mjs";
+import { needsTheUser, openLine } from "./decision-view.mjs";
 import { formatFocusStatus, isFocusSessionCurrent, readFocusSession, resolveFocusSessionPath } from "./focus.mjs";
 import { redactSensitiveText } from "./redact.mjs";
 import { localDateInTimeZone } from "./routine-skips.mjs";
@@ -27,7 +31,7 @@ import { describeOpenReconciliation, openReconciliations } from "./weekly-plan-r
 import { createWeeklyPlanStore, describeDelay } from "./weekly-plan-store.mjs";
 import { inLanguage, retell, retellIfOurs, t } from "./wording.mjs";
 
-const TYPE_ORDER = Object.freeze(["weekly_plan", "focus_session"]);
+const TYPE_ORDER = Object.freeze(["weekly_plan", "decision", "focus_session"]);
 
 // The words here are the user's own, such as a focus topic, so what follows "password" or "token" is masked too, and a shorter hex value.
 const secretWordsPattern = /\b[A-Fa-f0-9]{32,}\b|\b(?:password|passcode|passwd|token|secret|api[_ -]?key|bearer)\b\s*[:=]?\s*\S+/gi;
@@ -104,7 +108,7 @@ export const weeklyPlanPendingProvider = Object.freeze({
         items.push({
           type: "weekly_plan",
           source: "weekly-plan",
-          summary: `Weekly plan for ${week} (v${plan.currentVersion})`,
+          summary: t`Weekly plan for ${week} (v${plan.currentVersion})`,
           detail: delay ? `It ${delay.text}` : `Its tasks are created automatically at ${formatLocalDateTime(plan.reviewDeadline, timezone)} unless you change or cancel it.`,
           since: plan.displayedAt,
           deadline: plan.reviewDeadline,
@@ -150,6 +154,21 @@ export const weeklyPlanPendingProvider = Object.freeze({
   },
 });
 
+/** What the user has to choose, of what is kept track of; what Hilla would choose is in the list of open decisions, as is what has a record elsewhere. */
+export const decisionsPendingProvider = Object.freeze({
+  id: "decisions",
+  label: "your open decisions",
+  read({ stateDir, now, timezone }) {
+    const today = localDateInTimeZone(now, timezone);
+    const open = createDecisionStore({ stateDir }).read({ today }).map((record) => viewOf(record, { today })).filter((view) => needsTheUser(view) && !isAnswerOnly(view));
+    return {
+      items: open.map((view) => ({ type: "decision", source: "decisions", summary: openLine({ ...view, recommendation: null }), detail: null, since: view.identifiedOn, deadline: lastDayOf(view), requiredAction: null })),
+      notes: [],
+      issues: [],
+    };
+  },
+});
+
 /** A focus session that is running or past its planned end. */
 export const focusPendingProvider = Object.freeze({
   id: "focus",
@@ -182,7 +201,7 @@ export const focusPendingProvider = Object.freeze({
   },
 });
 
-export const PENDING_PROVIDERS = Object.freeze([weeklyPlanPendingProvider, focusPendingProvider]);
+export const PENDING_PROVIDERS = Object.freeze([weeklyPlanPendingProvider, decisionsPendingProvider, focusPendingProvider]);
 
 /**
  * Runs every provider on its own. One broken source never hides the others,
@@ -284,7 +303,7 @@ export function formatPendingActions({ items, notes, checked, unavailable }) {
 }
 
 export const PENDING_GUIDANCE =
-  "Reply with telegramText. This view is read-only: approving, changing, or cancelling an item follows its own rules (a weekly plan or a change to one: npm run --silent weekly-plan -- guide; focus end). Chat is not stored: if earlier in this conversation you sent an approval prompt or a clarifying question that blocks an action the user asked for, and it is still unanswered, add one line after telegramText starting with `Also from our chat:`. Never add any other question, or tasks, reminders, deadlines, or recommendations.";
+  "Reply with telegramText. This view is read-only: approving, changing, or cancelling an item follows its own rules (a weekly plan or a change to one: npm run --silent weekly-plan -- guide; an open decision: npm run --silent decisions -- guide; focus end). Chat is not stored: if earlier in this conversation you sent an approval prompt or a clarifying question that blocks an action the user asked for, and it is still unanswered, add one line after telegramText starting with `Also from our chat:`. Never add any other question, or tasks, reminders, deadlines, or recommendations.";
 
 function joinLabels(labels) {
   if (labels.length <= 1) return labels[0] ?? "";

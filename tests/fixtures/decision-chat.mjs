@@ -1,6 +1,7 @@
 /**
  * A register of open decisions in a folder of its own, used through the command as the assistant uses it. Every command
- * reads the file anew, so whatever holds from one to the next holds over a restart as well.
+ * reads the file anew, so whatever holds from one to the next holds over a restart as well. The calendar is a list the test
+ * fills in (`chat.events`), or one that can't be read.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,6 +15,8 @@ export async function withDecisions(run, { day = "2026-12-26", env = {} } = {}) 
   let now = Date.parse(`${day}T09:00:00.000Z`);
   const chat = {
     stateDir,
+    events: [],
+    calendar: { events: async () => chat.events ?? Promise.reject(new Error("the calendar isn't signed in")) },
     file: join(stateDir, "decisions/register.json"),
     now: () => new Date(now),
     /** It is another day, as after a restart. */
@@ -26,7 +29,7 @@ export async function withDecisions(run, { day = "2026-12-26", env = {} } = {}) 
       now += 60_000;
       const [name, ...options] = command.split(" ");
       const argv = input === undefined ? [name, ...options] : [name, "--json-stdin", ...options];
-      return runDecisionsCli(argv, { root: stateDir, env: { ASSISTANT_MEMORY_PATH: join(stateDir, "memory/preferences.json"), ...env }, stateDir, now: new Date(now), stdin: Readable.from([JSON.stringify(input ?? {})]) });
+      return runDecisionsCli(argv, { root: stateDir, env: { ASSISTANT_MEMORY_PATH: join(stateDir, "memory/preferences.json"), ...env }, stateDir, now: new Date(now), stdin: Readable.from([JSON.stringify(input ?? {})]), calendar: chat.calendar, fetchImpl: chat.fetchImpl });
     },
     /** Tracks one and gives its id. */
     async track(input) {
@@ -45,6 +48,18 @@ export async function withDecisions(run, { day = "2026-12-26", env = {} } = {}) 
     rmSync(stateDir, { recursive: true, force: true });
   }
 }
+
+/** An event as gog gives it, on the clock in Stockholm in winter. */
+export const calendarEvent = (summary, day, from, to, more = {}) => ({
+  id: `id-${summary}`,
+  iCalUID: `${summary}@example.com`,
+  summary,
+  status: "confirmed",
+  eventType: "default",
+  start: { dateTime: `${day}T${from}:00+01:00`, timeZone: "Europe/Stockholm" },
+  end: { dateTime: `${day}T${to}:00+01:00`, timeZone: "Europe/Stockholm" },
+  ...more,
+});
 
 export const INSURANCE = Object.freeze({
   kind: "decision",
