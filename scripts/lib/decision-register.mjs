@@ -111,7 +111,10 @@ function kept(records, today) {
 
 // --- What may be done with it -------------------------------------------------------
 
-/** What a scheduled turn may hand in about a matter. What it is called, its deadline and what the user said aren't its to change. */
+/**
+ * What a scheduled turn may hand in about a matter. What it is called, its deadline and what the user said aren't its to change,
+ * and the last day to act (`actBy`) may only come forward: moved back, a call would come later than the user expects.
+ */
 const PREPARED = Object.freeze(["options", "recommendation", "ifNothing", "missing", "actBy", "evidence"]);
 
 /**
@@ -208,12 +211,14 @@ const ACTIONS = {
     if (!isOpen(record, { today }) || record.state === "decided") return { ok: false, status: "closed", message: "The user has settled it in the meantime, so there is nothing to prepare. Reply exactly NO_REPLY." };
     if (settled !== undefined) {
       const { text, problem } = Object.keys(input).length > 0 ? { problem: "goes alone" } : noteOn(record, settled, LIMITS.how);
-      if (problem) return invalid(`settled: what shows it, in a few words, such as "the confirmation came by mail on Monday". It ${problem}`);
+      if (problem) return invalid(`settled: ${problem}. It takes what shows it, in a few words, such as "the confirmation came by mail on Monday"`);
       return { ok: true, status: "settled", records: replaced(records, applyOutcome(record, { result: "done", how: text }, { today }).record) };
     }
     if (isFinding({ id }) && subject === undefined) return invalid('subject: what it is about, in at most five words, such as "Club championship"');
     const { value, problems } = readDecision({ missing: [], ...input }, { today, known: record });
     if (problems) return invalid(...problems);
+    const last = lastDayOf(record);
+    if (last && value.actBy !== undefined && !(value.actBy <= last)) return invalid(`actBy: ${last} is the last day to act as it is noted, and only an earlier one can take its place; leave it out otherwise`);
     if (!value.recommendation && value.missing.length === 0) return invalid("recommendation: the choice you advise, and why; or, when you can't advise, missing: what one would have to know");
     if (privateReason(...textsOf(value))) return invalid("it tells something private, which isn't kept without the user's yes; say it without that");
     return { ok: true, status: "prepared", records: replaced(records, { ...record, ...value, updatedOn: today }) };
