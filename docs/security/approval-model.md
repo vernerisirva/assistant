@@ -244,6 +244,12 @@ It does not cover payments, purchases, account access, forms or quote requests, 
 
 The watch stops sending when the user turns a contract's watch off, when its job is disabled through Quiet Ops, or when `contractRenewalWatch.enabled` is false or its optional `authorizedUntil` date has passed. The user is told before that date and when it has passed, as with `stockMonitoring`.
 
+## Open Decisions
+
+The register of open decisions keeps what the user has to choose or waits for, and what they answered, in one owner-only file. It is asked for by the user (2026-12-26) and recorded as `decisionRegister` in `config/approval-policy.json`. Writing in it needs no yes, because it is local, changes nothing outside and is undone in a word. A matter that tells of the user's health, money, accounts or feelings is saved only after their yes to exactly that, under the rules for sensitive memory.
+
+An answer changes only whether and when Hilla comes back to a matter. It approves nothing: what the user decides is done by the helper that does such things, with that helper's own question. Silence, a passed deadline or a decision that was put off is never a yes to anything. Details: `docs/setup/decisions.md`.
+
 ## Stock Watchlist
 
 The stock watchlist keeps the listed companies the user asked Hilla to follow, how closely to follow each, and the investment thesis they chose to share. It is private: its own owner-only folder under the runtime state, one owner-only file per security, written atomically under a lock, never memory.

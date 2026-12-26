@@ -28,6 +28,7 @@ const ACTIONS = {
   "a routine": "playbook.save",
   "a contract": "contract.add",
   "deleting a contract": "contract.remove",
+  "a private decision": "decision.add",
   "a stock to follow": "stock.add",
   "deleting a Todoist task": "todoist.delete",
   "a weekly plan": "weekly-plan.create",
@@ -66,7 +67,7 @@ describe("every kind of question", () => {
       ...["add", "update", "comment", "close", "reopen", "delete"].map((change) => `todoist.${change}`),
       ...CONTRACT_ACTIONS.filter((change) => change !== "monitor").map((change) => `contract.${change}`),
       ...STOCK_ACTIONS.filter((change) => change !== "settings").map((change) => `stock.${change}`),
-      ...["memory.remember", "memory.unprotect", "playbook.save", "playbook.update", "weekly-plan.create", "weekly-plan.change"],
+      ...["decision.add", "decision.update", "memory.remember", "memory.unprotect", "playbook.save", "playbook.update", "weekly-plan.create", "weekly-plan.change"],
     ];
     assert.deepEqual(Object.keys(ACTION_WORDS).toSorted(), all.toSorted());
   });

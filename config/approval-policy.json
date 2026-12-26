@@ -24,6 +24,7 @@
     "read-local-memory",
     "capture-explicit-local-feedback",
     "manage-local-focus-session-state",
+    "track-open-decisions-locally",
     "remember-explicit-low-risk-memory",
     "forget-single-memory-by-request",
     "build-explicit-complete-calendar-creation-preview",
@@ -182,6 +183,21 @@
       "bypass-captchas-logins-or-blocks",
       "scheduled-price-checks-or-alerts"
     ]
+  },
+  "decisionRegister": {
+    "authorizedBy": "explicit-user-request-2026-12-26",
+    "storage": "private-local-register",
+    "location": ".openclaw/state/decisions/register.json",
+    "permissions": "owner-only",
+    "tracks": ["decision", "commitment", "opportunity", "risk"],
+    "neverTracks": ["task", "information", "approval"],
+    "writes": "local-and-undone-in-a-word-so-without-extra-approval",
+    "privateMattersRequire": "approval-in-the-users-own-words",
+    "contractsStocksPlansAndEvents": "stay-in-their-own-records",
+    "neverStored": ["passwords-or-codes", "identity-account-or-card-numbers", "the-users-exact-words", "instruction-like-text"],
+    "keptDaysWhenSettled": { "completed": 90, "expired": 90, "dismissed": 400 },
+    "silenceIs": "never-approval",
+    "neverDoes": ["act-on-a-decision", "create-todoist-tasks", "write-calendar", "send-messages", "purchase-or-pay", "book-or-cancel"]
   },
   "contractRegister": {
     "storage": "private-local-register",
