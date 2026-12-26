@@ -56,6 +56,8 @@ export const NOT_A_DECISION = Object.freeze({
 
 const DAYS_AFTER_ITS_LAST = 30;
 const DAYS_WITHOUT_A_DATE = 120;
+/** The same for what only a review asked, as long as the user has said nothing about it. */
+export const ASKED_DAYS = 21;
 
 // --- What is written down ----------------------------------------------------------
 
@@ -198,6 +200,21 @@ export function readText(value, max) {
   return { text };
 }
 
+/** Every text in a decision, or in a part of one. */
+export const textsOf = ({ subject, question, options = [], recommendation, ifNothing, missing = [], waitingFor, evidence = [], source }) => [
+  subject,
+  question,
+  ...options.flatMap(({ name, note }) => [name, note]),
+  recommendation?.choice,
+  recommendation?.why,
+  ifNothing,
+  ...missing,
+  waitingFor?.who,
+  waitingFor?.what,
+  ...evidence.map(({ text }) => text),
+  source?.note,
+];
+
 /** Why these words need the user's yes, as a sensitive memory does: `health`, `money`, `account` or `feelings`; or null. */
 export const privateReason = (...texts) => sensitiveReason({ category: "admin", key: "decision", value: texts.filter(Boolean).join(". ") });
 
@@ -240,7 +257,7 @@ export const overSince = (record) => record.closedOn ?? endsOn(record);
  */
 function endsOn(record) {
   const last = record.deadline ?? record.actBy;
-  if (!last) return addDays([record.updatedOn, record.restsUntil ?? ""].sort().at(-1), DAYS_WITHOUT_A_DATE);
+  if (!last) return addDays([record.updatedOn, record.restsUntil ?? ""].sort().at(-1), record.source.type === "review" && !record.answer ? ASKED_DAYS : DAYS_WITHOUT_A_DATE);
   const isOwed = record.kind === "commitment" || record.state === "decided" || record.outcome?.result === "failed";
   return isOwed ? addDays(last, DAYS_AFTER_ITS_LAST) : last;
 }

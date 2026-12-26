@@ -518,12 +518,13 @@ export function researchHandoffMessage(requestId, { selftest = false } = {}) {
  * Runs one isolated personal-agent turn through the Gateway's own CLI and
  * waits for it. No --deliver: the turn's reply goes nowhere; only what it
  * submits through research-submit counts.
+ * @param session what the turn's own session is called; the request is added to it
  */
-export function createResearchAgentRunner({ runOpenClaw }) {
+export function createResearchAgentRunner({ runOpenClaw, session = "contract-research" }) {
   return async ({ requestId, message, timeoutSeconds }) => {
     try {
       await runOpenClaw(
-        ["agent", "--agent", "personal", "--session-key", `contract-research-${requestId}`, "--message", message, "--json", "--timeout", String(timeoutSeconds)],
+        ["agent", "--agent", "personal", "--session-key", `${session}-${requestId}`, "--message", message, "--json", "--timeout", String(timeoutSeconds)],
         { timeoutMs: (timeoutSeconds + 60) * 1000 },
       );
       return { ok: true, error: null };

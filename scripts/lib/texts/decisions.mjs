@@ -100,6 +100,7 @@ export default {
   "Held back:": ["Utelämnat:", "Jätetty pois:"],
   "the contract watch writes about it": ["avtalsbevakningen skriver om det", "sopimusten seuranta kirjoittaa siitä"],
   "it comes up in Todoist in time": ["det kommer upp i Todoist i tid", "se tulee Todoistissa vastaan ajoissa"],
+  "I saw that it is settled already": ["jag såg att det redan är klart", "näin, että asia on jo hoidettu"],
   "you had heard of it often enough": ["du hade hört om det tillräckligt ofta", "olit kuullut siitä jo riittävän monta kertaa"],
   "you haven't accepted the invitation": ["du har inte tackat ja till inbjudan", "et ole hyväksynyt kutsua"],
   "it asked nothing of you or was too late": ["det krävde inget av dig eller var för sent", "se ei vaatinut sinulta mitään tai oli myöhässä"],

@@ -1,5 +1,5 @@
 /**
- * Once a day, without a model: is there a decision the user should hear of now, although they didn't ask?
+ * Once a day, by fixed rules: is there a decision the user should hear of now, although they didn't ask?
  *
  * There is when they wanted to be told on this day, when a last day is near and nothing is settled, when the advice they were
  * given no longer holds, when somebody's answer is late, when something they approved failed, and when two events clash. That
@@ -7,7 +7,7 @@
  * up in Todoist in time is left there; and nobody is told of the same matter more than twice without having answered.
  *
  * What there is to say goes through the gate of every scheduled message (routine-notice.mjs), and at most one message a day
- * holds all of it.
+ * holds all of it. When one of these matters lacks advice, a turn of the assistant prepares it first (decision-preparation.mjs).
  *
  * Until the user has allowed such messages (`decisionReminders` in config/approval-policy.json), the check runs in the shadow.
  * It writes down what it would have sent, and goes on as if that had arrived and nobody had answered. It prints NO_REPLY, and
@@ -79,8 +79,10 @@ export function decisionsToTell(views, { records, memory, sent, tasks, contractA
   const held = [];
   for (const view of views) {
     const record = records.find((each) => each.id === view.id || (each.links.includes(view.id) && holdsFor(each, view))) ?? null;
-    const heard = lastHeard(view, record, { memory, sent });
-    const unanswered = (memory[view.id]?.on ?? []).filter((day) => day > (record?.answer?.on ?? ""));
+    // What was noted before it had a record counts for the record too.
+    const noted = [...new Set([view.id, ...(record?.links ?? [])])].flatMap((id) => memory[id] ?? []);
+    const heard = lastHeard(view, record, { noted, sent });
+    const unanswered = noted.flatMap(({ on }) => on).filter((day) => day > (record?.answer?.on ?? ""));
     const reason = reasonToSpeak(view, record ?? (isFinding(view) ? view : null), { today, heard, unanswered });
     if (!reason) continue;
     const why = whyNot(view, record, { reason, times: unanswered.length, tasks, contractAbout, today, timezone });
@@ -95,10 +97,10 @@ const URGENCY = { last_day: 0, undone: 0, late: 0, changed: 1, new: 1, resumed: 
  * When the user last heard of it, from anybody here (`on`), and what they know (`facts`), to see what is news to them. What
  * another message told them isn't known in detail, so it is taken to have held everything that had changed by its day.
  */
-function lastHeard(view, record, { memory, sent }) {
+function lastHeard(view, record, { noted, sent }) {
   const isIn = ({ whatChanged, deadline }) => isNamedIn({ names: [view.subject], days: [lastDayOf(view)] }, { text: whatChanged, day: deadline });
   const byOthers = sent.filter(isIn).map(({ day }) => ({ on: day }));
-  const here = memory[view.id] ? [{ on: memory[view.id].on.at(-1), facts: memory[view.id].facts }] : [];
+  const here = noted.map(({ on, facts }) => ({ on: on.at(-1), facts }));
   const asked = view.toldOn ? [{ on: view.toldOn }] : [];
   const times = [...(record?.told ? [record.told] : []), ...here, ...asked, ...byOthers].toSorted((a, b) => b.on.localeCompare(a.on));
   const on = times[0]?.on ?? null;
@@ -175,6 +177,20 @@ function isInTodoist(view, { reason, tasks, today, timezone }) {
   });
 }
 
+/**
+ * What there is to tell once one of them was prepared: as it stands by then, in case the user has settled something in the
+ * meantime. That there is advice now is no news by itself, so the matter comes for the reason there was before.
+ * @param prepared the entry that was handed to a turn (decision-preparation.mjs)
+ * @param result what came of the turn
+ */
+export function toldAfterPreparing({ told, held }, { view, record, reason }, result) {
+  const isIt = (entry) => (record ? entry.record?.id === record.id : entry.record?.links.includes(view.id));
+  return {
+    told: told.map((entry) => (entry.reason === "changed" && isIt(entry) ? { ...entry, reason } : entry)),
+    held: result === "settled" ? [...held, { id: view.id, why: "settled" }] : held,
+  };
+}
+
 // --- What to say ----------------------------------------------------------------------
 
 const KIND = { changed: "change", late: "risk", undone: "risk" };
@@ -240,7 +256,7 @@ function partsOf({ view, record, reason, was }, { today }) {
     open: () => all(t`“${view.subject}” is still open.`, byWhen),
   }[reason]();
   const { recommendation, options, missing, ifNothing } = view;
-  const isNewAdvice = reason === "changed" && recommendation && was?.advice && was.advice !== recommendation.choice;
+  const isNewAdvice = recommendation && was?.advice && was.advice !== recommendation.choice;
   return parts(
     all(opening, ifNothing && t`If you do nothing: ${ifNothing}.`, view.outcome?.result === "failed" && t`It was tried and failed.`),
     all(
@@ -343,6 +359,7 @@ export function formatCheckLog({ days }, { mode }) {
 const WHY_HELD = {
   covered: () => t`the contract watch writes about it`,
   in_todoist: () => t`it comes up in Todoist in time`,
+  settled: () => t`I saw that it is settled already`,
   told_enough: () => t`you had heard of it often enough`,
   uncertain: () => t`you haven't accepted the invitation`,
   gate: () => t`it asked nothing of you or was too late`,
@@ -361,8 +378,8 @@ export function buildDecisionCheckJob({ decisionCheck, timezone }, { isLive, tel
   return {
     name: DECISION_CHECK_JOB,
     description: isLive
-      ? "Daily: brings up an open decision when there is a reason to. No model, and no message without one."
-      : "Daily: notes which open decisions it would have brought up. No model, and it sends nothing.",
+      ? "Daily: brings up an open decision when there is a reason to. A model runs only to prepare one first that lacks advice."
+      : "Daily: notes which open decisions it would have brought up, and sends nothing. A model runs only to prepare one first that lacks advice.",
     argv: [nodePath, "scripts/decisions.mjs", "check", "--scheduled"],
     cwd: projectRoot,
     schedule: { expr: `${Number(minute)} ${Number(hour)} * * *`, tz: timezone },

@@ -33,6 +33,7 @@ import {
   readDecision,
   readText,
   statusOf,
+  textsOf,
   withTold,
 } from "./decision-record.mjs";
 import { ANSWERS, readAnswer } from "./decision-words.mjs";
@@ -110,8 +111,11 @@ function kept(records, today) {
 
 // --- What may be done with it -------------------------------------------------------
 
+/** What a scheduled turn may hand in about a matter. What it is called, its deadline and what the user said aren't its to change. */
+const PREPARED = Object.freeze(["options", "recommendation", "ifNothing", "missing", "actBy", "evidence"]);
+
 /**
- * @param action one of `DECISION_ACTIONS`
+ * @param action one of `DECISION_ACTIONS`, or `prepare` for what a scheduled turn found (decision-preparation.mjs)
  * @param input what the assistant handed in
  * @param elsewhere the matters that have a record of their own (decision-sources.mjs), for what is said about one of them
  * @param contractAbout tells which contract in the register a name means, if any
@@ -194,6 +198,26 @@ const ACTIONS = {
     const saved = result === "done" ? next : withTold(next, today);
     return { ok: true, status: result, records: replaced(records, saved), decision: viewOf(saved, { today }), message: result === "done" ? "Say in a few words that it is done and how you know, unless they told you." : "It isn't done. Say so plainly, with what you know about why, and what they can do now." };
   },
+
+  /** The user hears of it only when the daily check tells them, and nobody is there to ask for a yes. */
+  prepare({ id, subject, settled, ...input }, records, { today, language, elsewhere }) {
+    const unknown = Object.keys(input).filter((field) => !PREPARED.includes(field));
+    if (unknown.length > 0) return invalid(`unknown: ${unknown.join(", ")}. It takes ${PREPARED.join(", ")}, and a subject for what a review asked; or settled alone`);
+    const { record, refusal } = findMatter(records, { id, subject }, { today, language, elsewhere });
+    if (refusal) return refusal;
+    if (!isOpen(record, { today }) || record.state === "decided") return { ok: false, status: "closed", message: "The user has settled it in the meantime, so there is nothing to prepare. Reply exactly NO_REPLY." };
+    if (settled !== undefined) {
+      const { text, problem } = Object.keys(input).length > 0 ? { problem: "goes alone" } : noteOn(record, settled, LIMITS.how);
+      if (problem) return invalid(`settled: what shows it, in a few words, such as "the confirmation came by mail on Monday". It ${problem}`);
+      return { ok: true, status: "settled", records: replaced(records, applyOutcome(record, { result: "done", how: text }, { today }).record) };
+    }
+    if (isFinding({ id }) && subject === undefined) return invalid('subject: what it is about, in at most five words, such as "Club championship"');
+    const { value, problems } = readDecision({ missing: [], ...input }, { today, known: record });
+    if (problems) return invalid(...problems);
+    if (!value.recommendation && value.missing.length === 0) return invalid("recommendation: the choice you advise, and why; or, when you can't advise, missing: what one would have to know");
+    if (privateReason(...textsOf(value))) return invalid("it tells something private, which isn't kept without the user's yes; say it without that");
+    return { ok: true, status: "prepared", records: replaced(records, { ...record, ...value, updatedOn: today }) };
+  },
 };
 
 const WHEN_CHANGED = Object.freeze({
@@ -237,12 +261,13 @@ function findMatter(records, { id, target, subject }, { today, language, elsewhe
 }
 
 /** @returns `{ record }` that holds what is said about a matter from elsewhere: the one there is, or a new one; or `{ refusal }` */
-function recordFor({ id, deadline, asRecord }, records, { subject = asRecord.subject, today, language }) {
+function recordFor({ id, deadline, toldOn = null, asRecord }, records, { subject = asRecord.subject, today, language }) {
   const known = records.find(({ links }) => links.includes(id));
   if (known) return { record: isAnswerOnly(known) ? { ...known, deadline, ...(holdsFor(known, { deadline }) ? {} : { state: "open", restsUntil: null, closedOn: null, outcome: null }) } : known };
   if (privateReason(subject)) return { refusal: invalid("subject: tells something private; name it without that") };
   const { value, problems } = readDecision({ kind: "decision", ...asRecord, subject, deadline, links: [id] }, { today });
-  return problems ? { refusal: invalid(...problems) } : { record: newDecision(value, { id: newId(records), today, language }) };
+  // They know of it since it was asked.
+  return problems ? { refusal: invalid(...problems) } : { record: withTold(newDecision(value, { id: newId(records), today, language, told: false }), toldOn ?? today) };
 }
 
 function newId(records) {
@@ -272,20 +297,6 @@ export function findDecision(records, { id, target }, { today }) {
         : { ok: false, status: "ambiguous", candidates: matches.map(({ id: each, subject }) => ({ id: each, subject })), message: "More than one fits. Ask which one they mean." },
   };
 }
-
-const textsOf = ({ subject, question, options = [], recommendation, ifNothing, missing = [], waitingFor, evidence = [], source }) => [
-  subject,
-  question,
-  ...options.flatMap(({ name, note }) => [name, note]),
-  recommendation?.choice,
-  recommendation?.why,
-  ifNothing,
-  ...missing,
-  waitingFor?.who,
-  waitingFor?.what,
-  ...evidence.map(({ text }) => text),
-  source?.note,
-];
 
 /** What is written beside a decision later. What is private may go only with one the user agreed to as private. */
 function noteOn(record, value, max) {

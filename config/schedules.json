@@ -102,8 +102,8 @@
   "decisionCheck": {
     "id": "decision-check",
     "time": "08:40",
-    "jobTimeoutSeconds": 120,
-    "purpose": "Every morning, look for a reason to bring up an open decision: the user wanted to come back to it today, its last day is near, the advice they got no longer holds, somebody's answer is late, something they approved failed, or two events clash. No model. Until decisionReminders in config/approval-policy.json is switched on, it sends nothing and notes what it would have sent."
+    "jobTimeoutSeconds": 900,
+    "purpose": "Every morning, look for a reason to bring up an open decision: the user wanted to come back to it today, its last day is near, the advice they got no longer holds, somebody's answer is late, something they approved failed, or two events clash. Fixed rules decide; a model runs only to prepare one of them first when it lacks advice, at most once a day (decisionPreparation). Until decisionReminders in config/approval-policy.json is switched on, it sends nothing and notes what it would have sent."
   },
   "stockWatch": {
     "id": "stock-watch",

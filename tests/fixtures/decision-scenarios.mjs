@@ -212,14 +212,16 @@ export const SCENARIOS = Object.freeze([
 
 /**
  * Lives through one of them.
+ * @param finds what the turn hands in that prepares a matter first (`chat.prepares`); without it there are no such turns
  * @returns `said`, each message as its day and reasons; `texts`; `held`, why it was silent; how many `days` were checked; and
  *   `nagged`, on how many of them a daily reminder of everything open would have come
  */
-export function live({ begin, then = {}, off = [], until }, { allowed = false } = {}) {
+export function live({ begin, then = {}, off = [], until }, { allowed = false, finds } = {}) {
   return withDecisions(async (chat) => {
     chat.allows(allowed);
+    if (finds) chat.prepares(finds);
     const subject = await begin(chat);
-    const lived = { said: [], texts: [], printed: [], held: [], days: 0, nagged: 0 };
+    const lived = { said: [], texts: [], printed: [], held: [], days: 0, nagged: 0, turns: chat.turns };
     for (let day = "2026-12-27"; day <= until; day = addDays(day, 1)) {
       if (!off.includes(day)) {
         const { printed, text, reasons, held } = await chat.check(day);

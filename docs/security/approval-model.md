@@ -252,6 +252,8 @@ The overview of what is open also reads what has a record of its own: the contra
 
 An answer changes only whether and when Hilla comes back to a matter. It approves nothing: what the user decides is done by the helper that does such things, with that helper's own question. Silence, a passed deadline or a decision that was put off is never a yes to anything.
 
+Preparing one unasked is also something the user has asked for (2026-12-26), recorded as `decisionPreparation`. Before the daily check brings up a matter that lacks advice, one isolated turn, at most once a day, reads the mail, the calendar, the tasks and public pages about it, and notes a recommendation with its evidence in the register. It changes nothing else, messages nobody, answers nothing for the user, fills in no form, signs in nowhere and looks up no fares. Private matters are never handed to it. The command that starts it carries only a request id, and the request ends with the turn.
+
 Bringing a decision up unasked is a permission of its own, `decisionReminders`, and it is off until the user says yes to it. While it is off, the daily check only notes what it would have sent, and its job has no delivery. When it is on, it sends the allowlisted Telegram user at most one message a day, never asks for an approval, and never acts on a decision. Hilla doesn't switch it on or off by itself: it is a change to the repository. Details: `docs/setup/decisions.md`.
 
 ## Stock Watchlist

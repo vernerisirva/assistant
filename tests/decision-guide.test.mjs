@@ -67,7 +67,7 @@ describe("the guide for open decisions", () => {
     assert.match(guide, /With the first answer to it, name what it is about, in at most five words of their language: `"subject": "Club championship"`/);
     assert.match(guide, /ask with a recommendation, not with an open question/);
     assert.match(guide, /For a small choice take the sensible default, say which, and go on without research/);
-    assert.match(guide, /Ask only for what would change the advice, in one question\. Until they answer, go on with what doesn't depend on it/);
+    assert.match(guide, /Ask only for what would change the advice, in one question, and until they answer go on with what doesn't depend on it/);
     assert.match(guide, /No headings, no list of reservations, no opening phrases/);
   });
 
