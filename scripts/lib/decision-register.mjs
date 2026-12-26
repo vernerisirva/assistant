@@ -20,13 +20,16 @@ import {
   backOn,
   changedFacts,
   holdsFor,
+  isAnswerOnly,
   isDecision,
+  isFinding,
   isOpen,
   isSameMatter,
   lastDayOf,
   likeness,
   newDecision,
   overSince,
+  privateReason,
   readDecision,
   readText,
   statusOf,
@@ -34,14 +37,16 @@ import {
 } from "./decision-record.mjs";
 import { ANSWERS, readAnswer } from "./decision-words.mjs";
 import { deadlineText } from "./date-words.mjs";
-import { sensitiveReason } from "./memory-guard.mjs";
 import { checkApproval } from "./shown-proposal.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
 import { t } from "./wording.mjs";
 
 const VERSION = 1;
 export const MOST_KEPT = 300;
-/** How long one that is over is kept, to tell what was settled. "Don't bring this up again" holds longer than a year. */
+/**
+ * How long one that is over is kept, to tell what was settled. "Don't bring this up again" holds longer than a year, and
+ * anything else until its own last day when that is later, but no longer than that.
+ */
 export const KEPT_DAYS = Object.freeze({ completed: 90, expired: 90, dismissed: 400 });
 export const DECISION_ACTIONS = Object.freeze(["add", "update", "answer", "outcome"]);
 
@@ -93,7 +98,10 @@ export function createDecisionStore({ stateDir, lockTimeoutMs }) {
 function kept(records, today) {
   const isStillKept = (record) => {
     const status = statusOf(record, { today });
-    return !CLOSED.includes(status) || addDays(overSince(record), KEPT_DAYS[status]) >= today;
+    if (!CLOSED.includes(status)) return true;
+    const isWithin = (days) => addDays(overSince(record), days) >= today;
+    // Until its last day a review may come upon it again, and has to know that it is settled.
+    return isWithin(KEPT_DAYS[status]) || (isWithin(KEPT_DAYS.dismissed) && lastDayOf(record) >= today);
   };
   const stay = records.filter(isStillKept);
   // Should something ever add them in a loop. What is open goes last.
@@ -135,6 +143,7 @@ const ACTIONS = {
   },
 
   update({ id, target, approval, told = true, ...input }, records, { now, today, questions }) {
+    if (typeof id === "string" && isFinding({ id })) return { ok: false, status: "not_tracked", message: `It is only what a review asked. To note more about it, add it under a short name, with "links": ["${id}"].` };
     const { record, refusal } = findDecision(records, { id, target }, { today });
     if (refusal) return refusal;
     if (!isOpen(record, { today })) return { ok: false, status: "closed", decision: viewOf(record, { today }), message: 'It is closed. Only when the user wants it back, run answer with "answer": "reopen" first.' };
@@ -151,12 +160,12 @@ const ACTIONS = {
     return { ok: true, status: "updated", records: replaced(records, saved), changed, decision: viewOf(saved, { today }), ...(changed.length > 0 ? { message: WHEN_CHANGED[record.state] } : {}) };
   },
 
-  answer({ id, target, replyText, answer: given, until, choice, ...extra }, records, { today, language, elsewhere, reminds }) {
-    if (Object.keys(extra).length > 0) return invalid(`unknown: ${Object.keys(extra).join(", ")}. It takes id or target, replyText, and where their words don't say it answer, until and choice`);
+  answer({ id, target, replyText, answer: given, until, choice, subject, ...extra }, records, { today, language, elsewhere, reminds }) {
+    if (Object.keys(extra).length > 0) return invalid(`unknown: ${Object.keys(extra).join(", ")}. It takes id or target, replyText, and where their words don't say it answer, until and choice; and a subject for what a review asked`);
     if (typeof replyText !== "string" || !replyText.trim()) return invalid("replyText: the user's exact words");
     if (given !== undefined && !ANSWERS.includes(given)) return invalid(`answer: ${ANSWERS.join(", ")}`);
     if (until !== undefined && !(isIsoDate(until) && until > today)) return invalid("until: a day after today, YYYY-MM-DD");
-    const { record, refusal } = findMatter(records, { id, target }, { today, language, elsewhere });
+    const { record, refusal } = findMatter(records, { id, target, subject }, { today, language, elsewhere });
     if (refusal) return refusal;
     const chosen = choice === undefined ? { text: null } : noteOn(record, choice, LIMITS.choice);
     if (chosen.problem) return invalid(`choice: ${chosen.problem}`);
@@ -171,10 +180,10 @@ const ACTIONS = {
     return { ok: true, status: statusOf(next, { today }), answer, records: replaced(records, next), decision: viewOf(next, { today }), telegramText: answerText(answer, next, { today, note, reminds, before: record }) };
   },
 
-  outcome({ id, target, result, how, ...extra }, records, { today, language, elsewhere }) {
-    if (Object.keys(extra).length > 0) return invalid(`unknown: ${Object.keys(extra).join(", ")}. It takes id or target, result and how`);
+  outcome({ id, target, result, how, subject, ...extra }, records, { today, language, elsewhere }) {
+    if (Object.keys(extra).length > 0) return invalid(`unknown: ${Object.keys(extra).join(", ")}. It takes id or target, result and how, and a subject for what a review asked`);
     if (!["done", "failed", "unknown"].includes(result)) return invalid("result: done, failed or unknown");
-    const { record, refusal } = findMatter(records, { id, target }, { today, language, elsewhere });
+    const { record, refusal } = findMatter(records, { id, target, subject }, { today, language, elsewhere });
     if (refusal) return refusal;
     if (!isOpen(record, { today })) return { ok: false, status: "closed", decision: viewOf(record, { today }), message: "It is closed already, so there is nothing to record." };
     const { text, problem } = noteOn(record, how, LIMITS.how);
@@ -213,25 +222,27 @@ export const forgetDecision = (id, { store, today }) =>
   withoutRecords(
     store.change((records) => {
       const { record, refusal } = findDecision(records, { id }, { today });
-      return refusal ?? { ok: true, status: "forgotten", records: records.filter((other) => other !== record), telegramText: t`Deleted: I no longer have anything about “${record.subject}”.` };
+      return refusal ?? { ok: true, status: "forgotten", records: records.filter((other) => other !== record), telegramText: t`Deleted: I no longer keep track of “${record.subject}”.` };
     }, { today }),
   );
 
 const replaced = (records, next) => (records.some(({ id }) => id === next.id) ? records.map((record) => (record.id === next.id ? next : record)) : [...records, next]);
 
 /** The one they mean, also when it is a matter from elsewhere. One that another skill keeps is refused, with its name. */
-function findMatter(records, { id, target }, { today, language, elsewhere }) {
+function findMatter(records, { id, target, subject }, { today, language, elsewhere }) {
   const matter = elsewhere.find((each) => each.id === id);
+  if (subject !== undefined && !(matter && isFinding(matter))) return { refusal: invalid("subject: only for what a review asked (finding:…). Anything else has its name already") };
   if (matter?.keptBy) return { refusal: { ok: false, status: "kept_elsewhere", keptBy: matter.keptBy, message: `${matter.subject} has its record there: follow ${matter.keptBy} for this.` } };
-  return matter ? { record: recordFor(matter, records, { today, language }) } : findDecision(records, { id, target }, { today });
+  return matter ? recordFor(matter, records, { subject, today, language }) : findDecision(records, { id, target }, { today });
 }
 
-/** The record that holds what is said about a matter from elsewhere: the one there is, or a new one. */
-function recordFor({ id, deadline, asRecord }, records, { today, language }) {
+/** @returns `{ record }` that holds what is said about a matter from elsewhere: the one there is, or a new one; or `{ refusal }` */
+function recordFor({ id, deadline, asRecord }, records, { subject = asRecord.subject, today, language }) {
   const known = records.find(({ links }) => links.includes(id));
-  if (known) return { ...known, deadline, ...(holdsFor(known, { deadline }) ? {} : { state: "open", restsUntil: null, closedOn: null, outcome: null }) };
-  const { value } = readDecision({ kind: "decision", ...asRecord, deadline, links: [id] }, { today });
-  return newDecision(value, { id: newId(records), today, language });
+  if (known) return { record: isAnswerOnly(known) ? { ...known, deadline, ...(holdsFor(known, { deadline }) ? {} : { state: "open", restsUntil: null, closedOn: null, outcome: null }) } : known };
+  if (privateReason(subject)) return { refusal: invalid("subject: tells something private; name it without that") };
+  const { value, problems } = readDecision({ kind: "decision", ...asRecord, subject, deadline, links: [id] }, { today });
+  return problems ? { refusal: invalid(...problems) } : { record: newDecision(value, { id: newId(records), today, language }) };
 }
 
 function newId(records) {
@@ -262,8 +273,6 @@ export function findDecision(records, { id, target }, { today }) {
   };
 }
 
-/** Why these words need the user's yes, as a sensitive memory does: `health`, `money`, `account` or `feelings`; or null. */
-const privateReason = (...texts) => sensitiveReason({ category: "admin", key: "decision", value: texts.filter(Boolean).join(". ") });
 const textsOf = ({ subject, question, options = [], recommendation, ifNothing, missing = [], waitingFor, evidence = [], source }) => [
   subject,
   question,

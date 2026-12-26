@@ -435,10 +435,20 @@ describe("the file", () => {
       assert.equal((await again()).status, "tracked");
     }));
 
+  it("one that is done counts until its own last day, though no longer than one they never want to hear of again", () =>
+    withDecisions(async (chat) => {
+      const [soon, far] = [await chat.track({ ...INSURANCE, deadline: "2027-09-01", actBy: null }), await chat.track({ ...CHAMPIONSHIP, deadline: "2028-06-01" })];
+      for (const id of [soon, far]) await chat.say(id, "I've already handled it");
+      assert.equal(await chat.on("2027-09-01").status(soon), "completed");
+      assert.equal((await chat.on("2027-09-02").run(`show --id ${soon}`)).status, "not_found");
+      assert.equal(await chat.on("2028-01-30").status(far), "completed");
+      assert.equal((await chat.on("2028-01-31").run(`show --id ${far}`)).status, "not_found");
+    }));
+
   it("one is deleted for good when the user asks for that", () =>
     withDecisions(async (chat) => {
       const id = await chat.track(INSURANCE);
-      assert.equal((await chat.run(`forget --id ${id}`)).telegramText, "Deleted: I no longer have anything about “Car insurance”.");
+      assert.equal((await chat.run(`forget --id ${id}`)).telegramText, "Deleted: I no longer keep track of “Car insurance”.");
       assert.doesNotMatch(readFileSync(chat.file, "utf8"), /insurance/i);
       assert.equal((await chat.run(`forget --id ${id}`)).status, "not_found");
     }));

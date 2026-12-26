@@ -54,10 +54,13 @@ const ENGLISH_FOODS = Object.entries({
   alcohol: "wines?$|beers?$|cocktail|whisk[ey]",
 }).map(([kind, starts]) => [kind, new RegExp(`^(?:${starts})`, "u")]);
 
+/** Whether a word in plain letters says what a text is about: it isn't a common one, a day or a time. */
+export const saysWhat = (plain) => plain.length >= 3 && !COMMON.has(plain) && !CALENDAR.test(plain);
+
 /** What a word is about, in plain letters: itself, the topic it stands for, or null when it is a common one. */
 function subjectOf(word) {
   const plain = comparableText(word);
-  if (plain.length < 3 || COMMON.has(plain) || CALENDAR.test(plain)) return null;
+  if (!saysWhat(plain)) return null;
   return TOPICS.find(([, called]) => called.test(plain))?.[0] ?? plain;
 }
 

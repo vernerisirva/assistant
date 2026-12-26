@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto";
 import { addDays, addMonths, daysBetween, isIsoDate } from "./contract-dates.mjs";
 import { ANSWERS } from "./decision-words.mjs";
+import { sensitiveReason } from "./memory-guard.mjs";
 import { cleanLine, comparableText, namesAccount, namesCredential, readsLikeInstructions } from "./text-safety.mjs";
 import { isFormOf } from "./word-forms.mjs";
 
@@ -29,10 +30,12 @@ export const STATUSES = Object.freeze([
 ]);
 export const CLOSED = Object.freeze(["completed", "dismissed", "expired"]);
 export const DECISION_ID = /^dc-[0-9a-f]{8}$/;
-/** What a decision is about when that has a record of its own, by kind and id. The last two are matters from decision-sources.mjs. */
-const LINK = /^(?:contract|stock|todoist|event|plan|trip|clash|approval):[\w@.:-]{1,120}$/;
+/** What a decision is about when that has a record of its own, by kind and id. The last three are matters from decision-sources.mjs. */
+const LINK = /^(?:contract|stock|todoist|event|plan|trip|clash|approval|finding):[\w@.:-]{1,120}$/;
 /** Whether it only holds the user's answer to a matter from there. Whether that is still open, only its source knows. */
 export const isAnswerOnly = ({ links }) => links.some((link) => /^(?:clash|approval):/.test(link));
+/** Whether it is something a scheduled review asked, and nobody has said anything about it yet. From then on it is a decision like any other. */
+export const isFinding = ({ id }) => id.startsWith("finding:");
 /** Whether that answer is about the matter as it is now. A clash that comes back each week is a new one each time, unless it was never to be brought up again. */
 export const holdsFor = (record, { deadline }) => record.state === "dismissed" || !(deadline > record.deadline);
 export const LIMITS = Object.freeze({
@@ -195,6 +198,9 @@ export function readText(value, max) {
   return { text };
 }
 
+/** Why these words need the user's yes, as a sensitive memory does: `health`, `money`, `account` or `feelings`; or null. */
+export const privateReason = (...texts) => sensitiveReason({ category: "admin", key: "decision", value: texts.filter(Boolean).join(". ") });
+
 function readUrl(value) {
   if (typeof value !== "string" || value.length > LIMITS.url || /\s/.test(value)) return null;
   try {
@@ -325,7 +331,8 @@ export function applyOutcome(record, { result, how }, { today }) {
 // --- Whether two are about the same thing -------------------------------------------
 
 const SMALL_WORDS = new Set("the and for from with that this your our about before after until och att den det som för från med till efter före innan om sekä että joka tämä ennen jälkeen kanssa".split(" ").map(comparableText));
-const wordsOf = (text) => [...new Set((comparableText(text).match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter((word) => !SMALL_WORDS.has(word)))];
+/** The words of a text in plain letters, each once, without the smallest ones. */
+export const wordsOf = (text) => [...new Set((comparableText(text).match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter((word) => !SMALL_WORDS.has(word)))];
 
 /** How much two subjects say the same: 1 when every word of the shorter one is in the other, in any form of it. */
 export function likeness(one, other) {

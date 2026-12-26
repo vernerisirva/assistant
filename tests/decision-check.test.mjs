@@ -45,7 +45,7 @@ describe("over weeks, the user hears of", () => {
   });
 
   it("the same when they have allowed the messages, and then they are really sent", async () => {
-    for (const what of ["a decision nobody answers", "one they put off until Friday", "advice that no longer holds", "a contract, which has a watch of its own", "two meetings at the same time"]) {
+    for (const what of ["a decision nobody answers", "one they put off until Friday", "advice that no longer holds", "a contract, which has a watch of its own", "two meetings at the same time", "one with weeks to go", "one that comes up in two reviews, in other words"]) {
       const scenario = SCENARIOS.find((each) => each.what === what);
       const { said, texts, printed } = await live(scenario, { allowed: true });
       assert.deepEqual(said, scenario.expected, what);
@@ -256,6 +256,7 @@ describe("once the user has allowed them", () => {
       assert.equal(printed, text);
       assert.deepEqual(createOutbox({ stateDir: chat.stateDir }).read().map(({ from, text: kept, status }) => [from, kept, status]), [[DECISION_CHECK_JOB, text, "printed"]]);
       assert.deepEqual(createRoutineLog({ stateDir: chat.stateDir }).sentBefore({ routineId: "weekly-review", now: chat.on("2026-12-30", "18:00").now(), timezone: "Europe/Stockholm" }).map(({ day, whatChanged }) => [day, whatChanged.split(".")[0]]), [["2026-12-30", "Tomorrow is the last day for “Club championship”"]]);
+      assert.deepEqual(createRoutineLog({ stateDir: chat.stateDir }).asked({ now: chat.now(), timezone: "Europe/Stockholm" }), [], "it is open in the register, and not once more as something a review asked");
       assert.equal(JSON.parse(readFileSync(chat.file, "utf8")).decisions.find((record) => record.id === id).told.on, "2026-12-30");
       assert.equal((await chat.check("2026-12-30", "09:00")).printed, "NO_REPLY");
       // The chat doesn't see what a job sent, so the guide says what a short answer is about.
