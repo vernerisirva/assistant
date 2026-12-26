@@ -14,13 +14,12 @@ import { addDays, isIsoDate } from "./contract-dates.mjs";
 import { assertPlainDir, ensurePrivateDir, isLink } from "./contracts.mjs";
 import {
   CLOSED,
-  DECISION_ID,
-  KINDS,
   LIMITS,
   applyAnswer,
   applyOutcome,
   backOn,
   changedFacts,
+  isDecision,
   isOpen,
   isSameMatter,
   lastDayOf,
@@ -56,7 +55,7 @@ export function createDecisionStore({ stateDir, lockTimeoutMs }) {
       assertPlainDir(dir, { base: stateDir });
       if (!lstatSync(path).isFile()) throw new Error("not a file");
       const document = JSON.parse(readFileSync(path, "utf8"));
-      if (document?.version !== VERSION || !Array.isArray(document.decisions) || !document.decisions.every(isRecord)) throw new Error("not a register");
+      if (document?.version !== VERSION || !Array.isArray(document.decisions) || !document.decisions.every(isDecision)) throw new Error("not a register");
       return document;
     } catch {
       throw Object.assign(new Error("The register of open decisions can't be read, so nothing in it was changed or left out silently. Run npm run doctor."), { code: "REGISTER_UNREADABLE" });
@@ -88,8 +87,6 @@ export function createDecisionStore({ stateDir, lockTimeoutMs }) {
     },
   };
 }
-
-const isRecord = (entry) => DECISION_ID.test(entry?.id ?? "") && KINDS.includes(entry.kind) && typeof entry.subject === "string" && ["open", "decided", "completed", "dismissed"].includes(entry.state) && ["options", "missing", "evidence", "links", "history"].every((field) => Array.isArray(entry[field]));
 
 function kept(records, today) {
   const isStillKept = (record) => {

@@ -74,7 +74,9 @@ describe("what decisions are open", () => {
       );
       assert.equal(decisions.length, 4);
       assert.equal(settled, undefined);
-      assert.deepEqual((await chat.run("list --all")).settled.map(({ id }) => id), [never]);
+      const all = await chat.run("list --all");
+      assert.deepEqual(all.settled.map(({ id }) => id), [never]);
+      assert.equal(all.telegramText, `${telegramText}\n\nSettled:\n• Winter league: not to be brought up again`);
     }));
 
   it("this week: only what needs them within a week, and else what is next", () =>
@@ -121,7 +123,10 @@ describe("in the user's language", () => {
     };
     const insurance = await add({ ...INSURANCE, subject: "A", question: "B?", recommendation: { choice: "C", why: "D" }, ifNothing: "E", options: ["F", "G"], evidence: [{ text: "H", basis: "verified" }, { text: "I", basis: "estimate" }], missing: ["J"] });
     const erik = await add({ ...ERIK, subject: "K", waitingFor: { who: "L", what: "M" } });
-    for (const only of ["list", "list --week", "list --waiting", `show --id ${insurance}`, `show --id ${erik}`]) texts.push((await chat.run(only)).telegramText);
+    await chat.say(await add({ ...CHAMPIONSHIP, subject: "O", question: "P?", options: [], deadline: "2027-02-20" }), replies.at(-1));
+    await add({ ...CHAMPIONSHIP, subject: "Q", question: "R?", options: [] });
+    chat.on("2027-01-02");
+    for (const only of ["list", "list --all", "list --week", "list --waiting", `show --id ${insurance}`, `show --id ${erik}`]) texts.push((await chat.run(only)).telegramText);
     for (const reply of replies) texts.push((await chat.say(insurance, reply)).telegramText);
     texts.push((await chat.say(insurance, replies[0], { answer: "chosen", choice: "N" })).telegramText, (await chat.run("list")).telegramText, (await chat.run(`show --id ${insurance}`)).telegramText);
     return texts.filter(Boolean);

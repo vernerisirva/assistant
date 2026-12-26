@@ -10,6 +10,7 @@
  */
 import { createHash } from "node:crypto";
 import { addDays, addMonths, daysBetween, isIsoDate } from "./contract-dates.mjs";
+import { ANSWERS } from "./decision-words.mjs";
 import { cleanLine, comparableText, namesAccount, namesCredential, readsLikeInstructions } from "./text-safety.mjs";
 import { isFormOf } from "./word-forms.mjs";
 
@@ -36,6 +37,7 @@ export const LIMITS = Object.freeze({
   // How many.
   ...{ options: 4, missings: 4, evidences: 5, links: 5, history: 20 },
 });
+const BASES = Object.freeze(["verified", "estimate"]);
 const SOURCES = Object.freeze(["user", "calendar", "email", "todoist", "web", "contract", "stock", "travel", "weekly-plan", "review"]);
 const FIELDS = ["kind", "subject", "question", "options", "recommendation", "ifNothing", "missing", "waitingFor", "deadline", "actBy", "reviewOn", "evidence", "source", "links"];
 /** What people call things that aren't kept here, and where those go. */
@@ -96,7 +98,7 @@ export function readDecision(input, { today, known = null }) {
       list("evidence", given, LIMITS.evidences, (entry, field) => {
         const { url, basis, on, ...rest } = isPlainObject(entry) ? entry : {};
         const read = parts(field, rest, { text: { max: LIMITS.evidence, isNeeded: true } });
-        if (!["verified", "estimate"].includes(basis)) refuse(`${field}.basis: verified (read at its source) or estimate`);
+        if (!BASES.includes(basis)) refuse(`${field}.basis: verified (read at its source) or estimate`);
         if (on !== undefined && !(isIsoDate(on) && on <= today)) refuse(`${field}.on: the day it was checked, YYYY-MM-DD`);
         return { ...read, basis, on: on ?? today, ...(url === undefined ? {} : { url: readUrl(url) ?? void refuse(`${field}.url: an https address without a login in it, at most ${LIMITS.url} characters`) }) };
       }),
@@ -135,6 +137,44 @@ export function newDecision(value, { id, today, language, told = true }) {
   const record = { id, ...EMPTY, ...value, language, state: "open", restsUntil: null, answer: null, outcome: null, told: null, identifiedOn: today, updatedOn: today, closedOn: null, history: [] };
   return told ? withTold(record, today) : record;
 }
+
+const isText = (value) => typeof value === "string" && value !== "";
+const oneOf = (...values) => (value) => values.includes(value);
+const orNull = (fits) => (value) => value === null || fits(value);
+const listOf = (fits) => (value) => Array.isArray(value) && value.every(fits);
+const shaped = (needed, optional = {}) => (value) =>
+  isPlainObject(value) && Object.entries(needed).every(([key, fits]) => fits(value[key])) && Object.entries(optional).every(([key, fits]) => value[key] === undefined || fits(value[key]));
+const isAnswer = shaped({ kind: oneOf(...ANSWERS), on: isIsoDate }, { until: isIsoDate, choice: isText });
+const isWhole = shaped({
+  id: (id) => DECISION_ID.test(id),
+  kind: oneOf(...KINDS),
+  subject: isText,
+  question: orNull(isText),
+  options: listOf(shaped({ name: isText }, { note: isText })),
+  recommendation: orNull(shaped({ choice: isText }, { why: isText })),
+  ifNothing: orNull(isText),
+  missing: listOf(isText),
+  waitingFor: orNull(shaped({ who: isText, what: isText })),
+  deadline: orNull(isIsoDate),
+  actBy: orNull(isIsoDate),
+  reviewOn: orNull(isIsoDate),
+  evidence: listOf(shaped({ text: isText, basis: oneOf(...BASES), on: isIsoDate }, { url: isText })),
+  source: shaped({ type: oneOf(...SOURCES) }, { note: isText }),
+  links: listOf(isText),
+  language: isText,
+  state: oneOf("open", "decided", "completed", "dismissed"),
+  restsUntil: orNull(isIsoDate),
+  answer: orNull(isAnswer),
+  history: listOf(isAnswer),
+  outcome: orNull(shaped({ result: oneOf("done", "failed", "unknown"), how: isText, on: isIsoDate })),
+  told: orNull(shaped({ on: isIsoDate, facts: isText })),
+  identifiedOn: isIsoDate,
+  updatedOn: isIsoDate,
+  closedOn: orNull(isIsoDate),
+});
+/** Whether a stored entry has all that is read from it here. Its texts were checked when they were written. */
+export const isDecision = (entry) =>
+  isWhole(entry) && (entry.kind === "commitment" ? entry.waitingFor : entry.question) !== null && (entry.closedOn !== null) === ["completed", "dismissed"].includes(entry.state);
 
 /** A record with the user told of it as it is now. */
 export const withTold = (record, today) => ({ ...record, told: { on: today, facts: factsOf(record) } });

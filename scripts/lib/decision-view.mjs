@@ -23,9 +23,10 @@ export const thisWeek = (views, { today }) => views.filter((view) => FOR_THE_USE
 /**
  * @param views what `viewOf` gives of each that is open
  * @param only "week" for what needs the user within a week, "waiting" for what they wait for from others, or nothing for all
+ * @param settled what is over, to be named after the rest
  * @param unread the names of what couldn't be read
  */
-export function formatDecisions(views, { today, only = null, unread = [] }) {
+export function formatDecisions(views, { today, only = null, settled = [], unread = [] }) {
   const of = (...statuses) => views.filter(({ status }) => statuses.includes(status)).toSorted(bySoonest);
   const missing = unread.length > 0 ? [t`I couldn't read this now, so something may be missing: ${unread.join(", ")}.`] : [];
   const mine = only === "week" ? thisWeek(views, { today }).toSorted(bySoonest) : of(...FOR_THE_USER);
@@ -41,9 +42,10 @@ export function formatDecisions(views, { today, only = null, unread = [] }) {
     [t`Waiting for an answer:`, bullets(waiting, waitingLine)],
     [t`Decided, and not done as far as I know:`, bullets(of("decided"), decidedLine)],
     [t`Resting until later:`, bullets(of("monitoring"), restingLine)],
+    [t`Settled:`, bullets(settled, settledLine)],
   ].filter(([, lines]) => lines.length > 0);
-  if (mine.length === 0 && groups.length === 0) return paragraphs([t`No decisions are open.`], missing);
-  return paragraphs(mine.length > 0 ? bullets(mine, openLine) : [t`Nothing waits for a decision from you.`], ...groups.map(([title, lines]) => [title, ...lines]), missing);
+  const nothing = groups.length === 0 ? t`No decisions are open.` : t`Nothing waits for a decision from you.`;
+  return paragraphs(mine.length > 0 ? bullets(mine, openLine) : [nothing], ...groups.map(([title, lines]) => [title, ...lines]), missing);
 }
 
 const paragraphs = (...groups) => groups.filter((lines) => lines.length > 0).map((lines) => lines.join("\n")).join("\n\n");
@@ -70,6 +72,7 @@ function waitingLine(view) {
 }
 
 const decidedLine = (view) => [view.subject, view.answer?.choice].filter(Boolean).join(": ");
+const settledLine = ({ subject, status }) => ({ completed: t`${subject}: done`, dismissed: t`${subject}: not to be brought up again`, expired: t`${subject}: the last day passed` })[status];
 const restingLine = (view) => `${view.subject}: ${dayOf(view.backOn)}`;
 
 /** One of them with all there is to go by: the choices, what happens otherwise, and what each fact rests on. */

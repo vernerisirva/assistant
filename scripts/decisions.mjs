@@ -87,7 +87,7 @@ export async function runDecisionsCli(argv, { root = projectRoot, env, stateDir,
   const open = decisions.filter((record) => isOpen(record, { today })).map((record) => viewOf(record, { today }));
   const settled = decisions.filter((record) => !isOpen(record, { today })).map((record) => viewOf(record, { today }));
   const shown = { week: () => thisWeek(open, { today }), waiting: () => open.filter(({ status }) => status === "waiting_for_information") }[only]?.() ?? open;
-  return { decisions: shown, ...(options.all ? { settled } : {}), telegramText: inLanguage(language(), () => formatDecisions(open, { today, only })) };
+  return { decisions: shown, ...(options.all ? { settled } : {}), telegramText: inLanguage(language(), () => formatDecisions(open, { today, only, settled: options.all ? settled : [] })) };
 }
 
 function help() {

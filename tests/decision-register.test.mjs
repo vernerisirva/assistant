@@ -367,11 +367,25 @@ describe("the file", () => {
   it("one that can't be read is reported and never written over", () =>
     withDecisions(async (chat) => {
       await chat.track(INSURANCE);
-      for (const broken of ["{", '{"version":2,"decisions":[]}', '{"version":1,"decisions":[{"id":"dc-1"}]}']) {
+      const whole = JSON.parse(readFileSync(chat.file, "utf8"));
+      const [record] = whole.decisions;
+      const damaged = Object.keys(record).flatMap((field) => [undefined, 7, [null], { [field]: true }].map((value) => ({ ...whole, decisions: [{ ...record, [field]: value }] })));
+      for (const broken of ["{", '{"version":2,"decisions":[]}', '{"version":1,"decisions":[null]}', ...damaged.map((document) => JSON.stringify(document))]) {
         writeFileSync(chat.file, broken);
         for (const attempt of [() => chat.run("list"), () => chat.run("add", ERIK)]) await assert.rejects(attempt, /can't be read, so nothing in it was changed/);
         assert.equal(readFileSync(chat.file, "utf8"), broken);
       }
+    }));
+
+  it("takes back all that it can write", () =>
+    withDecisions(async (chat) => {
+      const every = { ...INSURANCE, reviewOn: "2027-01-05", missing: ["the mileage"], source: { type: "email", note: "the renewal letter" }, links: ["contract:ct-1a2b3c4d"], waitingFor: { who: "Example", what: "a quote" } };
+      const id = await chat.track(every);
+      for (const reply of ["Remind me next month", "Keep monitoring it", "I'll handle it myself"]) await chat.say(id, reply);
+      await chat.say(id, "Let's switch", { answer: "chosen", choice: "switch to Example" });
+      for (const result of ["unknown", "failed"]) await chat.run("outcome", { id, result, how: "no confirmation came" });
+      await chat.say(id, "Never mind");
+      assert.equal(await chat.status(id), "dismissed");
     }));
 
   it("isn't written through a link to somewhere else", () =>
