@@ -414,7 +414,7 @@ describe("agent configuration", () => {
 
     assert.match(prompt, /A workout or mobility session names every exercise with sets × reps or hold time, rest, side and total minutes, never just `stretch 15 minutes`; a plain reminder stays plain\./);
     assert.match(prompt, /Give the load as reps in reserve, never as an invented weight, and keep legs light the day before golf\./);
-    assert.match(prompt, /A recipe is in Swedish \(Finnish if asked\) whatever the source's language, with portions, every amount in g, dl, msk, tsk, st or °C \(convert cups to dl, never to g, and oz, lb and °F; ask when an amount is missing\) and numbered steps\./);
+    assert.match(prompt, /A recipe is in Swedish \(Finnish if asked\) whatever the source's language, with portions, every amount in g, dl, msk, tsk, st or °C \(convert cups to dl, never to g, oz and lb to g, and °F to °C; ask when an amount is missing or can't be converted\) and numbered steps\./);
     assert.match(prompt, /A grocery list holds only what planned dishes need, each item once with its total and by store section, plus items the user names, never top-ups, backup food or alcoholic drinks\./);
   });
 
