@@ -1,13 +1,14 @@
 /**
  * What waits for the user's judgement and has a record of its own elsewhere, read from there each time: a contract with a
  * deadline ahead, a weekly plan that waits for them, an offer to the holders of a stock they follow, something they
- * approved that failed, and two things at the same time in their calendar.
+ * approved that failed, two things at the same time in their calendar, and what a scheduled review asked them.
  *
  * Nothing of it is copied, so it can't be out of date here. Each source is read on its own, and one that can't be read is
  * named as missing, never taken for empty.
  *
- * What another skill keeps (`keptBy`) is answered there. What the user says about the rest, a clash or a failure, has no
- * place of its own, so it goes into the register: with a link to the matter, and none of what it is called.
+ * What another skill keeps (`keptBy`) is answered there. What the user says about the rest has no place of its own, so it goes
+ * into the register, with a link to the matter: for a clash or a failure none of what it is called, and for what a review
+ * asked its words, as it is a decision like any other from then on.
  */
 import { createHash } from "node:crypto";
 import { CLASH_DAYS, findClashes } from "./calendar-conflicts.mjs";
@@ -15,8 +16,12 @@ import { addDays, daysBetween, earliestActionDeadline } from "./contract-dates.m
 import { createWatchStore, isWatched, openDeadline } from "./contract-watch.mjs";
 import { createContractStore, describeContractName, resolveContract, tokens } from "./contracts.mjs";
 import { deadlineText, onClock, spanText } from "./date-words.mjs";
-import { backOn, holdsFor, isAnswerOnly, lastDayOf, likeness, statusOf } from "./decision-record.mjs";
+import { isNamedIn } from "./decision-match.mjs";
+import { LIMITS, backOn, holdsFor, isAnswerOnly, isFinding, lastDayOf, likeness, readDecision, statusOf, usualReview } from "./decision-record.mjs";
+import { sentence } from "./decision-view.mjs";
 import { collectPendingActions, weeklyPlanPendingProvider } from "./pending.mjs";
+import { createRoutineLog } from "./routine-log.mjs";
+import { shortened } from "./routine-notice.mjs";
 import { createAlertStore } from "./stock-alerts.mjs";
 import { describeSecurity } from "./stock-identity.mjs";
 import { createMonitorStore } from "./stock-monitor.mjs";
@@ -28,6 +33,8 @@ import { t } from "./wording.mjs";
 /** The renewal watch compares offers from then on; before that a contract has nothing to decide. */
 const CONTRACT_DAYS = 60;
 const FAILED_DAYS = 7;
+/** How long something a review asked stays open when it has no last day. */
+const ASKED_DAYS = 21;
 const DAY_MS = 86_400_000;
 /** Two rounds of the check that creates a weekly plan's tasks. */
 const LATE_MS = 30 * 60_000;
@@ -61,6 +68,7 @@ const SOURCES = [
   { name: () => t`your stocks`, read: readStocks },
   { name: () => t`what you approved`, read: readFailures },
   { name: () => t`your calendar`, read: readClashes },
+  { name: () => t`what the weekly review asked`, read: readFindings },
 ];
 
 /** What people do with a contract, beside its name: "Renew the car insurance", "Byta elavtal", "Autovakuutuksen uusiminen". */
@@ -91,7 +99,8 @@ function readContracts({ stateDir, today }) {
     const open = openDeadline(record, watch.read(record.id), { today });
     if (!open || open.daysLeft > CONTRACT_DAYS) return [];
     const subject = describeContractName(record);
-    return [matter({ id: `contract:${record.id}`, keptBy: "contract-renewals", subject, deadline: open.date, line: `${subject}: ${open.text}`, ...(open.restsUntil ? { status: "monitoring", backOn: open.restsUntil } : {}) })];
+    const goesBy = { names: [subject.split(" (")[0], record.provider], days: [open.date, record.renewalDate] };
+    return [matter({ id: `contract:${record.id}`, keptBy: "contract-renewals", subject, goesBy, deadline: open.date, line: `${subject}: ${open.text}`, ...(open.restsUntil ? { status: "monitoring", backOn: open.restsUntil } : {}) })];
   });
   return { found, isComplete: issues.length === 0 };
 }
@@ -176,14 +185,41 @@ async function readClashes({ calendar, now, today, timezone }) {
   return { found };
 }
 
+const findingId = ({ whatChanged, deadline }) => `finding:${shortHash(`${whatChanged} ${deadline}`)}`;
+
+/** Takes what the reviews asked about a matter that the user has deleted out of the open questions. */
+export const forgetAsked = (record, { stateDir }) =>
+  createRoutineLog({ stateDir }).unask((finding) => record.links.includes(findingId(finding)) || isAbout(record, { name: finding.whatChanged, deadline: finding.deadline }));
+
+/**
+ * What a scheduled review asked and nobody has settled since, until its last day, or for three weeks without one. The same
+ * matter in the words of two reviews is there once.
+ */
+function readFindings({ stateDir, now, today, timezone }) {
+  const log = createRoutineLog({ stateDir });
+  const found = [];
+  for (const { day, kind, whatChanged, decision, deadline } of log.asked({ now, timezone })) {
+    if (deadline ? deadline < today : addDays(day, ASKED_DAYS) < today) continue;
+    const asRecord = { kind: ["opportunity", "risk"].includes(kind) ? kind : "decision", subject: shortened(whatChanged, LIMITS.subject), question: shortened(decision, LIMITS.question), source: "review" };
+    const line = [sentence(whatChanged), sentence(decision), deadline && t`Decide by ${dayOf(deadline)}.`].filter(Boolean).join(" ");
+    const view = matter({ id: findingId({ whatChanged, deadline }), kind: asRecord.kind, subject: asRecord.subject, name: whatChanged, question: asRecord.question, deadline, backOn: usualReview({ deadline }, { today: day }), toldOn: day, line, asRecord });
+    const isInALaterOne = found.some((later) => later.toldOn !== day && (isAbout(later, view) || isAbout(view, later)));
+    if (!isInALaterOne && !readDecision({ ...asRecord, deadline }, { today }).problems) found.push(view);
+  }
+  return { found, isComplete: !log.isDamaged() };
+}
+
 /**
  * The register's open matters and those from elsewhere as one list, each only once. What the user has said about a clash
  * or a failure holds: it rests, is decided, or is settled and left out. An answer to one that is no longer there is over
  * with it, and for a clash that comes back each week it holds for that week, unless it was not to be brought up again. What
- * the user keeps as a matter of its own already, in other words, isn't there a second time, also once it is settled.
+ * the user keeps as a matter of its own already, in other words, isn't there a second time, also once it is settled. What a
+ * review asked gives way to every other record of the same matter.
  * @param own what `viewOf` gives of the register's open records
  */
-export function together(own, views, records, { today }) {
+export function together(own, all, records, { today }) {
+  const hasARecord = (view) => records.some(({ links }) => links.includes(view.id)) || all.some((other) => !isFinding(other) && isAbout(other, view));
+  const views = all.filter((view) => !(isFinding(view) && hasARecord(view)));
   const answered = (view) => view.asRecord && records.find((record) => record.links.includes(view.id) && holdsFor(record, view));
   const elsewhere = views.flatMap((view) => {
     const record = answered(view);
@@ -199,8 +235,15 @@ export function together(own, views, records, { today }) {
 const KEPT_HERE = { clash: { alike: 0.75, days: 7 }, stock: { alike: 0.5, days: 0 } };
 function isKeptHere(view, records) {
   const { alike, days } = KEPT_HERE[view.id.split(":")[0]] ?? {};
-  return Boolean(alike) && records.some((record) => !isAnswerOnly(record) && !record.links.includes(view.id) && Math.abs(daysBetween(lastDayOf(record) ?? view.deadline, view.deadline)) <= days && likeness(view.name ?? view.subject, `${record.subject} ${record.question ?? ""}`) >= alike);
+  return records.some((record) => {
+    if (isAnswerOnly(record) || record.links.includes(view.id)) return false;
+    if (isFinding(view)) return isAbout(record, view);
+    return Boolean(alike) && Math.abs(daysBetween(lastDayOf(record) ?? view.deadline, view.deadline)) <= days && likeness(view.name ?? view.subject, `${record.subject} ${record.question ?? ""}`) >= alike;
+  });
 }
+
+/** Whether what a review asked is about this matter. A contract goes by its kind or its company, and has more days than its last one. */
+const isAbout = (other, finding) => isNamedIn(other.goesBy ?? { names: [other.name ?? other.subject], days: [lastDayOf(other)] }, { text: finding.name, day: finding.deadline });
 
 const dayOf = (day) => deadlineText({ day }, { withYear: false });
 const shortHash = (text) => createHash("sha256").update(text).digest("hex").slice(0, 12);

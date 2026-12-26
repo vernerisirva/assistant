@@ -6,7 +6,7 @@ export default {
     "Det här är privat, så jag frågar först: ska jag hålla koll på ”{0}” tills det är avgjort?",
     "Tämä on yksityistä, joten kysyn ensin: pidänkö kirjaa asiasta ”{0}”, kunnes se on ratkennut?",
   ],
-  "Deleted: I no longer have anything about “{0}”.": ["Borttaget: jag har inte längre något om ”{0}”.", "Poistettu: minulla ei ole enää mitään asiasta ”{0}”."],
+  "Deleted: I no longer keep track of “{0}”.": ["Borttaget: jag håller inte längre reda på ”{0}”.", "Poistettu: en enää seuraa asiaa ”{0}”."],
 
   "The last day for “{0}” was {1}, so there is nothing left to decide.": ["Sista dagen för ”{0}” var {1}, så det finns inget kvar att bestämma.", "Asian ”{0}” viimeinen päivä oli {1}, joten päätettävää ei enää ole."],
   "“{0}” can't wait: today is the last day.": ["”{0}” kan inte vänta: i dag är sista dagen.", "”{0}” ei voi odottaa: tänään on viimeinen päivä."],
@@ -32,6 +32,7 @@ export default {
   "your stocks": ["dina aktier", "osakkeesi"],
   "what you approved": ["det du har godkänt", "hyväksymäsi asiat"],
   "your calendar": ["din kalender", "kalenterisi"],
+  "what the weekly review asked": ["det som veckogenomgången frågade", "viikkokatsauksen kysymykset"],
   "{0}: you said yes to this on {1}, {2}. Should I try again?": ["{0}: du sa ja till det {1}, {2}. Ska jag försöka igen?", "{0}: hyväksyit tämän {1}, {2}. Yritänkö uudelleen?"],
   "Its tasks should have been created at {0}, and that hasn't worked yet. I keep trying.": [
     "Dess uppgifter skulle ha skapats {0}, och det har inte lyckats än. Jag försöker igen.",
@@ -64,6 +65,7 @@ export default {
   "The last day is now {0}.": ["Sista dagen är nu {0}.", "Viimeinen päivä on nyt {0}."],
   "“{0}” needs a decision from you.": ["”{0}” behöver ditt beslut.", "”{0}” vaatii päätöksesi."],
   "“{0}” is still open.": ["”{0}” är fortfarande öppet.", "”{0}” on yhä auki."],
+  "This is still open.": ["Det här är fortfarande öppet.", "Tämä on yhä auki."],
   "You wanted to come back to “{0}”.": ["Du ville återkomma till ”{0}”.", "Halusit palata asiaan ”{0}”."],
   "You asked me to keep an eye on “{0}”.": ["Du bad mig hålla ett öga på ”{0}”.", "Pyysit minua pitämään silmällä asiaa ”{0}”."],
   "You wanted to come back to this.": ["Du ville återkomma till det här.", "Halusit palata tähän."],

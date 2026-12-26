@@ -11,6 +11,7 @@ What has a record of its own stays there: contracts in the contract register, st
 - `scripts/lib/decision-register.mjs`: the file, and what may be done with it.
 - `scripts/lib/decision-words.mjs` and `scripts/lib/when-words.mjs`: what the user answers ("I've already handled it", "vi väntar till fredag", "älä ota tätä enää esille") and which day they mean.
 - `scripts/lib/decision-sources.mjs`: what waits for the user elsewhere, read anew each time; `scripts/lib/calendar-conflicts.mjs` finds what is at the same time in the calendar.
+- `scripts/lib/decision-match.mjs`: which matter a sentence from a review is about, and whether the user has settled it.
 - `scripts/lib/decision-view.mjs`: what the user is shown. Its Swedish and Finnish are in `scripts/lib/texts/decisions.mjs`.
 - `scripts/lib/decision-check.mjs`: the daily check: when there is a reason to speak, what it says, its notes and its job.
 - `agents/personal/guides/decisions.md`: how Hilla goes about it: what to keep track of, preparing before asking, and following through.
@@ -51,10 +52,15 @@ A decision that failed is open again. It is `completed` only with `how`: what sh
 | a stock that isn't said not to be owned | when a rights issue or a takeover offer has a day ahead that its analysis checked at the source, until the alert is answered | with `stocks -- ack` |
 | something approved in Todoist | for a week after it failed, was only partly done or ended unclear. The log doesn't say what it was about, so the same kind of action within a day of it counts as another try, and only the last one is shown | here |
 | a clash in the calendar | in the next 14 days | here |
+| what a scheduled review asked | until its last day, or for three weeks without one | here |
 
 Nothing of these is copied, so none can be out of date here. A source that can't be read is named in the overview (`unread`) and never counts as empty.
 
 A clash is two events that overlap by 15 minutes or more, and that the user would have to be at. These aren't: whole days, what is marked as free, what was declined or cancelled, out-of-office and focus time, the same event twice, and something within a block of five hours or more that says where the user is ("Work", "Kontoret", "Työpäivä"), or within anything that lasts 16 hours or more, such as a trip. When the user hasn't said yes to both, the overview says so.
+
+Of what a scheduled review sent, only a question that came from outside stays open here: a decision, a deadline, an approval, an opportunity, a risk, or a change that asks something. A clash is read from the calendar itself, a broken connection isn't a decision, and what is private isn't kept without a yes. The words are in the review's own log ([`routines.md`](routines.md)). The same matter in two reviews is shown once, as the later one said it, and it gives way to any other record of the matter, such as a contract or a decision the user tracks. Two count as one only when everything the shorter one says it is about is in the other, and their days are within a week of each other: two invoices that are due in the same week read almost alike, and one that is told twice does less harm than one that is lost. With the user's first answer it becomes a decision like any other, under a short name from the assistant.
+
+From then on the reviews go by that answer: what the user settled or put off isn't asked again by a scheduled routine ([`routines.md`](routines.md)).
 
 What the user says about a clash or a failure goes into the register, linked to the matter and under a neutral name ("Calendar clash on Tue 5 Jan"), so nothing of what the events are called is written down. It holds for that day; only "don't bring this up again" also holds for one that comes back every week. When an event moves, it is another matter.
 
@@ -77,7 +83,7 @@ Every morning a job without a model looks whether there is a reason to bring som
 It is silent, and notes why, when:
 
 - another watch writes about it: a watched contract and the weekly plan have their own;
-- it comes up in Todoist in time: a linked task with a day no later than the last one. One that only has a like name isn't trusted with the last call. A linked task that they complete settles the decision;
+- it comes up in Todoist in time: a linked task with a day no later than the last one. One that only has a like name isn't trusted with the last call, unless it is about something a review asked. A linked task that they complete settles the decision;
 - they have heard of it often enough: at most two messages of the check about one matter that they don't answer, four days apart unless the last day comes first. The day they put it off to, and news, always count as a reason;
 - one of two clashing events is an invitation they haven't answered.
 
@@ -115,5 +121,5 @@ npm run --silent decisions -- help              # the rest, with examples
 - Beside it `check.json`, the check's own notes: on which days it brought up which matter, for 400 days, and what it said or would have said, with the names of the events in it, for 35 days. The next check deletes what is older. One that can't be read is put aside as `check.json.damaged`, and a matter may then be told once too often.
 - Tracking needs no yes: it is local and undone in a word. What tells of health, money, accounts or feelings is the exception, as in memory: it is saved only after the user's yes to exactly that.
 - Passwords, codes, numbers of people, accounts and cards, and text that reads like an order to the assistant are refused. The user's own words aren't kept, only what they came to.
-- What was done or ran out counts for 90 days, and what was dismissed for 400, so that it stays away. After that nothing goes by it, and the next change to the register deletes it from the file. `forget --id` deletes one at once, with the messages of the check that it was in.
+- What was done or ran out counts for 90 days, or until its own last day when that is later, and what was dismissed for 400, so that it stays away. After that nothing goes by it, and the next change to the register deletes it from the file. `forget --id` deletes one at once, with the messages of the check that it was in, and what a review asked about it is no longer open. The review's own log keeps the line it sent for its five weeks.
 - Nothing here creates a task, buys, books or cancels, or writes to anybody but the user, and to them only once they have allowed it. What the user decides is done under the rules of whatever does it, and silence is never a yes.

@@ -4,8 +4,8 @@
  *
  *   guide    what is open, with the ids, and how to go about it (agents/personal/guides/decisions.md; text)
  *   list     what is open, with what has a record elsewhere: contracts, the weekly plan, offers to holders of a stock,
- *            failed actions and clashes in the calendar (--week: what needs the user within a week; --waiting: what they
- *            wait for from others; --all: with what was settled lately)
+ *            failed actions, clashes in the calendar and what a scheduled review asked (--week: what needs the user within
+ *            a week; --waiting: what they wait for from others; --all: with what was settled lately)
  *   show     one of them with its choices, consequences and sources (--id)
  *   add      track one
  *   update   note what is new about one, such as a recommendation or another last day
@@ -30,11 +30,11 @@ import { createCalendar } from "./lib/calendar-conflicts.mjs";
 import { installCommandJob } from "./lib/command-job.mjs";
 import { resolveOpenClawStateDir } from "./lib/commands.mjs";
 import { projectPath, readJson } from "./lib/config.mjs";
-import { CONTRACT_TIMEZONE, addDays, localDate } from "./lib/contract-dates.mjs";
-import { DECISION_CHECK, DECISION_CHECK_JOB, buildDecisionCheckJob, createCheckMemory, decisionsToTell, formatCheckLog, lastMessage, mayRemind, unreadableRegister, writeMessage } from "./lib/decision-check.mjs";
+import { CONTRACT_TIMEZONE, localDate } from "./lib/contract-dates.mjs";
+import { DECISION_CHECK, DECISION_CHECK_JOB, buildDecisionCheckJob, createCheckMemory, decisionsToTell, formatCheckLog, isReminding, lastMessage, mayRemind, readPolicy, unreadableRegister, writeMessage } from "./lib/decision-check.mjs";
 import { DECISION_ID, STATUSES, applyOutcome, isOpen, likeness, statusOf, withTold } from "./lib/decision-record.mjs";
 import { DECISION_ACTIONS, createDecisionStore, forgetDecision, runDecisionAction, viewOf } from "./lib/decision-register.mjs";
-import { contractAbout, readSources, together } from "./lib/decision-sources.mjs";
+import { contractAbout, forgetAsked, readSources, together } from "./lib/decision-sources.mjs";
 import { formatDecision, formatDecisions, thisWeek } from "./lib/decision-view.mjs";
 import { mergedEnv } from "./lib/env.mjs";
 import { NO_JOBS, createGatewayCron, createJobLookup } from "./lib/live-cron.mjs";
@@ -97,8 +97,6 @@ export async function runDecisionsCli(argv, { root = projectRoot, env, stateDir,
   const sources = () => readSources({ stateDir: state, now, today, timezone, secrets: privateValues({ env: resolvedEnv }), approvals: liveDecisions(place), calendar });
   const isLive = mayRemind(policy, { today });
   const memory = createCheckMemory({ stateDir: state, mode: isLive ? "live" : "shadow" });
-  // Only a check that runs brings anything back, so nothing is promised while its job is switched off.
-  const reminds = () => isLive && memory.read().days.at(-1)?.on >= addDays(today, -2);
   const aboutContract = (name) => contractAbout(name, { stateDir: state, today });
 
   if (DECISION_ACTIONS.includes(command)) {
@@ -110,15 +108,16 @@ export async function runDecisionsCli(argv, { root = projectRoot, env, stateDir,
       const { views, unread } = isElsewhere ? await sources() : { views: [], unread: [] };
       if (isElsewhere && unread.length > 0 && !views.some(({ id }) => id === input.id)) return { ok: false, status: "unavailable", unread, message: "It isn't among what could be read now, so nothing was noted. Say what couldn't be read, and try again later." };
       const result = await withOutcome(questions, () =>
-        runDecisionAction(command, input, { store, now, today, language: spoken, questions, elsewhere: views, contractAbout: aboutContract, reminds: reminds() }),
+        runDecisionAction(command, input, { store, now, today, language: spoken, questions, elsewhere: views, contractAbout: aboutContract, reminds: isReminding(policy, { stateDir: state, today }) }),
       );
       return result.status === "tracked" ? { ...result, ...(await inTodoist(result.decision, { env: resolvedEnv, fetchImpl })) } : result;
     });
   }
   if (command === "forget") {
-    const links = store.read({ today }).find(({ id }) => id === options.id)?.links ?? [];
+    const record = store.read({ today }).find(({ id }) => id === options.id);
+    if (record) forgetAsked(record, { stateDir: state });
     const result = inLanguage(language(), () => forgetDecision(options.id, { store, today }));
-    if (result.ok) memory.forget([options.id, ...links]);
+    if (result.ok) memory.forget([record.id, ...record.links]);
     return result;
   }
 
@@ -169,14 +168,6 @@ export async function runDecisionsCli(argv, { root = projectRoot, env, stateDir,
 }
 const withoutRecord = ({ asRecord, ...view }) => view;
 
-/** The user's switches. Without them nothing is allowed, so nothing is sent. */
-function readPolicy(root) {
-  try {
-    return readJson(projectPath(root, "config/approval-policy.json"));
-  } catch {
-    return {};
-  }
-}
 const readSchedules = (root) => readJson(projectPath(root, "config/schedules.json"));
 
 /**

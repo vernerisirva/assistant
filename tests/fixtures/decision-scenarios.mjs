@@ -6,7 +6,7 @@
  */
 import { addDays } from "../../scripts/lib/contract-dates.mjs";
 import { createRoutineLog } from "../../scripts/lib/routine-log.mjs";
-import { CHAMPIONSHIP, ELECTRICITY, ERIK, INSURANCE, approved, calendarEvent, contract, offer, proposePlan, withDecisions } from "./decision-chat.mjs";
+import { CHAMPIONSHIP, ELECTRICITY, ERIK, INSURANCE, REGISTRATION, approved, calendarEvent, contract, offer, proposePlan, review, speaks, withDecisions } from "./decision-chat.mjs";
 
 const GYM = Object.freeze({ kind: "decision", subject: "Gym membership", question: "Which gym?", options: ["The one downtown", "The one by the office"] });
 const TASK = Object.freeze({ id: "11", content: "Look at the insurance" });
@@ -22,6 +22,13 @@ async function linked(chat, task) {
 /** The Sunday review has written to them about something. */
 const reviewTold = (chat, whatChanged) =>
   createRoutineLog({ stateDir: chat.stateDir }).note({ routineId: "weekly-review", notice: { findings: [{ kind: "deadline", whatChanged, deadline: null, reasons: [] }], included: 1, dropped: [] }, submitted: 1, status: "printed", now: chat.now() });
+/** The Sunday review asks something, and that has no record anywhere else. */
+const asks = (finding) => ({ "2026-12-27": (chat) => review(chat, finding) });
+/** What they say about the first thing that is open. */
+const says = (words, more) => async (chat) => chat.say((await chat.run("list")).decisions[0].id, words, more);
+const RENEWAL = Object.freeze({ kind: "decision", whatChanged: "The home insurance renews in February at a higher price.", whyItMatters: "It costs 900 kr more a year.", decision: "Renew or switch?", deadline: "2027-02-12", source: "letter from the insurer" });
+const HOTEL = Object.freeze({ kind: "decision", whatChanged: "Two hotels are free for the trip to Oslo.", whyItMatters: "Both are near the office.", decision: "Which one shall it be?", source: "email from the travel agency" });
+
 /** Something Hilla finds without the user, as in a review: it is noted, and they aren't told. */
 const found = (chat, input) => chat.track({ ...input, told: false });
 
@@ -181,6 +188,23 @@ export const SCENARIOS = Object.freeze([
   { what: "an offer to the holders of a stock", begin: (chat) => offer(chat), until: "2027-01-31", expected: ["2027-01-14 last_day"] },
   { what: "an offer they have answered", begin: (chat) => offer(chat), then: { "2027-01-04": (_, alert) => alert.answer() }, until: "2027-01-31", expected: [] },
   { what: "an offer they keep track of in their own words", begin: async (chat) => (offer(chat), chat.track({ kind: "decision", subject: "Example rights issue", question: "Subscribe or sell the rights?", deadline: "2027-01-19" })), until: "2027-01-31", expected: ["2027-01-14 open", "2027-01-18 last_day"] },
+
+  // --- what the Sunday review asked them
+  { what: "a question of the review's that nobody answers", begin: () => {}, then: asks(REGISTRATION), until: "2027-01-10", expected: ["2026-12-30 last_day"], says: /^Today is the last day\. Registration for the club championship closes on Wednesday\.\n\nSign up\?$/ },
+  { what: "one with weeks to go", begin: () => {}, then: asks(RENEWAL), until: "2027-02-20", expected: ["2027-02-03 open", "2027-02-10 last_day"], says: /^This is still open\. The last day is Fri 12 Feb\. The home insurance renews in February at a higher price\.\n\nRenew or switch\?/ },
+  { what: "one without a last day", begin: () => {}, then: asks(HOTEL), until: "2027-02-20", expected: ["2027-01-10 open"] },
+  { what: "one they have taken care of", begin: () => {}, then: { ...asks(REGISTRATION), "2026-12-28": says("I've already handled it") }, until: "2027-01-10", expected: [] },
+  { what: "one they don't want to hear of again", begin: () => {}, then: { ...asks(RENEWAL), "2026-12-28": says("Don't bring this up again") }, until: "2027-02-20", expected: [] },
+  { what: "one they put off", begin: () => {}, then: { ...asks(RENEWAL), "2026-12-28": says("Remind me about this next month") }, until: "2027-02-20", expected: ["2027-01-04 resumed", "2027-02-10 last_day"] },
+  { what: "one they have made a task of", begin: () => {}, then: { ...asks(REGISTRATION), "2026-12-28": (chat) => (chat.tasks = [{ id: "21", content: "Sign up for the club championship", due: { date: "2026-12-29" } }]) }, until: "2027-01-10", expected: [] },
+  { what: "one with a task that is about something else", begin: () => {}, then: { ...asks(REGISTRATION), "2026-12-28": (chat) => (chat.tasks = [{ id: "22", content: "Buy new golf shoes for the championship", due: { date: "2026-12-29" } }]) }, until: "2027-01-10", expected: ["2026-12-30 last_day"] },
+  { what: "one that comes up in two reviews, in other words", begin: () => {}, then: { ...asks({ ...REGISTRATION, deadline: "2027-01-15" }), "2027-01-03": (chat) => review(chat, { ...REGISTRATION, whatChanged: "The club championship: the registration ends on 15 January.", deadline: "2027-01-15" }) }, until: "2027-01-31", expected: ["2027-01-13 last_day"] },
+  { what: "one about a contract that has its own watch", begin: (chat) => contract(chat), then: asks({ ...RENEWAL, whatChanged: "The electricity contract runs out.", deadline: "2027-02-01" }), until: "2027-02-20", expected: [] },
+  { what: "one they already keep track of", begin: (chat) => chat.track(CHAMPIONSHIP), then: asks({ ...REGISTRATION, deadline: "2026-12-31" }), until: "2027-01-10", expected: ["2026-12-31 last_day"] },
+  { what: "one they already keep track of under a name of one word", begin: (chat) => (speaks(chat, "Swedish"), chat).track({ kind: "decision", subject: "Klubbmästerskapet", question: "Anmäla dig?", deadline: "2026-12-30" }), then: asks({ ...REGISTRATION, whatChanged: "Anmälan till klubbmästerskapet stänger på onsdag.", decision: "Anmäla dig?" }), until: "2027-01-10", expected: ["2026-12-30 last_day"], says: /^I dag är sista dagen för ”Klubbmästerskapet”\./ },
+  { what: "one that is private, which isn't kept without their yes", begin: () => {}, then: asks({ ...REGISTRATION, whatChanged: "The clinic has moved your blood test to Thursday.", decision: "Accept the new time?" }), until: "2027-01-10", expected: [] },
+  { what: "what the review only told them", begin: () => {}, then: asks({ kind: "change", whatChanged: "The Friday round now begins at 10:00.", whyItMatters: "It was 09:00.", decision: "None", source: "email from the golf club" }), until: "2027-01-31", expected: [] },
+  { what: "a clash that the review has told them of too", begin: (chat) => (chat.events = [DENTIST, MEETING]), then: asks({ kind: "conflict", whatChanged: "The dentist and the team meeting are at the same time.", whyItMatters: "You can't be at both.", decision: "Which one gives way?", deadline: "2027-01-05", source: "calendar" }), until: "2027-01-10", expected: ["2026-12-27 new"] },
 
   // --- something can't be read
   { what: "a calendar that can't be read, beside a decision", begin: async (chat) => (Object.assign(chat, { events: null }), chat.track(CHAMPIONSHIP)), until: "2027-01-10", expected: ["2026-12-30 last_day"] },

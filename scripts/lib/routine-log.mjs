@@ -5,9 +5,11 @@
  * finding with a mistake gets one chance to correct it, and so that "why
  * didn't you tell me?" has an answer. Two lists:
  *
- * - `notices`: what the user is told, the first line of each finding and its
- *   deadline. Kept for five weeks. What went back for a correction counts,
- *   because it is sent as it is when none comes (outbox.mjs).
+ * - `notices`: what the user is told, the first line of each finding, its
+ *   deadline and, for one from outside, what it asks of them. Kept for five
+ *   weeks. What went back for a correction counts, because it is sent as it is
+ *   when none comes (outbox.mjs). What was asked is an open decision until it
+ *   is settled (decision-sources.mjs), so it is kept until its deadline.
  * - `checks`: for each time findings were handed in, how many there were, and
  *   for one that was left out or had to be changed its kind and a reason code.
  *   Never a text. Kept for 60 days.
@@ -24,6 +26,7 @@ import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
 const DAY_MS = 86_400_000;
 const NOTICES_KEPT_MS = 35 * DAY_MS;
 const CHECKS_KEPT_MS = 60 * DAY_MS;
+const LONGEST_ASKED_MS = 400 * DAY_MS;
 // A run takes a few minutes. What one routine hands in within this time belongs to the same run.
 export const ONE_RUN_MS = 30 * 60_000;
 
@@ -61,10 +64,20 @@ export function createRoutineLog({ stateDir }) {
   /** The notice this run may still take back. One that was kept and no longer waits has arrived: an earlier try failed, and a check sent it. */
   const openIn = (routineId, now, waiting) => (entry) => ofThisRun(routineId, now)(entry) && !(entry.kept && !waiting.includes(entry.at));
   const keptFor = (ms, now) => (entry) => now.getTime() - Date.parse(entry.at) < ms;
+  /** The notices of five weeks, and of older ones only what they asked and can still be answered. */
+  const stillNeeded = (notices, now) => {
+    const isStillAsked = ({ decision, deadline }) => Boolean(decision) && Date.parse(deadline) + DAY_MS > now.getTime();
+    return notices.flatMap((entry) => {
+      if (keptFor(NOTICES_KEPT_MS, now)(entry)) return [entry];
+      const findings = keptFor(LONGEST_ASKED_MS, now)(entry) ? entry.findings.filter(isStillAsked) : [];
+      return findings.length > 0 ? [{ ...entry, findings }] : [];
+    });
+  };
 
   return {
     file,
     read,
+    isDamaged,
     /**
      * What the user was sent before this run: `{ day, whatChanged, deadline }`, the oldest first.
      * @param waiting when the routine's messages were ready that haven't arrived yet (outbox.mjs)
@@ -74,6 +87,22 @@ export function createRoutineLog({ stateDir }) {
       return read()
         .notices.filter((entry) => !isOpen(entry) && keptFor(NOTICES_KEPT_MS, now)(entry))
         .flatMap((entry) => entry.findings.map(({ whatChanged, deadline }) => ({ day: localDay(Date.parse(entry.at), timezone), whatChanged, deadline })));
+    },
+    /** What the user was asked, `{ day, kind, whatChanged, decision, deadline }`, the latest first. */
+    asked: ({ now, timezone }) =>
+      stillNeeded(read().notices, now)
+        .toSorted((a, b) => b.at.localeCompare(a.at))
+        .flatMap(({ at, findings }) => findings.filter(({ decision }) => typeof decision === "string").map((finding) => ({ day: localDay(Date.parse(at), timezone), ...finding }))),
+    /**
+     * What these asked is no open question any more. That it was told stays, so that nobody says it twice.
+     * @param isIt `(finding)`, whether it is one of them
+     */
+    unask(isIt) {
+      const isAsked = (finding) => finding.decision && isIt(finding);
+      if (!read().notices.some(({ findings }) => findings.some(isAsked))) return;
+      change((state) => {
+        for (const finding of state.notices.flatMap(({ findings }) => findings).filter(isAsked)) delete finding.decision;
+      });
     },
     /** Whether a correction was asked for in this run already, which happens once. */
     isCorrection: ({ routineId, now }) => read().checks.filter(ofThisRun(routineId, now)).some(({ status }) => status === "returned"),
@@ -90,10 +119,10 @@ export function createRoutineLog({ stateDir }) {
       try {
         change((state) => {
           const isOpen = openIn(routineId, now, waiting);
-          state.notices = state.notices.filter((entry) => !isOpen(entry) && keptFor(NOTICES_KEPT_MS, now)(entry));
+          state.notices = stillNeeded(state.notices.filter((entry) => !isOpen(entry)), now);
           state.checks = state.checks.filter(keptFor(CHECKS_KEPT_MS, now));
           if (notice.findings.length > 0) {
-            state.notices.push({ at, routineId, kept, findings: notice.findings.map(({ kind, whatChanged, deadline }) => ({ kind, whatChanged, deadline })) });
+            state.notices.push({ at, routineId, kept, findings: notice.findings.map(({ kind, whatChanged, deadline, decision }) => ({ kind, whatChanged, deadline, ...(decision ? { decision } : {}) })) });
           }
           state.checks.push({
             at,
@@ -147,6 +176,7 @@ const REASONS = {
   "own-messages": "it only asked about Hilla's own messages",
   exercises: "it was an exercise list",
   passed: "its deadline had passed",
+  settled: "you had settled it or put it off",
   repeat: "you were sent it before",
   what: "it didn't say what changed",
   why: "why it matters was missing",

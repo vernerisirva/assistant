@@ -423,7 +423,7 @@ describe("a scheduled run", () => {
     });
     const result = await submit([{ ...wrong, deadline: "2026-11-05" }], later(1));
     assert.match(result.text, /\nDeadline: Thu 5 Nov 2026\n/);
-    assert.deepEqual(stored().notices, [{ at: later(1).toISOString(), routineId: "weekly-review", kept: true, findings: [{ kind: "decision", whatChanged: decision.whatChanged, deadline: "2026-11-05" }] }]);
+    assert.deepEqual(stored().notices, [{ at: later(1).toISOString(), routineId: "weekly-review", kept: true, findings: [{ kind: "decision", whatChanged: decision.whatChanged, deadline: "2026-11-05", decision: decision.decision }] }]);
     assert.deepEqual(stored().checks.map(({ status, sent }) => [status, sent]), [["returned", 1], ["printed", 1]]);
   });
 

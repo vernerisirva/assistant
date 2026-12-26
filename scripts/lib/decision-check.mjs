@@ -15,10 +15,12 @@
  */
 import { readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
+import { projectPath, readJson } from "./config.mjs";
 import { addDays, daysBetween, isIsoDate } from "./contract-dates.mjs";
 import { ensurePrivateDir } from "./contracts.mjs";
 import { deadlineText } from "./date-words.mjs";
-import { factsOf, holdsFor, isText, lastDayOf, likeness, listOf, orNull, shaped, usualReview } from "./decision-record.mjs";
+import { isNamedIn } from "./decision-match.mjs";
+import { factsOf, holdsFor, isFinding, isText, lastDayOf, likeness, listOf, orNull, shaped, usualReview } from "./decision-record.mjs";
 import { sentence } from "./decision-view.mjs";
 import { maskCredentialShapes } from "./redact.mjs";
 import { NOTICE_LIMITS, buildRoutineNotice } from "./routine-notice.mjs";
@@ -31,8 +33,18 @@ import { inLanguage, t } from "./wording.mjs";
 export const DECISION_CHECK = "decision-check";
 export const DECISION_CHECK_JOB = "Assistant decisions: daily check";
 
+/** What the user has allowed, as the approval policy has it. One that can't be read allows nothing. */
+export function readPolicy(root) {
+  try {
+    return readJson(projectPath(root, "config/approval-policy.json"));
+  } catch {
+    return {};
+  }
+}
 /** Whether Hilla may write to the user about a decision unasked. Until then it only notes what it would have written. */
 export const mayRemind = (policy, { today }) => standingPermission(policy?.decisionReminders, { today, name: "reminding of decisions" }).authorized;
+/** Whether it does: only a check that runs brings anything back, so nothing is promised while its job is switched off. */
+export const isReminding = (policy, { stateDir, today }) => mayRemind(policy, { today }) && createCheckMemory({ stateDir, mode: "live" }).read().days.at(-1)?.on >= addDays(today, -2);
 
 /** How many days before the last one it is brought up once more. Whoever holds a share has to reach their bank in time. */
 const LAST_CALL_DAYS = 2;
@@ -56,7 +68,7 @@ export const unreadableRegister = () => ({ id: UNREADABLE, kind: "risk", status:
  * @param views what is open (`together` in decision-sources.mjs)
  * @param records the register
  * @param memory when this check has brought a matter up, by its id (`createCheckMemory`)
- * @param sent what the user was sent by other scheduled messages, as `{ day, whatChanged }`
+ * @param sent what the user was sent by other scheduled messages, as `{ day, whatChanged, deadline }`
  * @param tasks their open Todoist tasks, or null when those can't be read
  * @param contractAbout the contract that a name means, if any: the renewal watch writes about one that is watched
  * @returns `told`, what there is reason to say today, the most pressing first, each `{ view, record, reason, was }`; and
@@ -69,7 +81,7 @@ export function decisionsToTell(views, { records, memory, sent, tasks, contractA
     const record = records.find((each) => each.id === view.id || (each.links.includes(view.id) && holdsFor(each, view))) ?? null;
     const heard = lastHeard(view, record, { memory, sent });
     const unanswered = (memory[view.id]?.on ?? []).filter((day) => day > (record?.answer?.on ?? ""));
-    const reason = reasonToSpeak(view, record, { today, heard, unanswered });
+    const reason = reasonToSpeak(view, record ?? (isFinding(view) ? view : null), { today, heard, unanswered });
     if (!reason) continue;
     const why = whyNot(view, record, { reason, times: unanswered.length, tasks, contractAbout, today, timezone });
     if (why) held.push({ id: view.id, why });
@@ -84,15 +96,20 @@ const URGENCY = { last_day: 0, undone: 0, late: 0, changed: 1, new: 1, resumed: 
  * another message told them isn't known in detail, so it is taken to have held everything that had changed by its day.
  */
 function lastHeard(view, record, { memory, sent }) {
-  const byOthers = sent.filter(({ whatChanged }) => likeness(view.subject, whatChanged) >= SAME_NAME).map(({ day }) => ({ on: day }));
+  const isIn = ({ whatChanged, deadline }) => isNamedIn({ names: [view.subject], days: [lastDayOf(view)] }, { text: whatChanged, day: deadline });
+  const byOthers = sent.filter(isIn).map(({ day }) => ({ on: day }));
   const here = memory[view.id] ? [{ on: memory[view.id].on.at(-1), facts: memory[view.id].facts }] : [];
-  const times = [...(record?.told ? [record.told] : []), ...here, ...byOthers].toSorted((a, b) => b.on.localeCompare(a.on));
+  const asked = view.toldOn ? [{ on: view.toldOn }] : [];
+  const times = [...(record?.told ? [record.told] : []), ...here, ...asked, ...byOthers].toSorted((a, b) => b.on.localeCompare(a.on));
   const on = times[0]?.on ?? null;
   const known = times.find(({ facts }) => facts);
   return { on, facts: known && (known.on === on || record?.updatedOn > on) ? known.facts : null };
 }
 
-/** @param unanswered the days this check has brought it up on since they last said something about it */
+/**
+ * @param record what the register has on it. What a review asked has none yet, and is followed up like the rest all the same
+ * @param unanswered the days this check has brought it up on since they last said something about it
+ */
 function reasonToSpeak(view, record, { today, heard, unanswered }) {
   const last = lastDayOf(view);
   const left = last ? daysBetween(today, last) : null;
@@ -134,12 +151,13 @@ function whyNot(view, record, { reason, times, tasks, contractAbout, today, time
   if (view.isCertain === false && reason === "new") return "uncertain";
   if (record?.id === view.id && contractAbout(view.subject)?.isWatched) return "covered";
   if (times > HEARD_BEFORE[reason]) return "told_enough";
-  return record?.id === view.id && isInTodoist(view, { reason, tasks, today, timezone }) ? "in_todoist" : null;
+  return (record?.id === view.id || isFinding(view)) && isInTodoist(view, { reason, tasks, today, timezone }) ? "in_todoist" : null;
 }
 
 /**
  * Whether the user meets it in Todoist in time, so that nobody has to say it twice. A task that is linked stands for the
- * decision itself. One that only has a like name may be about something beside it, so it isn't trusted with the last call.
+ * decision itself. One that only has a like name may be about something beside it, so it isn't trusted with the last call,
+ * except for what a review asked: that has no links, and a task is how they may have taken it up.
  */
 function isInTodoist(view, { reason, tasks, today, timezone }) {
   if (reason === "changed") return false;
@@ -147,9 +165,13 @@ function isInTodoist(view, { reason, tasks, today, timezone }) {
   // It may have been done there. Tomorrow that can be seen.
   if (tasks === null) return linked.length > 0 && reason === "open";
   const inTime = reason === "resumed" ? today : lastDayOf(view);
+  const isNamed = ({ content }) =>
+    isFinding(view)
+      ? isNamedIn({ names: [content], days: [view.deadline] }, { text: `${view.name} ${view.question}`, day: view.deadline })
+      : reason === "open" && likeness(view.subject, content) >= SAME_NAME;
   return tasks.some((task) => {
     const day = isOpenTask(task) && task.due?.date ? dueOn(task.due, timezone).date : null;
-    return day && !(day > inTime) && (linked.includes(String(task.id)) || (reason === "open" && likeness(view.subject, task.content) >= SAME_NAME));
+    return day && !(day > inTime) && (linked.includes(String(task.id)) || isNamed(task));
   });
 }
 
@@ -182,7 +204,10 @@ export function writeMessage(told, { today, now, timezone, language, languageFor
     const inFull = included.slice(0, NOTICE_LIMITS.items).map(({ parts }) => parts.join(included.length === 1 ? "\n\n" : " "));
     const rest = included.slice(NOTICE_LIMITS.items).map(({ view }) => (lastDayOf(view) ? `${view.subject} (${dayOf(lastDayOf(view))})` : view.subject));
     const text = [...inFull, ...(rest.length > 0 ? [t`Also open: ${rest.join("; ")}.`] : [])].join("\n\n");
-    return { text: text ? maskCredentialShapes(text) : null, told: included, held: spoken.flatMap(({ view }, index) => (leftOut.has(index) ? [{ id: view.id, why: leftOut.get(index) }] : [])), notice };
+    const held = spoken.flatMap(({ view }, index) => (leftOut.has(index) ? [{ id: view.id, why: leftOut.get(index) }] : []));
+    // What it asks has its record already, so the log of what was sent keeps no question of it.
+    const findings = notice.findings.map(({ decision, ...finding }) => finding);
+    return { text: text ? maskCredentialShapes(text) : null, told: included, held, notice: { ...notice, findings } };
   });
 }
 
@@ -196,7 +221,8 @@ function partsOf({ view, record, reason, was }, { today }) {
   const parts = (...found) => found.filter(Boolean);
 
   if (reason === "undone") return [all(record.answer.choice ? t`You decided on “${record.subject}”: ${record.answer.choice}.` : t`You were going to take care of “${record.subject}”.`, byWhen), t`Is it done?`];
-  // What comes from elsewhere has its own words, with the question in them.
+  if (isFinding(view)) return [all(reason === "open" && t`This is still open.`, byWhen, sentence(view.name)), sentence(view.question)];
+  // What else comes from elsewhere has its own words, with the question in them.
   if (view.line) return [all(reason === "resumed" && t`You wanted to come back to this.`, view.line, view.keptBy && t`Is that settled?`)];
   const comesBack = record?.answer?.kind === "watch" ? t`You asked me to keep an eye on “${view.subject}”.` : t`You wanted to come back to “${view.subject}”.`;
   if (view.waitingFor) {

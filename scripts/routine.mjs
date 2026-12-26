@@ -22,6 +22,10 @@ import { buildRoutineNotice } from "./lib/routine-notice.mjs";
 import { NO_ROUTINE_LOG, ONE_RUN_MS, createRoutineLog, describeRoutineLog } from "./lib/routine-log.mjs";
 import { resolveOpenClawStateDir } from "./lib/commands.mjs";
 import { projectPath, readJson } from "./lib/config.mjs";
+import { localDate } from "./lib/contract-dates.mjs";
+import { isReminding, readPolicy } from "./lib/decision-check.mjs";
+import { isSettled } from "./lib/decision-match.mjs";
+import { createDecisionStore } from "./lib/decision-register.mjs";
 import { mergedEnv } from "./lib/env.mjs";
 import { listMemoryEntries } from "./lib/memory.mjs";
 import { NO_JOBS, createGatewayCron, createJobLookup } from "./lib/live-cron.mjs";
@@ -84,6 +88,7 @@ export async function runRoutineCli(
     outbox = NO_OUTBOX,
     jobs = NO_JOBS,
     owed = () => null,
+    settled = () => () => false,
     language = () => "en",
   } = {},
 ) {
@@ -124,7 +129,7 @@ export async function runRoutineCli(
     const run = { from: routineJobName(routineId), now: at, runMs: ONE_RUN_MS };
     const waiting = outbox.read().filter(({ from }) => from === run.from).map((message) => message.at);
     const reader = { now: at, timezone, language: language() };
-    const context = { ...reader, sent: log.sentBefore({ routineId, now: at, timezone, waiting }), owed: owed(reader) };
+    const context = { ...reader, sent: log.sentBefore({ routineId, now: at, timezone, waiting }), owed: owed(reader), isSettled: settled(reader) };
     const submitted = Array.isArray(findings?.items) ? findings.items.length : 0;
     const keep = (status, { text }) => (text === "NO_REPLY" ? outbox.forget(run) : outbox.keep({ ...run, text, status }));
     let notice = buildRoutineNotice(routineId, findings, { ...context, final: log.isCorrection({ routineId, now: at }) });
@@ -165,6 +170,18 @@ function savedMemories(memoryPath, now) {
   }
 }
 
+/** What says of a finding whether the user has settled it already or put it off. Without a register that can be read, nothing has been. */
+export function settledIn({ stateDir, now, timezone, policy }) {
+  const today = localDate(now, timezone);
+  try {
+    const records = createDecisionStore({ stateDir }).read({ today });
+    const reminds = isReminding(policy, { stateDir, today });
+    return (finding) => isSettled(finding, records, { today, reminds });
+  } catch {
+    return () => false;
+  }
+}
+
 /** The log, the messages, the jobs and the open approvals of this checkout. Only the command itself uses them, so a test can't touch them. */
 function live() {
   const env = mergedEnv(projectPath(projectRoot, ".env"));
@@ -174,6 +191,7 @@ function live() {
     outbox: createOutbox({ stateDir }),
     jobs: createJobLookup(createGatewayCron({ root: projectRoot, env })),
     owed: (when) => owedApprovals({ ...when, stateDir, secrets: privateValues({ env }) }),
+    settled: (when) => settledIn({ ...when, stateDir, policy: readPolicy(projectRoot) }),
     language: () => userLanguage({ stateDir, memoryPath: process.env.ASSISTANT_MEMORY_PATH || defaultMemoryPath }),
   };
 }

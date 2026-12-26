@@ -8,6 +8,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { DECISIONS_GUIDE_PATH, runDecisionsCli } from "../../scripts/decisions.mjs";
+import { runRoutineCli, settledIn } from "../../scripts/routine.mjs";
+import { createOutbox } from "../../scripts/lib/outbox.mjs";
+import { createRoutineLog } from "../../scripts/lib/routine-log.mjs";
+import { userLanguage } from "../../scripts/lib/user-language.mjs";
 import { runWeeklyPlanCli } from "../../scripts/weekly-plan.mjs";
 import { acknowledgeAlert, createWatchStore } from "../../scripts/lib/contract-watch.mjs";
 import { createContractStore, runContractAction } from "../../scripts/lib/contracts.mjs";
@@ -123,6 +127,30 @@ export const answerContract = (chat, input) => acknowledgeAlert({ store: createC
 /** What the user agreed to, and how it turned out, as the helper that did it notes it. */
 export const approved = (chat, action, outcome, at, proposal = "ok-abcd-0123456789abcdef") =>
   liveDecisions({ env: { ASSISTANT_MEMORY_PATH: join(chat.stateDir, "memory/preferences.json") }, stateDir: chat.stateDir }).add({ action, proposal, decision: "yes", outcome }, new Date(at));
+
+/** The Sunday review hands in what it found, as its turn does. @returns the message it sends, or NO_REPLY */
+export async function review(chat, ...items) {
+  const { stateDir } = chat;
+  const { text } = await runRoutineCli(["weekly-review", "--scheduled", "--findings-json-stdin"], {
+    schedules: SCHEDULES,
+    now: chat.now().toISOString(),
+    stdin: Readable.from([JSON.stringify({ items })]),
+    log: createRoutineLog({ stateDir }),
+    outbox: createOutbox({ stateDir }),
+    settled: (when) => settledIn({ ...when, stateDir, policy: chat.policy }),
+    language: () => userLanguage({ stateDir, memoryPath: join(stateDir, "memory/preferences.json") }),
+  });
+  return text;
+}
+/** What such a review finds in the mail. */
+export const REGISTRATION = Object.freeze({
+  kind: "deadline",
+  whatChanged: "Registration for the club championship closes on Wednesday.",
+  whyItMatters: "You play it every year.",
+  decision: "Sign up?",
+  deadline: "2026-12-30",
+  source: "email from the golf club",
+});
 
 /** A weekly plan that is shown and can still be changed. */
 export function proposePlan(chat) {

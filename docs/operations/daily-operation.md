@@ -146,7 +146,7 @@ npm run --silent decisions -- list      # what is open (--week, --waiting, --all
 npm run --silent decisions -- status    # counts and permissions, without what they are about
 ```
 
-The list also has what is kept elsewhere: contracts within two months of a deadline, the weekly plan, an offer to the holders of a followed stock, something you approved in Todoist that failed, and clashes in the calendar. What can't be read now is named. How it works: [`docs/setup/decisions.md`](../setup/decisions.md).
+The list also has what is kept elsewhere: contracts within two months of a deadline, the weekly plan, an offer to the holders of a followed stock, something you approved in Todoist that failed, clashes in the calendar, and what the weekly review asked you. What can't be read now is named. How it works: [`docs/setup/decisions.md`](../setup/decisions.md).
 
 Every morning at 08:40 the job `Assistant decisions: daily check` looks, without a model, whether there is a reason to bring one of them up. You haven't allowed such messages, so it sends nothing and only notes what it would have said:
 

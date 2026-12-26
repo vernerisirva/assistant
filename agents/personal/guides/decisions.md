@@ -14,7 +14,7 @@ It is for what needs the user's judgement, or an answer from somebody else, and 
 ## What Is Open
 
 - `What decisions do I have open?`: reply with the text above, nothing before or after it. For this week run `npm run --silent decisions -- list --week`, for what they wait for from others `list --waiting`, and with what was settled lately `list --all`, and reply with its `telegramText`.
-- It already holds what has a record elsewhere: contracts with a deadline, the weekly plan, offers to the holders of a stock, something they approved that failed, and clashes in the calendar. What couldn't be read is named in it: never take that for nothing.
+- It already holds what has a record elsewhere: contracts with a deadline, the weekly plan, offers to the holders of a stock, something they approved that failed, clashes in the calendar, and what a scheduled review asked them. What couldn't be read is named in it: never take that for nothing.
 - More about one: `npm run --silent decisions -- show --id dc-1a2b3c4d`. A contract or a stock is told more about by its own skill.
 - `Why didn't you remind me?`, `What would you have brought up?`: reply with the `telegramText` of `npm run --silent decisions -- check-log`.
 
@@ -27,7 +27,7 @@ Only what can't be settled now and would be lost otherwise:
 - `opportunity`: something good that ends, such as a registration or an offer;
 - `risk`: something goes wrong unless they choose.
 
-Not a task (it goes in Todoist), news (it goes in the reply), a yes that some helper needs (it asks itself), or a contract, stock, weekly plan or clash in the calendar (they have their own records, and are in the list anyway). Not a thought they only say aloud, either.
+Not a task (it goes in Todoist), news (it goes in the reply), a yes that some helper needs (it asks itself), or anything the list has already, such as a contract, a stock, the weekly plan or a clash in the calendar. Not a thought they only say aloud, either.
 
 When the user asks for it, or it plainly follows from what they said, run `add` and send its `telegramText` with your reply. Ask nothing just to fill in a field. The helper says when it is tracked or settled already, kept elsewhere, or private and in need of a yes: do what its `message` says. If it finds a task that may be the same thing (`inTodoist`), link the right one and don't offer another.
 
@@ -78,7 +78,8 @@ npm run --silent decisions -- answer --json-stdin <<'JSON'
 JSON
 ```
 
-- The ids are above, also for a clash (`clash:…`) and a failure (`approval:…`). When it isn't clear which one they mean, ask. A contract, a stock and the weekly plan are answered where the list says.
+- The ids are above, also for a clash (`clash:…`), a failure (`approval:…`) and what a review asked (`finding:…`). When it isn't clear which one they mean, ask. A contract, a stock and the weekly plan are answered where the list says.
+- What a review asked is a whole sentence. With the first answer to it, name what it is about, in at most five words of their language: `"subject": "Club championship"`.
 - The helper reads `Remind me about this next month`, `Keep monitoring it`, `I've already handled it` and `Don't bring this up again` in English, Swedish and Finnish. When it says `unclear`, and the conversation makes it clear, add `"answer"` with one of the values it names; else ask.
 - When they choose, add `"answer": "chosen"` and `"choice"`, in a few words. Then do what follows from it, under the normal rules.
 - Their latest word counts, also over what they said before.
