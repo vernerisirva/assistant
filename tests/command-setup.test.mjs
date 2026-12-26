@@ -73,6 +73,18 @@ describe("npm run render:config and npm run doctor", () => {
     rmSync(old);
   });
 
+  it("say when the chat's agent takes turns by itself, and how to stop it", () => {
+    const file = join(root, ".openclaw/workspace-personal/HEARTBEAT.md");
+    rmSync(file, { force: true });
+    assert.equal(doctor("own-turns"), "WARN own-turns: the agent takes a turn every half hour, day and night, because .openclaw/workspace-personal/HEARTBEAT.md is missing. Run npm run render:config");
+    writeOpenClawConfig(ENV, root);
+    assert.equal(doctor("own-turns"), "PASS own-turns: none without a reason");
+    writeFileSync(file, "- Look at the calendar\n");
+    assert.equal(doctor("own-turns"), "WARN own-turns: the agent takes a turn every half hour, day and night, because .openclaw/workspace-personal/HEARTBEAT.md has a task in it. Take it out if nobody needs it");
+    rmSync(file);
+    rmSync(join(root, ".openclaw/openclaw.json"));
+  });
+
   it("say what the agents can reach besides the helpers, and when a change of it isn't in use yet", () => {
     const file = join(root, "config/agent-access.json");
     const access = JSON.parse(readFileSync(file, "utf8"));
