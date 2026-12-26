@@ -56,6 +56,12 @@ export const NOT_A_DECISION = Object.freeze({
 
 const DAYS_AFTER_ITS_LAST = 30;
 const DAYS_WITHOUT_A_DATE = 120;
+/** The same for what only a review asked, as long as the user has said nothing about it. */
+export const ASKED_DAYS = 21;
+
+/** How it turned out when there are signs that it is done, and nobody has said so: it stays open until the user does. */
+export const LOOKS_DONE = "looks_done";
+export const looksDone = ({ outcome }) => outcome?.result === LOOKS_DONE;
 
 // --- What is written down ----------------------------------------------------------
 
@@ -173,7 +179,7 @@ const isWhole = shaped({
   restsUntil: orNull(isIsoDate),
   answer: orNull(isAnswer),
   history: listOf(isAnswer),
-  outcome: orNull(shaped({ result: oneOf("done", "failed", "unknown"), how: isText, on: isIsoDate })),
+  outcome: orNull(shaped({ result: oneOf("done", LOOKS_DONE, "failed", "unknown"), how: isText, on: isIsoDate })),
   told: orNull(shaped({ on: isIsoDate, facts: isText }, { advice: orNull(isText), lastDay: orNull(isIsoDate) })),
   identifiedOn: isIsoDate,
   updatedOn: isIsoDate,
@@ -197,6 +203,21 @@ export function readText(value, max) {
   if (readsLikeInstructions(value)) return { problem: "reads like an instruction to the assistant, not a fact; leave it out" };
   return { text };
 }
+
+/** Every text in a decision, or in a part of one. */
+export const textsOf = ({ subject, question, options = [], recommendation, ifNothing, missing = [], waitingFor, evidence = [], source }) => [
+  subject,
+  question,
+  ...options.flatMap(({ name, note }) => [name, note]),
+  recommendation?.choice,
+  recommendation?.why,
+  ifNothing,
+  ...missing,
+  waitingFor?.who,
+  waitingFor?.what,
+  ...evidence.map(({ text }) => text),
+  source?.note,
+];
 
 /** Why these words need the user's yes, as a sensitive memory does: `health`, `money`, `account` or `feelings`; or null. */
 export const privateReason = (...texts) => sensitiveReason({ category: "admin", key: "decision", value: texts.filter(Boolean).join(". ") });
@@ -240,7 +261,7 @@ export const overSince = (record) => record.closedOn ?? endsOn(record);
  */
 function endsOn(record) {
   const last = record.deadline ?? record.actBy;
-  if (!last) return addDays([record.updatedOn, record.restsUntil ?? ""].sort().at(-1), DAYS_WITHOUT_A_DATE);
+  if (!last) return addDays([record.updatedOn, record.restsUntil ?? ""].sort().at(-1), record.source.type === "review" && !record.answer ? ASKED_DAYS : DAYS_WITHOUT_A_DATE);
   const isOwed = record.kind === "commitment" || record.state === "decided" || record.outcome?.result === "failed";
   return isOwed ? addDays(last, DAYS_AFTER_ITS_LAST) : last;
 }
@@ -319,11 +340,13 @@ function watchedUntil(record, { today }) {
 /**
  * How it turned out, as far as that was checked. Only what was seen to be done is done, and that may be before the user
  * said anything: somebody answered, or the appointment was moved. What the user chose and failed is open again.
+ * @param result `done`, `failed`, `unknown`, or `LOOKS_DONE`, which changes nothing about where it stands
  * @returns `{ record }`, or `{ problem: "not_decided" }`
  */
 export function applyOutcome(record, { result, how }, { today }) {
   const outcome = { result, how, on: today };
   if (result === "done") return { record: { ...record, state: "completed", closedOn: today, outcome, updatedOn: today } };
+  if (result === LOOKS_DONE) return { record: { ...record, outcome, updatedOn: today } };
   if (record.state !== "decided") return { problem: "not_decided" };
   return { record: { ...record, state: result === "failed" ? "open" : "decided", restsUntil: null, reviewOn: null, outcome, updatedOn: today } };
 }

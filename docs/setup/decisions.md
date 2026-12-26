@@ -14,8 +14,9 @@ What has a record of its own stays there: contracts in the contract register, st
 - `scripts/lib/decision-match.mjs`: which matter a sentence from a review is about, and whether the user has settled it.
 - `scripts/lib/decision-view.mjs`: what the user is shown. Its Swedish and Finnish are in `scripts/lib/texts/decisions.mjs`.
 - `scripts/lib/decision-check.mjs`: the daily check: when there is a reason to speak, what it says, its notes and its job.
+- `scripts/lib/decision-preparation.mjs`: the turn that prepares a matter before the check brings it up.
 - `agents/personal/guides/decisions.md`: how Hilla goes about it: what to keep track of, preparing before asking, and following through.
-- Policy: `decisionRegister` and `decisionReminders` in `config/approval-policy.json`; the time of the check is `decisionCheck` in `config/schedules.json`.
+- Policy: `decisionRegister`, `decisionPreparation` and `decisionReminders` in `config/approval-policy.json`; the time of the check is `decisionCheck` in `config/schedules.json`.
 
 ## What a decision holds
 
@@ -37,7 +38,7 @@ Only what the user said, and how it turned out, is stored as a state. The rest f
 | `decided` | the user has chosen, or does it themselves; not known to be done |
 | `completed` | done: the user said so, or it was seen |
 | `dismissed` | the user doesn't want to hear of it again |
-| `expired` | its last day passed without an answer; for a `commitment`, or something decided or that failed, a month later; without any date, 120 days after the last change |
+| `expired` | its last day passed without an answer; for a `commitment`, or something decided or that failed, a month later; without any date, 120 days after the last change, or three weeks for what only a review asked |
 
 The user's latest word counts. A new choice takes the place of the old one, which stays in the history. Something put off to a day that is too late comes back two days before the last one, and the user is told. What was dismissed or done isn't raised again under another name; a renewal a year later is another matter.
 
@@ -68,7 +69,7 @@ A contract with a deadline ahead isn't tracked a second time: `add` says where i
 
 ## The daily check
 
-Every morning a job without a model looks whether there is a reason to bring something up. That something is open is none. These are:
+Every morning a job looks, by fixed rules, whether there is a reason to bring something up. That something is open is none. These are:
 
 | Reason | When |
 | --- | --- |
@@ -88,6 +89,18 @@ It is silent, and notes why, when:
 - one of two clashing events is an invitation they haven't answered.
 
 Everything of one morning is one message, through the gate of every scheduled message, the most pressing first and three in full. A check that runs late, between 22:00 and 07:00, says and notes nothing; the next one looks anew. What the Sunday review or this check has just told them isn't told again.
+
+### Preparing it first
+
+When the check is about to bring up a matter that has no advice yet, or advice that rests on something looked up more than two weeks ago, one isolated turn of the assistant prepares it first: what the mail, the calendar, the tasks and what they prefer say about it, and public pages when real money, time or a commitment hangs on it. The message then holds a recommendation with its reason, instead of an open question. When the turn sees signs that the matter is done already, such as a confirmation in the mail, the message says what shows it and asks just whether that is right, once. The matter stays open until the user says so: a turn that nobody watches may read a mail wrong, and what it closed would be lost.
+
+- Only for a matter kept here or asked by a scheduled review. A contract and a stock have research of their own; a clash, a failure, what somebody else owes the user, what is decided and what is private are told as they are, and so is a matter on its last day.
+- At most one turn a day, the most pressing matter first, and two for a matter until the user says something about it. When there is nothing to say, none runs.
+- The check starts it with `openclaw agent` in a session of its own, without delivery, and waits up to ten minutes. The message names a request (`rq-…`) and nothing of the matter. With that request the turn reads its brief (`prepare-brief`) and hands in what it found (`prepare-submit`), which is checked like everything in the register. It can't change what the matter is called, its deadline or an answer, and it can bring the last useful day to act forward, but not back. It settles nothing. What tells something private is refused.
+- It only reads, and looks up no fares: those are for when the user asks ([`approval-model.md`](../security/approval-model.md)).
+- When it fails, or finds nothing, the matter is told as it was.
+
+It also runs in the shadow, as it sends nothing: the advice is there when the user asks what is open. To do without it, set `decisionPreparation.enabled` to `false`; the check then runs no model at all. `npm run --silent decisions -- check-selftest` tries the whole way on an invented decision in a register of its own, and takes a few minutes.
 
 ### The shadow, and how to end it
 
@@ -109,7 +122,7 @@ To stop it at any time: `npm run quiet:disable -- "Assistant decisions: daily ch
 npm run --silent decisions -- guide             # what is open, with the ids, and the guide for the assistant
 npm run --silent decisions -- list              # what is open (--week, --waiting, --all)
 npm run --silent decisions -- show --id dc-1a2b3c4d
-npm run --silent decisions -- status            # counts and permissions; not what they are about
+npm run --silent decisions -- status            # counts, permissions and the last preparing turn; not what they are about
 npm run --silent decisions -- help              # the rest, with examples
 ```
 
@@ -119,6 +132,7 @@ npm run --silent decisions -- help              # the rest, with examples
 
 - One owner-only file, `.openclaw/state/decisions/register.json`, written in one go under a lock. One that can't be read is reported and never written over: repair it, or move it aside to begin with an empty one.
 - Beside it `check.json`, the check's own notes: on which days it brought up which matter, for 400 days, and what it said or would have said, with the names of the events in it, for 35 days. The next check deletes what is older. One that can't be read is put aside as `check.json.damaged`, and a matter may then be told once too often.
+- And `preparing.json`: which matter was handed to a turn on which day, and what came of it, for 100 days. Only ids and days.
 - Tracking needs no yes: it is local and undone in a word. What tells of health, money, accounts or feelings is the exception, as in memory: it is saved only after the user's yes to exactly that.
 - Passwords, codes, numbers of people, accounts and cards, and text that reads like an order to the assistant are refused. The user's own words aren't kept, only what they came to.
 - What was done or ran out counts for 90 days, or until its own last day when that is later, and what was dismissed for 400, so that it stays away. After that nothing goes by it, and the next change to the register deletes it from the file. `forget --id` deletes one at once, with the messages of the check that it was in, and what a review asked about it is no longer open. The review's own log keeps the line it sent for its five weeks.

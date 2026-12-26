@@ -36,7 +36,18 @@ export async function withDecisions(run, { day = "2026-12-26", env = {} } = {}) 
     tasks: undefined,
     done: [],
     /** Whether they have allowed messages about decisions. */
-    allows: (isAllowed) => (chat.policy = { decisionReminders: { enabled: isAllowed } }),
+    allows: (isAllowed) => (chat.policy = { ...chat.policy, decisionReminders: { enabled: isAllowed } }),
+    /**
+     * A matter is prepared before it is brought up, by a turn that does what its message says.
+     * @param finds what the turn hands in, or a function that says so from its brief; null when it hands in nothing
+     */
+    prepares(finds) {
+      chat.policy = { ...chat.policy, decisionPreparation: { enabled: true } };
+      chat.finds = finds;
+      bringGuide(chat);
+    },
+    /** The turns there were: the `message` that started each, its `brief`, and the `answers` to what it handed in. */
+    turns: [],
     policy: {},
     file: join(stateDir, "decisions/register.json"),
     now: () => new Date(now),
@@ -51,7 +62,7 @@ export async function withDecisions(run, { day = "2026-12-26", env = {} } = {}) 
       const [name, ...options] = command.split(" ");
       const argv = input === undefined ? [name, ...options] : [name, "--json-stdin", ...options];
       const resolvedEnv = { ASSISTANT_MEMORY_PATH: join(stateDir, "memory/preferences.json"), ...(chat.tasks === undefined ? {} : { TODOIST_API_TOKEN: "a-test-token" }), ...env };
-      return runDecisionsCli(argv, { root: stateDir, env: resolvedEnv, stateDir, now: new Date(now), stdin: Readable.from([JSON.stringify(input ?? {})]), calendar: chat.calendar, fetchImpl: (url) => answerFrom(chat, String(url)), policy: chat.policy, schedules: SCHEDULES, cron: chat.cron });
+      return runDecisionsCli(argv, { root: stateDir, env: resolvedEnv, stateDir, now: new Date(now), stdin: Readable.from([JSON.stringify(input ?? {})]), calendar: chat.calendar, fetchImpl: (url) => answerFrom(chat, String(url)), policy: chat.policy, schedules: SCHEDULES, cron: chat.cron, runAgent: (turn) => takeTurn(chat, turn) });
     },
     /**
      * The morning's check on a day.
@@ -86,11 +97,27 @@ export async function withDecisions(run, { day = "2026-12-26", env = {} } = {}) 
 /** A chat whose project folder has the guide. */
 export const withGuide = (run) =>
   withDecisions((chat) => {
-    const path = join(chat.stateDir, DECISIONS_GUIDE_PATH);
-    mkdirSync(dirname(path), { recursive: true });
-    copyFileSync(DECISIONS_GUIDE_PATH, path);
+    bringGuide(chat);
     return run(chat);
   });
+function bringGuide({ stateDir }) {
+  const path = join(stateDir, DECISIONS_GUIDE_PATH);
+  mkdirSync(dirname(path), { recursive: true });
+  copyFileSync(DECISIONS_GUIDE_PATH, path);
+}
+
+/** The assistant's own turn. It knows nothing but the message, and runs the commands in it and in the brief as they stand. */
+async function takeTurn(chat, { message, timeoutSeconds }) {
+  const commandIn = (text, name) => new RegExp(`npm run --silent decisions -- (${name} --request rq-[0-9a-f]{8}(?: --selftest)?)`).exec(text)[1];
+  const { text: brief } = await chat.run(commandIn(message, "prepare-brief"));
+  const turn = { message, timeoutSeconds, brief, answers: [], submit: (found) => chat.run(commandIn(brief, "prepare-submit"), found) };
+  chat.turns.push(turn);
+  const found = typeof chat.finds === "function" ? await chat.finds(brief, turn) : chat.finds;
+  if (found) turn.answers.push(await turn.submit(found));
+  return { ok: true, error: null };
+}
+/** What the brief says about the matter. */
+export const notedIn = (brief) => JSON.parse(/^\{\n[\s\S]*?^\}$/m.exec(brief)[0]);
 
 /** Todoist's answers for `chat.tasks` and `chat.done`. */
 async function answerFrom({ tasks, done }, url) {

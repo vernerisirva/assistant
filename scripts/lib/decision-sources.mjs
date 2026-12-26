@@ -17,7 +17,7 @@ import { createWatchStore, isWatched, openDeadline } from "./contract-watch.mjs"
 import { createContractStore, describeContractName, resolveContract, tokens } from "./contracts.mjs";
 import { deadlineText, onClock, spanText } from "./date-words.mjs";
 import { isNamedIn } from "./decision-match.mjs";
-import { LIMITS, backOn, holdsFor, isAnswerOnly, isFinding, lastDayOf, likeness, readDecision, statusOf, usualReview } from "./decision-record.mjs";
+import { ASKED_DAYS, LIMITS, backOn, holdsFor, isAnswerOnly, isFinding, lastDayOf, likeness, readDecision, statusOf, usualReview } from "./decision-record.mjs";
 import { sentence } from "./decision-view.mjs";
 import { collectPendingActions, weeklyPlanPendingProvider } from "./pending.mjs";
 import { createRoutineLog } from "./routine-log.mjs";
@@ -33,8 +33,6 @@ import { t } from "./wording.mjs";
 /** The renewal watch compares offers from then on; before that a contract has nothing to decide. */
 const CONTRACT_DAYS = 60;
 const FAILED_DAYS = 7;
-/** How long something a review asked stays open when it has no last day. */
-const ASKED_DAYS = 21;
 const DAY_MS = 86_400_000;
 /** Two rounds of the check that creates a weekly plan's tasks. */
 const LATE_MS = 30 * 60_000;

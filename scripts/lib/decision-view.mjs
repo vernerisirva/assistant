@@ -5,7 +5,7 @@
  */
 import { addDays } from "./contract-dates.mjs";
 import { dayText, deadlineText } from "./date-words.mjs";
-import { lastDayOf } from "./decision-record.mjs";
+import { lastDayOf, looksDone } from "./decision-record.mjs";
 import { t } from "./wording.mjs";
 
 const FOR_THE_USER = ["ready", "waiting_for_response", "researching"];
@@ -15,7 +15,9 @@ const WEEK_DAYS = 7;
 const MOST_SHOWN = 12;
 
 const dayOf = (day) => deadlineText({ day }, { withYear: false });
-export const sentence = (text) => (/[.!?…]$/.test(text) ? text : `${text}.`);
+const ended = (text) => (/[.!?…]$/.test(text) ? text : `${text}.`);
+/** A text as a sentence of its own. A name that is written small, such as "iPhone", stays as it is. */
+export const sentence = (text) => ended(text.replace(/^\p{Ll}(?=\p{Ll}*(?:[\s,.:;!?-]|$))/u, (letter) => letter.toUpperCase()));
 /** The day it is about: its last one, or without one the day to come back to it. */
 const dueOn = (view) => lastDayOf(view) ?? view.backOn ?? "9999";
 const bySoonest = (a, b) => dueOn(a).localeCompare(dueOn(b)) || a.subject.localeCompare(b.subject);
@@ -64,16 +66,19 @@ export function openLine(view) {
   if (view.line) return view.line;
   const last = lastDayOf(view);
   return [
-    `${view.subject}: ${sentence(view.question)}`,
+    `${view.subject}: ${ended(view.question)}`,
     last && t`Decide by ${dayOf(last)}.`,
-    view.recommendation && t`I recommend: ${view.recommendation.choice}.`,
+    view.recommendation && !looksDone(view) && t`I recommend: ${view.recommendation.choice}.`,
     view.outcome?.result === "failed" && t`It was tried and failed.`,
+    looksDone(view) && doneAsItLooks(view),
   ].filter(Boolean).join(" ");
 }
 
+const doneAsItLooks = ({ outcome }) => [t`It looks done.`, sentence(outcome.how)].join(" ");
+
 function waitingLine(view) {
   const last = lastDayOf(view);
-  const what = view.waitingFor ? `${view.waitingFor.who}: ${sentence(view.waitingFor.what)}` : `${view.subject}: ${sentence(view.missing.join(", "))}`;
+  const what = view.waitingFor ? `${view.waitingFor.who}: ${ended(view.waitingFor.what)}` : `${view.subject}: ${ended(view.missing.join(", "))}`;
   return [what, last && t`Needed by ${dayOf(last)}.`].filter(Boolean).join(" ");
 }
 
@@ -85,7 +90,7 @@ const restingLine = (view) => `${view.subject}: ${dayOf(view.backOn)}`;
 export function formatDecision(view) {
   const last = lastDayOf(view);
   const opening = [
-    `${view.subject}${view.question ? `: ${sentence(view.question)}` : ""}`,
+    `${view.subject}${view.question ? `: ${ended(view.question)}` : ""}`,
     view.waitingFor && t`You're waiting for ${view.waitingFor.who}: ${view.waitingFor.what}.`,
     last && t`The last day is ${dayOf(last)}.`,
     view.ifNothing && t`If you do nothing: ${view.ifNothing}.`,
@@ -109,6 +114,7 @@ function standing({ status, answer, outcome, backOn }) {
   if (status === "completed") return outcome.how === "the user said so" ? t`Done, as you said on ${dayOf(outcome.on)}.` : t`Done: ${outcome.how} (${dayOf(outcome.on)}).`;
   if (status === "dismissed") return t`You said on ${dayOf(answer.on)} not to bring this up again.`;
   if (status === "expired") return t`The last day has passed.`;
+  if (looksDone({ outcome })) return doneAsItLooks({ outcome });
   if (outcome?.result === "failed") return t`You decided this, but it failed on ${dayOf(outcome.on)}: ${outcome.how}.`;
   if (status === "decided") return answer.choice ? t`You decided on ${dayOf(answer.on)}: ${answer.choice}. I don't know that it's done.` : t`You take care of this yourself. I don't know that it's done.`;
   if (status === "monitoring") return t`It rests until ${dayOf(backOn)}.`;

@@ -75,6 +75,8 @@ export default {
   "You decided on “{0}”: {1}.": ["Du bestämde om ”{0}”: {1}.", "Päätit asiasta ”{0}”: {1}."],
   "You were going to take care of “{0}”.": ["Du skulle ta hand om ”{0}”.", "Aioit hoitaa asian ”{0}”."],
   "Is it done?": ["Är det gjort?", "Onko se hoidettu?"],
+  "“{0}” looks done.": ["”{0}” ser ut att vara klart.", "”{0}” näyttää hoidetulta."],
+  "Is that right?": ["Stämmer det?", "Pitääkö se paikkansa?"],
   "Is that settled?": ["Är det avgjort?", "Onko se päätetty?"],
   "You're still waiting for {0}, as far as I know: {1}.": ["Du väntar fortfarande på {0}, så vitt jag vet: {1}.", "Odotat tietääkseni yhä tätä: {0}, {1}."],
   "You need it today.": ["Du behöver det i dag.", "Tarvitset sen tänään."],
@@ -122,6 +124,7 @@ export default {
   "Decide by {0}.": ["Bestäm senast {0}.", "Päätä viimeistään {0}."],
   "I recommend: {0}.": ["Jag rekommenderar: {0}.", "Suosittelen: {0}."],
   "It was tried and failed.": ["Det har provats och misslyckats.", "Sitä yritettiin, mutta se epäonnistui."],
+  "It looks done.": ["Det ser ut att vara klart.", "Se näyttää hoidetulta."],
   "Needed by {0}.": ["Behövs senast {0}.", "Tarvitaan viimeistään {0}."],
 
   "You're waiting for {0}: {1}.": ["Du väntar på {0}: {1}.", "Odotat tätä: {1} ({0})."],

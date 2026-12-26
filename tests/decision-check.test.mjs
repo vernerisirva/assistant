@@ -129,7 +129,7 @@ describe("a message", () => {
 
   it("is in the language they asked for, or else in the one they spoke of it in", async () => {
     const SWEDISH = { kind: "decision", subject: "Bilförsäkringen", question: "Förnya eller byta?", deadline: "2027-02-15", recommendation: { choice: "byt till Exempel", why: "samma skydd för 1 850 kr mindre per år" }, ifNothing: "den förnyas i ett år" };
-    const expected = "Sista dagen för ”Bilförsäkringen” är mån 15 februari. Om du inte gör något: den förnyas i ett år.\n\nJag rekommenderar: byt till Exempel. samma skydd för 1 850 kr mindre per år.\n\nFörnya eller byta?";
+    const expected = "Sista dagen för ”Bilförsäkringen” är mån 15 februari. Om du inte gör något: den förnyas i ett år.\n\nJag rekommenderar: byt till Exempel. Samma skydd för 1 850 kr mindre per år.\n\nFörnya eller byta?";
     assert.equal(await textOn("2027-02-13", (chat) => chat.track(SWEDISH), "Swedish"), expected);
     // They have gone on in English since. A message in two languages helps nobody.
     const later = await withDecisions(async (chat) => {

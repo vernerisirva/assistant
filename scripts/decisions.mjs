@@ -17,27 +17,33 @@
  *            --scheduled, and until the user has allowed reminders that sends nothing and notes what it would have sent
  *   check-log      what the check brought up in the last weeks, or would have, and what it held back
  *   check-install  set up or update the daily job (--dry-run)
+ *   check-selftest the scheduled check with its turn, on an invented decision in a register of its own; nobody is told
+ *   prepare-brief, prepare-submit  for that turn alone: what to find out, and what it found (decision-preparation.mjs;
+ *            --request, and --selftest in the self-test)
  *
  * What was said or found arrives as JSON on stdin through a quoted heredoc, so it never enters a shell argument. What is
  * kept is one private local file. Todoist and the calendar are only read: nothing here creates a task, writes to anybody,
  * buys, books or cancels.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
+import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { withOutcome } from "./lib/approval-log.mjs";
 import { createCalendar } from "./lib/calendar-conflicts.mjs";
 import { installCommandJob } from "./lib/command-job.mjs";
 import { resolveOpenClawStateDir } from "./lib/commands.mjs";
 import { projectPath, readJson } from "./lib/config.mjs";
-import { CONTRACT_TIMEZONE, localDate } from "./lib/contract-dates.mjs";
-import { DECISION_CHECK, DECISION_CHECK_JOB, buildDecisionCheckJob, createCheckMemory, decisionsToTell, formatCheckLog, isReminding, lastMessage, mayRemind, readPolicy, unreadableRegister, writeMessage } from "./lib/decision-check.mjs";
+import { CONTRACT_TIMEZONE, addDays, localDate } from "./lib/contract-dates.mjs";
+import { REQUEST_ID_PATTERN, createResearchAgentRunner } from "./lib/contract-watch.mjs";
+import { DECISION_CHECK, DECISION_CHECK_JOB, buildDecisionCheckJob, createCheckMemory, decisionsToTell, formatCheckLog, isReminding, lastMessage, mayRemind, readPolicy, toldAfterPreparing, unreadableRegister, writeMessage } from "./lib/decision-check.mjs";
+import { TURN_SECONDS, createPreparations, mayPrepare, preparationBrief, preparationMessage, prepare, toPrepare } from "./lib/decision-preparation.mjs";
 import { DECISION_ID, STATUSES, applyOutcome, isOpen, likeness, statusOf, withTold } from "./lib/decision-record.mjs";
 import { DECISION_ACTIONS, createDecisionStore, forgetDecision, runDecisionAction, viewOf } from "./lib/decision-register.mjs";
 import { contractAbout, forgetAsked, readSources, together } from "./lib/decision-sources.mjs";
 import { formatDecision, formatDecisions, thisWeek } from "./lib/decision-view.mjs";
 import { mergedEnv } from "./lib/env.mjs";
-import { NO_JOBS, createGatewayCron, createJobLookup } from "./lib/live-cron.mjs";
+import { NO_JOBS, createGatewayCron, createJobLookup, createProjectOpenClawRunner } from "./lib/live-cron.mjs";
 import { liveDecisions, liveQuestions } from "./lib/open-questions.mjs";
 import { createOutbox } from "./lib/outbox.mjs";
 import { waitsForMorning } from "./lib/quiet-hours.mjs";
@@ -52,9 +58,11 @@ import { inLanguage, t } from "./lib/wording.mjs";
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
 export const DECISIONS_GUIDE_PATH = "agents/personal/guides/decisions.md";
-const FLAGS = { "--json-stdin": "jsonStdin", "--all": "all", "--week": "week", "--waiting": "waiting", "--scheduled": "scheduled", "--dry-run": "dryRun" };
+const SELFTEST_DIR = "decisions-selftest";
+const FLAGS = { "--json-stdin": "jsonStdin", "--all": "all", "--week": "week", "--waiting": "waiting", "--scheduled": "scheduled", "--dry-run": "dryRun", "--selftest": "selftest" };
+const VALUES = { "--id": "id", "--request": "request" };
 const FLAG_OF = Object.fromEntries(Object.entries(FLAGS).map(([flag, key]) => [key, flag]));
-const ALLOWED = { list: ["all", "week", "waiting"], show: ["id"], forget: ["id"], status: [], guide: [], check: ["scheduled"], "check-log": [], "check-install": ["dryRun"], help: [], ...Object.fromEntries(DECISION_ACTIONS.map((action) => [action, ["jsonStdin"]])) };
+const ALLOWED = { list: ["all", "week", "waiting"], show: ["id"], forget: ["id"], status: [], guide: [], check: ["scheduled"], "check-log": [], "check-install": ["dryRun"], "check-selftest": [], "prepare-brief": ["request", "selftest"], "prepare-submit": ["request", "jsonStdin", "selftest"], help: [], ...Object.fromEntries(DECISION_ACTIONS.map((action) => [action, ["jsonStdin"]])) };
 
 const NO_CALENDAR = Object.freeze({ events: () => Promise.reject(new Error("There is no calendar here.")) });
 
@@ -67,12 +75,13 @@ export function parseDecisionsArgs(argv) {
     const arg = rest[index];
     if (["--help", "-h"].includes(arg)) return { command: "help", options: {} };
     if (Object.hasOwn(FLAGS, arg)) options[FLAGS[arg]] = true;
-    else if (arg === "--id") options.id = rest[(index += 1)];
+    else if (Object.hasOwn(VALUES, arg)) options[VALUES[arg]] = rest[(index += 1)];
     else throw new Error(`Unknown decisions option: ${arg}`);
   }
   for (const key of Object.keys(options)) if (!ALLOWED[command].includes(key)) throw new Error(`${command} does not take ${FLAG_OF[key] ?? `--${key}`}.`);
   if (["show", "forget"].includes(command) && !DECISION_ID.test(options.id ?? "")) throw new Error(`${command} requires --id with a decision id such as dc-1a2b3c4d.`);
-  if (DECISION_ACTIONS.includes(command) && !options.jsonStdin) throw new Error(`${command} reads its JSON from stdin: npm run --silent decisions -- ${command} --json-stdin <<'JSON' ... JSON`);
+  if (command.startsWith("prepare-") && !REQUEST_ID_PATTERN.test(options.request ?? "")) throw new Error(`${command} requires --request with the request the scheduled message names, such as rq-1a2b3c4d.`);
+  if ([...DECISION_ACTIONS, "prepare-submit"].includes(command) && !options.jsonStdin) throw new Error(`${command} reads its JSON from stdin: npm run --silent decisions -- ${command} --json-stdin <<'JSON' ... JSON`);
   if (["all", "week", "waiting"].filter((key) => options[key]).length > 1) throw new Error("list takes one of --week, --waiting and --all.");
   return { command, options };
 }
@@ -82,12 +91,15 @@ export function parseDecisionsArgs(argv) {
  * @param calendar the user's calendar (calendar-conflicts.mjs). Only the command itself has it, so a test can't touch it.
  * @param jobs when a scheduled job runs (live-cron.mjs), likewise
  * @param policy what the user has allowed. One that can't be read allows nothing.
+ * @param runAgent starts a turn of the assistant and waits for it (`createResearchAgentRunner`). Without it nothing is prepared
  */
-export async function runDecisionsCli(argv, { root = projectRoot, env, stateDir, now = new Date(), stdin = process.stdin, calendar = NO_CALENDAR, jobs = NO_JOBS, cron, fetchImpl, policy = readPolicy(root), schedules, nodePath = process.execPath } = {}) {
+export async function runDecisionsCli(argv, { root = projectRoot, env, stateDir, now = new Date(), stdin = process.stdin, calendar = NO_CALENDAR, jobs = NO_JOBS, cron, fetchImpl, policy = readPolicy(root), schedules, nodePath = process.execPath, runAgent = null } = {}) {
   const { command, options } = parseDecisionsArgs(argv);
   if (command === "help") return help();
   const resolvedEnv = env ?? mergedEnv(projectPath(root, ".env"));
-  const state = stateDir ?? resolveOpenClawStateDir(resolvedEnv, root);
+  const ownState = stateDir ?? resolveOpenClawStateDir(resolvedEnv, root);
+  if (command === "check-selftest") return selftest({ stateDir: join(ownState, SELFTEST_DIR), root, env: resolvedEnv, now, schedules, policy, runAgent });
+  const state = options.selftest ? join(ownState, SELFTEST_DIR) : ownState;
   const timezone = resolvedEnv.ASSISTANT_TIMEZONE || CONTRACT_TIMEZONE;
   const today = localDate(now, timezone);
   const store = createDecisionStore({ stateDir: state });
@@ -98,6 +110,7 @@ export async function runDecisionsCli(argv, { root = projectRoot, env, stateDir,
   const isLive = mayRemind(policy, { today });
   const memory = createCheckMemory({ stateDir: state, mode: isLive ? "live" : "shadow" });
   const aboutContract = (name) => contractAbout(name, { stateDir: state, today });
+  const preparations = createPreparations({ stateDir: state });
 
   if (DECISION_ACTIONS.includes(command)) {
     const input = await readJsonInput(stdin);
@@ -117,8 +130,21 @@ export async function runDecisionsCli(argv, { root = projectRoot, env, stateDir,
     const record = store.read({ today }).find(({ id }) => id === options.id);
     if (record) forgetAsked(record, { stateDir: state });
     const result = inLanguage(language(), () => forgetDecision(options.id, { store, today }));
-    if (result.ok) memory.forget([record.id, ...record.links]);
+    if (result.ok) for (const notes of [memory, preparations]) notes.forget([record.id, ...record.links]);
     return result;
+  }
+  if (command.startsWith("prepare-")) {
+    const matter = preparations.matterOf(options.request, { now });
+    const elsewhere = matter === null || DECISION_ID.test(matter) ? [] : (await sources()).views;
+    const record = store.read({ today }).find(({ id, links }) => id === matter || links.includes(matter));
+    const view = record ? viewOf(record, { today }) : elsewhere.find(({ id }) => id === matter);
+    if (!view) return { ok: false, status: "not_open", message: "This isn't open any more, so there is nothing to prepare. Reply exactly NO_REPLY." };
+    const reader = languageFor(userLanguage(), record);
+    if (command === "prepare-brief") return { text: preparationBrief(view, { request: options.request, guide: readGuide(root), language: reader, today, selftest: options.selftest === true }) };
+    const input = { ...(await readJsonInput(stdin)), id: view.id };
+    const result = inLanguage(reader, () => runDecisionAction("prepare", input, { store, now, today, language: reader, elsewhere }));
+    if (result.ok) preparations.end(options.request, result.status);
+    return result.ok ? { ...result, message: "Noted. Reply exactly NO_REPLY." } : result;
   }
 
   /** What is open, from here and elsewhere, in the language of now. */
@@ -135,8 +161,12 @@ export async function runDecisionsCli(argv, { root = projectRoot, env, stateDir,
     const todoist = connectTodoist({ env: resolvedEnv, fetchImpl });
     const log = createRoutineLog({ stateDir: state });
     const { quietHours } = schedules ?? readSchedules(root);
-    const isQuiet = () => waitsForMorning(now, { quietHours, timezone, cronOf: () => jobs.cronOf(DECISION_CHECK_JOB) });
-    return check({ isScheduled: options.scheduled === true, isLive, store, memory, listed, todoist, log, outbox: createOutbox({ stateDir: state }), isQuiet, contractAbout: aboutContract, spoken: userLanguage(), now, today, timezone });
+    const isQuiet = (at) => waitsForMorning(at, { quietHours, timezone, cronOf: () => jobs.cronOf(DECISION_CHECK_JOB) });
+    const isScheduled = options.scheduled === true;
+    if (isScheduled && (await isQuiet(now))) return { text: "NO_REPLY" };
+    // The message comes after the turn, so one that could end at night isn't started.
+    const prepares = isScheduled && runAgent !== null && mayPrepare(policy, { today }) && !(await isQuiet(new Date(now.getTime() + TURN_SECONDS * 1000))) ? { preparations, runAgent } : null;
+    return check({ isScheduled, isLive, store, memory, listed, todoist, log, outbox: createOutbox({ stateDir: state }), contractAbout: aboutContract, prepares, spoken: userLanguage(), now, today, timezone });
   }
   if (command === "check-log") {
     const notes = memory.read();
@@ -152,7 +182,9 @@ export async function runDecisionsCli(argv, { root = projectRoot, env, stateDir,
     const count = (status) => decisions.filter((record) => statusOf(record, { today }) === status).length;
     const { days } = memory.read();
     const reminders = { allowed: isLive, lastCheckOn: days.at(-1)?.on ?? null, daysWithSomethingToSay: days.filter(({ text }) => text).length };
-    return { counts: Object.fromEntries(STATUSES.map((status) => [status, count(status)])), reminders, permissionProblems: store.permissionProblems() };
+    const turns = preparations.read();
+    const preparing = { allowed: mayPrepare(policy, { today }), turns: turns.length, lastOn: turns.at(-1)?.on ?? null, lastResult: turns.at(-1)?.result ?? null };
+    return { counts: Object.fromEntries(STATUSES.map((status) => [status, count(status)])), reminders, preparing, permissionProblems: store.permissionProblems() };
   }
   if (command === "show") {
     const record = decisions.find(({ id }) => id === options.id);
@@ -169,22 +201,31 @@ export async function runDecisionsCli(argv, { root = projectRoot, env, stateDir,
 const withoutRecord = ({ asRecord, ...view }) => view;
 
 const readSchedules = (root) => readJson(projectPath(root, "config/schedules.json"));
+/** The language of what they read about a decision: the one they have asked for goes before the one it was written down in. */
+const languageFor = ({ from, language }, record) => (from === "memory" ? language : (record?.language ?? language));
 
 /**
  * The daily check. By hand it says what there would be to say, and changes nothing. As the scheduled job it prints the message,
  * or NO_REPLY; while reminders aren't allowed, it is NO_REPLY whatever there is, and only noted. At night, when the job runs
- * late, it does nothing: a "tomorrow" that waits for the morning would be wrong by then, so the next check looks anew.
+ * late, there is none: a "tomorrow" that waits for the morning would be wrong by then, so the next check looks anew.
+ * @param prepares what a turn needs that prepares one of the matters first, or null when none may
  */
-async function check({ isScheduled, isLive, store, memory, listed, todoist, log, outbox, isQuiet, contractAbout: aboutContract, spoken, now, today, timezone }) {
-  if (isScheduled && (await isQuiet())) return { text: "NO_REPLY" };
+async function check({ isScheduled, isLive, store, memory, listed, todoist, log, outbox, contractAbout: aboutContract, prepares, spoken, now, today, timezone }) {
   const { language } = spoken;
   const tasks = await todoist.tasks();
-  const { views, records, unread } = await openNow({ isScheduled, store, listed, todoist, tasks, language, today });
   const sent = log.sentBefore({ routineId: DECISION_CHECK, now, timezone });
-  const found = decisionsToTell(views, { records, memory: memory.read().matters, sent, tasks, contractAbout: aboutContract, today, timezone });
-  // The one they have asked for goes before the one a decision was written down in.
-  const languageFor = (record) => (spoken.from === "memory" ? language : (record?.language ?? language));
-  const { text, told, held, notice } = writeMessage(found.told, { today, now, timezone, language, languageFor });
+  const look = async (settles) => {
+    const { views, records, unread } = await openNow({ settles, store, listed, todoist, tasks, language, today });
+    return { found: decisionsToTell(views, { records, memory: memory.read().matters, sent, tasks, contractAbout: aboutContract, today, timezone }), unread };
+  };
+  let { found, unread } = await look(isScheduled);
+  const unprepared = prepares ? toPrepare(found.told, { turns: prepares.preparations.read(), today }) : null;
+  if (unprepared) {
+    await prepare(unprepared, { ...prepares, now, today });
+    ({ found, unread } = await look(false));
+    found = toldAfterPreparing(found, unprepared);
+  }
+  const { text, told, held, notice } = writeMessage(found.told, { today, now, timezone, language, languageFor: (record) => languageFor(spoken, record) });
   const heldBack = [...found.held, ...held];
   if (!isScheduled) return { mode: memory.mode, message: text, told: told.map(({ view, reason }) => ({ id: view.id, reason })), held: heldBack, unread };
 
@@ -204,10 +245,13 @@ async function check({ isScheduled, isLive, store, memory, listed, todoist, log,
   return { text };
 }
 
-/** What is open today, after what the user completed in Todoist. A register that can't be read is a matter of its own. */
-async function openNow({ isScheduled, store, listed, todoist, tasks, language, today }) {
+/**
+ * What is open today. A register that can't be read is a matter of its own.
+ * @param settles whether what the user completed in Todoist is settled here first
+ */
+async function openNow({ settles, store, listed, todoist, tasks, language, today }) {
   try {
-    if (isScheduled) await settleDoneTasks({ store, todoist, tasks, language, today });
+    if (settles) await settleDoneTasks({ store, todoist, tasks, language, today });
     const records = store.read({ today });
     const { open, unread } = await listed(records, null);
     return { views: open, records, unread };
@@ -248,9 +292,47 @@ function connectTodoist({ env, fetchImpl }) {
   };
 }
 
+/** An invented matter that is due, for which there is something to look up in public. */
+const SELFTEST = Object.freeze({ kind: "decision", subject: "Example museum visit", question: "Go to Nationalmuseum in Stockholm that day, or another day?", source: { type: "user", note: "invented for the self-test" }, told: false });
+
+/**
+ * The scheduled check as it really runs, with its turn, on an invented decision in a register of its own, which goes again
+ * afterwards. It is always in the shadow, so nobody is told.
+ */
+async function selftest({ stateDir, root, policy, schedules, runAgent, now, env }) {
+  const today = localDate(now, env.ASSISTANT_TIMEZONE || CONTRACT_TIMEZONE);
+  if (!mayPrepare(policy, { today })) return { ok: false, message: "decisionPreparation in config/approval-policy.json doesn't allow it, so the check runs no turn." };
+  if (runAgent === null) return { ok: false, message: "There is no Gateway to run a turn with." };
+  const inItsOwn = (argv, input = {}) =>
+    runDecisionsCli(argv, {
+      root,
+      env,
+      stateDir,
+      now,
+      stdin: Readable.from([JSON.stringify(input)]),
+      // Nobody is told, so it may run at any hour.
+      schedules: { ...(schedules ?? readSchedules(root)), quietHours: { start: "00:00", end: "00:00" } },
+      policy: { decisionPreparation: policy.decisionPreparation },
+      runAgent: ({ requestId, timeoutSeconds }) => runAgent({ requestId, message: preparationMessage(requestId, { selftest: true }), timeoutSeconds }),
+    });
+  const clear = () => rmSync(stateDir, { recursive: true, force: true });
+  clear();
+  try {
+    const { decision } = await inItsOwn(["add", "--json-stdin"], { ...SELFTEST, deadline: addDays(today, 2) });
+    await inItsOwn(["check", "--scheduled"]);
+    const { preparing } = await inItsOwn(["status"]);
+    const { days } = await inItsOwn(["check-log"]);
+    return { ok: preparing.lastResult === "prepared", turn: preparing.lastResult, decision: (await inItsOwn(["show", "--id", decision.id])).decision, wouldHaveSaid: days.at(-1)?.text ?? null };
+  } finally {
+    clear();
+  }
+}
+
+const readGuide = (root) => readFileSync(projectPath(root, DECISIONS_GUIDE_PATH), "utf8").trim();
+
 /** The guide always prints; a register that can't be read is reported, never hidden. */
 async function guide({ root, open, sent }) {
-  const text = [sent && `What the daily check sent them last, on ${sent.on}. A short answer may be about this:\n\n${sent.text}`, readFileSync(projectPath(root, DECISIONS_GUIDE_PATH), "utf8").trim()].filter(Boolean).join("\n\n");
+  const text = [sent && `What the daily check sent them last, on ${sent.on}. A short answer may be about this:\n\n${sent.text}`, readGuide(root)].filter(Boolean).join("\n\n");
   try {
     const { open: views, telegramText } = await open();
     const ids = views.map(({ id, subject, status, keptBy }) => `- ${id}: ${subject} (${status}${keptBy ? `; answered with ${keptBy}` : ""})`);
@@ -260,7 +342,7 @@ async function guide({ root, open, sent }) {
   }
 }
 
-export const formatDecisionsResult = (command, result) => (["guide", "check"].includes(command) && result.text ? result.text : JSON.stringify(result, null, 2));
+export const formatDecisionsResult = (command, result) => (["guide", "check", "prepare-brief"].includes(command) && result.text ? result.text : JSON.stringify(result, null, 2));
 
 const TASKS_SHOWN = 3;
 /** The user's open tasks that may be about the same, for the assistant to judge. Without Todoist nothing is said about it. */
@@ -310,8 +392,10 @@ async function readJsonInput(stdin) {
 if (process.argv[1] && currentFile === resolve(process.argv[1])) {
   try {
     const argv = process.argv.slice(2);
-    const jobs = createJobLookup(createGatewayCron({ root: projectRoot, env: mergedEnv(projectPath(projectRoot, ".env")) }));
-    console.log(formatDecisionsResult(parseDecisionsArgs(argv).command, await runDecisionsCli(argv, { calendar: createCalendar(), jobs })));
+    const gateway = { root: projectRoot, env: mergedEnv(projectPath(projectRoot, ".env")) };
+    const jobs = createJobLookup(createGatewayCron(gateway));
+    const runAgent = createResearchAgentRunner({ runOpenClaw: createProjectOpenClawRunner(gateway), session: "decision-preparation" });
+    console.log(formatDecisionsResult(parseDecisionsArgs(argv).command, await runDecisionsCli(argv, { calendar: createCalendar(), jobs, runAgent })));
   } catch (error) {
     reportCliError(error);
     process.exit(1);

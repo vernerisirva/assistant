@@ -25,6 +25,7 @@
     "capture-explicit-local-feedback",
     "manage-local-focus-session-state",
     "track-open-decisions-locally",
+    "prepare-due-decisions-read-only",
     "remember-explicit-low-risk-memory",
     "forget-single-memory-by-request",
     "build-explicit-complete-calendar-creation-preview",
@@ -198,6 +199,19 @@
     "keptDaysWhenSettled": { "completed": 90, "expired": 90, "dismissed": 400 },
     "silenceIs": "never-approval",
     "neverDoes": ["act-on-a-decision", "create-todoist-tasks", "write-calendar", "write-to-anybody-but-the-user", "purchase-or-pay", "book-or-cancel"]
+  },
+  "decisionPreparation": {
+    "enabled": true,
+    "authorizedBy": "explicit-user-request-2026-12-26",
+    "job": "Assistant decisions: daily check",
+    "when": "the-check-is-about-to-bring-up-a-decision-without-advice-or-with-advice-looked-up-over-two-weeks-ago",
+    "atMost": { "turnsPerDay": 1, "turnsPerMatterUntilTheUserSaysSomething": 2, "agentTimeoutSeconds": 600 },
+    "searchBudgetPerTurn": "about-10-searches-and-10-page-opens",
+    "paidServices": false,
+    "handoffCarries": "a-request-id-only",
+    "writes": "advice-with-its-evidence-in-the-decision-register-only",
+    "neverFor": ["private-matters", "what-has-a-watch-of-its-own", "what-somebody-else-owes-the-user", "what-is-decided-or-rests", "a-matter-on-its-last-day"],
+    "neverDoes": ["message-anyone", "answer-for-the-user", "settle-a-decision", "change-mail-calendar-todoist-or-memory", "look-up-fares", "submit-forms", "sign-in", "purchase-or-pay", "book-or-cancel"]
   },
   "decisionReminders": {
     "enabled": false,
