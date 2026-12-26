@@ -11,6 +11,7 @@ import { loadCommandPolicy } from "./lib/command-policy.mjs";
 import { readJson, projectPath, safeGeneratedPath, safeOpenClawPath } from "./lib/config.mjs";
 import { setAside } from "./lib/housekeeping.mjs";
 import { RETRY_AFTER_MINUTES } from "./lib/live-cron.mjs";
+import { keepFromOwnTurns } from "./lib/own-turns.mjs";
 import { reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
@@ -30,8 +31,6 @@ const SHARED_SKILLS = ["browser-automation", "gog", "weather"];
 // What an agent reads besides AGENTS.md. OpenClaw has its own texts for these, which ask the agent to make itself up and to
 // write down what it learns, past the memory helper. Only the repository's count.
 const AGENT_TEXTS = ["BOOTSTRAP.md", "IDENTITY.md", "SOUL.md", "TOOLS.md", "USER.md"];
-// OpenClaw gives an agent a turn every half hour, unless this file is there with nothing but comments in it.
-const HEARTBEAT = "# Empty on purpose: with a task in this file, or without the file, the agent takes turns by itself.\n";
 
 // How the Codex program behind the agents is started. It looks for skills on
 // this Mac by itself and would show the coding skills again, so its own list is
@@ -237,7 +236,7 @@ export function prepareAgentWorkspaces(root, stateDir) {
       if (existsSync(ours)) copyTextFile(ours, theirs);
       else if (existsSync(theirs)) setAside(theirs, { openclawDir: projectPath(root, ".openclaw") });
     }
-    if (!existsSync(projectPath(workspace, "HEARTBEAT.md"))) writeTextFile(projectPath(workspace, "HEARTBEAT.md"), HEARTBEAT);
+    keepFromOwnTurns(projectPath(workspace, "HEARTBEAT.md"), writeTextFile);
 
     copyAgentSkills(projectPath(promptDir, "skills"), projectPath(workspace, "skills"));
 

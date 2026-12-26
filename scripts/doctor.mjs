@@ -20,6 +20,7 @@ import { projectPath, readJson, safeGeneratedPath } from "./lib/config.mjs";
 import { mergedEnv, requiredEnvReport, REQUIRED_ENV_KEYS } from "./lib/env.mjs";
 import { lookAround, sizeText } from "./lib/housekeeping.mjs";
 import { createGatewayCron } from "./lib/live-cron.mjs";
+import { takesOwnTurns } from "./lib/own-turns.mjs";
 import { leftoverJobs } from "./lib/quiet-ops.mjs";
 import { namedCredentials } from "./lib/redact.mjs";
 import { todoistTokenStatus } from "./lib/todoist.mjs";
@@ -102,6 +103,18 @@ try {
   jobsCheck = ["scheduled-jobs", false, error.message];
 }
 
+let ownTurnsCheck;
+try {
+  // OpenClaw gives them to the agent of the chat only.
+  const file = join(readJson(projectPath(projectRoot, "config/agents.json")).find((agent) => agent.default).workspace, "HEARTBEAT.md");
+  const isThere = existsSync(projectPath(projectRoot, file));
+  ownTurnsCheck = takesOwnTurns(projectPath(projectRoot, file))
+    ? ["own-turns", false, `the agent takes a turn every half hour, day and night, because ${file} ${isThere ? "has a task in it. Take it out if nobody needs it" : "is missing. Run npm run render:config"}`]
+    : ["own-turns", true, "none without a reason"];
+} catch (error) {
+  ownTurnsCheck = ["own-turns", false, error.message];
+}
+
 let housekeepingCheck;
 try {
   const { keptDays } = readJson(projectPath(projectRoot, "config/housekeeping.json"));
@@ -127,6 +140,7 @@ const checks = [
   commandsCheck,
   languageCheck,
   jobsCheck,
+  ownTurnsCheck,
   housekeepingCheck,
 ];
 
