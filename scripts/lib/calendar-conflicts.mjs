@@ -77,7 +77,8 @@ function timeOf(event) {
   const [from, to] = [event?.start, event?.end].map((moment) => Date.parse(moment?.dateTime ?? ""));
   const answer = event?.attendees?.find(({ self }) => self)?.responseStatus ?? "accepted";
   if (!(to > from) || event.status === "cancelled" || event.transparency === "transparent" || answer === "declined" || !EVENT_TYPES.includes(event.eventType ?? "default")) return [];
-  return [{ id: event.id, series: event.recurringEventId, uid: event.iCalUID, name: nameOf(event.summary), from, to, isCertain: answer === "accepted" && event.status !== "tentative" }];
+  const host = event.organizer?.self ? null : event.organizer?.email;
+  return [{ id: event.id, series: event.recurringEventId, uid: event.iCalUID, host, name: nameOf(event.summary), from, to, isCertain: answer === "accepted" && event.status !== "tentative" }];
 }
 
 /** What it is called. Anybody can send an invitation, so one that talks to the assistant is only "an event". */
@@ -87,7 +88,15 @@ function nameOf(summary) {
   return name.length > LONGEST_NAME ? `${name.slice(0, LONGEST_NAME - 1).trimEnd()}…` : name;
 }
 
-const isSameEvent = (one, other) => (Boolean(one.uid) && one.uid === other.uid) || (Math.abs(one.from - other.from) <= LEAST_OVERLAP_MS && likeness(one.name, other.name) >= 0.75);
+/**
+ * One event that is there twice, such as a flight put in by hand and read from its confirmation as well: the same start and
+ * a like name, whatever the ends say. Invitations from two people are two events, also when both are called "Meeting".
+ */
+function isSameEvent(one, other) {
+  if (one.uid && one.uid === other.uid) return true;
+  const areFromTwo = one.host && other.host && one.host !== other.host;
+  return one.from === other.from && !areFromTwo && likeness(one.name, other.name) >= 0.75;
+}
 
 function isWithinBlock(one, other) {
   const [short, long] = [one, other].sort((a, b) => a.to - a.from - (b.to - b.from));

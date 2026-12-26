@@ -18,6 +18,8 @@ describe("a clash", () => {
     ["a quarter of an hour of overlap", [dentist, event("Lunch", DAY, "10:45", "12:00")], ["Dentist / Lunch"]],
     ["two that begin and end together", [dentist, event("Physio", DAY, "10:00", "11:00")], ["Dentist / Physio"]],
     ["each of two in the same long one", [event("Golf with Erik", DAY, "09:00", "14:00"), dentist, event("Lunch with Anna", DAY, "12:00", "13:00")], ["Golf with Erik / Dentist", "Golf with Erik / Lunch with Anna"]],
+    ["two of the same name, minutes apart", [event("Meeting", DAY, "10:00", "11:00", { iCalUID: "a" }), event("Meeting", DAY, "10:05", "11:05", { iCalUID: "b" })], ["Meeting / Meeting"]],
+    ["two of the same name from two people", ["anna", "erik"].map((who) => event("Meeting", DAY, "10:00", "11:00", { iCalUID: who, organizer: { email: `${who}@example.com` } })), ["Meeting / Meeting"]],
     ["one that runs past midnight", [event("Party", DAY, "20:00", "23:30"), event("Night train", DAY, "23:00", "23:59")], ["Party / Night train"]],
   ]) it(what, () => assert.deepEqual(names(events), expected));
 
@@ -58,6 +60,7 @@ describe("not a clash", () => {
     ...["outOfOffice", "focusTime", "workingLocation", "birthday"].map((eventType) => [eventType, event("Something", DAY, "10:00", "12:00", { eventType })]),
     ["the same event from another calendar", event("Meeting (copy)", DAY, "10:00", "11:00", { iCalUID: meeting.iCalUID })],
     ["the same event put in twice by hand", event("meeting", DAY, "10:00", "11:30", { id: "by-hand", iCalUID: "by-hand" })],
+    ["a flight put in by hand and read from its confirmation", event("Flight to Málaga", DAY, "15:05", "19:00", { organizer: { self: true, email: "me@example.com" } }), event("Flight to Málaga (EX 123)", DAY, "15:05", "19:25", { eventType: "fromGmail", organizer: { email: "unknown@example.com" } })],
     ["one right after the other", event("Lunch", DAY, "11:00", "12:00")],
     ["a few minutes of overlap", event("Lunch", DAY, "10:50", "12:00")],
     ["a reminder of five minutes", event("Take medicine", DAY, "10:30", "10:35")],
