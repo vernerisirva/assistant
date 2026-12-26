@@ -53,6 +53,7 @@ import { cleanLine } from "./lib/text-safety.mjs";
 import { isOpenTask } from "./lib/todoist-duplicates.mjs";
 import { createTodoistClient, todoistTokenStatus } from "./lib/todoist.mjs";
 import { languageOf, readUserLanguage } from "./lib/user-language.mjs";
+import { weekdayIndex } from "./lib/weekly-plan-dates.mjs";
 import { inLanguage, t } from "./lib/wording.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
@@ -292,8 +293,12 @@ function connectTodoist({ env, fetchImpl }) {
   };
 }
 
-/** An invented matter that is due, for which there is something to look up in public. */
-const SELFTEST = Object.freeze({ kind: "decision", subject: "Example museum visit", question: "Go to Nationalmuseum in Stockholm that day, or another day?", source: { type: "user", note: "invented for the self-test" }, told: false });
+/** An invented matter that is due, with something to look up: the museum is closed on Mondays. */
+const selftestMatter = (today) => {
+  const deadline = addDays(today, 2);
+  const monday = addDays(deadline, (7 - weekdayIndex(deadline)) % 7);
+  return { kind: "decision", subject: "Example museum visit", question: `Go to Nationalmuseum in Stockholm on Monday ${monday}, or on another day?`, options: ["That Monday", "Another day"], deadline, source: { type: "user", note: "invented for the self-test" }, told: false };
+};
 
 /**
  * The scheduled check as it really runs, with its turn, on an invented decision in a register of its own, which goes again
@@ -318,7 +323,7 @@ async function selftest({ stateDir, root, policy, schedules, runAgent, now, env 
   const clear = () => rmSync(stateDir, { recursive: true, force: true });
   clear();
   try {
-    const { decision } = await inItsOwn(["add", "--json-stdin"], { ...SELFTEST, deadline: addDays(today, 2) });
+    const { decision } = await inItsOwn(["add", "--json-stdin"], selftestMatter(today));
     await inItsOwn(["check", "--scheduled"]);
     const { preparing } = await inItsOwn(["status"]);
     const { days } = await inItsOwn(["check-log"]);

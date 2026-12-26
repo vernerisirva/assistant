@@ -39,13 +39,12 @@ JSON
 
 ## Prepare It Before You Ask
 
-Find out yourself what can be found out: in the calendar, mail, Todoist, memory and on the web, with the skill for it when there is one. Then note it with `update`, and ask with a recommendation, not with an open question. Ask only for what would change the advice, in one question, and until they answer go on with what doesn't depend on it.
+Find out yourself what can be found out: in the calendar, mail, Todoist, memory and on the web, with the skill for it when there is one. Match the effort to what is at stake. For a small choice take the sensible default, say which, and go on without research. Look further when real money, time or a commitment hangs on it. Then note it with `update`, and ask with a recommendation, not with an open question. Ask only for what would change the advice, in one question, and until they answer go on with what doesn't depend on it.
 
 - `options`: two to four real ones, each with what sets it apart. `ifNothing`: what doing nothing costs. `actBy`: the last day it helps to act, when that is before the deadline (a notice period, a delivery time, a cheaper fare that ends).
 - `recommendation`: the `choice` and `why`, in their terms: money, time, what else is in the calendar, what they have said they prefer.
 - `evidence`: `verified` only for what you read at its source, with its `url` when it has one; all else is an `estimate`. Compare complete costs and equal terms. Say an estimate as an estimate.
 - `missing`: what you couldn't find out and what could change the advice.
-- Match the effort to what is at stake. For a small choice take the sensible default, say which, and go on without research. Look further when real money, time or a commitment hangs on it.
 
 ```
 npm run --silent decisions -- update --json-stdin <<'JSON'
