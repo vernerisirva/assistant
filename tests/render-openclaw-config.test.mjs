@@ -130,6 +130,18 @@ describe("buildOpenClawConfig", () => {
     assert.equal(config.plugins.load, undefined);
   });
 
+  it("keeps the Gateway for programs on this Mac, and doesn't announce it to the other devices on the network", () => {
+    const root = createTempProjectRoot();
+    const before = { gateway: { mode: "local" }, discovery: { mdns: { mode: "minimal" } } };
+    mkdirSync(join(root, ".openclaw"));
+    writeFileSync(join(root, ".openclaw/openclaw.json"), JSON.stringify(before));
+
+    const config = JSON.parse(readFileSync(writeOpenClawConfig(completeEnv, root), "utf8"));
+
+    assert.deepEqual(config.discovery, { mdns: { mode: "off" } });
+    assert.deepEqual(config.gateway, { mode: "local" });
+  });
+
   it("shows every agent only the skills it is meant to use, not the ones installed on this Mac for other tools", () => {
     const shared = ["browser-automation", "gog", "weather"];
     const { defaults, list } = buildOpenClawConfig(env, projectRoot).agents;

@@ -115,6 +115,12 @@ export function buildOpenClawConfig(env, root = projectRoot) {
     gateway: {
       mode: "local",
     },
+    // OpenClaw would announce the Gateway to every device on the network (Bonjour), for apps Hilla doesn't use.
+    discovery: {
+      mdns: {
+        mode: "off",
+      },
+    },
     cron: {
       retry: {
         maxAttempts: RETRY_AFTER_MINUTES.length,
