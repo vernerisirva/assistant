@@ -13,7 +13,7 @@ const repoRoot = resolve(".");
 const codex = process.env.HILLA_TEST_CODEX ?? installedCodex();
 const OWN = '[projects."/somewhere"]\ntrust_level = "trusted"\n';
 const ENV = {
-  ...Object.fromEntries(["PRIMARY", "ADMIN", "HEALTH", "RESEARCH", "ROUTINE"].map((name) => [`${name}_MODEL`, "provider/model"])),
+  ...Object.fromEntries(["PRIMARY", "ROUTINE"].map((name) => [`${name}_MODEL`, "provider/model"])),
   ...{ ASSISTANT_TIMEZONE: "Europe/Stockholm", HILLA_TELEGRAM_BOT_TOKEN: "1:synthetic", TELEGRAM_USER_ID: "1000000001", GMAIL_ACCOUNT: "person@example.com" },
   ...{ GOOGLE_CLOUD_PROJECT: "x", GOOGLE_PUBSUB_TOPIC: "x", GOOGLE_PUBSUB_SUBSCRIPTION: "x", OPENCLAW_CONFIG_PATH: ".openclaw/openclaw.json", OPENCLAW_STATE_DIR: ".openclaw/state" },
 };
@@ -21,6 +21,12 @@ const ENV = {
 /** A copy of the checkout, whose stage a test can change. */
 function copyCheckout(root) {
   for (const entry of ["scripts", "config", "agents", "package.json"]) cpSync(join(repoRoot, entry), join(root, entry), { recursive: true });
+}
+/** The repository has one agent. A second one shows that what every agent gets doesn't go by a name. */
+function addSecondAgent(root) {
+  const path = join(root, "config/agents.json");
+  const [personal] = JSON.parse(readFileSync(path, "utf8"));
+  writeFileSync(path, JSON.stringify([personal, { ...personal, id: "second", default: false, workspace: ".openclaw/workspace-second", agentDir: ".openclaw/agents/second/agent" }]));
 }
 function setStage(root, now) {
   const policy = JSON.parse(readFileSync(join(repoRoot, "config/command-policy.json"), "utf8"));
@@ -41,6 +47,7 @@ describe("npm run render:config and npm run doctor", () => {
   before(() => {
     root = realpathSync(mkdtempSync(join(tmpdir(), "command-setup-")));
     copyCheckout(root);
+    addSecondAgent(root);
     setStage(root, "enforce");
     mkdirSync(home("personal"), { recursive: true });
     writeFileSync(join(home("personal"), "config.toml"), OWN);
@@ -102,7 +109,7 @@ describe("npm run render:config and npm run doctor", () => {
     assert.equal(doctor(), ON);
 
     const agents = readdirSync(join(root, ".openclaw/agents"));
-    assert.deepEqual(agents.sort(), ["admin", "health", "personal", "research"]);
+    assert.deepEqual(agents.sort(), ["personal", "second"]);
     for (const agent of agents) {
       const config = readFileSync(join(home(agent), "config.toml"), "utf8");
       assert.ok(config.includes(`command = "node '${root}/scripts/command-check.mjs' '${agent}' || { `), config);
@@ -126,10 +133,10 @@ describe("npm run render:config and npm run doctor", () => {
     assert.equal(readFileSync(path, "utf8"), second, "a second render changes nothing");
 
     // In a new installation there is only our block, and Codex adds its notes at the end.
-    writeFileSync(join(home("admin"), "config.toml"), readFileSync(join(home("admin"), "config.toml"), "utf8") + later);
+    writeFileSync(join(home("second"), "config.toml"), readFileSync(join(home("second"), "config.toml"), "utf8") + later);
     assert.equal(doctor(), ON);
     writeOpenClawConfig(ENV, root);
-    assert.ok(readFileSync(join(home("admin"), "config.toml"), "utf8").endsWith(later));
+    assert.ok(readFileSync(join(home("second"), "config.toml"), "utf8").endsWith(later));
 
     writeFileSync(join(root, "config/command-policy.json"), "{");
     assert.match(doctor(), /^WARN command-check: .*JSON/);
@@ -141,8 +148,8 @@ describe("npm run render:config and npm run doctor", () => {
     writeFileSync(check, program);
     assert.equal(doctor(), ON);
 
-    rmSync(join(home("health"), "rules/hilla.rules"));
-    assert.match(doctor(), /\(health\)/);
+    rmSync(join(home("second"), "rules/hilla.rules"));
+    assert.match(doctor(), /\(second\)/);
     writeOpenClawConfig(ENV, root);
 
     const rendered = join(root, ".openclaw/openclaw.json");
@@ -151,9 +158,9 @@ describe("npm run render:config and npm run doctor", () => {
     assert.match(doctor(), /^WARN command-check: the rules for commands are missing or changed\. Run/);
     writeFileSync(rendered, config);
 
-    writeFileSync(join(home("admin"), "rules/default.rules"), 'prefix_rule(pattern=["rm"], decision="allow")\n');
-    assert.match(doctor(), /^WARN command-check: "Allow Always" has let commands run without a question\. Look at .*admin.*default\.rules/);
-    rmSync(join(home("admin"), "rules/default.rules"));
+    writeFileSync(join(home("second"), "rules/default.rules"), 'prefix_rule(pattern=["rm"], decision="allow")\n');
+    assert.match(doctor(), /^WARN command-check: "Allow Always" has let commands run without a question\. Look at .*second.*default\.rules/);
+    rmSync(join(home("second"), "rules/default.rules"));
     assert.equal(doctor(), ON);
   });
 
@@ -172,7 +179,7 @@ describe("npm run render:config and npm run doctor", () => {
   });
 
   it("follow the stage, and leave nothing behind when it is off", () => {
-    const configs = () => ["personal", "admin"].map((agent) => (existsSync(join(home(agent), "config.toml")) ? readFileSync(join(home(agent), "config.toml"), "utf8") : null));
+    const configs = () => ["personal", "second"].map((agent) => (existsSync(join(home(agent), "config.toml")) ? readFileSync(join(home(agent), "config.toml"), "utf8") : null));
     const appServer = () => JSON.parse(readFileSync(join(root, ".openclaw/openclaw.json"), "utf8")).plugins.entries.codex.config.appServer;
     rmSync(join(root, ".openclaw"), { recursive: true });
     mkdirSync(home("personal"), { recursive: true });
@@ -199,7 +206,7 @@ describe("npm run render:config and npm run doctor", () => {
       setStage(root, stage);
       writeOpenClawConfig(ENV, root);
       rmSync(join(root, ".openclaw/state"), { recursive: true, force: true });
-      const line = JSON.parse(/^command = (".*")$/m.exec(readFileSync(join(home("admin"), "config.toml"), "utf8"))[1]);
+      const line = JSON.parse(/^command = (".*")$/m.exec(readFileSync(join(home("second"), "config.toml"), "utf8"))[1]);
       rmSync(check);
       const result = spawnSync("/bin/sh", ["-c", line], { encoding: "utf8", env: { PATH: process.env.PATH } });
       writeFileSync(check, program);
@@ -208,7 +215,7 @@ describe("npm run render:config and npm run doctor", () => {
       assert.match(result.stderr, stderr);
 
       const [{ at, ...noted }, ...rest] = commandLog(join(root, ".openclaw/state")).last(1);
-      assert.deepEqual([noted, rest], [{ agent: "admin", answer: "failed" }, []]);
+      assert.deepEqual([noted, rest], [{ agent: "second", answer: "failed" }, []]);
       assert.ok(Math.abs(Date.now() - Date.parse(at)) < 60_000, at);
       assert.equal(statSync(join(root, `.openclaw/state/commands/${at.slice(0, 7)}.jsonl`)).mode & 0o777, 0o600);
       assert.equal(doctor(), `WARN command-check: The check of commands failed: 1, last at ${at}.`);
@@ -217,7 +224,7 @@ describe("npm run render:config and npm run doctor", () => {
   });
 
   it("don't touch a file with hooks from somewhere else", () => {
-    const path = join(home("research"), "config.toml");
+    const path = join(home("second"), "config.toml");
     for (const text of ["[[hooks.PreToolUse]]\n", '["hooks".state."x"]\nenabled = false\n']) {
       writeFileSync(path, text);
       assert.throws(() => writeOpenClawConfig(ENV, root), /config\.toml has hooks that npm run render:config didn't write/);

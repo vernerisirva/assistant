@@ -14,23 +14,22 @@ The repo should stay easy for Codex and future agents to maintain. Prefer clear 
 4. Use `config/agents.json` to see which source prompt belongs to each agent.
 5. Treat `.openclaw/` as generated private runtime output, not source.
 
-## Current Agents
+## The Agent
 
-- `personal`: the only agent the user talks to, and the one that does the work. It handles memory, routines, status, approvals, on-demand coaching with personal playbooks, next-action recommendations and focus sessions, capability help from the registry in `scripts/lib/capabilities.mjs`, the travel, contract and stock-watch skills (`agents/personal/skills/`), and concise Telegram replies.
-- `admin` (Gmail, Calendar, Todoist, Min Golf, logistics), `health` (training, food, sleep) and `research` (lookups with sources): set up, and nothing is handed to them. The personal agent reads the Calendar and Min Golf sections of the admin agent's orders. See "What a Turn Is Shown and Given" in `docs/architecture/project-structure.md`.
+There is one agent, `personal`, and it does the work itself. It handles memory, routines, status, approvals, on-demand coaching with personal playbooks, next-action recommendations and focus sessions, capability help from the registry in `scripts/lib/capabilities.mjs`, the calendar, Min Golf, travel, contract and stock-watch skills (`agents/personal/skills/`), and concise Telegram replies. See "What a Turn Is Shown and Given" in `docs/architecture/project-structure.md`.
 
-Agent prompts live in `agents/<agent>/AGENTS.md`. The rendered OpenClaw runtime copies them into `.openclaw/`.
+Its orders are in `agents/personal/AGENTS.md`. The rendered OpenClaw runtime copies them into `.openclaw/`.
 
-## Agent Boundary Quick Reference
+## Boundary Quick Reference
 
-| Agent | Owns | Must Stop Before |
-| --- | --- | --- |
-| `personal` | Telegram-facing conversation and the work it asks for, memory/routine/status controls, approval flow, on-demand coaching, next-action recommendations and focus sessions | Direct risky side effects, unclear targets, turning a coaching idea or focus recommendation into a task, event or memory without the user's yes |
-| `admin` | Gmail, Calendar, Todoist, reminders, Min Golf search, logistics, meeting/admin planning | Email mutations, risky Todoist changes, Calendar edits, bookings, payments, forms, account changes without approval |
-| `health` | Workouts, food planning, groceries, sleep consistency, cravings, supportive routine design | Diagnosis, extreme dieting advice, medical treatment, purchases, Calendar/Todoist mutations without routed approval |
-| `research` | Source-backed facts, comparisons, current lookup, planning support | Booking, buying, submitting forms, account changes, local file edits, uncited high-stakes claims |
+| Work | Must Stop Before |
+| --- | --- |
+| Conversation, memory/routine/status controls, approval flow, on-demand coaching, next-action recommendations and focus sessions | Direct risky side effects, unclear targets, turning a coaching idea or focus recommendation into a task, event or memory without the user's yes |
+| Gmail, Calendar, Todoist, reminders, Min Golf search, logistics, meeting planning | Email mutations, risky Todoist changes, Calendar edits, bookings, payments, forms, account changes without approval |
+| Workouts, food planning, groceries, sleep consistency, cravings, supportive routine design | Diagnosis, extreme dieting advice, medical treatment, purchases, Calendar/Todoist mutations without approval |
+| Source-backed facts, comparisons, current lookup, planning support | Booking, buying, submitting forms, account changes, local file edits, uncited high-stakes claims |
 
-Each agent prompt has an `Agent contract` section with purpose, primary responsibilities, allowed read-only actions, approval-required actions, and hard stop points.
+The orders have an `Agent contract` section with purpose, primary responsibilities, allowed read-only actions, approval-required actions, and hard stop points.
 
 ## Integrations
 

@@ -56,7 +56,9 @@ npm run calendar:plan -- today --events-json path/to/events.json
 npm run calendar:plan -- week --events-json path/to/events.json --date 2026-07-09
 ```
 
-Each event needs `title`, `start`, and `end` ISO timestamps; `location`, `calendar`, and `busy` are optional. The output summarizes calendar pressure, free blocks, meeting clusters, back-to-back risks, and focus/workout/admin windows. It is strictly read-only: no create, edit, delete, invite, RSVP, email, booking, or Calendar mutation is implemented. A possible focus block is only a proposal, for example: `Proposed change: block 14:00-15:00 for focused work. Ask me to create it if you want.`
+`--events-json /dev/stdin` takes the events from a pipe. The `calendar-planning` skill reads them with `gog` and hands them over that way.
+
+Each event needs `title`, `start`, and `end` ISO timestamps; `location`, `calendar`, and `busy` are optional. The output summarizes calendar pressure, free blocks, meeting clusters, back-to-back risks, and focus/workout/admin windows. It is strictly read-only: no create, edit, delete, invite, RSVP, email, booking, or Calendar mutation is implemented. A possible focus block is only a proposal, for example: `Proposed change: block 14:00-15:00 for focused work. I can't add it to your calendar, so that is up to you.`
 
 ## Calendar Creation Preview
 
@@ -94,7 +96,7 @@ When the bot gives an unexpected approval prompt or acts too cautiously, check t
 
 The classifier is deterministic and side-effect free; execution remains controlled by the relevant tool and approval policy.
 
-Preview how Hilla would route and classify a Telegram message without taking action:
+Preview how Hilla would classify a Telegram message without taking action:
 
 ```bash
 npm run inbox:debug -- "Can you book golf tomorrow morning?"
@@ -377,6 +379,17 @@ npm run doctor
 ```
 
 A running turn is cut off by the restart, so do it when none runs. `agent-access` in the doctor's answer says what is in use. The services act past Hilla's helpers and their questions, so giving them back means that the assistant can send or delete something in them without asking.
+
+### Bringing A Retired Agent Back
+
+Hilla is one agent, `personal`. `admin`, `health` and `research` were retired in December 2026, because nothing used them. What `personal` still needed of their orders is in its own and in its skills `calendar-planning` and `min-golf`. To bring them back, in this order:
+
+1. **What they had saved.** If their folders under `.openclaw/` were set aside, they are in `.openclaw/cleanup/<day>/`, on a day of their own, until a clean-up 30 days later. Run `npm run housekeeping -- undo DAY` with that day, and before step 3: rendering writes new files in the same places, and `undo` leaves a file aside when there is one again. Once they are deleted, the agents start afresh, and nothing else is missing.
+2. **Their orders and settings.** Revert the commit that retired them (`git log --oneline -- config/agents.json` has it) in a pull request of its own, merge it and pull it. Each of them needs the name of its model in `.env`, as `.env.example` has it again after that; `npm run validate:env` says which one is missing.
+3. **What runs.** `npm run render:config`, then `npm run doctor`. The Gateway takes over the list of agents by itself. The two skills stay in `.openclaw/workspace-personal/skills/`; they aren't offered any more, so they can be deleted.
+4. **The two check-ins during the day**, `midday-check-in` and `workout-window`. They are off, and stay off. Only so that they name the agent they used to: `npm run routines:plan`, then `npm run routines:install`.
+
+This changes nothing in the chat by itself: only `personal` answers there, and OpenClaw lets it hand nothing to another agent.
 
 ### Signing In To The Model Again
 

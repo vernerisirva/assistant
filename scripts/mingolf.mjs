@@ -130,7 +130,7 @@ export function buildMinGolfBookingApproval(options = {}) {
     sourceUrl,
     bookingDetails: details,
     approvalPrompt: {
-      agent: "admin",
+      agent: "personal",
       action: "book-tee-time",
       target,
       expectedEffect:

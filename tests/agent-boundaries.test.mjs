@@ -1,14 +1,15 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { CAPABILITIES } from "../scripts/lib/capabilities.mjs";
 import { isFood, namesOfIngredient } from "../scripts/lib/food-words.mjs";
 import { nameOf } from "../scripts/lib/memory-names.mjs";
 import { memoryCategories } from "../scripts/lib/memory.mjs";
 
 const agents = JSON.parse(readFileSync("config/agents.json", "utf8"));
-const requiredAgentIds = ["personal", "admin", "health", "research"];
 const approvalFieldPhrases = [
   "agent",
   "action",
@@ -17,11 +18,40 @@ const approvalFieldPhrases = [
   "risk",
   "approval options",
 ];
-const specialistAgentIds = requiredAgentIds.filter((id) => id !== "personal");
+/** The files of the repository that say how Hilla is set up now. The old build plans are history. */
+const sources = () =>
+  ["agents", "config", "docs", "scripts"]
+    .flatMap((folder) => readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && /\.(?:md|mjs|json)$/.test(entry.name)).map((entry) => join(entry.parentPath, entry.name)))
+    .filter((path) => !path.startsWith("docs/codex/superpowers/"))
+    .concat("AGENTS.md", "README.md", "package.json", ".env.example");
 
 describe("agent configuration", () => {
-  it("defines the four specialist agents", () => {
-    assert.deepEqual(agents.map((agent) => agent.id), requiredAgentIds);
+  it("has one agent, and orders for no other", () => {
+    assert.deepEqual(agents.map((agent) => agent.id), ["personal"]);
+    assert.deepEqual(readdirSync("agents", { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name), ["personal"]);
+  });
+
+  it("points to no agent, workspace or model that isn't there", () => {
+    const ids = agents.map((agent) => agent.id);
+    const models = [...agents.map((agent) => agent.modelEnv), "ROUTINE_MODEL"];
+    const seen = new Set();
+    for (const path of sources()) {
+      const text = readFileSync(path, "utf8");
+      for (const [mention, id] of text.matchAll(/(?<![\w.])(?:\.openclaw\/|\.\.\/)*(?:agents\/|workspace-)([a-z]+)\b/g)) {
+        assert.ok(ids.includes(id), `${path}: ${mention}`);
+        seen.add(id);
+      }
+      for (const [name] of text.matchAll(/\b[A-Z]+_MODEL\b/g)) assert.ok(models.includes(name), `${path}: ${name}`);
+      // In the contract watch, "the research agent" is the turn that looks for offers.
+      const named = path.includes("contract") ? [] : text.matchAll(/\b(admin|health|research|personal) agents?\b/gi);
+      for (const [mention, id] of named) assert.ok(ids.includes(id.toLowerCase()), `${path}: ${mention}`);
+    }
+    assert.deepEqual([...seen], ids);
+
+    const scheduled = [];
+    JSON.parse(readFileSync("config/schedules.json", "utf8"), (key, value) => (key === "agent" && scheduled.push(value), value));
+    assert.ok(scheduled.length > 5);
+    assert.deepEqual([...new Set(scheduled)], ids, "each scheduled job");
   });
 
   it("uses the personal agent as the only default", () => {
@@ -109,7 +139,6 @@ describe("agent configuration", () => {
       assert.match(prompt, /Allowed read-only actions:/);
       assert.match(prompt, /Actions requiring explicit Telegram approval:/);
       assert.match(prompt, /Hard stop points:/);
-      if (specialistAgentIds.includes(agent.id)) assert.match(prompt, /Good routing examples:/);
     }
   });
 
@@ -120,15 +149,13 @@ describe("agent configuration", () => {
     assert.match(section, /Never hand a question to another agent or to a copy of yourself/);
     assert.doesNotMatch(prompt, /Use the \w+ agent|[Rr]oute work|[Rr]outing|specialist/);
     assert.doesNotMatch(readFileSync("agents/personal/SOUL.md", "utf8"), /specialist/);
+  });
 
-    // Where another agent's orders hold the details, it reads them there.
-    const named = section.match(/`\.\.\/\.\.\/agents\/\w+\/AGENTS\.md`/g);
-    assert.deepEqual(named, ["`../../agents/admin/AGENTS.md`"]);
-    const orders = readFileSync(resolve(".openclaw/workspace-personal", named[0].slice(1, -1)), "utf8");
-    for (const heading of ["Calendar planning:", "Calendar creation preview:", "Min Golf:"]) {
-      assert.ok(orders.includes(`\n${heading}\n`), heading);
-      assert.ok(section.includes(`\`${heading.slice(0, -1)}\``), heading);
-    }
+  it("has each of its skills named in its orders, and orders that name no other", () => {
+    const prompt = readFileSync("agents/personal/AGENTS.md", "utf8");
+    const named = [...prompt.matchAll(/first read the `([a-z-]+)` skill and follow it/g)].map(([, name]) => name);
+
+    assert.deepEqual(named.sort(), readdirSync("agents/personal/skills", { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort());
   });
 
   it("has the personal agent look at what is saved before it suggests something personal, and stay out of what a professional should judge", () => {
@@ -139,231 +166,40 @@ describe("agent configuration", () => {
     // Not again and again, and not where a helper does it.
     assert.match(section, /unless it is already in this conversation or the weekly plan answers, which goes by it itself/);
     assert.match(section, /mention it only where it explains your answer/);
-    assert.match(section, /Don't diagnose/);
-    assert.match(section, /injury, a medicine, an illness or an eating disorder/);
+    assert.match(section, /Don't diagnose, and suggest no extreme diet\. With an injury, a medicine, an illness or an eating disorder, point to a professional\./);
     assert.ok(Buffer.byteLength(section) < 1100, `the section is ${Buffer.byteLength(section)} bytes`);
   });
 
-  it("keeps specialist agents hidden behind personal handoffs", () => {
-    for (const agent of agents.filter((entry) =>
-      specialistAgentIds.includes(entry.id),
-    )) {
-      const prompt = readFileSync(`${agent.promptDir}/AGENTS.md`, "utf8");
+  it("teaches one Todoist task-writing convention", () => {
+    const prompt = readFileSync("agents/personal/AGENTS.md", "utf8");
 
-      assert.match(prompt, /handoffs? through the personal agent/i);
-      assert.match(prompt, /separate Telegram bots?/i);
-    }
+    assert.match(prompt, /Todoist task writing/);
+    assert.match(prompt, /--task-json-stdin/);
+    assert.match(prompt, /quoted heredoc/i);
+    assert.match(prompt, /real line break/i);
+    assert.match(prompt, /one short actionable line/i);
+    assert.match(prompt, /Keep due dates and URLs out of the title/);
+    assert.match(prompt, /Markdown links/);
+    assert.match(prompt, /user's own language and wording/);
+    assert.match(prompt, /Call dad/);
+    assert.match(prompt, /Do not invent goals, sections, or checklist items/);
   });
 
-  it("retains health medical safety boundaries", () => {
-    const healthAgent = agents.find((agent) => agent.id === "health");
-    const prompt = readFileSync(`${healthAgent.promptDir}/AGENTS.md`, "utf8");
+  it("teaches how to handle a Todoist duplicate result", () => {
+    const prompt = readFileSync("agents/personal/AGENTS.md", "utf8");
 
-    assert.match(prompt, /Do not diagnose medical conditions/);
-    assert.match(prompt, /Do not give extreme dieting advice/);
+    // Nothing was created, and the agent has to say so, with the task that is there.
+    assert.match(prompt, /a duplicate or an uncertain match, nothing was created\. Say so in a sentence, name the existing task when there is one/);
+    // The create is never retried to force it through, and the matching task is never changed instead.
+    assert.match(prompt, /Do not retry the create, and do not change the task that matched/);
+    // A second copy is raised with the user, and the guard's real limit is
+    // stated rather than promising a create that would be refused again.
+    assert.match(prompt, /ask whether they want a second copy/);
+    assert.match(prompt, /identical open title is still refused: say so and offer a title that tells the two apart/);
   });
 
-  it("teaches the admin agent to use Todoist for task management", () => {
-    const adminAgent = agents.find((agent) => agent.id === "admin");
-    const prompt = readFileSync(`${adminAgent.promptDir}/AGENTS.md`, "utf8");
-
-    assert.match(prompt, /Todoist/);
-    assert.match(prompt, /npm run todoist/);
-    assert.match(
-      prompt,
-      /Creating a Todoist task is allowed without a second approval only when/i,
-    );
-    assert.match(
-      prompt,
-      /Delete, reopen, move between projects\/sections, bulk edits, shared or project-wide changes, ambiguous targets, sensitive content, inferred update content, and changes affecting other people require Telegram approval/i,
-    );
-    assert.match(prompt, /Screenshot\/reference-derived exact task targets do not require approval by themselves/i);
-    assert.match(prompt, /fetch or read the actual Todoist task content/i);
-    assert.match(prompt, /keep the content the same/i);
-  });
-
-  it("teaches both task-facing agents one Todoist task-writing convention", () => {
-    const adminPrompt = readFileSync(
-      `${agents.find((agent) => agent.id === "admin").promptDir}/AGENTS.md`,
-      "utf8",
-    );
-    const personalPrompt = readFileSync(
-      `${agents.find((agent) => agent.id === "personal").promptDir}/AGENTS.md`,
-      "utf8",
-    );
-
-    for (const prompt of [adminPrompt, personalPrompt]) {
-      assert.match(prompt, /Todoist task writing/);
-      assert.match(prompt, /--task-json-stdin/);
-      assert.match(prompt, /quoted heredoc/i);
-      assert.match(prompt, /real line break/i);
-      assert.match(prompt, /one short actionable line/i);
-      assert.match(prompt, /URLs out of the title/i);
-      assert.match(prompt, /Markdown links?/i);
-      assert.match(prompt, /user's own language|user's own wording/i);
-      assert.match(prompt, /Call dad/);
-    }
-
-    assert.match(adminPrompt, /Do not repeat the due date in the title/i);
-    assert.match(adminPrompt, /Scale formatting to the amount of information/i);
-    assert.match(adminPrompt, /Prepare Tobias meeting/);
-    assert.match(personalPrompt, /Do not invent goals, sections, or checklist items/i);
-  });
-
-
-  it("teaches both task-facing agents how to handle a Todoist duplicate result", () => {
-    const adminPrompt = readFileSync(
-      `${agents.find((agent) => agent.id === "admin").promptDir}/AGENTS.md`,
-      "utf8",
-    );
-    const personalPrompt = readFileSync(
-      `${agents.find((agent) => agent.id === "personal").promptDir}/AGENTS.md`,
-      "utf8",
-    );
-
-    for (const prompt of [adminPrompt, personalPrompt]) {
-      // Nothing was created, and the agent has to say so.
-      assert.match(prompt, /nothing new was created|nothing was created/i);
-      // The existing task is identified.
-      assert.match(prompt, /name the existing task/i);
-      // The create is never retried to force it through.
-      assert.match(prompt, /(never|do not) (rerun|retry) the create/i);
-      // A second copy is raised with the user, and the guard's real limit is
-      // stated rather than promising a create that would be refused again.
-      assert.match(prompt, /second copy/i);
-      assert.match(prompt, /identical open title is still refused/i);
-      assert.match(prompt, /tells the two apart/i);
-    }
-
-    // Duplicate handling must never become a write to the matching task.
-    assert.match(
-      adminPrompt,
-      /never work around it by editing, completing, deleting, moving, or rescheduling/i,
-    );
-    assert.match(personalPrompt, /do not change the task that matched/i);
-
-    // An uncertain result is not a duplicate claim.
-    assert.match(adminPrompt, /`uncertain` result is not a duplicate claim/i);
-    assert.match(adminPrompt, /I couldn't check your existing tasks/i);
-    assert.match(adminPrompt, /recurring existing task, an unreadable list, or a failed check/i);
-  });
-
-  it("teaches the admin agent to comment on one exact task only", () => {
-    const prompt = readFileSync(
-      `${agents.find((agent) => agent.id === "admin").promptDir}/AGENTS.md`,
-      "utf8",
-    );
-
-    assert.match(prompt, /Todoist comments:/);
-    assert.match(prompt, /--action comment/);
-    assert.match(prompt, /--detail-stdin/);
-    assert.match(prompt, /Resolve exactly one task first/i);
-    assert.match(prompt, /ask which task instead of commenting/i);
-    assert.match(prompt, /Add exactly what the user said/i);
-    assert.match(prompt, /not use a comment as a way to change the task itself/i);
-  });
-
-  it("teaches both agents to let the Todoist helper ask, once, before a delete or reopen", () => {
-    const promptOf = (id) => readFileSync(`${agents.find((agent) => agent.id === id).promptDir}/AGENTS.md`, "utf8");
-
-    assert.match(promptOf("personal"), /Just run a Todoist delete or reopen: the first run only returns what to ask\./);
-    const prompt = promptOf("admin");
-    assert.match(prompt, /Run it without asking first: it changes nothing until the user has said yes/);
-    assert.match(prompt, /`approval_required` changed nothing\. Send its `text` in the user's language, once, and wait\. After a plain yes, run the command in its `guidance` with their exact reply; never write or guess the reply yourself\./);
-    assert.match(prompt, /can't be moved to another project, section or parent task here\. .*Never delete it and add it again instead\./);
-  });
-
-  it("teaches the admin agent not to report a no-op as an update", () => {
-    const prompt = readFileSync(
-      `${agents.find((agent) => agent.id === "admin").promptDir}/AGENTS.md`,
-      "utf8",
-    );
-
-    assert.match(prompt, /no_change_needed/);
-    assert.match(prompt, /nothing was sent and nothing changed/i);
-    assert.match(prompt, /Never report it as an update/i);
-    assert.match(prompt, /(Do not|never) retry the update/i);
-  });
-
-  it("teaches the admin agent read-only calendar planning boundaries", () => {
-    const adminAgent = agents.find((agent) => agent.id === "admin");
-    const prompt = readFileSync(`${adminAgent.promptDir}/AGENTS.md`, "utf8");
-
-    assert.match(prompt, /Calendar planning/);
-    assert.match(prompt, /npm run calendar:plan/);
-    assert.match(prompt, /read-only normalized event snapshot/i);
-    assert.match(prompt, /does not fetch Calendar events/i);
-    assert.match(prompt, /does not create, edit, delete, invite, RSVP, email, book, or mutate/i);
-    assert.match(prompt, /Proposed change/i);
-  });
-
-  it("teaches the admin agent low-risk Todoist updates can proceed from explicit instructions", () => {
-    const adminAgent = agents.find((agent) => agent.id === "admin");
-    const prompt = readFileSync(`${adminAgent.promptDir}/AGENTS.md`, "utf8");
-
-    assert.match(prompt, /Low-risk Todoist changes/);
-    assert.match(prompt, /formatting cleanup/i);
-    assert.match(prompt, /wording cleanup/i);
-    assert.match(prompt, /adding detail/i);
-    assert.match(prompt, /marking one personal task complete/i);
-    assert.match(prompt, /rename a task/i);
-    assert.match(prompt, /append a description or comment/i);
-    assert.match(prompt, /replace a description/i);
-    assert.match(prompt, /change due date/i);
-    assert.match(prompt, /add or remove labels/i);
-    assert.match(prompt, /exact task/i);
-    assert.match(prompt, /without a second approval/i);
-    assert.match(prompt, /Delete, reopen, move/i);
-    assert.match(prompt, /shared or project-wide/i);
-    assert.match(prompt, /bulk/i);
-    assert.match(prompt, /screenshot\/reference/i);
-  });
-
-  it("teaches the admin agent the low-risk additive action exception", () => {
-    const adminAgent = agents.find((agent) => agent.id === "admin");
-    const prompt = readFileSync(`${adminAgent.promptDir}/AGENTS.md`, "utf8");
-
-    assert.match(prompt, /Low-risk additive actions/);
-    assert.match(prompt, /explicitly asks/i);
-    assert.match(prompt, /complete and unambiguous/i);
-    assert.match(prompt, /additive/i);
-    assert.match(prompt, /easy to undo/i);
-    assert.match(prompt, /Calendar creation preview/i);
-    assert.match(prompt, /create a Todoist task/i);
-    assert.match(prompt, /OCR/i);
-    assert.match(prompt, /inferred/i);
-  });
-
-  it("teaches the admin agent the Calendar preview-only runtime boundary", () => {
-    const adminAgent = agents.find((agent) => agent.id === "admin");
-    const prompt = readFileSync(`${adminAgent.promptDir}/AGENTS.md`, "utf8");
-
-    assert.match(prompt, /npm run calendar:create/);
-    assert.match(prompt, /pure preview/i);
-    assert.match(prompt, /no event was created/i);
-    assert.match(prompt, /safe write tool/i);
-    assert.match(prompt, /recurring or multiple events/i);
-  });
-
-  it("teaches the admin agent to use Min Golf in read-only phase 1", () => {
-    const adminAgent = agents.find((agent) => agent.id === "admin");
-    const prompt = readFileSync(`${adminAgent.promptDir}/AGENTS.md`, "utf8");
-
-    assert.match(prompt, /Min Golf/);
-    assert.match(prompt, /npm run mingolf/);
-    assert.match(prompt, /read-only/i);
-    assert.match(prompt, /booking, payment, cancellation, adding players, editing bookings, and check-in require Telegram approval/i);
-  });
-
-  it("teaches the admin agent the approval-gated Min Golf booking assist flow", () => {
-    const adminAgent = agents.find((agent) => agent.id === "admin");
-    const prompt = readFileSync(`${adminAgent.promptDir}/AGENTS.md`, "utf8");
-
-    assert.match(prompt, /booking-request/);
-    assert.match(prompt, /natural approval replies/i);
-    assert.match(prompt, /approve, ok, that's ok, yes do it, go ahead/i);
-    assert.match(prompt, /stop before payment/i);
-    assert.match(prompt, /Sweetspot/i);
+  it("lets the Todoist helper ask, once, before a delete or reopen", () => {
+    assert.match(readFileSync("agents/personal/AGENTS.md", "utf8"), /Just run a Todoist delete or reopen: the first run only returns what to ask\./);
   });
 
   it("teaches the personal agent to manage explicit memory safely", () => {
@@ -573,31 +409,13 @@ describe("agent configuration", () => {
     assert.deepEqual(nameOf({ category: "tone", key: "message-language" }), { category: "tone", key: "message-language" });
   });
 
-  it("keeps the health agent out of weekly plan task creation", () => {
-    const healthAgent = agents.find((agent) => agent.id === "health");
-    const prompt = readFileSync(`${healthAgent.promptDir}/AGENTS.md`, "utf8");
-
-    assert.match(prompt, /must not create, change or apply its Todoist tasks/);
-  });
-
   it("makes every workout, mobility session and recipe Hilla plans specific, localized and free of top-ups", () => {
-    const health = readFileSync(`${agents.find((agent) => agent.id === "health").promptDir}/AGENTS.md`, "utf8");
-    const personal = readFileSync(`${agents.find((agent) => agent.id === "personal").promptDir}/AGENTS.md`, "utf8");
+    const prompt = readFileSync("agents/personal/AGENTS.md", "utf8");
 
-    // Personal answers every Telegram message itself, so it carries the short form.
-    assert.match(personal, /A workout or mobility session names every exercise with sets × reps or hold time, rest, side and total minutes, never just `stretch 15 minutes`; a plain reminder stays plain\./);
-    assert.match(personal, /A recipe is in Swedish \(Finnish if asked\) whatever the source's language, with portions, every amount in g, dl, msk, tsk, st or °C \(convert cups, oz, lb and °F; ask when an amount is missing\) and numbered steps\./);
-    assert.match(personal, /A grocery list holds only what planned dishes need plus items the user names, never top-ups, backup food or alcoholic drinks\./);
-
-    assert.match(health, /names each exercise or movement with sets × repetitions or hold time, rest where useful, which side, a short warm-up and the total minutes/);
-    assert.match(health, /Never invent weights or medical restrictions\. Keep leg work light the day before a golf round or competition\./);
-    assert.match(health, /A plain reminder the user asks for \(`Remind me to go to the gym`\) stays a plain reminder\./);
-    assert.match(health, /Recipes are always in Swedish, or Finnish when the user asks or has saved that preference, whatever the source's language/);
-    assert.match(health, /cups to dl \(never a cup of flour to grams\)/);
-    assert.match(health, /If an amount or step is missing or cannot be converted reliably, ask instead of guessing\./);
-    assert.match(health, /Build a grocery list only from the meals actually planned, scaled to their portions, plus items the user names\./);
-    assert.match(health, /Never add optional top-ups, backup meals, snacks, alcoholic drinks or extra shopping "just in case"\./);
-    assert.doesNotMatch(health, /backup meals\.\n|Keep healthy convenience foods available|Include easy backup options/);
+    assert.match(prompt, /A workout or mobility session names every exercise with sets × reps or hold time, rest, side and total minutes, never just `stretch 15 minutes`; a plain reminder stays plain\./);
+    assert.match(prompt, /Give the load as reps in reserve, never as an invented weight, and keep legs light the day before golf\./);
+    assert.match(prompt, /A recipe is in Swedish \(Finnish if asked\) whatever the source's language, with portions, every amount in g, dl, msk, tsk, st or °C \(convert cups to dl, never to g, and oz, lb and °F; ask when an amount is missing\) and numbered steps\./);
+    assert.match(prompt, /A grocery list holds only what planned dishes need, each item once with its total and by store section, plus items the user names, never top-ups, backup food or alcoholic drinks\./);
   });
 
   it("teaches the personal agent to run memory-aware daily routines", () => {
@@ -684,9 +502,6 @@ describe("agent configuration", () => {
     assert.match(pointer, /Reading is always allowed\. Skipping a routine and changing any other scheduled job need their yes to its exact name first\./);
     assert.match(prompt, /Actions requiring explicit Telegram approval: the hard stop points, skipping a routine, changing a scheduled job, sensitive memory/);
     assert.doesNotMatch(prompt, /quiet:|routines:|gateway restart/i);
-    for (const id of ["admin", "health", "research"]) {
-      assert.doesNotMatch(readFileSync(`${agents.find((agent) => agent.id === id).promptDir}/AGENTS.md`, "utf8"), /assistant:status -- guide/, id);
-    }
   });
 
   describe("the guide to automatic messages", () => {
@@ -744,24 +559,15 @@ describe("agent configuration", () => {
     assert.match(prompt, /inferred/i);
   });
 
-  it("teaches the personal and admin agents the inbox action loop", () => {
-    const personalAgent = agents.find((agent) => agent.id === "personal");
-    const adminAgent = agents.find((agent) => agent.id === "admin");
-    const healthAgent = agents.find((agent) => agent.id === "health");
-    const personalPrompt = readFileSync(`${personalAgent.promptDir}/AGENTS.md`, "utf8");
-    const adminPrompt = readFileSync(`${adminAgent.promptDir}/AGENTS.md`, "utf8");
-    const healthPrompt = readFileSync(`${healthAgent.promptDir}/AGENTS.md`, "utf8");
+  it("teaches the inbox action loop", () => {
+    const prompt = readFileSync("agents/personal/AGENTS.md", "utf8");
 
-    for (const prompt of [personalPrompt, adminPrompt]) {
-      assert.match(prompt, /Inbox action loop/i);
-      assert.match(prompt, /execute low-risk exact actions directly and confirm/i);
-      assert.match(prompt, /approval_required/i);
-      assert.match(prompt, /clarify/i);
-      assert.match(prompt, /answer_only/i);
-      assert.match(prompt, /reference-derived non-Todoist action details/i);
-    }
-
-    assert.match(healthPrompt, /route Todoist and Calendar mutations through the personal or admin agent/i);
+    assert.match(prompt, /Inbox action loop/i);
+    assert.match(prompt, /execute low-risk exact actions directly and confirm/i);
+    assert.match(prompt, /approval_required/i);
+    assert.match(prompt, /clarify/i);
+    assert.match(prompt, /answer_only/i);
+    assert.match(prompt, /reference-derived non-Todoist action details/i);
   });
 });
 
@@ -774,20 +580,14 @@ describe("on-demand coaching prompts", () => {
     return text.slice(from, to);
   };
   const personalPrompt = promptFor("personal");
-  const healthPrompt = promptFor("health");
-  const adminPrompt = promptFor("admin");
   // The method lives in the coaching skill, read when the user asks; the standing
   // orders keep how to recognize a request, the side effects and what to do in distress.
   const coaching = readFileSync("agents/personal/skills/coaching/SKILL.md", "utf8");
   const pointer = between(personalPrompt, "Coaching:\n", "\n\n");
-  const healthSleep = between(healthPrompt, "Sleep and recovery coaching:", "Confirm-before-action:");
 
   it("keeps coaching on demand, inside the one visible assistant", () => {
-    assert.equal(agents.length, 4);
     assert.match(coaching, /The user starts every coaching conversation; coaching has no scheduled, proactive, or automatic form/);
     assert.match(coaching, /No scheduled or proactive coaching: no daily motivation, mindfulness prompts, morning coaching, or unsolicited assessments/);
-    assert.match(healthSleep, /Coach only when the user asks/);
-    assert.match(healthSleep, /Scheduled check-ins keep their existing scope/);
     assert.match(personalPrompt, /Never hand a question to another agent or to a copy of yourself/);
     assert.match(coaching, /Never show mode names, labels, or JSON/);
   });
@@ -818,7 +618,7 @@ describe("on-demand coaching prompts", () => {
     ]) {
       assert.ok(coaching.includes(`\`${request}\``), request);
     }
-    assert.match(coaching, /`What is performance anxiety\?` → factual question, not coaching; answer it, and route source-backed lookups to research/);
+    assert.match(coaching, /`What is performance anxiety\?` → factual question, not coaching; answer it, with a source where it needs one/);
   });
 
   it("coaches with one practical intervention instead of a list of advice", () => {
@@ -856,21 +656,16 @@ describe("on-demand coaching prompts", () => {
   it("gives work coaching a concrete next-action pattern", () => {
     assert.match(coaching, /For work, prefer the next controllable action, a short focus window, removing one source of friction/);
     assert.match(coaching, /For the next 30 minutes your job is not to finish the feature/);
-    assert.match(adminPrompt, /route mental preparation and performance coaching to personal while keeping meeting agendas, notes, and logistics here/);
-    assert.match(coaching, /Meeting agendas, notes, and logistics stay admin meeting prep/);
+    assert.match(coaching, /Meeting agendas, notes, and logistics are ordinary meeting prep, not coaching/);
   });
 
-  it("keeps sleep coaching about habits and never diagnostic, in personal and health alike", () => {
-    assert.match(coaching, /Sleep and recovery coaching is health's domain\. Whoever answers it follows the rules under Sleep below/);
-    for (const text of [coaching, healthSleep]) {
-      assert.match(text, /Coach controllable behaviour and schedule: a consistent wake time, bedtime, wind-down, light and device use, caffeine timing, evening work/);
-      assert.match(text, /Ask up to three questions/);
-      assert.match(text, /Do not diagnose sleep disorders or read symptoms as a diagnosis/);
-      assert.match(text, /For persistent or severe sleep problems, possible medical symptoms/);
-      if (text === coaching) assert.match(text, /loud snoring with gasping or pauses in breathing/);
-      assert.match(text, /this is beyond habit coaching and suggest seeing a doctor or contacting 1177 for an assessment/);
-    }
-    assert.match(healthPrompt, /Do not diagnose medical conditions/);
+  it("keeps sleep coaching about habits and never diagnostic", () => {
+    assert.match(coaching, /Sleep and recovery coaching follows the rules under Sleep below/);
+    assert.match(coaching, /Coach controllable behaviour and schedule: a consistent wake time, bedtime, wind-down, light and device use, caffeine timing, evening work/);
+    assert.match(coaching, /Ask up to three questions/);
+    assert.match(coaching, /Do not diagnose sleep disorders or read symptoms as a diagnosis/);
+    assert.match(coaching, /For persistent or severe sleep problems, possible medical symptoms such as loud snoring with gasping or pauses in breathing/);
+    assert.match(coaching, /this is beyond habit coaching and suggest seeing a doctor or contacting 1177 for an assessment/);
   });
 
   it("separates performance coaching from mental-health treatment", () => {
@@ -885,7 +680,6 @@ describe("on-demand coaching prompts", () => {
   it("never lets a coaching idea create tasks, events, routines, or schedules", () => {
     assert.match(coaching, /Coaching is conversation only\. A coaching idea never creates a Todoist task, reminder, workout, routine, or Calendar event, never edits Calendar, and never changes the weekly plan/);
     assert.match(coaching, /You may offer once: `Want me to make that a Todoist task\?` Nothing is created unless the user clearly says yes, and then the normal Todoist rules apply unchanged/);
-    assert.match(healthSleep, /It creates no routines, reminders, tasks, or Calendar events/);
     assert.match(personalPrompt, /Use `answer_only` for status, advice, informational, and coaching requests\./);
   });
 
@@ -917,7 +711,7 @@ describe("on-demand coaching prompts", () => {
   });
 
   it("cannot weaken an approval boundary from inside the coaching sections", () => {
-    for (const text of [coaching, pointer, healthSleep]) {
+    for (const text of [coaching, pointer]) {
       for (const grant of [
         /without (a second |extra |further |any )?approval/i,
         /no (extra |further )?approval (is )?(needed|required)/i,
@@ -940,7 +734,6 @@ describe("on-demand coaching prompts", () => {
     for (const command of commands) {
       assert.match(command, /^npm run memory -- (list|remember)( |$)/);
     }
-    assert.doesNotMatch(healthSleep, /npm run/);
 
     // The general approval rules still follow the pointer to coaching.
     assert.ok(personalPrompt.indexOf("Coaching:\n") < personalPrompt.indexOf("\nConfirm-before-action:\n"));
@@ -964,12 +757,8 @@ describe("focus and next-action prompts", () => {
   const guide = readFileSync("agents/personal/guides/focus.md", "utf8");
 
   it("keeps focus inside the one visible assistant, with a compact pointer", () => {
-    assert.equal(agents.length, 4);
     assert.match(pointer, /first run `npm run --silent focus -- guide` and follow it/);
     assert.ok(Buffer.byteLength(pointer) < 600, `focus pointer is ${Buffer.byteLength(pointer)} bytes`);
-    for (const id of ["admin", "health", "research"]) {
-      assert.doesNotMatch(promptFor(id), /focus session|npm run --silent focus/i, id);
-    }
   });
 
   it("puts the hard boundaries in the standing orders themselves", () => {
@@ -1077,9 +866,6 @@ describe("playbook and debrief prompts", () => {
     assert.match(pointer, /Save or change only on the user's explicit request or yes; never store traits, feelings, or judgements/);
     assert.ok(Buffer.byteLength(pointer) < 500, `playbook pointer is ${Buffer.byteLength(pointer)} bytes`);
     assert.match(guide, /How to coach is in the `coaching` skill; read that before coaching with a playbook/);
-    for (const id of ["admin", "health", "research"]) {
-      assert.doesNotMatch(promptFor(id), /npm run --silent playbook/, id);
-    }
   });
 
   it("keeps the guide subordinate to the standing orders", () => {
@@ -1165,9 +951,6 @@ describe("pending actions prompt", () => {
     for (const grant of [/without (a second |extra |further |any )?approval/i, /counts? as (an )?approval/i, /pre-?approved/i, /auto-?appl(y|ies)/i, /--approved/]) {
       assert.doesNotMatch(pointer, grant);
     }
-    for (const id of ["admin", "health", "research"]) {
-      assert.doesNotMatch(promptFor(id), /npm run --silent pending/, id);
-    }
     assert.ok(from < personalPrompt.indexOf("\nConfirm-before-action:\n"));
   });
 });
@@ -1185,9 +968,6 @@ describe("capability help prompt", () => {
     assert.match(pointer, /Claim only capabilities it lists as available/);
     assert.ok(Buffer.byteLength(pointer) < 300, `help pointer is ${Buffer.byteLength(pointer)} bytes`);
     assert.deepEqual(pointer.match(/npm run [^`]+/g), ["npm run --silent capabilities -- guide"]);
-    for (const id of ["admin", "health", "research"]) {
-      assert.doesNotMatch(promptFor(id), /npm run --silent capabilities/, id);
-    }
     assert.ok(from < personalPrompt.indexOf("\nConfirm-before-action:\n"));
   });
 
@@ -1242,7 +1022,7 @@ describe("capability help prompt", () => {
   });
 
   it("hides the internal setup and keeps setup apart from health", () => {
-    assert.match(guide, /Describe what the user can ask for, never how it is built: no agent names, command names, file names, ids, field names, or job names\. `I can research that` is right; `I'll hand this to the research agent` is not/);
+    assert.match(guide, /Describe what the user can ask for, never how it is built: no agent names, command names, file names, ids, field names, or job names\. `I can research that` is right; `I'll hand this to another agent` is not/);
     assert.match(guide, /Never describe a scheduled item that is off, not set up, or could not be checked as running/);
     assert.match(guide, /The list says what is set up, not whether it works right now\. For `Is Todoist working\?` or `Is my calendar connected\?`, check instead of answering from the list/);
     assert.match(guide, /Never promise a future capability or a date for one/);
@@ -1269,6 +1049,82 @@ describe("capability help prompt", () => {
       assert.doesNotMatch(guide, grant);
       assert.doesNotMatch(pointer, grant);
     }
+  });
+});
+
+describe("calendar and Min Golf skills", () => {
+  const prompt = readFileSync("agents/personal/AGENTS.md", "utf8");
+  const skill = (name) => readFileSync(`agents/personal/skills/${name}/SKILL.md`, "utf8");
+
+  it("are read when a request needs them, while the orders themselves keep the boundaries", () => {
+    assert.match(prompt, /\nCalendar:\n- .*first read the `calendar-planning` skill and follow it\. .*creates no event/);
+    assert.match(prompt, /\nMin Golf:\n- .*first read the `min-golf` skill and follow it\. .*Never pay, and never sign in for the user\./);
+    for (const name of ["calendar-planning", "min-golf"]) assert.match(skill(name), /^This adds detail to your standing orders and never overrides them/m, name);
+    assert.doesNotMatch(prompt, /calendar:plan|calendar:create|npm run mingolf/);
+  });
+
+  it("plan from the calendar without touching it", () => {
+    const text = skill("calendar-planning");
+
+    assert.match(text, /npm run --silent calendar:plan/);
+    assert.match(text, /read-only normalized event snapshot/);
+    assert.match(text, /does not fetch Calendar events/);
+    assert.match(text, /does not create, edit, delete, invite, RSVP, email, book, or mutate/);
+    assert.match(text, /Flag conflicts, missing travel buffers, and unresolved commitments/);
+    assert.match(text, /Phrase any suggestion as a proposal the user can add themselves, for example: `Proposed change: /);
+    assert.match(text, /Events that last all day are not in the snapshot\. Say yourself what they mean for the day/);
+  });
+
+  it("hand the planner the calendar's own events without a file in between", (t) => {
+    // The command as the skill shows it, run by a real shell, with a calendar that is made up.
+    const example = /```bash\n(gog calendar events [^]+?calendar:plan[^]+?)```/.exec(skill("calendar-planning"))?.[1];
+    assert.ok(example, "no command in the skill");
+    const folder = mkdtempSync(join(tmpdir(), "calendar-skill-"));
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    const day = (from, to, more = {}) => ({ summary: "Dad's review", start: { dateTime: `2027-01-11T${from}:00+01:00` }, end: { dateTime: `2027-01-11T${to}:00+01:00` }, ...more });
+    const invited = (responseStatus) => ({ attendees: [{ email: "a@example.com", responseStatus: "accepted" }, { email: "me@example.com", self: true, responseStatus }] });
+    const events = [
+      day("09:00", "09:30"), day("09:30", "10:30", { location: "Room 1", ...invited("needsAction") }), day("15:00", "16:00", { summary: undefined }),
+      // None of these takes the user's time: marked as free, declined, or all day.
+      day("13:00", "14:00", { transparency: "transparent" }), day("16:00", "17:00", invited("declined")), { summary: "Holiday", start: { date: "2027-01-11" }, end: { date: "2027-01-12" } },
+    ];
+    writeFileSync(join(folder, "gog"), `#!/bin/sh\ncat <<'JSON'\n${JSON.stringify({ events, nextPageToken: "" })}\nJSON\n`, { mode: 0o755 });
+
+    const run = (command) => execFileSync("/bin/sh", ["-c", command], { encoding: "utf8", env: { ...process.env, PATH: `${folder}:${process.env.PATH}` } });
+    const shown = run(example.replaceAll("YYYY-MM-DD", "2027-01-11"));
+
+    assert.match(shown, /^Calendar plan: Mon 11 Jan\n- Calendar pressure: \w+\. 3 busy events\.\n- Free blocks: 08:00-09:00; 10:30-15:00; 16:00-18:00\./);
+    assert.match(shown, /Read-only: no Calendar changes were made\./);
+  });
+
+  it("preview an event, and say that none was created", () => {
+    const text = skill("calendar-planning");
+
+    assert.match(text, /npm run --silent calendar:create/);
+    assert.match(text, /pure preview/);
+    assert.match(text, /`This is a preview only; no event was created\.`/);
+    assert.match(text, /safe write tool/);
+    assert.match(text, /Require Telegram approval for guests\/invitations\/notifications, edit\/delete\/move, recurring or multiple events/);
+  });
+
+  it("find tee times without changing anything in Min Golf", () => {
+    const text = skill("min-golf");
+
+    assert.match(text, /npm run --silent mingolf -- search/);
+    assert.match(text, /read-only/);
+    assert.match(text, /Booking, payment, cancellation, adding players, editing bookings, and check-in require Telegram approval/);
+    assert.match(text, /Never request, store, or echo Golf-ID, BankID, or password details/);
+  });
+
+  it("book a tee time only after a yes to exactly that one, and never pay", () => {
+    const text = skill("min-golf");
+
+    assert.match(text, /mingolf -- booking-request/);
+    assert.match(text, /Natural approval replies are allowed only after a pending approval prompt with clear action, target, expected effect, and risk/);
+    assert.match(text, /approve, ok, that's ok, yes do it, go ahead/);
+    assert.match(text, /Do not treat questions, hedges, or denials as approval/);
+    assert.match(text, /only when the final visible booking summary exactly matches the approved club, course, date, time, player count, price, payment rule, and cancellation rule/);
+    assert.match(text, /Stop before payment, BankID, card entry, Swish, invoice, part payment, Sweetspot redirects, changed terms, mismatched details, or any unexpected account change/);
   });
 });
 

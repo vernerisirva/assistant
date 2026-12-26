@@ -107,7 +107,7 @@ export function buildOpenClawConfig(env, root = projectRoot) {
   const agents = readJson(projectPath(root, "config/agents.json"));
   const telegramUserId = env.TELEGRAM_USER_ID;
   const codexPluginPath = env.OPENCLAW_CODEX_PLUGIN_PATH?.trim();
-  const modelRefs = [...new Set([env.PRIMARY_MODEL, env.ADMIN_MODEL, env.HEALTH_MODEL, env.RESEARCH_MODEL, env.ROUTINE_MODEL])];
+  const modelRefs = [...new Set([env.PRIMARY_MODEL, ...agents.map((agent) => env[agent.modelEnv]), env.ROUTINE_MODEL])];
   const modelCatalog = Object.fromEntries(
     modelRefs.filter(Boolean).map((modelRef) => [modelRef, { alias: modelRef }]),
   );

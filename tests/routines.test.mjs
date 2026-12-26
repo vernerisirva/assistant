@@ -145,7 +145,7 @@ describe("routine briefs", () => {
     });
 
     assert.equal(brief.routineId, "workout-window");
-    assert.equal(brief.agent, "health");
+    assert.equal(brief.agent, "personal");
     assert.ok(brief.sections.some((section) => section.id === "day-type"));
     assert.ok(brief.sections.some((section) => /training day/i.test(section.instruction)));
     // A suggested workout is a prescription, not "a push and a pull".
@@ -239,7 +239,7 @@ describe("routine briefs", () => {
 
     assert.equal(asked.scheduled, false);
     assert.equal(asked.sections.find((section) => section.id === "workout").instruction, "For a training day, suggest one primary workout and one lighter fallback, each with named exercises, sets × reps or time, rest and total minutes.");
-    assert.match(asked.telegramPrompt, /^Workout Window \(health\)\n/);
+    assert.match(asked.telegramPrompt, /^Workout Window \(personal\)\n/);
     assert.match(asked.telegramPrompt, /Draft or recommend freely; ask for approval before side effects\./);
     assert.doesNotMatch(asked.telegramPrompt, /NO_REPLY|findings-json-stdin|Nobody asked/);
     assert.notEqual(asked.telegramPrompt, scheduled.telegramPrompt);
@@ -263,7 +263,7 @@ describe("routine CLI", () => {
     });
 
     assert.equal(result.routineId, "midday-check-in");
-    assert.equal(result.agent, "health");
+    assert.equal(result.agent, "personal");
     assert.ok(result.sections.some((section) => section.id === "food"));
     assert.match(result.telegramPrompt, /Midday Check-In/);
   });

@@ -8,8 +8,7 @@ This roadmap describes what to build next without adding new integrations or cha
 
 Hilla currently has:
 
-- One Telegram-facing personal assistant that does the work itself.
-- Agent prompts for `personal`, and for `admin`, `health`, and `research`, which nothing is handed to.
+- One Telegram-facing personal assistant that does the work itself, with skills it reads when it needs them.
 - Risk-tiered approval policy and natural approval language tests.
 - Local OpenClaw config rendering from `.env`, `config/*.json`, and `agents/*/AGENTS.md`.
 - Status, doctor, config-render, and env-validation commands.
@@ -19,7 +18,7 @@ Hilla currently has:
 - Routine helpers for morning brief, midday check-in, workout window, evening review, weekly review, routine skips, and scheduled routine cron jobs.
 - Quiet-ops helpers for inspecting, auditing, enabling/disabling, and rescheduling local OpenClaw cron/reminder jobs.
 - Weekly plan automation: a complete Saturday proposal for food, shopping, gym, stretching and a competitive golf training week, with labelled defaults until the user gives that week's playing days and focus. Natural Telegram changes create new versions. The displayed version's Todoist tasks are created after a 12-hour review window under a narrow standing authorization. This is the only automation that writes on its own; the user wants to try this level before anything more is added.
-- Research agent instructions for source-backed lookup and comparisons.
+- Source-backed lookup and comparisons.
 - On-demand coaching v1 in the personal agent: quick reset, in-performance, pre-performance, debrief, and sleep coaching for golf, work, and sleep habits. It is conversation only, with no schedule, and playbook memory is stored only when the user sets it explicitly.
 - Focus and next action v1: "What should I do now?" gives one recommendation from fresh context, and a focus session keeps one disposable local record of the block's task facts. No timers, no scheduled prompts, and no Todoist or Calendar side effects.
 - Personal playbooks v1: the user's own routines (resets, pre-round, meeting prep, wind-down) in the existing memory store, saved or changed only with the user's explicit words and used before inventing a new technique. Debriefs end with Keep, Adjust, and a possible lesson that is saved only after a yes.

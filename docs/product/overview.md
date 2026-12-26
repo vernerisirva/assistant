@@ -10,10 +10,9 @@ The product direction is practical rather than expansive:
 - Keep risky or externally visible side effects approval-gated.
 - Prefer small improvements that make day-to-day use clearer, quieter, and more reliable.
 
-## Current Agents
+## One Agent
 
-- `personal`: the Telegram-facing assistant. It does the work itself, including on-demand coaching.
-- `admin`, `health` and `research`: set up earlier for parts of the work. Nothing is handed to them; the personal agent reads what it needs of the admin agent's orders.
+Hilla is one agent, `personal`. It does the work itself, including on-demand coaching, and reads a skill when a subject needs one, such as the calendar, Min Golf, travel, contracts or stocks.
 
 ## Ask What Hilla Can Do
 
@@ -30,7 +29,7 @@ Every answer comes from one capability registry, `scripts/lib/capabilities.mjs`,
 
 Hilla coaches when asked: golf and work performance, attention, staying present, recovering from mistakes, confidence, process routines, and sleep habits. It works like a practical coach. It asks only the questions that change the advice, picks one small intervention, and gives one action or cue. Five modes cover it: quick reset, in-performance, pre-performance setup, debrief, and sleep coaching.
 
-Coaching is conversation only. It never creates tasks, events, reminders, or routines, runs on no schedule, and stores a playbook entry such as a golf cue word only when the user sets it explicitly. It is not therapy. It does not diagnose, and it points to professional care for persistent sleep problems or significant distress. The contract lives in `agents/personal/AGENTS.md`; `npm run inbox:debug -- "I just made a double bogey"` shows how a message would be handled.
+Coaching is conversation only. It never creates tasks, events, reminders, or routines, runs on no schedule, and stores a playbook entry such as a golf cue word only when the user sets it explicitly. It is not therapy. It does not diagnose, and it points to professional care for persistent sleep problems or significant distress. The contract lives in `agents/personal/skills/coaching/SKILL.md`; `npm run inbox:debug -- "I just made a double bogey"` shows how a message would be handled.
 
 ## Playbooks And Debriefs
 

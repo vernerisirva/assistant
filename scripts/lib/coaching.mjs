@@ -48,7 +48,7 @@ const modeGuidance = Object.freeze({
   in_performance: "In-performance: immediate reset and next action, no questions.",
   pre_performance: "Pre-performance setup: up to three questions, then a compact process plan.",
   debrief: "Debrief: three to five reflective prompts, then one thing to keep and one to adjust; a lesson is saved only if the user says yes.",
-  sleep_coaching: "Sleep coaching, health's domain: up to three schedule questions, then a small plan; no diagnosis.",
+  sleep_coaching: "Sleep coaching: up to three schedule questions, then a small plan; no diagnosis.",
   clarify: "Coaching request without a situation: ask one question about what is coming up or what just happened.",
 });
 
@@ -161,7 +161,6 @@ export function classifyCoachingRequest(message) {
   if (context === coachingContexts.sleep && isSleepHealthConcern(text)) {
     return outcome(coachingKinds.sleepHealth, {
       context,
-      agent: "health",
       reason: "Persistent or severe sleep trouble, or possible medical symptoms: no diagnosis; suggest a doctor or 1177 for an assessment before any habit tips.",
     });
   }
@@ -179,7 +178,6 @@ export function classifyCoachingRequest(message) {
   return outcome(coachingKinds.coaching, {
     context,
     mode,
-    agent: context === coachingContexts.sleep ? "health" : "personal",
     reason: modeGuidance[mode],
   });
 }
@@ -214,7 +212,7 @@ function detectMode(text, context) {
   return null;
 }
 
-// Agenda, notes, and logistics for a meeting stay admin meeting prep. A meeting
+// Agenda, notes, and logistics for a meeting are ordinary meeting prep. A meeting
 // only becomes coaching when the user asks for the mental side of it.
 function isPerformancePreparation(text) {
   return performanceEventPattern.test(text) || mentalSignalPattern.test(text) || coachAskPattern.test(text);
@@ -244,12 +242,11 @@ function contract(minQuestions, maxQuestions, shape) {
   return Object.freeze({ minQuestions, maxQuestions, shape: Object.freeze(shape) });
 }
 
-function outcome(kind, { context, mode = null, agent = "personal", approvalRequired = false, reason }) {
+function outcome(kind, { context, mode = null, approvalRequired = false, reason }) {
   return {
     kind,
     context,
     mode,
-    agent,
     contract: mode ? coachingModeContracts[mode] : null,
     sideEffects: kind === coachingKinds.playbook ? "memory" : "none",
     approvalRequired,

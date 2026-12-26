@@ -127,7 +127,7 @@ describe("Min Golf search helper", () => {
     assert.equal(request.approvalLanguage.acceptsNaturalLanguage, true);
     assert.ok(request.approvalLanguage.acceptedExamples.includes("approve"));
     assert.ok(request.approvalLanguage.acceptedExamples.includes("that's ok"));
-    assert.equal(request.approvalPrompt.agent, "admin");
+    assert.equal(request.approvalPrompt.agent, "personal");
     assert.equal(request.approvalPrompt.action, "book-tee-time");
     assert.match(request.approvalPrompt.target, /Stockholms Golfklubb/);
     assert.match(request.approvalPrompt.target, /2026-05-23/);

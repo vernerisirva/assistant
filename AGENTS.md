@@ -2,7 +2,7 @@
 
 ## What This Project Is
 
-This repository maintains Hilla, a local OpenClaw multi-agent assistant accessed through one Telegram bot. The repo stores agent standing orders, OpenClaw config templates, safety policy, helper scripts, tests, and operating documentation.
+This repository maintains Hilla, a local OpenClaw assistant accessed through one Telegram bot. The repo stores agent standing orders, OpenClaw config templates, safety policy, helper scripts, tests, and operating documentation.
 
 OpenClaw runtime output is generated locally under `.openclaw/`. Do not treat generated workspaces or local state as source files.
 

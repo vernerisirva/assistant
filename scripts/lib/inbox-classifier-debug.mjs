@@ -22,11 +22,12 @@ const playbookReadReason = "Using, showing, or offering to save a playbook write
 const coachingSettingReason =
   "Changes one coaching setting, such as the golf cue word, with the normal memory command and only on the user's explicit words.";
 
-const agentHardStops = Object.freeze({
-  personal: [
+/** What to stop before, by what a message is about. */
+const hardStopsByTopic = Object.freeze({
+  general: [
     "Stop before unclear targets, external side effects, destructive changes, or state-changing shell commands without explicit approval.",
   ],
-  admin: [
+  logistics: [
     "Stop before sending or mutating email without approval.",
     "Stop before Calendar edits, deletes, invites, or responses without approval.",
     "Stop before Todoist destructive, bulk, shared/project-wide, ambiguous, sensitive, inferred-content, or other-person changes without approval.",
@@ -42,35 +43,35 @@ const agentHardStops = Object.freeze({
   ],
 });
 
-const routeRules = Object.freeze([
+const topicRules = Object.freeze([
   {
-    agent: "admin",
+    topic: "logistics",
     confidence: "high",
-    reason: "Message mentions admin/logistics systems such as Gmail, Calendar, Todoist, reminders, or Min Golf.",
+    reason: "Message mentions mail, the calendar, Todoist, reminders, or Min Golf.",
     pattern: /\b(gmail|email|mail|calendar|event|todoist|task|remind|reminder|min golf|tee time|tee-time|booking|book golf|boka|logistics|agenda|meeting)\b/,
   },
   {
-    agent: "personal",
+    topic: "general",
     confidence: "high",
-    reason: "Message mentions memory or Telegram-facing coordination.",
+    reason: "Message mentions memory.",
     pattern: /\b(memory|remember|forget|store this|save this)\b/,
   },
   {
-    agent: "research",
+    topic: "research",
     confidence: "high",
     reason: "Message asks for source-backed or current research.",
     pattern: /\b(research|look up|lookup|source|sources|cite|citation|compare|comparison|current|latest|find information|fact check|nutrition research)\b/,
   },
   {
-    agent: "health",
+    topic: "health",
     confidence: "high",
     reason: "Message mentions health, workout, food, sleep, movement, groceries, or routine coaching.",
     pattern: /\b(workout|gym|training|exercise|movement|food|meal|grocery|groceries|sleep|craving|health|midday-check-in|workout-window|morning-brief|evening-review|weekly-review|routine)\b/,
   },
   {
-    agent: "personal",
+    topic: "general",
     confidence: "medium",
-    reason: "Message is about status, memory, automatic messages, advice, or general Telegram-facing coordination.",
+    reason: "Message is about status, memory, automatic messages, or advice.",
     pattern: /\b(status|running|automatic messages|scheduled|quiet|noise|memory|remember|forget|what next|recommend|what should i do)\b/,
   },
 ]);
@@ -211,18 +212,18 @@ export function buildInboxClassifierDebug({ message, actionOptions = {}, focusAc
   // Saving, changing, showing, or praising a routine is not a coaching request;
   // using one is coaching with the saved routine, so both stay visible.
   const coaching = focus || (playbook && playbook.kind !== "playbook_use") ? null : coachingResult;
-  const route = chooseRoute(text, action, coaching, focus, playbook);
+  const about = chooseTopic(text, action, coaching, focus, playbook);
   const sideEffect = detectSideEffect(text, action, coaching, focus, playbook);
   const approvalRequired = Boolean(action.approvalRequired || sideEffect.approvalRequired);
-  const confidence = action.mode === "clarify" ? "low" : route.confidence;
-  const hardStopPoints = collectHardStopPoints(route.agent, sideEffect, coaching, focus, playbook);
+  const confidence = action.mode === "clarify" ? "low" : about.confidence;
+  const hardStopPoints = collectHardStopPoints(about.topic, sideEffect, coaching, focus, playbook);
 
   return {
     message: raw,
-    selectedAgent: route.agent,
+    topic: about.topic,
     confidence,
-    reason: buildReason(route, action, sideEffect),
-    route,
+    reason: buildReason(about, action, sideEffect),
+    topicReason: about.reason,
     action,
     coaching,
     focus,
@@ -243,7 +244,7 @@ export function formatInboxClassifierDebug(result) {
 
   return [
     `Message: ${result.message || "(empty)"}`,
-    `Likely route: ${result.selectedAgent} (confidence: ${result.confidence})`,
+    `Topic: ${result.topic} (confidence: ${result.confidence})`,
     "",
     "Action classifier:",
     `- Handling path: ${result.action.mode}`,
@@ -254,11 +255,11 @@ export function formatInboxClassifierDebug(result) {
     ...focusLines(result.focus),
     ...playbookLines(result.playbook),
     "",
-    "Routing/safety overlay:",
+    "Topic and safety overlay:",
     `- Side-effect signal: ${result.sideEffecting ? "yes" : "no"}`,
     `- Approval if executed: ${result.approvalRequired ? "required" : "not required"}`,
     `- Reason: ${result.safety.reason}`,
-    `- Route reason: ${result.route.reason}`,
+    `- Topic reason: ${result.topicReason}`,
     ...(note ? ["", `Note: ${note}`] : []),
     "",
     "Hard stop points:",
@@ -301,18 +302,18 @@ function playbookFor(raw, action, coaching) {
   return classifyPlaybookRequest(raw);
 }
 
-function chooseRoute(text, action, coaching, focus, playbook) {
+function chooseTopic(text, action, coaching, focus, playbook) {
   if (action.mode === "clarify") {
     return {
-      agent: "personal",
+      topic: "general",
       confidence: "low",
-      reason: "Message needs clarification before routing to a specialist.",
+      reason: "Message needs clarification first.",
     };
   }
 
   if (["feedback.capture", "feedback.send"].includes(action.intent)) {
     return {
-      agent: "personal",
+      topic: "general",
       confidence: "high",
       reason: "Message is explicit feedback for Hilla's local improvement log.",
     };
@@ -320,7 +321,7 @@ function chooseRoute(text, action, coaching, focus, playbook) {
 
   if (action.intent === "calendar.plan") {
     return {
-      agent: "admin",
+      topic: "logistics",
       confidence: "high",
       reason: "Message asks for read-only Calendar planning from existing context.",
     };
@@ -328,40 +329,40 @@ function chooseRoute(text, action, coaching, focus, playbook) {
 
   if (action.intent === "calendar.create") {
     return {
-      agent: "admin",
+      topic: "logistics",
       confidence: "high",
-      reason: "Message asks the admin agent to validate a Calendar creation request as a preview.",
+      reason: "Message asks for a new Calendar event, which can only be previewed.",
     };
   }
 
   if (focus) {
     return {
-      agent: "personal",
+      topic: "general",
       confidence: "high",
-      reason: focusRouteReason(focus),
+      reason: focusTopicReason(focus),
     };
   }
 
   if (playbook) {
     return {
-      agent: "personal",
+      topic: "general",
       confidence: "high",
-      reason: "Message is about the user's saved playbooks, which personal reads and changes only on explicit request.",
+      reason: "Message is about the user's saved playbooks, which change only on explicit request.",
     };
   }
 
   if (coaching) {
     return {
-      agent: coaching.agent,
+      topic: coaching.kind === "sleep_health" || coaching.mode === "sleep_coaching" ? "health" : "general",
       confidence: "high",
-      reason: coachingRouteReason(coaching),
+      reason: coachingTopicReason(coaching),
     };
   }
 
-  for (const rule of routeRules) {
+  for (const rule of topicRules) {
     if (rule.pattern.test(text)) {
       return {
-        agent: rule.agent,
+        topic: rule.topic,
         confidence: rule.confidence,
         reason: rule.reason,
       };
@@ -369,37 +370,35 @@ function chooseRoute(text, action, coaching, focus, playbook) {
   }
 
   return {
-    agent: "personal",
+    topic: "general",
     confidence: "low",
-    reason: "No strong specialist signal was detected.",
+    reason: "Nothing in the message points to one topic.",
   };
 }
 
-function coachingRouteReason(coaching) {
+function coachingTopicReason(coaching) {
   switch (coaching.kind) {
     case "support":
-      return "Message shows significant distress; personal responds with care instead of coaching.";
+      return "Message shows significant distress, which gets care instead of coaching.";
     case "sleep_health":
-      return "Message describes persistent or severe sleep trouble, which is health's domain and needs a professional assessment rather than coaching.";
+      return "Message describes persistent or severe sleep trouble, which needs a professional assessment rather than coaching.";
     case "golf_technique":
       return "Message asks for golf technique, answered as general guidance with the user's golf coach as the authority on mechanics.";
     case "playbook":
-      return "Message sets a coaching playbook entry, stored with personal's normal memory command.";
+      return "Message sets a coaching playbook entry, stored with the normal memory command.";
     default:
-      return coaching.agent === "health"
-        ? "Message asks for sleep coaching, which is health's domain."
-        : `Message asks for on-demand coaching (${coaching.context}), which personal handles as conversation.`;
+      return `Message asks for on-demand coaching (${coaching.context}), which is conversation.`;
   }
 }
 
-function focusRouteReason(focus) {
+function focusTopicReason(focus) {
   switch (focus.kind) {
     case "next_action":
-      return "Message asks what to do next; personal recommends one next action from current context, as conversation.";
+      return "Message asks what to do next, which gets one recommendation from current context, as conversation.";
     case "project_context":
-      return "Message sets the project for this session; personal keeps recommendations on it without storing it.";
+      return "Message sets the project for this session: recommendations keep to it, and it isn't stored.";
     default:
-      return "Message is about a focus session, which personal runs as conversation with a local, disposable record.";
+      return "Message is about a focus session, which is conversation with a local, disposable record.";
   }
 }
 
@@ -596,15 +595,15 @@ function buildLayerNote(result, executableIntent) {
   }
 
   if (result.action.mode === "clarify") {
-    return "the message needs clarification before Hilla should route or execute anything.";
+    return "the message needs clarification before Hilla should do anything.";
   }
 
   return "";
 }
 
-function collectHardStopPoints(agent, sideEffect, coaching, focus, playbook) {
+function collectHardStopPoints(topic, sideEffect, coaching, focus, playbook) {
   const own = [...(focus ? [focusHardStop] : []), ...(playbook ? [playbookHardStop] : [])];
-  const points = [...own, ...(agentHardStops[agent] ?? [])];
+  const points = [...own, ...hardStopsByTopic[topic]];
 
   if (!sideEffect.sideEffecting) {
     return coaching ? [coachingHardStop, ...points.slice(0, 2 + own.length)] : points.slice(0, 2 + own.length);
@@ -621,8 +620,8 @@ function collectHardStopPoints(agent, sideEffect, coaching, focus, playbook) {
   return points;
 }
 
-function buildReason(route, action, sideEffect) {
-  const pieces = [route.reason, `Action classifier says ${action.mode}/${action.intent}: ${action.reason}`];
+function buildReason(about, action, sideEffect) {
+  const pieces = [about.reason, `Action classifier says ${action.mode}/${action.intent}: ${action.reason}`];
 
   if (sideEffect.sideEffecting) {
     pieces.push(sideEffect.reason);
