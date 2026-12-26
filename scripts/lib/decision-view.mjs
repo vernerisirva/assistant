@@ -5,7 +5,7 @@
  */
 import { addDays } from "./contract-dates.mjs";
 import { dayText, deadlineText } from "./date-words.mjs";
-import { lastDayOf } from "./decision-record.mjs";
+import { lastDayOf, looksDone } from "./decision-record.mjs";
 import { t } from "./wording.mjs";
 
 const FOR_THE_USER = ["ready", "waiting_for_response", "researching"];
@@ -68,10 +68,13 @@ export function openLine(view) {
   return [
     `${view.subject}: ${ended(view.question)}`,
     last && t`Decide by ${dayOf(last)}.`,
-    view.recommendation && t`I recommend: ${view.recommendation.choice}.`,
+    view.recommendation && !looksDone(view) && t`I recommend: ${view.recommendation.choice}.`,
     view.outcome?.result === "failed" && t`It was tried and failed.`,
+    looksDone(view) && doneAsItLooks(view),
   ].filter(Boolean).join(" ");
 }
+
+const doneAsItLooks = ({ outcome }) => [t`It looks done.`, sentence(outcome.how)].join(" ");
 
 function waitingLine(view) {
   const last = lastDayOf(view);
@@ -111,6 +114,7 @@ function standing({ status, answer, outcome, backOn }) {
   if (status === "completed") return outcome.how === "the user said so" ? t`Done, as you said on ${dayOf(outcome.on)}.` : t`Done: ${outcome.how} (${dayOf(outcome.on)}).`;
   if (status === "dismissed") return t`You said on ${dayOf(answer.on)} not to bring this up again.`;
   if (status === "expired") return t`The last day has passed.`;
+  if (looksDone({ outcome })) return doneAsItLooks({ outcome });
   if (outcome?.result === "failed") return t`You decided this, but it failed on ${dayOf(outcome.on)}: ${outcome.how}.`;
   if (status === "decided") return answer.choice ? t`You decided on ${dayOf(answer.on)}: ${answer.choice}. I don't know that it's done.` : t`You take care of this yourself. I don't know that it's done.`;
   if (status === "monitoring") return t`It rests until ${dayOf(backOn)}.`;

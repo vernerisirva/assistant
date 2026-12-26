@@ -25,6 +25,7 @@ import {
   isFinding,
   isOpen,
   isSameMatter,
+  LOOKS_DONE,
   lastDayOf,
   likeness,
   newDecision,
@@ -203,18 +204,18 @@ const ACTIONS = {
   },
 
   /** The user hears of it only when the daily check tells them, and nobody is there to ask for a yes. */
-  prepare({ id, subject, settled, ...input }, records, { today, language, elsewhere }) {
+  prepare({ id, subject, looksDone, ...input }, records, { today, language, elsewhere }) {
     const unknown = Object.keys(input).filter((field) => !PREPARED.includes(field));
-    if (unknown.length > 0) return invalid(`unknown: ${unknown.join(", ")}. It takes ${PREPARED.join(", ")}, and a subject for what a review asked; or settled alone`);
+    if (unknown.length > 0) return invalid(`unknown: ${unknown.join(", ")}. It takes ${PREPARED.join(", ")}, and a subject for what a review asked; or looksDone in place of all these`);
     const { record, refusal } = findMatter(records, { id, subject }, { today, language, elsewhere });
     if (refusal) return refusal;
     if (!isOpen(record, { today }) || record.state === "decided") return { ok: false, status: "closed", message: "The user has settled it in the meantime, so there is nothing to prepare. Reply exactly NO_REPLY." };
-    if (settled !== undefined) {
-      const { text, problem } = Object.keys(input).length > 0 ? { problem: "goes alone" } : noteOn(record, settled, LIMITS.how);
-      if (problem) return invalid(`settled: ${problem}. It takes what shows it, in a few words, such as "the confirmation came by mail on Monday"`);
-      return { ok: true, status: "settled", records: replaced(records, applyOutcome(record, { result: "done", how: text }, { today }).record) };
-    }
     if (isFinding({ id }) && subject === undefined) return invalid('subject: what it is about, in at most five words, such as "Club championship"');
+    if (looksDone !== undefined) {
+      const { text, problem } = Object.keys(input).length > 0 ? { problem: "goes alone" } : noteOn(record, looksDone, LIMITS.how);
+      if (problem) return invalid(`looksDone: ${problem}. It takes what shows it, in a few words, such as "the confirmation came by mail on Monday"`);
+      return { ok: true, status: LOOKS_DONE, records: replaced(records, applyOutcome(record, { result: LOOKS_DONE, how: text }, { today }).record) };
+    }
     const { value, problems } = readDecision({ missing: [], ...input }, { today, known: record });
     if (problems) return invalid(...problems);
     const last = lastDayOf(record);

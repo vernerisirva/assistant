@@ -221,9 +221,9 @@ async function check({ isScheduled, isLive, store, memory, listed, todoist, log,
   let { found, unread } = await look(isScheduled);
   const unprepared = prepares ? toPrepare(found.told, { turns: prepares.preparations.read(), today }) : null;
   if (unprepared) {
-    const result = await prepare(unprepared, { ...prepares, now, today });
+    await prepare(unprepared, { ...prepares, now, today });
     ({ found, unread } = await look(false));
-    found = toldAfterPreparing(found, unprepared, result);
+    found = toldAfterPreparing(found, unprepared);
   }
   const { text, told, held, notice } = writeMessage(found.told, { today, now, timezone, language, languageFor: (record) => languageFor(spoken, record) });
   const heldBack = [...found.held, ...held];

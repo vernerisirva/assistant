@@ -20,7 +20,7 @@ import { addDays, daysBetween, isIsoDate } from "./contract-dates.mjs";
 import { ensurePrivateDir } from "./contracts.mjs";
 import { deadlineText } from "./date-words.mjs";
 import { isNamedIn } from "./decision-match.mjs";
-import { factsOf, holdsFor, isFinding, isText, lastDayOf, likeness, listOf, orNull, shaped, usualReview } from "./decision-record.mjs";
+import { factsOf, holdsFor, isFinding, isText, lastDayOf, likeness, listOf, looksDone, orNull, shaped, usualReview } from "./decision-record.mjs";
 import { sentence } from "./decision-view.mjs";
 import { maskCredentialShapes } from "./redact.mjs";
 import { NOTICE_LIMITS, buildRoutineNotice } from "./routine-notice.mjs";
@@ -85,7 +85,7 @@ export function decisionsToTell(views, { records, memory, sent, tasks, contractA
     const unanswered = noted.flatMap(({ on }) => on).filter((day) => day > (record?.answer?.on ?? ""));
     const reason = reasonToSpeak(view, record ?? (isFinding(view) ? view : null), { today, heard, unanswered });
     if (!reason) continue;
-    const why = whyNot(view, record, { reason, times: unanswered.length, tasks, contractAbout, today, timezone });
+    const why = whyNot(view, record, { reason, unanswered, tasks, contractAbout, today, timezone });
     if (why) held.push({ id: view.id, why });
     else told.push({ view, record, reason, was: record?.told ?? null });
   }
@@ -148,11 +148,13 @@ function reasonToSpeak(view, record, { today, heard, unanswered }) {
   return (record.reviewOn > day ? record.reviewOn : usualReview(record, { today: day })) <= today ? "open" : null;
 }
 
-function whyNot(view, record, { reason, times, tasks, contractAbout, today, timezone }) {
+function whyNot(view, record, { reason, unanswered, tasks, contractAbout, today, timezone }) {
   // They see that when they answer the invitation.
   if (view.isCertain === false && reason === "new") return "uncertain";
   if (record?.id === view.id && contractAbout(view.subject)?.isWatched) return "covered";
-  if (times > HEARD_BEFORE[reason]) return "told_enough";
+  // When it is done, as they were told it looks, there is nothing for them to answer.
+  const isLeftAtThat = Object.hasOwn(HEARD_BEFORE, reason) && looksDone(view) && unanswered.some((day) => day >= view.outcome.on);
+  if (isLeftAtThat || unanswered.length > HEARD_BEFORE[reason]) return "told_enough";
   return (record?.id === view.id || isFinding(view)) && isInTodoist(view, { reason, tasks, today, timezone }) ? "in_todoist" : null;
 }
 
@@ -181,14 +183,10 @@ function isInTodoist(view, { reason, tasks, today, timezone }) {
  * What there is to tell once one of them was prepared: as it stands by then, in case the user has settled something in the
  * meantime. That there is advice now is no news by itself, so the matter comes for the reason there was before.
  * @param prepared the entry that was handed to a turn (decision-preparation.mjs)
- * @param result what came of the turn
  */
-export function toldAfterPreparing({ told, held }, { view, record, reason }, result) {
+export function toldAfterPreparing({ told, held }, { view, record, reason }) {
   const isIt = (entry) => (record ? entry.record?.id === record.id : entry.record?.links.includes(view.id));
-  return {
-    told: told.map((entry) => (entry.reason === "changed" && isIt(entry) ? { ...entry, reason } : entry)),
-    held: result === "settled" ? [...held, { id: view.id, why: "settled" }] : held,
-  };
+  return { told: told.map((entry) => (entry.reason === "changed" && isIt(entry) ? { ...entry, reason } : entry)), held };
 }
 
 // --- What to say ----------------------------------------------------------------------
@@ -237,6 +235,7 @@ function partsOf({ view, record, reason, was }, { today }) {
   const parts = (...found) => found.filter(Boolean);
 
   if (reason === "undone") return [all(record.answer.choice ? t`You decided on “${record.subject}”: ${record.answer.choice}.` : t`You were going to take care of “${record.subject}”.`, byWhen), t`Is it done?`];
+  if (looksDone(view)) return [all(t`“${view.subject}” looks done.`, sentence(view.outcome.how), byWhen), t`Is that right?`];
   if (isFinding(view)) return [all(reason === "open" && t`This is still open.`, byWhen, sentence(view.name)), sentence(view.question)];
   // What else comes from elsewhere has its own words, with the question in them.
   if (view.line) return [all(reason === "resumed" && t`You wanted to come back to this.`, view.line, view.keptBy && t`Is that settled?`)];
@@ -359,7 +358,6 @@ export function formatCheckLog({ days }, { mode }) {
 const WHY_HELD = {
   covered: () => t`the contract watch writes about it`,
   in_todoist: () => t`it comes up in Todoist in time`,
-  settled: () => t`I saw that it is settled already`,
   told_enough: () => t`you had heard of it often enough`,
   uncertain: () => t`you haven't accepted the invitation`,
   gate: () => t`it asked nothing of you or was too late`,

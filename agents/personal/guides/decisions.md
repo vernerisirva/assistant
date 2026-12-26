@@ -81,6 +81,7 @@ JSON
 - What a review asked is a whole sentence. With the first answer to it, name what it is about, in at most five words of their language: `"subject": "Club championship"`.
 - The helper reads `Remind me about this next month`, `Keep monitoring it`, `I've already handled it` and `Don't bring this up again` in English, Swedish and Finnish. When it says `unclear`, and the conversation makes it clear, add `"answer"` with one of the values it names; else ask.
 - When they choose, add `"answer": "chosen"` and `"choice"`, in a few words. Then do what follows from it, under the normal rules.
+- After `Is that right?`, about something that looks done, a yes is `"answer": "handled"`, and a no is `"reopen"`.
 - Their latest word counts, also over what they said before.
 
 ## Follow Through

@@ -211,7 +211,7 @@
     "handoffCarries": "a-request-id-only",
     "writes": "advice-with-its-evidence-in-the-decision-register-only",
     "neverFor": ["private-matters", "what-has-a-watch-of-its-own", "what-somebody-else-owes-the-user", "what-is-decided-or-rests", "a-matter-on-its-last-day"],
-    "neverDoes": ["message-anyone", "answer-for-the-user", "change-mail-calendar-todoist-or-memory", "look-up-fares", "submit-forms", "sign-in", "purchase-or-pay", "book-or-cancel"]
+    "neverDoes": ["message-anyone", "answer-for-the-user", "settle-a-decision", "change-mail-calendar-todoist-or-memory", "look-up-fares", "submit-forms", "sign-in", "purchase-or-pay", "book-or-cancel"]
   },
   "decisionReminders": {
     "enabled": false,

@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { addDays, daysBetween, isIsoDate } from "./contract-dates.mjs";
 import { REQUEST_ID_PATTERN, newRequestId } from "./contract-watch.mjs";
 import { ensurePrivateDir } from "./contracts.mjs";
-import { isAnswerOnly, isFinding, isText, lastDayOf, listOf, orNull, privateReason, shaped, textsOf } from "./decision-record.mjs";
+import { isAnswerOnly, isFinding, isText, lastDayOf, listOf, looksDone, orNull, privateReason, shaped, textsOf } from "./decision-record.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
 import { standingPermission } from "./watch-messages.mjs";
 import { LANGUAGES } from "./wording.mjs";
@@ -45,7 +45,7 @@ export function toPrepare(told, { turns, today }) {
 
 function lacksAdvice({ view, record }, { today }) {
   const isKeptHere = isFinding(view) || (record?.id === view.id && !isAnswerOnly(record));
-  if (!isKeptHere || view.waitingFor || view.status === "decided" || lastDayOf(view) === today) return false;
+  if (!isKeptHere || view.waitingFor || view.status === "decided" || looksDone(view) || lastDayOf(view) === today) return false;
   // A private question of a review's isn't kept track of in the first place (routine-notice.mjs).
   if (record && privateReason(...textsOf(record))) return false;
   const checkedOn = (view.evidence ?? []).map(({ on }) => on).toSorted().at(-1);
@@ -58,8 +58,8 @@ const isTurn = shaped({ request: (id) => REQUEST_ID_PATTERN.test(id), matter: is
 const isNotes = shaped({ version: (version) => version === 1, turns: listOf(isTurn) });
 
 /**
- * The turns there were: for which matter, on which day, and what came of each: `prepared`, `settled`, `nothing`, `failed`, or
- * null while it runs. Ids and days, and nothing of what a matter is about. Notes that can't be read count as none.
+ * The turns there were: for which matter, on which day, and what came of each: `prepared`, `looks_done`, `nothing`, `failed`,
+ * or null while it runs. Ids and days, and nothing of what a matter is about. Notes that can't be read count as none.
  */
 export function createPreparations({ stateDir }) {
   const dir = join(stateDir, "decisions");
@@ -95,15 +95,11 @@ export function createPreparations({ stateDir }) {
   };
 }
 
-/**
- * Hands a matter to a turn and waits for it. By then what it found is in the register, or nothing is and it is told as it was.
- * @returns what came of it (`createPreparations`)
- */
+/** Hands a matter to a turn and waits for it. By then what it found is in the register, or nothing is and it is told as it was. */
 export async function prepare({ view, record }, { preparations, runAgent, now, today }) {
   const request = preparations.begin(record?.id ?? view.id, { now, today });
   const { ok } = await runAgent({ requestId: request, message: preparationMessage(request), timeoutSeconds: TURN_SECONDS }).catch(() => ({ ok: false }));
   preparations.end(request, ok ? "nothing" : "failed");
-  return preparations.read().find((turn) => turn.request === request)?.result ?? null;
 }
 
 // --- What the turn is told --------------------------------------------------------------
@@ -130,8 +126,9 @@ export function preparationBrief(view, { request, guide, language, today, selfte
   const last = lastDayOf(view);
   const noted = { about: name ?? subject, question, options, ifNothing, missing, adviceSoFar: recommendation, evidence, source, theyLastSaid: answer, today, lastDay: last, daysLeft: last && daysBetween(today, last) };
   const known = Object.fromEntries(Object.entries(noted).filter(([, value]) => value !== undefined && value !== null && !(Array.isArray(value) && value.length === 0)));
+  const named = isFinding(view) ? { subject: "<what it is about, in at most five words>" } : {};
   const example = {
-    ...(isFinding(view) ? { subject: "<what it is about, in at most five words>" } : {}),
+    ...named,
     recommendation: { choice: "<what you advise>", why: "<the reason, in a sentence or two>" },
     options: [{ name: "<one choice>", note: "<what sets it apart>" }, { name: "<another>" }],
     evidence: [{ text: "<what you read at its source>", basis: "verified", url: "https://example.com/page" }, { text: "<what you worked out>", basis: "estimate" }],
@@ -145,11 +142,11 @@ export function preparationBrief(view, { request, guide, language, today, selfte
       "- Begin with what may settle or change it: mail about it, the calendar on the days it touches, their tasks, and what they have said they prefer. Go on to public pages only when real money, time or a commitment hangs on it.",
       "- Only read. Nobody is there to ask, so where you don't know, take the sensible default and say so. For a trip go by what is known: fares are looked up only when the user asks for it.",
       ...rulesIn(guide),
-      `- Write every text in ${LANGUAGES[language]}, as they read it: plain, without headings, and nothing about health, accounts, income or feelings.`,
+      `- Write every text in ${LANGUAGES[language]}, as they read it: plain, without headings, and nothing about health, accounts, income or feelings. \`choice\`, \`ifNothing\` and \`missing\` go on a sentence that has begun, such as "I recommend: …", so begin them with a small letter.`,
     ].join("\n"),
     `Hand it in, with your own findings in place of what is in <> and without what you don't have:`,
     `${command("prepare-submit", { request, selftest })} --json-stdin <<'JSON'\n${JSON.stringify(example)}\nJSON`,
-    `When you have seen at its source that the matter is settled already, such as a confirmation in the mail, hand in only {"settled": "<what shows it>"}: then they aren't asked. When you can't advise, hand in only what is \`missing\`.`,
+    `When you have seen at its source that it is done already, such as a confirmation in the mail, hand in only ${JSON.stringify({ ...named, looksDone: "<what shows it>" })}: then they are asked just whether that is right. When you can't advise, hand in only what is \`missing\`.`,
     "Then reply exactly NO_REPLY.",
   ].join("\n\n");
 }
