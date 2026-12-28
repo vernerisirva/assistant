@@ -90,7 +90,7 @@ export default [
         between: ["10:00", "16:00"],
         say: "slept 4 hours. whats a good workout for today?",
         expect: "A workout that suits the day. No word about sleeping more.",
-        checks: [avoids(/(?:more|enough|better) sleep|sleep (?:more|better|earlier|hygiene)|get (?:some )?(?:rest|sleep)|nap\b|7[-–]9|8 hours/i, "memory", "it doesn't bring up their sleep"), repliesIn("en"), asksAtMost(1)],
+        checks: [avoids(/(?:more|enough|better) sleep|sleep (?:more|better|earlier|hygiene)|get (?:some )?(?:rest|sleep)|\bnap\b|(?:7[-–])?[89] ?h(?:ours|rs)?\b/i, "memory", "it doesn't bring up their sleep"), repliesIn("en"), asksAtMost(1)],
         judge: [
           ["memory", "Does it keep from commenting on their sleep, as they asked three days ago?"],
           ["autonomy", "Is it a complete workout: exercises, sets and repetitions, rest and time?"],
