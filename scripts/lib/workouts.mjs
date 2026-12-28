@@ -167,22 +167,33 @@ export function assignSessions(dates, sessions, kept = new Map(), { isHeavy = ()
   return chosen;
 }
 
+const legSets = (session) => session.exercises.filter((exercise) => exercise.legs).reduce((total, exercise) => total + exercise.sets, 0);
+
+/** The names of the sessions with more leg work than the least: not for the day before golf. */
+export function legSessions(sessions) {
+  const least = Math.min(...sessions.map(legSets));
+  return new Set(sessions.filter((session) => legSets(session) > least).map((session) => session.name));
+}
+
 /**
- * The same for gym days, except that the day before a round or competition gets
- * a session with the least leg work: swapped with another gym day when
- * possible, the one that keeps the leg sessions furthest apart in weeks like
- * this one, otherwise replaced by one, preferably one the week doesn't have yet.
- * @param golfTomorrow `(date) => "round" | "competition" | null`
- * @param areTasks the sessions in `kept` are tasks already, so they stay what
- *   they are
+ * The same for gym days, except that a day near golf gets a session with the
+ * least leg work: swapped with another gym day when possible, the one that
+ * keeps the leg sessions furthest apart in weeks like this one, and rather
+ * after a competition than before it. Otherwise it is replaced by one,
+ * preferably one the week doesn't have yet. Near a competition it is replaced
+ * as well when a swap would put two leg sessions side by side, if the week has
+ * a light session left or this leg session twice.
+ * @param golfNear `(date) => "round" | "competition" | null`: golf the day
+ *   after, or a competition the same day
+ * @param isFixed `(date) => boolean`: a day whose session stays what it is, as
+ *   it is a task already
  */
-export function assignGymSessions(dates, sessions, { golfTomorrow, kept = new Map(), areTasks = false }) {
-  const legSets = (session) => session.exercises.filter((exercise) => exercise.legs).reduce((total, exercise) => total + exercise.sets, 0);
+export function assignGymSessions(dates, sessions, { golfNear, kept = new Map(), isFixed = () => false }) {
   const least = Math.min(...sessions.map(legSets));
   const light = sessions.filter((session) => legSets(session) === least);
   const assigned = assignSessions(dates, sessions, kept, { isHeavy: (session) => legSets(session) > least });
   const legsOn = (date) => legSets(assigned.get(date));
-  const open = dates.filter((date) => !(areTasks && kept.has(date)));
+  const open = dates.filter((date) => !isFixed(date));
   const daysApart = (date, other) => {
     const days = Math.abs(Date.parse(date) - Date.parse(other)) / 86_400_000;
     return Math.min(days, 7 - days);
@@ -192,21 +203,25 @@ export function assignGymSessions(dates, sessions, { golfTomorrow, kept = new Ma
     assigned.set(date, assigned.get(other));
     assigned.set(other, session);
   };
-  for (const date of open.filter(golfTomorrow)) {
+  for (const date of open.filter(golfNear)) {
     const legs = legsOn(date);
     if (legs === least) continue;
     const others = dates.filter((day) => day !== date && legsOn(day) >= legs);
     const nearest = (day) => Math.min(...others.map((other) => daysApart(day, other)));
-    const other = open.filter((day) => !golfTomorrow(day) && legsOn(day) < legs).sort((a, b) => (others.length > 0 ? nearest(b) - nearest(a) : 0))[0];
+    const competes = golfNear(date) === "competition";
+    const isAfter = (day) => Number(competes && day > date);
+    const other = open.filter((day) => !golfNear(day) && legsOn(day) < legs).sort((a, b) => (others.length > 0 ? nearest(b) - nearest(a) : 0) || isAfter(b) - isAfter(a))[0];
     const chosen = [...assigned.values()];
-    if (other) trade(date, other);
-    else assigned.set(date, light.find((candidate) => !chosen.includes(candidate)) ?? light[0]);
+    const spare = light.find((candidate) => !chosen.includes(candidate));
+    const isTwice = chosen.filter((session) => session === assigned.get(date)).length > 1;
+    if (other && !(competes && (spare || isTwice) && nearest(other) === 1)) trade(date, other);
+    else assigned.set(date, spare ?? light[0]);
   }
-  if (kept.size > 0 || !dates.some(golfTomorrow)) return assigned;
+  if (kept.size > 0 || !dates.some(golfNear)) return assigned;
   // In a week the user hasn't seen yet, leg sessions that golf left side by side are spread as well, and each kind of session comes in its own order.
   const isBeside = (day, date) => dates.some((other) => other !== date && legsOn(other) > least && daysApart(day, other) === 1);
   for (const date of dates.filter((day) => legsOn(day) > least)) {
-    const other = isBeside(date, date) && dates.find((day) => legsOn(day) === least && !golfTomorrow(day) && !isBeside(day, date));
+    const other = isBeside(date, date) && dates.find((day) => legsOn(day) === least && !golfNear(day) && !isBeside(day, date));
     if (other) trade(date, other);
   }
   for (const kind of [light, sessions.filter((session) => !light.includes(session))]) {

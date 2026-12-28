@@ -12,7 +12,8 @@
  *   those left: the ones missed on days that have passed, and the ones on a
  *   day that no longer suits them. A session keeps its day while that still
  *   fits. One that is done, that the user changed, removed or made, or whose
- *   day they chose, stays where it is and is planned around.
+ *   day they chose, stays where it is and is planned around. Gym is on a
+ *   competition day only for a number they asked for, and the notes say so.
  *
  * Mobility that goes with the gym has no days of its own to choose: it is on
  * the gym days again, and goes along with a session that moves.
@@ -25,7 +26,7 @@
  */
 import { isTheirs } from "./todoist-own.mjs";
 import { clausesOf, saysNo, word } from "./plan-words.mjs";
-import { PLACEMENT_ORDER, classifyExistingTask, golfWeekOf, keepsOff, placementCost } from "./weekly-plan.mjs";
+import { PLACEMENT_ORDER, alsoOnCompetition, classifyExistingTask, golfWeekOf, hasCompetition, keepsOff, placementCost } from "./weekly-plan.mjs";
 import { weekDates } from "./weekly-plan-dates.mjs";
 import { t } from "./wording.mjs";
 
@@ -127,7 +128,9 @@ export function placeAgain({ base, changes, changed, golf, canChange, openTasks,
     const counted = changes.targets?.[activity] !== undefined;
     // Days the user gave the activity are its days, so nothing goes anywhere else.
     const given = changes.activityDays?.[activity] !== undefined;
-    const fixed = given ? pins : pins.filter((pin) => (pin.explicit && pin.date >= today) || !movable(pin));
+    // What the change itself moved stays there: a day the user chose, or gym off a competition.
+    const isMoved = (pin) => changed.moves.some((move) => move.activity === activity && move.to === pin.date);
+    const fixed = given ? pins : pins.filter((pin) => ((pin.explicit || isMoved(pin)) && pin.date >= today) || !movable(pin));
     const free = given ? [] : [...pins.filter((pin) => !fixed.includes(pin)), ...taken.filter(movable)].sort(byDate);
     const wanted = inputs.targets[activity] - own.length - (counted ? 0 : taken.filter((entry) => !movable(entry)).length);
     // A session the user moved in Todoist counts on the day it is on now.
@@ -196,6 +199,8 @@ export function placeAgain({ base, changes, changed, golf, canChange, openTasks,
       sessions.push({ ...kept, date });
       if (session) result.moves.push({ activity, from: session.date, to: date, chosen: true });
     }
+    const competing = activity === "gym" ? chosen.filter((date) => !now.includes(date) && hasCompetition(inputs, date)) : [];
+    if (competing.length > 0) result.notes.push(alsoOnCompetition(competing, inputs.targets.gym));
     // One that finds no day stays where it was missed.
     const missed = going.filter((session) => session.date < today);
     if (missed.length > 0 && !counted) {

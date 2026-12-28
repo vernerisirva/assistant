@@ -39,7 +39,7 @@ import {
   shoppingTask,
   termMatches,
 } from "./recipes.mjs";
-import { assignGymSessions, assignSessions, gymTask, gymWeek, stretchTask } from "./workouts.mjs";
+import { assignGymSessions, assignSessions, gymTask, gymWeek, legSessions, stretchTask } from "./workouts.mjs";
 import {
   GOLF_ROLES_WITH_TASKS,
   GolfInputError,
@@ -159,7 +159,9 @@ export function formatLocalDateTime(iso, timezone = WEEKLY_PLAN_TIMEZONE) {
  * config, so a normal week needs no questions at all. The usual counts are kept
  * beside them (`usual`), so what one week gets never becomes the next week's
  * start. `stretchOnGymDays` says that this week's mobility goes with its gym:
- * one on each gym day, and none elsewhere. The golf week is not part of
+ * one on each gym day, and none elsewhere. `gymOffCompetitions` keeps gym off
+ * the days the user competes on; a plan made before that hasn't got it, and
+ * keeps its gym where it was. The golf week is not part of
  * these inputs: it comes from the user's own answers (golf-week.mjs), and
  * `golf` stays null until they are complete. A saved practice focus passed as
  * golfPracticeFocus is not that week's focus, so it is accepted and ignored.
@@ -218,6 +220,7 @@ export function buildInitialPlanInputs(rawInput = {}, { config, food: foodConfig
       since: usual?.since ?? null,
     },
     ...(stretchOnGymDays ? { stretchOnGymDays } : {}),
+    gymOffCompetitions: true,
     days: normalizeDayLoads(input.days ?? {}, start),
     skipDays: [],
     preferences: withDaysOff(preferences, usual?.daysOff, start),
@@ -579,40 +582,33 @@ function schedulePlacements({ dates, inputs, notes, golfDays, today, newFrom, me
     }
 
     const reluctant = [];
+    const room = () => (activity === "gym" ? gymRoom(inputs, dates.filter((date) => occupancy.get(date).has("gym"))) : Infinity);
+    const isShort = need > room();
     while (need > 0) {
-      const candidates = dates
-        .filter((date) => !blocked(activity, date))
-        .map((date) => ({
-          date,
-          cost: placementCost(activity, date, { dates, inputs, occupancy, golfDays, shopDays }),
-          preferenceRank: rankOf(inputs.preferences[activity]?.preferredDays ?? [], date),
-        }))
-        .filter((candidate) => Number.isFinite(candidate.cost))
-        .sort(
-          (a, b) =>
-            a.cost - b.cost ||
-            a.preferenceRank - b.preferenceRank ||
-            weekdayIndex(a.date) - weekdayIndex(b.date),
-        );
-      if (candidates.length === 0) {
-        const placed = placements.filter((entry) => entry.activity === activity).length;
+      const isFull = room() === 0;
+      const open = rankDays(activity, dates.filter((date) => !isFull && !blocked(activity, date)), { dates, inputs, occupancy, golfDays, shopDays });
+      if (open.length === 0) {
+        const count = placements.filter((entry) => entry.activity === activity).length + existingCount;
         const skipped = dates.filter((date) => !occupancy.get(date).has(activity) && isSkipped(inputs, activity, date));
         const label = SCHEDULE_LABELS[activity].toLowerCase();
         notes.push(
-          skipped.length > 0
-            ? t`Only room for ${placed + existingCount} of ${target} ${label} sessions, as you skip ${skipped.map(shortWeekday).join(", ")}.`
-            : t`Only room for ${placed + existingCount} of ${target} ${label} sessions.`,
+          activity === "gym" && competitionDays(inputs).length > 0
+            ? fewerForCompetitions(count, target, { inputs, isFull })
+            : skipped.length > 0
+              ? t`Only room for ${count} of ${target} ${label} sessions, as you skip ${skipped.map(shortWeekday).join(", ")}.`
+              : t`Only room for ${count} of ${target} ${label} sessions.`,
         );
         break;
       }
-      const { date } = candidates[0];
+      // In a week that can't have them all, the day before a competition is the last to get one.
+      const date = (isShort && open.find((day) => !hasCompetition(inputs, addDays(day, 1)))) || open[0];
       place(activity, date, false);
       if (isAvoided(inputs, activity, date)) reluctant.push(date);
       need -= 1;
     }
-    if (reluctant.length > 0) {
-      notes.push(t`${SCHEDULE_LABELS[activity]} is on ${reluctant.sort().map(shortWeekday).join(", ")} too, which you usually avoid: ${target} sessions don't fit otherwise.`);
-    }
+    const [competing, avoided] = [true, false].map((competes) => reluctant.filter((date) => (activity === "gym" && hasCompetition(inputs, date)) === competes).sort());
+    if (competing.length > 0) notes.push(alsoOnCompetition(competing, target));
+    if (avoided.length > 0) notes.push(t`${SCHEDULE_LABELS[activity]} is on ${avoided.map(shortWeekday).join(", ")} too, which you usually avoid: ${target} sessions don't fit otherwise.`);
   }
 
   return placements.sort(
@@ -620,9 +616,95 @@ function schedulePlacements({ dates, inputs, notes, golfDays, today, newFrom, me
   );
 }
 
+/** The days a session could go on, the best first. */
+function rankDays(activity, days, context) {
+  const preferred = context.inputs.preferences[activity]?.preferredDays ?? [];
+  return days
+    .map((date) => ({ date, cost: placementCost(activity, date, context), preferenceRank: rankOf(preferred, date) }))
+    .filter((candidate) => Number.isFinite(candidate.cost))
+    .sort((a, b) => a.cost - b.cost || a.preferenceRank - b.preferenceRank || weekdayIndex(a.date) - weekdayIndex(b.date))
+    .map((candidate) => candidate.date);
+}
+
 /** Whether the user skips the whole day, or just this activity on it. */
 const isSkipped = (inputs, activity, date) => inputs.skipDays.includes(date) || (inputs.skipped?.[activity]?.includes(date) ?? false);
-const isAvoided = (inputs, activity, date) => inputs.preferences[activity]?.avoidDays.includes(date) ?? false;
+const isAvoided = (inputs, activity, date) => (activity === "gym" && hasCompetition(inputs, date)) || (inputs.preferences[activity]?.avoidDays.includes(date) ?? false);
+
+/**
+ * Whether the user competes on a day, so that gym keeps off it
+ * (`gymOffCompetitions`): they said so, or a golf task of theirs in Todoist
+ * does. One they only might play doesn't count.
+ */
+export function hasCompetition(inputs, date) {
+  if (!inputs.gymOffCompetitions) return false;
+  const isSaid = inputs.golf?.rounds.some((round) => round.date === date && round.competition);
+  return isSaid || inputs.existing.some((entry) => entry.activity === "golf" && entry.date === date && entry.golfKind === "competition");
+}
+
+const competitionDays = (inputs) => weekDates(inputs.weekStart).filter((date) => hasCompetition(inputs, date));
+
+/** The most days a week has with gym or a competition: one stays free from both. */
+const MOST_BUSY_DAYS = 6;
+
+/**
+ * How many more gym sessions the planner may put in the week beside its
+ * competitions. There is no limit in a week without any, nor when the user
+ * asked for their number of sessions in it.
+ * @param gymDays the days that have gym already
+ */
+function gymRoom(inputs, gymDays) {
+  const competitions = competitionDays(inputs);
+  if (competitions.length === 0 || inputs.askedCounts?.includes("gym")) return Infinity;
+  return Math.max(0, MOST_BUSY_DAYS - new Set([...competitions, ...gymDays]).size);
+}
+
+/** Why a week with competitions has fewer gym sessions than it should: another day would leave none free (`isFull`), or there is none. */
+function fewerForCompetitions(count, target, { inputs, isFull }) {
+  const days = competitionDays(inputs).map(shortWeekday).join(", ");
+  return isFull
+    ? t`Only ${count} of ${target} gym sessions: you compete on ${days}, and one day stays free for recovery.`
+    : t`Only room for ${count} of ${target} gym sessions, as you compete on ${days}.`;
+}
+
+/** Why gym is on a competition day: the user asked for a number of sessions that needs it. */
+export const alsoOnCompetition = (dates, target) => t`Gym is on ${dates.map(shortWeekday).join(", ")} too, although you compete then: ${target} sessions don't fit otherwise.`;
+
+/**
+ * Another day for the gym on days the user now competes on. Each session keeps
+ * its exercises, and those with much leg work choose first: the day before a
+ * competition, or beside another of them, only when no other day is left. Then
+ * it still trades exercises with a lighter one (assignGymSessions).
+ *
+ * @param sessions the gym sessions on those days
+ * @param others everything else the week has, `{ activity, date, session }`
+ * @param isOpen whether a day can have gym at all
+ * @param coming how many more sessions this change asks for: they need a day
+ *   as well
+ * @returns `{ session, to, isFull }` for each, `to` null when the week has no
+ *   day for it
+ */
+function gymAroundCompetitions(sessions, others, { inputs, config, isOpen, coming }) {
+  const dates = weekDates(inputs.weekStart);
+  const golfDays = new Map((golfWeekOf(inputs, { config })?.days ?? []).map((day) => [day.date, day]));
+  const occupancy = new Map(dates.map((date) => [date, new Set(others.filter((entry) => entry.date === date && entry.activity !== "shopping").map((entry) => entry.activity))]));
+  const names = legSessions(gymWeek(config.activities.gym, inputs.weekStart).sessions);
+  const hasLegs = (entry) => entry.activity === "gym" && names.has(entry.session);
+  const legDays = others.filter(hasLegs).map((entry) => entry.date);
+  return [...sessions]
+    .sort((a, b) => Number(hasLegs(b)) - Number(hasLegs(a)) || a.date.localeCompare(b.date))
+    .map((session) => {
+      const legs = hasLegs(session);
+      const isFull = gymRoom(inputs, dates.filter((date) => occupancy.get(date).has("gym"))) === 0;
+      const suits = (date) => isOpen(date) && !occupancy.get(date).has("gym") && !hasCompetition(inputs, date);
+      const days = isFull ? [] : rankDays("gym", dates.filter(suits), { dates, inputs, occupancy, golfDays });
+      const forLegs = legs ? days.filter((date) => !hasCompetition(inputs, addDays(date, 1))) : [];
+      const isBeside = (date) => [-1, 1].some((step) => legDays.includes(addDays(date, step)));
+      const to = days.length > coming ? (forLegs.find((date) => !isBeside(date)) ?? forLegs[0] ?? days[0]) : null;
+      if (to) occupancy.get(to).add("gym");
+      if (to && legs) legDays.push(to);
+      return { session, to, isFull };
+    });
+}
 
 /** Whether the whole day is off this week: the user skips it, or isn't available. */
 const isDayOff = (inputs, date) => inputs.skipDays.includes(date) || inputs.days[date]?.load === "unavailable";
@@ -674,6 +756,8 @@ export function placementCost(activity, date, { dates, inputs, occupancy, golfDa
       if (golfToday.load === "medium") cost += 2;
       if (golfToday.rest) cost += 3;
       for (const gap of sameTypeGaps) cost += gap === 1 ? 5 : gap === 2 ? 1 : 0;
+      // Two gym days in a row straight into a competition come after every other choice.
+      if ((on(-1, "gym") && hasCompetition(inputs, addDays(date, 1))) || (on(1, "gym") && hasCompetition(inputs, addDays(date, 2)))) cost += 6;
       break;
     case "mealPrep": {
       if (on(0, "gym")) cost += 2;
@@ -1043,7 +1127,10 @@ function buildOperations({ inputs, config, placements, golf, golfDays, recipes, 
   const daysOf = (activity) => placements.filter((entry) => entry.activity === activity).map((entry) => entry.date);
   const keptOf = (activity) => new Map(placements.filter((entry) => entry.activity === activity && entry.session).map((entry) => [entry.date, entry.session]));
   const gym = gymWeek(activities.gym, inputs.weekStart);
-  const gymSessions = assignGymSessions(daysOf("gym"), gym.sessions, { golfTomorrow, kept: keptOf("gym"), areTasks });
+  const keptGym = keptOf("gym");
+  // In a plan that has gym on competition days as well, one is like any other round here.
+  const golfNear = (date) => ([date, addDays(date, 1)].some((day) => hasCompetition(inputs, day)) ? "competition" : golfTomorrow(date) && "round");
+  const gymSessions = assignGymSessions(daysOf("gym"), gym.sessions, { golfNear, kept: keptGym, isFixed: (date) => areTasks && keptGym.has(date) });
   // A session has a mobility routine that goes with it; a task keeps the one it has.
   const nameOf = (id) => activities.stretch.routines.find((routine) => routine.id === id)?.name;
   const paired = [...gymSessions].filter(([, session]) => session.mobility).map(([date, session]) => [date, nameOf(session.mobility)]);
@@ -1166,6 +1253,11 @@ const GOLF_CHANGE_HINT =
  * itself comes first: a session of it stays where they put it, and a number or
  * days of its own end this for the week, unless they come to the same.
  *
+ * When they now compete on a day with gym (`hasCompetition`), that gym goes to
+ * the best other day of the week, or out of it when there is none, and every
+ * other session stays. It is also the first to go when they want fewer. A gym
+ * day they chose themselves stays, and the summary says so.
+ *
  * In a plan whose tasks exist (`applied`), only what the change is about
  * moves. The days before `applied.today` are over: what they had stays and
  * counts, so nothing missed is caught up, and a change can't put anything
@@ -1176,7 +1268,7 @@ const GOLF_CHANGE_HINT =
  *
  * @param golfContext `{ today, previousWeek, normalWeekText }` for golf changes
  * @param usual the user's usual counts as last kept (usualCounts); `now` dates a change to them
- * @param applied `{ today, replan, retry }` when the plan's tasks already exist
+ * @param applied `{ today, replan, retry, gym }` when the plan's tasks already exist; `gym`, what Todoist says of the gym days (gymInTodoist), once it is read
  * @returns `{ inputs, summary, note, moves, named, golfLeftOut, usualStays }`: the changed inputs,
  *   what changed in the user's terms, each session that goes to another day,
  *   those this change puts or keeps on a day (`gym:2026-09-29`), and the days
@@ -1275,6 +1367,8 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     summary.push(lasts ? t`${said} from now on` : said);
   }
 
+  // The gym a lower number takes out of the week.
+  let fewerGym = [];
   for (const [key, value] of Object.entries(targets)) {
     if (LEGACY_GOLF_TARGETS.includes(key)) throw new Error(GOLF_CHANGE_HINT);
     const activity = requireTargetKey(key);
@@ -1316,6 +1410,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
             a.date.localeCompare(b.date),
         )
         .slice(0, Math.max(0, next - existingOf(activity) - settledOf(activity)));
+      if (activity === "gym") fewerGym = pins.filter((pin) => pin.activity === activity && !keep.includes(pin));
       pins = pins.filter((pin) => pin.activity !== activity || keep.includes(pin));
     }
   }
@@ -1582,6 +1677,41 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     inputs.golf = result.golf;
     golfLeftOut = result.leftOut;
     summary.push(...result.summary);
+  }
+  // Gym leaves a day the user now competes on, unless they chose that day. In a plan whose tasks exist, only the tasks that are still the plan's do.
+  const isTold = (date) => hasCompetition(inputs, date) && !hasCompetition(previousInputs, date);
+  const onCompetition = pins.filter((pin) => pin.activity === "gym" && !comingNow.has(pin) && isTold(pin.date) && (!applied || applied.gym?.movable.includes(pin.date)));
+  for (const pin of onCompetition.filter((pin) => pin.explicit)) summary.push(t`Gym stays on ${shortWeekday(pin.date)}, as you chose that day`);
+  const leaving = onCompetition.filter((pin) => !pin.explicit);
+  if (leaving.length > 0) {
+    const from = applied?.today ?? golfContext.today ?? "";
+    const isOpen = (date) => date >= from && !keepsOff(inputs, "gym", date) && !pins.some((pin) => isOn(pin, "gym", date));
+    // When they want fewer sessions as well, these are the ones to go, and what the number took stays.
+    for (const pin of fewerGym.filter(({ date }) => isOpen(date) && !hasCompetition(inputs, date)).slice(0, leaving.length)) {
+      const goes = leaving.pop();
+      pins = [...pins.filter((other) => other !== goes), pin];
+    }
+    const taken = (applied?.gym.taken ?? []).map((date) => ({ activity: "gym", date }));
+    const isGone = (entry) => entry.activity === "gym" && Boolean(applied?.gym.gone.includes(entry.was ?? entry.date));
+    const others = [...inputs.existing, ...settled, ...pins, ...taken].filter((entry) => !isGone(entry) && !leaving.some((pin) => isOn(entry, "gym", pin.date)));
+    const coming = applied ? Math.max(0, inputs.targets.gym - existingOf("gym") - settledOf("gym") - pins.filter((pin) => pin.activity === "gym").length) : 0;
+    const found = gymAroundCompetitions(leaving, others, { inputs, config, isOpen, coming });
+    for (const { session, to } of found.filter(({ to }) => to)) {
+      summary.push(`${SCHEDULE_LABELS.gym} ${shortWeekday(session.date)} → ${shortWeekday(to)}`);
+      session.date = to;
+    }
+    // One without a day goes, unless they asked for as many. A plan that waits says so itself, and has it again when the competition is off.
+    const left = found.filter(({ to }) => !to);
+    const target = inputs.targets.gym;
+    if (applied && left.length > 0 && inputs.askedCounts?.includes("gym")) {
+      summary.push(alsoOnCompetition(left.map(({ session }) => session.date).sort(), target));
+    } else {
+      pins = pins.filter((pin) => !left.some(({ session }) => session === pin));
+      if (applied && left.length > 0) {
+        inputs.targets.gym -= left.length;
+        summary.push(fewerForCompetitions(inputs.targets.gym, target, { inputs, isFull: left.at(-1).isFull }));
+      }
+    }
   }
   // A round the same change moves or names again says so itself.
   for (const { date, at, off } of offWithDay) if (inputs.golf.calledOff?.some(({ entry }) => entry.date === date)) summary[at] = withOff(summary[at], off);
