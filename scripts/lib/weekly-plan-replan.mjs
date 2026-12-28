@@ -14,6 +14,9 @@
  *   fits. One that is done, that the user changed, removed or made, or whose
  *   day they chose, stays where it is and is planned around.
  *
+ * Mobility that goes with the gym has no days of its own to choose: it is on
+ * the gym days again, and goes along with a session that moves.
+ *
  * The golf week and the groceries follow in weekly-plan-exact.mjs: practice
  * keeps its days, fits the rounds and days off around it, and fills golf days
  * that fall away; golf that was missed isn't caught up. Nothing here reads or
@@ -115,7 +118,7 @@ export function placeAgain({ base, changes, changed, golf, canChange, openTasks,
   const movable = (session) => canChange.has(opIdOf(session)) || !made.has(opIdOf(session));
   const usable = (activity, date) => date >= today && !keepsOff(inputs, activity, date);
 
-  const weeks = PLACEMENT_ORDER.map((activity) => {
+  const weeks = PLACEMENT_ORDER.filter((activity) => !(activity === "stretch" && inputs.stretchOnGymDays)).map((activity) => {
     const own = inputs.existing.filter((entry) => entry.activity === activity);
     const pins = inputs.pins.filter((pin) => pin.activity === activity);
     const placed = new Set([...pins.map((pin) => pin.date), ...changed.moves.filter((move) => move.activity === activity).map((move) => move.from)]);
@@ -200,6 +203,13 @@ export function placeAgain({ base, changes, changed, golf, canChange, openTasks,
     }
     result.inputs.pins.push(...sessions, ...missed);
     result.inputs.targets[activity] = own + sessions.length + missed.length;
+  }
+  if (inputs.stretchOnGymDays) {
+    // Mobility leaves a day with its gym, unless the user put it there in this same change. The gym's new days get theirs when the week is built.
+    const gymDays = (pins) => [...inputs.existing, ...pins].filter((entry) => entry.activity === "gym").map((entry) => entry.date);
+    const [had, has] = [gymDays(inputs.pins), gymDays(result.inputs.pins)];
+    const stays = (pin) => has.includes(pin.date) || !had.includes(pin.date) || changed.named.includes(opIdOf(pin));
+    result.inputs.pins.push(...inputs.pins.filter((pin) => pin.activity === "stretch" && stays(pin)));
   }
   const missedGolf = base.operations.some(({ opId, activity, date }) => activity === "golf" && date < today && canChange.has(opId));
   if (missedGolf) result.notes.push(t`Missed golf isn't caught up`);

@@ -191,6 +191,7 @@ export default {
   "no cooking on {0}": ["ingen matlagning på {0}", "{0} ilman ruoanlaittoa"],
   "gym on any day": ["gym vilken dag som helst", "kuntosali minä päivänä tahansa"],
   "stretching on any day": ["stretching vilken dag som helst", "venyttely minä päivänä tahansa"],
+  "stretching on the gym days": ["stretching på gymdagarna", "venyttely salipäivinä"],
   "cooking on any day": ["matlagning vilken dag som helst", "ruoanlaitto minä päivänä tahansa"],
 
   // A question, and a plan that waits for its answer or an OK.

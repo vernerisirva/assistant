@@ -73,7 +73,136 @@
             { "name": "Sidoplanka", "link": "https://www.styrkelabbet.se/sidoplanka/", "sets": 2, "seconds": 30, "perSide": true, "restSeconds": 30, "cue": "Rak linje från huvud till fötter." }
           ]
         }
-      ]
+      ],
+      "programme": {
+        "startsOn": "2027-01-04",
+        "weeksPerBlock": 6,
+        "blocks": 3,
+        "load": "Välj en vikt där du har cirka 2 repetitioner kvar i reserv efter varje set.",
+        "progression": "När du klarar alla repetitioner i alla set med den marginalen två gånger i rad, gå upp ett litet viktsteg (utan vikt: gör övningen långsammare). Annars behåll vikten. Efter ett uppehåll, börja lite lättare.",
+        "newExercises": "Nytt den här veckan: {exercises}. Börja lite lättare tills tekniken sitter.",
+        "afterGym": "Gärna direkt efter gympasset, annars senare samma dag",
+        "exercises": {
+          "knaboj": { "name": "Knäböj", "link": "https://www.styrkelabbet.se/knaboj/", "cue": "Bröstet upp, knäna i linje med tårna och hela foten i golvet.", "alternative": "goblet squat med hantel", "alternativeLink": "https://www.styrkelabbet.se/goblet-squat/" },
+          "benpress": { "name": "Benpress", "link": "https://www.styrkelabbet.se/benpress/", "cue": "Hela foten mot plattan; sänk så djupt du kan utan att ländryggen lyfter från ryggstödet.", "alternative": "goblet squat med hantel", "alternativeLink": "https://www.styrkelabbet.se/goblet-squat/" },
+          "rumanska-marklyft": { "name": "Rumänska marklyft med hantlar", "link": "https://www.styrkelabbet.se/rumanska-marklyft-med-hantlar/", "cue": "Skjut höften bakåt med rak rygg och hantlarna nära benen." },
+          "hip-thrust": { "name": "Hip thrust", "link": "https://www.styrkelabbet.se/hip-thrust/", "cue": "Skulderbladen mot bänken; pressa upp höften tills kroppen är rak från axlar till knän.", "alternative": "höftlyft på golvet med hantel", "alternativeLink": "https://www.sats.se/ovningar/glute-bridge" },
+          "hantelpress": { "name": "Hantelpress på bänk", "link": "https://www.styrkelabbet.se/liggande-hantelpress/", "cue": "Skulderbladen ihop och nedåt; sänk hantlarna kontrollerat." },
+          "lutande-hantelpress": { "name": "Lutande hantelpress", "link": "https://www.styrkelabbet.se/uppatlutad-hantelpress/", "cue": "Ryggstödet i cirka 30 grader; sänk hantlarna kontrollerat mot övre delen av bröstet." },
+          "kabelrodd": { "name": "Sittande kabelrodd", "link": "https://www.styrkelabbet.se/kabelrodd-med-smalt-grepp/", "cue": "Dra handtaget mot naveln och för skulderbladen bakåt.", "alternative": "hantelrodd med bröststöd", "alternativeLink": "https://www.strengthlog.com/chest-supported-dumbbell-row/" },
+          "hantelrodd-brostod": { "name": "Hantelrodd med bröststöd", "link": "https://www.strengthlog.com/chest-supported-dumbbell-row/", "cue": "Bröstet mot en lutande bänk; dra armbågarna bakåt utan att lyfta bröstet.", "alternative": "sittande kabelrodd", "alternativeLink": "https://www.styrkelabbet.se/kabelrodd-med-smalt-grepp/" },
+          "pallof-press": { "name": "Pallof press", "link": "https://limbra.se/ovningar/pallof-press/", "cue": "Stå stilla och låt inte kabeln vrida dig.", "alternative": "gummiband fäst i en stolpe" },
+          "dead-bug": { "name": "Dead bug", "link": "https://www.styrkelabbet.se/deadbugs/", "cue": "Håll ländryggen mot golvet och sänk motsatt arm och ben långsamt." },
+          "bird-dog": { "name": "Bird dog", "link": "https://www.sats.se/ovningar/bird-dog", "cue": "Sträck ut motsatt arm och ben, håll ett par sekunder och låt inte höften vrida sig." },
+          "planka-axelklapp": { "name": "Planka med axelklapp", "link": "https://www.strengthlog.com/plank-with-shoulder-taps/", "cue": "Fötterna brett isär; klappa motsatt axel lugnt utan att höften vrider sig." },
+          "axelpress": { "name": "Stående axelpress med hantlar", "link": "https://www.styrkelabbet.se/axelpress-med-hantlar/", "cue": "Spänn magen och sätet och pressa rakt upp utan att svanka." },
+          "sittande-axelpress": { "name": "Sittande axelpress med hantlar", "link": "https://www.styrkelabbet.se/sittande-axelpress-med-hantlar/", "cue": "Ryggen mot ryggstödet; pressa rakt upp utan att svanka." },
+          "latsdrag": { "name": "Latsdrag", "link": "https://www.styrkelabbet.se/latsdrag/", "cue": "Dra stången mot övre delen av bröstet med armbågarna mot sidorna.", "alternative": "assisterade chins", "alternativeLink": "https://www.styrkelabbet.se/assisterade-chins/" },
+          "latsdrag-neutralt": { "name": "Latsdrag med neutralt grepp", "link": "https://www.strengthlog.com/lat-pulldown-with-neutral-grip/", "cue": "Handflatorna mot varandra; dra mot övre delen av bröstet med armbågarna nära kroppen.", "alternative": "latsdrag", "alternativeLink": "https://www.styrkelabbet.se/latsdrag/" },
+          "assisterade-chins": { "name": "Assisterade chins", "link": "https://www.styrkelabbet.se/assisterade-chins/", "cue": "Dra bröstet mot stången med armbågarna nedåt; ta mindre hjälp i stället för mer vikt.", "alternative": "latsdrag", "alternativeLink": "https://www.styrkelabbet.se/latsdrag/" },
+          "bulgarisk-utfallsboj": { "name": "Bulgarisk utfallsböj", "link": "https://www.styrkelabbet.se/bulgarian-split-squat/", "cue": "Bakre foten på en bänk; sänk dig rakt ned med knät över foten." },
+          "utfall-bakat": { "name": "Utfall bakåt med hantlar", "link": "https://www.sats.se/ovningar/backward-lunges-dumbbell", "cue": "Kliv bakåt, sänk dig rakt ned och tryck ifrån med främre benet." },
+          "step-up": { "name": "Step-up med hantlar", "link": "https://www.sats.se/ovningar/step-up-dumbbell", "cue": "Låda i knähöjd eller lägre; hela foten på lådan och sänk dig långsamt." },
+          "enarmsrodd": { "name": "Enarmsrodd med hantel", "link": "https://www.styrkelabbet.se/hantelrodd/", "cue": "Stöd handen mot en bänk och dra hanteln mot höften." },
+          "kabelrotation": { "name": "Kabelrotation", "link": "https://skadekompassen.se/ovningar/cablecross-horisontal-twist/", "cue": "Raka armar; rotera från höfterna och bröstryggen i ett jämnt tempo.", "alternative": "gummiband" },
+          "kabelrotation-ned": { "name": "Kabelrotation uppifrån och ned", "link": "https://www.sats.se/ovningar/cable-twist-high-to-low", "cue": "Raka armar; dra snett ned mot motsatt höft och rotera från höfterna och bröstryggen.", "alternative": "gummiband" },
+          "kabelrotation-upp": { "name": "Kabelrotation nedifrån och upp", "link": "https://www.sats.se/ovningar/cable-twist-low-to-high", "cue": "Raka armar; dra snett upp mot motsatt axel och rotera från höfterna och bröstryggen.", "alternative": "gummiband" },
+          "sidoplanka": { "name": "Sidoplanka", "link": "https://www.styrkelabbet.se/sidoplanka/", "cue": "Rak linje från huvud till fötter." },
+          "dynamisk-sidoplanka": { "name": "Dynamisk sidoplanka", "link": "https://www.strengthlog.com/dynamic-side-plank/", "cue": "Sänk och lyft höften lugnt hela tiden.", "alternative": "sidoplanka", "alternativeLink": "https://www.styrkelabbet.se/sidoplanka/" }
+        },
+        "sessions": [
+          {
+            "id": "helkropp-a1",
+            "name": "Helkropp A1",
+            "focus": "ben, press, drag och bål",
+            "mobility": "baksida-axlar",
+            "warmUp": {
+              "minutes": 8,
+              "items": [
+                "5 min cykel eller roddmaskin i lugnt tempo",
+                "Benpendlingar framåt och åt sidan – 10 per ben",
+                "Världens bästa stretch – 3 per sida",
+                "1–2 lätta set knäböj före första arbetssetet"
+              ]
+            },
+            "exercises": [
+              { "exercise": "knaboj", "sets": 3, "reps": 8, "restSeconds": 120, "legs": true },
+              { "exercise": "rumanska-marklyft", "sets": 3, "reps": 10, "restSeconds": 90, "legs": true },
+              { "exercise": "hantelpress", "sets": 3, "reps": 10, "restSeconds": 90 },
+              { "exercise": "kabelrodd", "sets": 3, "reps": 10, "restSeconds": 60 },
+              { "exercise": ["pallof-press", "planka-axelklapp", "pallof-press"], "sets": 3, "reps": 12, "perSide": true, "restSeconds": 45 }
+            ]
+          },
+          {
+            "id": "helkropp-b1",
+            "name": "Helkropp B1",
+            "focus": "press, drag, enbensövning och rotation",
+            "mobility": "hofter-brostrygg",
+            "warmUp": {
+              "minutes": 8,
+              "items": [
+                "5 min roddmaskin eller cykel i lugnt tempo",
+                "Armcirklar framåt och bakåt – 10 åt varje håll",
+                "Bröstryggsrotation på alla fyra – 8 per sida",
+                "1–2 lätta set axelpress före första arbetssetet"
+              ]
+            },
+            "exercises": [
+              { "exercise": "axelpress", "sets": 3, "reps": 8, "restSeconds": 90 },
+              { "exercise": "latsdrag", "sets": 3, "reps": 10, "restSeconds": 90 },
+              { "exercise": "bulgarisk-utfallsboj", "sets": 3, "reps": 8, "perSide": true, "restSeconds": 60, "legs": true },
+              { "exercise": "enarmsrodd", "sets": 3, "reps": 10, "perSide": true, "restSeconds": 60 },
+              { "exercise": "kabelrotation", "sets": 3, "reps": 10, "perSide": true, "restSeconds": 45 },
+              { "exercise": ["sidoplanka", "sidoplanka", "dynamisk-sidoplanka"], "sets": 2, "seconds": 30, "perSide": true, "restSeconds": 30 }
+            ]
+          },
+          {
+            "id": "helkropp-a2",
+            "name": "Helkropp A2",
+            "focus": "ben, lutande press, drag och bål",
+            "mobility": "hoftrotation-vrister",
+            "warmUp": {
+              "minutes": 8,
+              "items": [
+                "5 min cykel eller roddmaskin i lugnt tempo",
+                "Benpendlingar framåt och åt sidan – 10 per ben",
+                "Världens bästa stretch – 3 per sida",
+                "1–2 lätta set av övning 1 före första arbetssetet"
+              ]
+            },
+            "exercises": [
+              { "exercise": ["knaboj", "benpress", "knaboj"], "sets": 3, "reps": 8, "restSeconds": 120, "legs": true },
+              { "exercise": ["rumanska-marklyft", "rumanska-marklyft", "hip-thrust"], "sets": 3, "reps": 10, "restSeconds": 90, "legs": true },
+              { "exercise": "lutande-hantelpress", "sets": 3, "reps": 10, "restSeconds": 90 },
+              { "exercise": "hantelrodd-brostod", "sets": 3, "reps": 10, "restSeconds": 60 },
+              { "exercise": ["dead-bug", "bird-dog", "bird-dog"], "sets": 3, "reps": 12, "perSide": true, "restSeconds": 45 }
+            ]
+          },
+          {
+            "id": "helkropp-b2",
+            "name": "Helkropp B2",
+            "focus": "sittande press, drag, enbensövning och rotation",
+            "mobility": "rygg-sidor",
+            "warmUp": {
+              "minutes": 8,
+              "items": [
+                "5 min roddmaskin eller cykel i lugnt tempo",
+                "Armcirklar framåt och bakåt – 10 åt varje håll",
+                "Bröstryggsrotation på alla fyra – 8 per sida",
+                "1–2 lätta set axelpress före första arbetssetet"
+              ]
+            },
+            "exercises": [
+              { "exercise": "sittande-axelpress", "sets": 3, "reps": 8, "restSeconds": 90 },
+              { "exercise": ["latsdrag-neutralt", "assisterade-chins", "assisterade-chins"], "sets": 3, "reps": 10, "restSeconds": 90 },
+              { "exercise": ["utfall-bakat", "step-up", "utfall-bakat"], "sets": 3, "reps": 8, "perSide": true, "restSeconds": 60, "legs": true },
+              { "exercise": "enarmsrodd", "sets": 3, "reps": 10, "perSide": true, "restSeconds": 60 },
+              { "exercise": ["kabelrotation-ned", "kabelrotation-ned", "kabelrotation-upp"], "sets": 3, "reps": 10, "perSide": true, "restSeconds": 45 },
+              { "exercise": "sidoplanka", "sets": 2, "seconds": 30, "perSide": true, "restSeconds": 30 }
+            ]
+          }
+        ]
+      }
     },
     "stretch": {
       "label": "Rörlighet",

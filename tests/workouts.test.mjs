@@ -6,10 +6,12 @@ import {
   estimateGymMinutes,
   estimateStretchMinutes,
   gymTask,
+  gymWeek,
   stretchTask,
   workoutConfigProblems,
 } from "../scripts/lib/workouts.mjs";
 import { applyWeeklyPlanChanges, buildInitialPlanInputs, buildWeeklyPlan } from "../scripts/lib/weekly-plan.mjs";
+import { addDays } from "../scripts/lib/weekly-plan-dates.mjs";
 import { applyGolfChanges, emptyGolfInputs } from "../scripts/lib/golf-week.mjs";
 import { COMPETITION_ANSWER, GOLF_ANSWER } from "./fixtures/golf-answers.mjs";
 
@@ -116,6 +118,35 @@ describe("gym sessions", () => {
     assert.equal(only.get("2026-09-29"), upper);
     const free = assignGymSessions(["2026-09-28", "2026-10-01"], gym.sessions, { golfTomorrow: () => null });
     assert.deepEqual([...free.values()], [legs, upper]);
+  });
+
+  it("spreads the leg sessions when one goes from the day before golf", () => {
+    const sessions = gymWeek(gym, gym.programme.startsOn).sessions;
+    const dayOf = (day) => addDays(gym.programme.startsOn, day - 1);
+    const days = (dates, golf, shown, areTasks) => {
+      const kept = shown && new Map(Object.entries(shown).map(([day, name]) => [dayOf(Number(day)), `Helkropp ${name}`]));
+      const assigned = assignGymSessions(dates.map(dayOf), sessions, { golfTomorrow: (date) => (golf.map(dayOf).includes(date) ? "round" : null), kept, areTasks });
+      return dates.map((day) => assigned.get(dayOf(day)).name.replace("Helkropp ", "")).join(" ");
+    };
+    // Monday to Sunday are 1 to 7. In turn, when no golf is near.
+    assert.equal(days([1, 2, 4, 6], []), "A1 B1 A2 B2");
+    // The leg session of the day before a round trades places with the one that keeps it furthest from the other. Sunday is beside Monday.
+    assert.equal(days([1, 2, 4, 6], [4]), "A1 B1 B2 A2");
+    assert.equal(days([1, 3, 5, 7], [1]), "B1 A1 A2 B2");
+    // Two rounds: each day before one has less leg work, one of them with a session the week has as it is.
+    assert.equal(days([1, 2, 4, 6], [1, 4]), "B1 A1 B2 A2");
+    // That alone would leave Monday's and Tuesday's leg sessions side by side, or Friday's and Saturday's. A new week spreads them, each kind in its own order.
+    assert.equal(days([1, 2, 4, 7], [4]), "B1 A1 B2 A2");
+    assert.equal(days([1, 5, 6, 7], [1, 2, 3]), "B1 A1 B2 A2");
+    // In a week they have seen, only two trade places, and none that is a task.
+    assert.equal(days([1, 2, 4, 7], [4], { 1: "A1", 2: "B1", 4: "A2", 7: "B2" }), "A1 A2 B1 B2");
+    assert.equal(days([1, 2, 4, 7], [4], { 1: "A1", 2: "B1", 4: "A2", 7: "B2" }, true), "A1 B1 A2 B2");
+    // With no day to trade with, it is one the week doesn't have yet.
+    assert.equal(days([1], [1]), "B1");
+    assert.equal(days([2, 4], [2, 4]), "B1 B2");
+    // One more session beside a leg session isn't one too, when the week has neither yet.
+    assert.equal(days([2, 3, 5], [], { 2: "A1", 5: "B1" }), "A1 B2 B1");
+    assert.equal(days([2, 4, 5], [], { 2: "A1", 5: "B1" }), "A1 A2 B1");
   });
 
   it("in a real week, never puts the leg session before a round and keeps no gym on round days", () => {

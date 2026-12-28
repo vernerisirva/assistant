@@ -33,7 +33,7 @@ import { resolveTodoistProject, resolveTodoistSection, targetStatuses } from "./
 import { YES_TO, isPlainNo, isPlainYes, readYes } from "./lib/approval-language.mjs";
 import { resolveOpenClawCommand, resolveOpenClawStateDir } from "./lib/commands.mjs";
 import { projectPath, readJson } from "./lib/config.mjs";
-import { changeUsual, nameDaysOff } from "./lib/days-off.mjs";
+import { ON_GYM_DAYS, changeUsual, nameDaysOff } from "./lib/days-off.mjs";
 import { mergedEnv } from "./lib/env.mjs";
 import {
   DEFAULT_APPLY_CHECK_MINUTES,
@@ -46,6 +46,8 @@ import {
   buildWeeklyPlan,
   computeReviewDeadline,
   countTodoistTasks,
+  countsOf,
+  daysOffOnceLine,
   digestPlan,
   formatApplySummary,
   formatLocalDateTime,
@@ -54,7 +56,6 @@ import {
   formatRevisionQuestion,
   formatWeekLabel,
   isoWeekId,
-  daysOffOnceLine,
   nameCounts,
   nameTasks,
   nextWeekStart,
@@ -1672,7 +1673,9 @@ async function saveUsual(raw, context) {
   const last = store.listPlans().findLast((plan) => plan.versions.length > 0);
   if (!last) throw new Error("There is no weekly plan yet to keep this with, so nothing was saved. Tell the user, and run it again with revise once they have a plan.");
   const isThisWeek = last.weekEnd >= today && last.status !== "cancelled";
-  const saved = () => [nameCounts(lasting) && t`${nameCounts(lasting)} a week`, nameDaysOff(daysOff.lasting)].filter(Boolean).join(", ");
+  const { stretch, ...others } = lasting;
+  const [counts, rest] = stretch === ON_GYM_DAYS ? [others, { stretch }] : [lasting, {}];
+  const saved = () => [nameCounts(counts) && t`${nameCounts(counts)} a week`, nameCounts(rest), nameDaysOff(daysOff.lasting)].filter(Boolean).join(", ");
   const asked = () => [nameCounts(unclear), nameDaysOff(daysOff.unclear)].filter(Boolean).join(", ");
   const said = saved();
   if (said) {
@@ -1754,7 +1757,7 @@ async function proposeChanges({ planId, changes, replan = false, retry = false, 
   const named = namedOperations(changes, document.weekStart);
   const week = exactWeek({ base, changes, changed, named, canChange: changeableOperations(base, openTasks), today, config, food, replan, retry, openTasks });
   await resolveConfiguredTarget(week, config, context);
-  const planned = planReconciliation({ expected: base.expected, target: week.operations, openTasks, closed, named, moves: week.moves, dropped: week.dropped, today });
+  const planned = planReconciliation({ expected: base.expected, target: week.operations, openTasks, closed, named, moves: week.moves, tied: week.tied, dropped: week.dropped, today });
   const asked = [...(replan ? [t`The rest of the week, planned again`] : []), ...(retry ? [t`The tasks that couldn't be created`] : [])];
   const summary = [...new Set([...changed.summary, ...asked, ...notes, ...week.notes])];
   const record = createReconciliationRecord(document, { base, summary, usualStays: changed.usualStays, targetInputs: week.inputs, targetPlan: week.plan, targetOperations: week.operations, planned, now });
@@ -2023,7 +2026,7 @@ function guide(context) {
     // The answer to a change that waits needs its ids, also in a chat that never showed it.
     const answers = openChanges.filter(({ state }) => state !== "running").map(({ document, record }) => `Their answer to that change goes to reconcile-apply --plan-id ${document.planId} --proposal-id ${record.id}.`);
     const usual = usualCounts(context.store.listPlans());
-    statusText = [current, ...answers, ...(usual ? [`Their usual week, unless they say otherwise: ${[nameCounts(usual.targets), nameDaysOff(usual.daysOff)].filter(Boolean).join(", ")}.`] : [])].join("\n");
+    statusText = [current, ...answers, ...(usual ? [`Their usual week, unless they say otherwise: ${[nameCounts(countsOf(usual)), nameDaysOff(usual.daysOff)].filter(Boolean).join(", ")}.`] : [])].join("\n");
   } catch (error) {
     statusText = `The weekly plan store could not be read: ${error.message}`;
   }

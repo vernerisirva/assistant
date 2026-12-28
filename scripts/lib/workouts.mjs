@@ -8,6 +8,7 @@
  * Load is described by repetitions in reserve, never by invented weights, and
  * nothing here adds medical advice or restrictions.
  */
+import { addDays, weekdayIndex } from "./weekly-plan-dates.mjs";
 
 const WEEKDAYS = Object.freeze(["måndag", "tisdag", "onsdag", "torsdag", "fredag", "lördag", "söndag"]);
 /** Approximate seconds per repetition, used only for the session length estimate. */
@@ -23,14 +24,72 @@ export function swedishWeekday(index) {
 // Gym.
 
 /**
+ * The gym settings as one week has them. The programme starts on its Monday
+ * and goes by the calendar from there: some weeks with the same exercises (a
+ * block), then the next block, and after the last one the first again. Nothing
+ * else moves it on, so a plan that is previewed, changed or made again has the
+ * same block, and a week away is one of its weeks. Weeks before that Monday
+ * keep the sessions they had.
+ *
+ * An exercise's sets, repetitions and rest belong to its place in the session,
+ * so the work is the same in every block.
+ *
+ * @returns the settings with that week's `sessions` and, once the programme
+ *   has started, its texts and `block`: its number, the week in it, and the
+ *   exercises last week didn't have (`fresh`)
+ */
+export function gymWeek(settings, weekStart) {
+  const { programme, ...before } = settings;
+  const weeks = weeksSince(programme, weekStart);
+  if (weeks < 0) return before;
+  const { weeksPerBlock, blocks, load, progression, newExercises, afterGym } = programme;
+  const exercisesOf = (week) => sessionsOf(settings, week).flatMap((session) => session.exercises.map((exercise) => exercise.name));
+  const lastWeek = exercisesOf(addDays(weekStart, -7));
+  return {
+    ...before,
+    load,
+    progression,
+    newExercises,
+    afterGym,
+    sessions: sessionsOf(settings, weekStart),
+    block: {
+      number: (Math.floor(weeks / weeksPerBlock) % blocks) + 1,
+      of: blocks,
+      week: (weeks % weeksPerBlock) + 1,
+      weeks: weeksPerBlock,
+      fresh: exercisesOf(weekStart).filter((name) => !lastWeek.includes(name)),
+    },
+  };
+}
+
+/** Whole weeks from the programme's Monday to this one; negative before it, or without a programme. */
+function weeksSince(programme, weekStart) {
+  return programme ? Math.floor((Date.parse(weekStart) - Date.parse(programme.startsOn)) / (7 * 86_400_000)) : -1;
+}
+
+/** A week's sessions, each exercise with its name, page and cue. One with several exercises in its place has them block by block. */
+function sessionsOf({ programme, sessions }, weekStart) {
+  const weeks = weeksSince(programme, weekStart);
+  if (weeks < 0) return sessions;
+  const block = Math.floor(weeks / programme.weeksPerBlock) % programme.blocks;
+  return programme.sessions.map((session) => ({
+    ...session,
+    exercises: session.exercises.map(({ exercise, ...dose }) => ({ ...programme.exercises[Array.isArray(exercise) ? exercise[block] : exercise], ...dose })),
+  }));
+}
+
+/**
  * One gym session as a Todoist task. The day before a round or competition the
  * leg exercises lose a set and stop further from failure, and the task says so.
+ * @param settings the gym settings of its week (gymWeek)
  * @param beforeGolf "round", "competition" or null
  */
 export function gymTask(session, settings, { weekdayIndex, beforeGolf = null }) {
+  const { block } = settings;
   const reduce = Boolean(beforeGolf);
   const exercises = session.exercises.map((exercise) => (reduce && exercise.legs ? { ...exercise, sets: Math.max(1, exercise.sets - 1) } : exercise));
   const lines = [`${session.name} – ${session.focus} · cirka ${estimateGymMinutes(session, { beforeGolf: reduce })} minuter`];
+  if (block) lines.push(`Block ${block.number} av ${block.of} · vecka ${block.week} av ${block.weeks}`);
   if (reduce) {
     const legs = session.exercises.filter((exercise) => exercise.legs).map((exercise) => lowerFirst(exercise.name));
     const heading = settings.beforeGolf[beforeGolf];
@@ -38,9 +97,13 @@ export function gymTask(session, settings, { weekdayIndex, beforeGolf = null }) 
   }
   lines.push("", `Uppvärmning – ${session.warmUp.minutes} minuter`, ...session.warmUp.items.map((item) => `- ${item}`));
   lines.push("", "Styrka", ...exercises.map((exercise, index) => `${index + 1}. ${exerciseLine(exercise)}`));
-  lines.push("", `Belastning: ${settings.load}`, `Mål: ${settings.goal}`);
+  lines.push("", `Belastning: ${settings.load}`);
+  const fresh = session.exercises.filter((exercise) => block?.fresh.includes(exercise.name)).map((exercise) => lowerFirst(exercise.name));
+  if (fresh.length > 0) lines.push(settings.newExercises.replace("{exercises}", fresh.join(", ")));
+  if (settings.progression) lines.push(`Progression: ${settings.progression}`);
+  lines.push(`Mål: ${settings.goal}`);
   return {
-    content: `${settings.label} – ${session.name}, ${swedishWeekday(weekdayIndex)}`,
+    content: `${settings.label} – ${session.name}${block ? "" : `, ${swedishWeekday(weekdayIndex)}`}`,
     description: lines.join("\n"),
   };
 }
@@ -88,38 +151,67 @@ export function estimateGymMinutes(session, { beforeGolf = false } = {}) {
  * and for another day the one the week doesn't have yet or has furthest from
  * it. So a new week goes through them in turn.
  * @param kept the sessions the week has, their names by date
+ * @param isHeavy the sessions that shouldn't follow each other from one day to
+ *   the next, when the week leaves a choice
  */
-export function assignSessions(dates, sessions, kept = new Map()) {
+export function assignSessions(dates, sessions, kept = new Map(), { isHeavy = () => false } = {}) {
   const chosen = new Map(dates.map((date) => [date, sessions.find((session) => session.name === kept.get(date)) ?? null]));
   const daysApart = (date, other) => (Date.parse(date) - Date.parse(other)) / 86_400_000;
   for (const date of dates) {
     if (chosen.get(date)) continue;
     const nearness = (session) => dates.filter((other) => chosen.get(other) === session).reduce((total, other) => total + 1 / daysApart(date, other) ** 2, 0);
-    chosen.set(date, [...sessions].sort((a, b) => nearness(a) - nearness(b))[0]);
+    const heavyBeside = dates.some((other) => Math.abs(daysApart(date, other)) === 1 && chosen.get(other) && isHeavy(chosen.get(other)));
+    const strain = (session) => Number(heavyBeside && isHeavy(session));
+    chosen.set(date, [...sessions].sort((a, b) => nearness(a) - nearness(b) || strain(a) - strain(b))[0]);
   }
   return chosen;
 }
 
 /**
  * The same for gym days, except that the day before a round or competition gets
- * the session with the least leg work: swapped with another gym day when
- * possible, otherwise replaced by it.
+ * a session with the least leg work: swapped with another gym day when
+ * possible, the one that keeps the leg sessions furthest apart in weeks like
+ * this one, otherwise replaced by one, preferably one the week doesn't have yet.
  * @param golfTomorrow `(date) => "round" | "competition" | null`
  * @param areTasks the sessions in `kept` are tasks already, so they stay what
  *   they are
  */
 export function assignGymSessions(dates, sessions, { golfTomorrow, kept = new Map(), areTasks = false }) {
   const legSets = (session) => session.exercises.filter((exercise) => exercise.legs).reduce((total, exercise) => total + exercise.sets, 0);
-  const lightest = [...sessions].sort((a, b) => legSets(a) - legSets(b))[0];
-  const assigned = assignSessions(dates, sessions, kept);
+  const least = Math.min(...sessions.map(legSets));
+  const light = sessions.filter((session) => legSets(session) === least);
+  const assigned = assignSessions(dates, sessions, kept, { isHeavy: (session) => legSets(session) > least });
   const legsOn = (date) => legSets(assigned.get(date));
   const open = dates.filter((date) => !(areTasks && kept.has(date)));
-  for (const date of open.filter(golfTomorrow)) {
-    if (legsOn(date) === legSets(lightest)) continue;
-    const other = open.find((candidate) => !golfTomorrow(candidate) && legsOn(candidate) < legsOn(date));
+  const daysApart = (date, other) => {
+    const days = Math.abs(Date.parse(date) - Date.parse(other)) / 86_400_000;
+    return Math.min(days, 7 - days);
+  };
+  const trade = (date, other) => {
     const session = assigned.get(date);
-    assigned.set(date, other ? assigned.get(other) : lightest);
-    if (other) assigned.set(other, session);
+    assigned.set(date, assigned.get(other));
+    assigned.set(other, session);
+  };
+  for (const date of open.filter(golfTomorrow)) {
+    const legs = legsOn(date);
+    if (legs === least) continue;
+    const others = dates.filter((day) => day !== date && legsOn(day) >= legs);
+    const nearest = (day) => Math.min(...others.map((other) => daysApart(day, other)));
+    const other = open.filter((day) => !golfTomorrow(day) && legsOn(day) < legs).sort((a, b) => (others.length > 0 ? nearest(b) - nearest(a) : 0))[0];
+    const chosen = [...assigned.values()];
+    if (other) trade(date, other);
+    else assigned.set(date, light.find((candidate) => !chosen.includes(candidate)) ?? light[0]);
+  }
+  if (kept.size > 0 || !dates.some(golfTomorrow)) return assigned;
+  // In a week the user hasn't seen yet, leg sessions that golf left side by side are spread as well, and each kind of session comes in its own order.
+  const isBeside = (day, date) => dates.some((other) => other !== date && legsOn(other) > least && daysApart(day, other) === 1);
+  for (const date of dates.filter((day) => legsOn(day) > least)) {
+    const other = isBeside(date, date) && dates.find((day) => legsOn(day) === least && !golfTomorrow(day) && !isBeside(day, date));
+    if (other) trade(date, other);
+  }
+  for (const kind of [light, sessions.filter((session) => !light.includes(session))]) {
+    const days = dates.filter((date) => kind.includes(assigned.get(date)));
+    for (const [date, session] of assignSessions(days, kind)) assigned.set(date, session);
   }
   return assigned;
 }
@@ -127,10 +219,14 @@ export function assignGymSessions(dates, sessions, { golfTomorrow, kept = new Ma
 // ---------------------------------------------------------------------------
 // Mobility.
 
-/** One mobility routine as a Todoist task: every movement with its dose and side. */
-export function stretchTask(routine, settings, { weekdayIndex }) {
+/**
+ * One mobility routine as a Todoist task: every movement with its dose and side.
+ * @param when when to do it that day, as on a gym day
+ */
+export function stretchTask(routine, settings, { weekdayIndex, when = null }) {
   const lines = [
     `${routine.name} · ${settings.minutes} minuter`,
+    ...(when ? [when] : []),
     "",
     ...routine.movements.map((movement, index) => `${index + 1}. ${movementLine(movement)}`),
     "",
@@ -174,10 +270,10 @@ export function estimateStretchMinutes(routine) {
 
 /** What would make a configured session vague or incomplete; [] when every task will be specific. */
 export function workoutConfigProblems(activities) {
-  const problems = [];
-  const gym = activities.gym;
+  const { gym, stretch } = activities;
+  const problems = programmeProblems(activities);
   if (!gym?.sessions?.length) problems.push("gym: no sessions");
-  for (const session of gym?.sessions ?? []) {
+  for (const session of [...(gym?.sessions ?? []), ...blockStarts(gym?.programme).flatMap((week) => gymWeek(gym, week).sessions)]) {
     if (!session.name || !session.focus) problems.push(`gym: a session has no name or focus`);
     if (!(session.warmUp?.minutes > 0) || !(session.warmUp?.items?.length > 0)) problems.push(`gym ${session.name}: no warm-up`);
     if (!(session.exercises?.length >= 4)) problems.push(`gym ${session.name}: fewer than four exercises`);
@@ -193,7 +289,6 @@ export function workoutConfigProblems(activities) {
     }
   }
   if (!gym?.load || !gym?.goal || !gym?.beforeGolf?.text?.includes("{exercises}")) problems.push("gym: load, goal or before-golf text missing");
-  const stretch = activities.stretch;
   if (!Number.isInteger(stretch?.minutes)) problems.push("stretch: no length");
   if (!stretch?.routines?.length) problems.push("stretch: no routines");
   for (const routine of stretch?.routines ?? []) {
@@ -210,6 +305,29 @@ export function workoutConfigProblems(activities) {
     if (Math.abs(minutes - stretch.minutes) > 2) problems.push(`stretch ${routine.name}: about ${minutes} min, not ${stretch.minutes}`);
   }
   return problems;
+}
+
+/** What would make the programme's blocks unclear: when they start, what each has, and which mobility goes with a session. */
+function programmeProblems({ gym, stretch }) {
+  const { programme } = gym ?? {};
+  if (!programme) return [];
+  const problems = [];
+  if (weekdayIndex(programme.startsOn) !== 0) problems.push("gym programme: it doesn't start on a Monday");
+  if (![programme.weeksPerBlock, programme.blocks].every((count) => Number.isInteger(count) && count > 0)) problems.push("gym programme: no length");
+  if (!programme.load || !programme.progression || !programme.afterGym || !programme.newExercises?.includes("{exercises}")) problems.push("gym programme: a text is missing");
+  for (const session of programme.sessions) {
+    if (!stretch?.routines?.some((routine) => routine.id === session.mobility)) problems.push(`gym ${session.name}: no mobility routine`);
+    for (const { exercise } of session.exercises) {
+      if (Array.isArray(exercise) && exercise.length !== programme.blocks) problems.push(`gym ${session.name}: ${exercise.join(", ")} for ${programme.blocks} blocks`);
+      for (const id of [exercise].flat()) if (!programme.exercises[id]) problems.push(`gym ${session.name}: no exercise ${id}`);
+    }
+  }
+  return problems;
+}
+
+/** The Monday each of the programme's blocks starts on, the first time round. */
+export function blockStarts(programme) {
+  return programme ? Array.from({ length: programme.blocks }, (_, block) => addDays(programme.startsOn, block * programme.weeksPerBlock * 7)) : [];
 }
 
 /** Whether a link can be the page for one exercise: an https address that fits in a Markdown link, and not a search. */
