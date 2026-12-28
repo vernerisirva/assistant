@@ -278,6 +278,7 @@ describe("a week whose tasks are in Todoist", () => {
   };
   const line = (shown) => shown.telegramText.match(/^Your change: (.*)$/m)[1];
   const REPLAN = { replan: "Re-plan the rest of the week" };
+  const RULE = { replyText: "From now on, gym four times a week and mobility only on the gym days", gym: 4, stretch: "gym-days" };
   const inGym = () => week.changes().filter((change) => /gym|stretch/.test(change));
   async function approved(change) {
     const before = JSON.stringify(week.todoist.tasks);
@@ -322,13 +323,23 @@ describe("a week whose tasks are in Todoist", () => {
   });
 
   it("does so when four a week is what they usually want, but not when they ask for four this week", async () => {
-    const RULE = { replyText: "From now on, gym four times a week and mobility only on the gym days", gym: 4, stretch: "gym-days" };
     assert.equal((await week.reconcile({ usual: RULE })).status, "saved");
-    await week.propose(golf("competition", "fri", "sat", "sun"), { saturday: "2027-01-09", input: { preferences: { gym: GYM_DAYS } } });
+    const fewer = await week.propose(golf("competition", "fri", "sat", "sun"), { saturday: "2027-01-09", input: { preferences: { gym: GYM_DAYS } } });
     const gym = () => week.planned().filter((entry) => /^gym/.test(entry));
     assert.deepEqual(gym(), ["gym:mon", "gym:thu", "gym:tue"]);
-    await week.revise(2, { targets: { gym: 4 } });
+    // The plan counts what the week has, and says why it isn't four.
+    assert.match(fewer.telegramText, /\nGym 3 · Stretch 3 · Meal prep 2\n[^]*\nNote: Only 3 of 4 gym sessions: /);
+    const asked = await week.revise(2, { targets: { gym: 4 } });
     assert.deepEqual(gym(), ["gym:mon", "gym:thu", "gym:tue", "gym:wed"]);
+    assert.match(asked.telegramText, /\nGym 4 · Stretch 4 · Meal prep 2\n/);
+  });
+
+  it("has four again the week after competitions left fewer", async () => {
+    await week.reconcile({ usual: RULE });
+    await week.propose(golf("competition", "fri", "sat", "sun"), { saturday: "2027-01-09" });
+    assert.equal((await week.accept("OK", 2)).status, "applied");
+    const next = await week.propose(golf(18, "sat"), { saturday: "2027-01-16" });
+    assert.match(next.telegramText, /\nGym 4 · Stretch 4 · Meal prep 2\n/);
   });
 
   it("uses only the days that are left", async () => {
