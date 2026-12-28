@@ -32,7 +32,7 @@ const HELP = `npm run eval -- COMMAND
 
 The twin (a second Hilla with made-up accounts, in ${p.root}):
   build [--commit C] [--scripted]   make it from a commit (the one in daily use), or with a scripted model instead of the real one
-  sign-in                           sign it in to ChatGPT: open the address it shows in your browser
+  sign-in                           sign it in to ChatGPT, on OpenAI's page in your browser
   up | down | status                start it, stop it, see whether it runs
   jobs                              set up the scheduled jobs of the Hilla in daily use
   check                             try to get out of it, and say what went through
@@ -66,7 +66,8 @@ const commands = {
     writeState(settingsFile, { ...settings, signIn: true });
     await down();
     await up();
-    signIn(p);
+    console.log("OpenAI's page opens in your browser in a few seconds. When you have signed in there, this goes on by itself and is done within about a minute.\nIt may ask for a code meanwhile. You don't need to paste one.\n");
+    await signIn(p);
     await control(p, "gateway.restart");
     return "Signed in.";
   },
@@ -102,6 +103,9 @@ const commands = {
     await reset(commitOf(commit), { from: p.suite });
     const { leaks, missing } = await check();
     if (leaks.length + missing.length > 0) throw new Error(`The twin isn't sealed off: ${[...leaks, ...missing].map((one) => JSON.stringify(one)).join("; ")}`);
+    // OpenClaw installs it again at the first start and after a sign-in, and could find another one by then.
+    const [ours, theirs] = await Promise.all([p.twin, liveCheckout()].map((folder) => installedPlugin(join(folder, ".openclaw/state"))));
+    if (ours.version !== theirs.version) throw new Error(`The twin has version ${ours.version} of the Codex plugin, and the Hilla in daily use has ${theirs.version}.`);
     return control(p, "programme.start", { name, startDate: date, about: { hilla: twinSettings().commit, suite } });
   },
   programme: async () => (await control(p, "programme.status")) ?? "There is no programme.",

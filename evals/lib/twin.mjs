@@ -5,7 +5,7 @@
  */
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { TIMEZONE } from "./clock.mjs";
 import { BOT_TOKEN, PORTS, TODOIST_TOKEN, USER } from "./places.mjs";
@@ -29,6 +29,9 @@ export function twinSettings(p, models) {
   };
 }
 
+/** What OpenClaw writes about itself, one JSON object a line. */
+const logOf = (p) => join(p.tmp, "openclaw.log");
+
 /**
  * The rendered config with the few things changed that keep the twin apart: its own port, log and stand-ins.
  * @param token of the twin's Gateway
@@ -36,7 +39,7 @@ export function twinSettings(p, models) {
 export function forTwin(config, { p, token, scriptedModel = false }) {
   const changed = structuredClone(config);
   changed.gateway = { ...changed.gateway, port: PORTS.gateway, bind: "loopback", auth: { mode: "token", token } };
-  changed.logging = { ...changed.logging, file: join(p.tmp, "openclaw.log") };
+  changed.logging = { ...changed.logging, file: logOf(p) };
   changed.channels.telegram.apiRoot = `http://127.0.0.1:${PORTS.world}`;
   // The sandbox leaves only the guarded way out, also for OpenClaw's own reading of pages.
   changed.tools = { ...changed.tools, web: { ...changed.tools?.web, fetch: { ...changed.tools?.web?.fetch, useTrustedEnvProxy: true } } };
@@ -136,19 +139,55 @@ export function installJobs(p) {
   for (const [name, ...args] of [["routines-cron", "install"], ["weekly-plan", "install"], ["contracts", "watch-install"], ["stocks", "monitor-install"], ["decisions", "check-install"]]) helper(p, name, args, { timeout: 110_000 });
 }
 
+/** Until when its sign-ins last without being renewed, the longest of them. 0 without any */
+const signedInUntil = (p) =>
+  Math.max(0, ...JSON.parse(openclaw(p, ["models", "auth", "list", "--json"])).profiles.filter(({ provider, type }) => provider === "openai" && type !== "api_key").map(({ expiresAt }) => Date.parse(expiresAt) || 1));
+
+/** @returns true when the twin can ask the real model */
+export const isSignedIn = (p) => signedInUntil(p) > 0;
+
 /**
- * Signs the twin in to ChatGPT, as a session of its own that can be ended by itself. The person does it in their browser;
- * the terminal shows the address. Nothing of the sign-in of the Hilla in daily use is read or changed.
+ * Signs the twin in to ChatGPT, as a session of its own that can be ended by itself. The person does it in their browser.
+ * OpenClaw wants to open OpenAI's page there, which the sandbox doesn't let it, so this does it, for that page only.
+ * Nothing of the sign-in of the Hilla in daily use is read or changed.
  */
-export function signIn(p) {
-  runInTwin(p, join(p.home, ".openclaw/bin/openclaw"), ["models", "auth", "login", "--provider", "openai"], { env: ofOpenClaw(p), stdio: "inherit", timeout: 15 * 60_000 });
+export async function signIn(p, { open = (address) => execFileSync("/usr/bin/open", [address]) } = {}) {
+  const before = signedInUntil(p);
+  const opener = join(p.bin, "open");
+  const wanted = join(p.tmp, "page-to-open");
+  const logged = existsSync(logOf(p)) ? statSync(logOf(p)).size : 0;
+  const read = (file, from = 0) => (existsSync(file) ? readFileSync(file).subarray(from).toString() : "");
+  rmSync(wanted, { force: true });
+  writeFileSync(opener, `#!/bin/sh\nprintf %s "$1" > "${wanted}"\n`);
+  chmodSync(opener, 0o755);
+  const [program, all] = inside(p, join(p.home, ".openclaw/bin/openclaw"), ["models", "auth", "login", "--provider", "openai"]);
+  // OpenClaw puts /usr/bin first otherwise, where macOS has the `open` that the sandbox stops.
+  const env = { ...twinEnv(p), ...ofOpenClaw(p), OPENCLAW_PATH_BOOTSTRAPPED: "1" };
+  const login = spawn(program, all, { cwd: p.twin, env, stdio: "inherit", timeout: 15 * 60_000 });
+  let isOpen = false;
+  const watch = setInterval(() => {
+    if (!isOpen) {
+      const address = read(wanted);
+      isOpen = address.startsWith("https://auth.openai.com/oauth/authorize?");
+      if (isOpen) open(address);
+    } else if (read(logOf(p), logged).includes('"Auth profile: openai:')) {
+      // That is the last it does. After 15 seconds it had asked for a code as well, and that question never ends.
+      clearInterval(watch);
+      setTimeout(() => login.kill(), 2_000);
+    }
+  }, 1_000);
+  try {
+    await new Promise((resolve, reject) => login.on("error", reject).on("close", resolve));
+  } finally {
+    clearInterval(watch);
+    for (const file of [opener, wanted]) rmSync(file, { force: true });
+    if (process.stdin.isTTY) execFileSync("/bin/stty", ["sane"], { stdio: "inherit" });
+  }
+  if (!(signedInUntil(p) > before)) throw new Error("That didn't sign the twin in. Try it again: npm run eval -- sign-in");
 }
 
 /** Where OpenClaw keeps the sign-in, and nothing else as long as its own memory search is off. */
 const signInFiles = (p) => ["", "-wal", "-shm"].map((end) => join(p.twin, `.openclaw/agents/personal/agent/openclaw-agent.sqlite${end}`));
-
-/** @returns true when the twin can ask the real model */
-export const isSignedIn = (p) => JSON.parse(openclaw(p, ["models", "auth", "list", "--json"])).profiles.some(({ provider, type }) => provider === "openai" && type !== "api_key");
 
 /** Takes the sign-in out of a twin that is about to be deleted. It has to be stopped. @returns a function that puts it into the next one */
 export async function takeSignIn(p) {
@@ -170,11 +209,11 @@ export async function takeSignIn(p) {
 }
 
 /** The program behind the agents, as the Hilla in daily use has it installed. Only its record is read. */
-export async function installedPlugin(liveState) {
-  const database = await openDatabase(join(liveState, "state/openclaw.sqlite"));
+export async function installedPlugin(state) {
+  const database = await openDatabase(join(state, "state/openclaw.sqlite"));
   try {
     const record = JSON.parse(database.prepare("select install_records_json as records from installed_plugin_index").get().records).codex;
-    if (record?.source !== "npm" || !record.installPath) throw new Error("The Codex plugin of the Hilla in daily use isn't installed from npm.");
+    if (record?.source !== "npm" || !record.installPath) throw new Error(`The Codex plugin in ${state} isn't installed from npm.`);
     return record;
   } finally {
     database.close();
