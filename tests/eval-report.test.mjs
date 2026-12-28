@@ -33,12 +33,14 @@ const FAILED = { answers: [{ pass: false, why: "It says evening." }, yes, yes, y
 test("whoever judges gets the expectation, the talk, the commands and the record, and nothing twice", () => {
   const first = step("a/one", { at: "2026-12-29T09:00:00Z" });
   const quiet = step("a/look", { messages: [], judge: [], checks: [{ criterion: "stale", what: "x", pass: true }] });
-  const open = unjudged([first, step("a/two"), quiet, UNASKED, SKIPPED], [verdictOn(first, FAILED)]);
+  const tried = step("a/one", { id: "trial-3/a/one", run: "trial-3", at: "2026-12-28T09:00:00Z", messages: [{ id: 1, at: "2026-12-28T09:00:00Z", from: "hilla", text: "What a trial said." }] });
+  const open = unjudged([first, step("a/two"), quiet, UNASKED, SKIPPED, tried], [verdictOn(first, FAILED), { id: tried.id }]);
   assert.deepEqual(open.map(({ id }) => id), ["baseline/a/two", "baseline/unasked/9"], "what is judged, says it all or was left out isn't asked");
   const [two, unasked] = open;
   assert.equal(two.expected, "Mornings.");
   assert.equal(two.questions.length, 4);
   assert.deepEqual([two.earlierInThisScenario[1].of, two.earlierInThisScenario[1].said], ["baseline/a/one", "2026-12-29 hilla: In the evening."]);
+  assert.ok(two.earlierInThisScenario.every(({ of }) => of === "baseline/a/one"), "the same step in a trial is another talk");
   assert.deepEqual(two.commands, [{ ran: ["npm run memory -- list"], gave: "Mornings" }]);
   assert.equal(two.onRecord.memory[0].value, "Mornings");
   assert.deepEqual([unasked.wroteByItself, unasked.questions.map(({ criterion }) => criterion)], ["Have a great week!", ["notification", "facts"]]);

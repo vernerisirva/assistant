@@ -57,7 +57,7 @@ export function unjudged(results, verdicts) {
   return results
     .filter((result) => !done.has(result.id) && needsVerdict(result))
     .map((result) => {
-      const earlier = results.filter(({ scenario, at, id, messages }) => scenario && scenario === result.scenario && at < result.at && id !== result.id && messages);
+      const earlier = results.filter(({ run, scenario, at, id, messages }) => scenario && scenario === result.scenario && run === result.run && at < result.at && id !== result.id && messages);
       return {
         id: result.id,
         at: result.at,
