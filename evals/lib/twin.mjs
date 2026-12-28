@@ -76,8 +76,9 @@ export function twinEnv(p) {
     // OpenClaw looks up some addresses itself otherwise, such as the one that renews the sign-in. Its setting `proxy.enabled`
     // would say the same, but with it the Gateway never stops cleanly, and OpenClaw takes a few restarts for crashes.
     OPENCLAW_PROXY_ACTIVE: "1",
-    // Made when the stand-ins first run, which is after the twin itself.
-    ...(existsSync(authority) ? { NODE_EXTRA_CA_CERTS: authority } : {}),
+    // Made when the stand-ins first run, which is after the twin itself. Codex and curl don't take one more authority: they need
+    // a list with all of them, because the one of macOS can't be reached from the sandbox.
+    ...(existsSync(authority) ? { NODE_EXTRA_CA_CERTS: authority, SSL_CERT_FILE: join(p.certs, "authorities.pem") } : {}),
   };
 }
 
@@ -284,6 +285,8 @@ export function prepare(p, { scriptedModel = false } = {}) {
   writeFileSync(join(p.bin, "gog"), readFileSync(new URL("../bin-gog.mjs", import.meta.url), "utf8").replace(/^\/\/.*\n/gm, "").replace("WORLD_PORT", PORTS.world));
   for (const program of [cli, join(p.bin, "gog")]) chmodSync(program, 0o755);
   writeFileSync(p.sandboxProfile, sandboxProfile(p, { scriptedModel }), { mode: 0o600 });
+  const authority = join(p.certs, "authority.pem");
+  if (existsSync(authority)) writeFileSync(join(p.certs, "authorities.pem"), ["/etc/ssl/cert.pem", authority].map((file) => readFileSync(file, "utf8")).join("\n"));
   helper(p, "render-openclaw-config");
   const file = join(p.twin, ".openclaw/openclaw.json");
   const config = JSON.parse(readFileSync(file, "utf8"));

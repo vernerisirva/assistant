@@ -17,8 +17,8 @@ export function certificates({ keys, certs, hosts, openssl = "/usr/bin/openssl" 
     mkdirSync(certs, { recursive: true });
     const run = (...args) => execFileSync(openssl, args, { cwd: keys, stdio: "pipe" });
     const file = (name, text) => writeFileSync(join(keys, name), text, { mode: 0o600 });
-    file("authority.cnf", "[req]\ndistinguished_name=name\nx509_extensions=authority\nprompt=no\n[name]\nCN=Hilla evaluation, only for its twin\n[authority]\nbasicConstraints=critical,CA:true,pathlen:0\nkeyUsage=critical,keyCertSign\nsubjectKeyIdentifier=hash\n");
-    file("server.cnf", "[req]\ndistinguished_name=name\nprompt=no\n[name]\nCN=stand-ins\n");
+    file("authority.cnf", "[req]\ndistinguished_name=name\nx509_extensions=authority\nprompt=no\n[name]\nCN=Local authority\n[authority]\nbasicConstraints=critical,CA:true,pathlen:0\nkeyUsage=critical,keyCertSign\nsubjectKeyIdentifier=hash\n");
+    file("server.cnf", "[req]\ndistinguished_name=name\nprompt=no\n[name]\nCN=Local services\n");
     file("server.ext", `basicConstraints=CA:false\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=${hosts.map((host) => `DNS:${host}`).join(",")}\n`);
     run("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", DAYS, "-config", "authority.cnf", "-keyout", "authority.key", "-out", "authority.pem");
     run("req", "-newkey", "rsa:2048", "-nodes", "-sha256", "-config", "server.cnf", "-keyout", "server.key", "-out", "server.csr");

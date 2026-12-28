@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -73,6 +73,11 @@ test("the twin gets nothing of the environment it is started from", () => {
   assert.ok(!Object.values(env).some((value) => value.includes("secret")));
   assert.equal(env.HOME, "/evaluation/home");
   assert.deepEqual([env.HTTPS_PROXY, env.OPENCLAW_PROXY_ACTIVE], [`http://127.0.0.1:${PORTS.outbound}`, "1"], "a renewed sign-in goes out there as well");
+  const folder = mkdtempSync(join(tmpdir(), "hilla-eval-"));
+  writeFileSync(join(folder, "authority.pem"), "");
+  const { SSL_CERT_FILE: list, NODE_EXTRA_CA_CERTS: more } = twinEnv({ ...p, certs: folder });
+  rmSync(folder, { recursive: true });
+  assert.deepEqual([list, more], [join(folder, "authorities.pem"), join(folder, "authority.pem")], "Codex can't ask macOS whom to trust");
   assert.ok(!env.PATH.includes("homebrew"));
 });
 
