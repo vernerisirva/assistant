@@ -381,9 +381,6 @@ describe("every command, in a checkout where everything fails and leaks", () => 
       GOOGLE_PUBSUB_TOPIC: "t",
       GOOGLE_PUBSUB_SUBSCRIPTION: "s",
       PRIMARY_MODEL: "m",
-      ADMIN_MODEL: "m",
-      HEALTH_MODEL: "m",
-      RESEARCH_MODEL: "m",
       ROUTINE_MODEL: "m",
     };
     writeFileSync(join(root, ".env"), Object.entries({ ...settings, ...ENV }).map(([key, value]) => `${key}=${value}`).join("\n"));
@@ -438,7 +435,7 @@ describe("every command, in a checkout where everything fails and leaks", () => 
   });
 
   it("says in the doctor when a saved shell of an agent holds a credential, and doesn't show it", async () => {
-    const shells = join(root, ".openclaw/agents/health/agent/codex-home/shell_snapshots");
+    const shells = join(root, ".openclaw/agents/personal/agent/codex-home/shell_snapshots");
     const doctor = async () => (await run(["doctor"])).output;
     assert.match(await doctor(), /^PASS saved-shells$/m);
     mkdirSync(shells, { recursive: true });

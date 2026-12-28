@@ -80,6 +80,13 @@ describe("help for the Todoist helper", () => {
     for (const said of [/4 is the most urgent/, /notTheirs/, /dueString/, /can't be moved/]) assert.match(text, said);
   });
 
+  it("says what an answer means that isn't the change asked for", async () => {
+    for (const argv of [["help"], ["add", "--help"]]) {
+      const { results } = await run(argv, NOTHING);
+      for (const said of [/`clarify` and `clarification_needed` changed nothing: ask .*, never pick one/, /don't use the Inbox in place of a project it can't find/, /`no_change_needed` is no update either: say that the task already read that way/, /A comment or an added detail is exactly what the user said/, /From a picture take only which task is meant, and read the task itself for its text/]) assert.match(results, said);
+    }
+  });
+
   it("is what an unknown command or option points to", () => {
     assert.throws(() => parseTodoistArgs(["remove", "--task-id", "1"]), /Unknown Todoist command: remove\. Commands: projects, tasks, .*npm run --silent todoist -- help/s);
     assert.throws(() => parseTodoistArgs(["add", "--when", "today"]), /Unknown Todoist option: --when\. add: .*--content.*--due/s);

@@ -81,8 +81,9 @@ describe("read-only calendar planning", () => {
       date: "2026-07-09",
     }));
 
-    assert.match(output, /Proposed change: block .* for focused work\. Ask me to create it if you want\./i);
-    assert.doesNotMatch(output, /created|updated|deleted|invited|RSVP/i);
+    // Hilla can't write to the calendar, so it doesn't offer to.
+    assert.match(output, /Proposed change: block \d\d:\d\d-\d\d:\d\d for focused work\. I can't add it to your calendar, so that is up to you\./);
+    assert.doesNotMatch(output, /ask me|created|updated|deleted|invited|RSVP/i);
   });
 
   it("rejects invalid or incomplete normalized events", () => {

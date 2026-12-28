@@ -20,14 +20,6 @@ const titleByRoutine = {
   "weekly-review": "Weekly Review",
 };
 
-const agentByRoutine = {
-  "morning-brief": "personal",
-  "midday-check-in": "health",
-  "workout-window": "health",
-  "evening-review": "personal",
-  "weekly-review": "personal",
-};
-
 // The part of the user's time a routine looks at when it hunts for what needs them.
 const scopeByRoutine = {
   "morning-brief": "today",
@@ -83,7 +75,7 @@ export function buildRoutineBrief(
 
   const sections = sectionsForRoutine(routineId, { scheduled });
   const title = titleByRoutine[routineId];
-  const agent = agentByRoutine[routineId];
+  const { agent } = [...schedules.daily, schedules.weekly].find((routine) => routine.id === routineId);
   const memoryContext = formatMemoryContext(memoryEntries, { scheduled });
 
   return {

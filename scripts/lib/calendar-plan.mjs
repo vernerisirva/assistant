@@ -191,7 +191,7 @@ function suggestedPlan(windows) {
 function proposedFocusChange(focus) {
   if (!focus) return null;
   const end = addMinutesToTime(focus.start, Math.min(60, focus.durationMinutes));
-  return `Proposed change: block ${focus.start}-${end} for focused work. Ask me to create it if you want.`;
+  return `Proposed change: block ${focus.start}-${end} for focused work. I can't add it to your calendar, so that is up to you.`;
 }
 
 function pressureFor(events, startMs, endMs) {

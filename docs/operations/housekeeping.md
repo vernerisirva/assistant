@@ -62,6 +62,8 @@ To stop it, set `monthly.on` to `false` (the job then fails and says so) or swit
 
 `npm run doctor` warns about scheduled jobs that are named like Hilla's own ("Assistant …") but that the repository doesn't set up, and `npm run quiet:audit` lists them with their ids. Jobs with other names are the user's own reminders. The repository has no command that deletes a job: look at it first, keep a copy of what it was, and use OpenClaw's `openclaw cron rm <id>`.
 
-## Unused agents
+## Agents
 
-`config/agents.json` has four agents, and only `personal` is bound to the chat. `render:config` writes the instructions of all four from the repository. OpenClaw's own texts for a new agent (`BOOTSTRAP.md`, `IDENTITY.md`, `TOOLS.md`, `USER.md`, and `SOUL.md` where the repository has none) ask it to make itself up and to write down what it learns, so `render:config` sets them aside in `.openclaw/cleanup/<day>/`.
+`config/agents.json` has one agent, `personal`, and `render:config` writes its instructions from the repository. OpenClaw's own texts for a new agent (`BOOTSTRAP.md`, `IDENTITY.md`, `TOOLS.md`, `USER.md`, and `SOUL.md` where the repository has none) ask it to make itself up and to write down what it learns, so `render:config` sets them aside in `.openclaw/cleanup/<day>/`.
+
+An agent that is taken out of `config/agents.json` leaves its folders behind: `.openclaw/agents/<id>`, `.openclaw/workspace-<id>` and, with what was said to it, `.openclaw/state/agents/<id>`. The rules above go on working inside them, and none takes a whole folder. `admin`, `health` and `research` were retired in December 2026; "Bringing A Retired Agent Back" in `docs/operations/daily-operation.md` says how their folders are set aside and come back.

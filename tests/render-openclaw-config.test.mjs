@@ -14,9 +14,6 @@ const env = {
   HILLA_TELEGRAM_BOT_TOKEN: "123:token",
   TELEGRAM_USER_ID: "987654321",
   PRIMARY_MODEL: "provider/best-general-model",
-  ADMIN_MODEL: "provider/reliable-admin-model",
-  HEALTH_MODEL: "provider/supportive-health-model",
-  RESEARCH_MODEL: "provider/research-model",
   ROUTINE_MODEL: "provider/fast-routine-model",
   OPENCLAW_STATE_DIR: ".openclaw/state",
 };
@@ -78,39 +75,35 @@ function writeEnvFile(root, values) {
 }
 
 describe("buildOpenClawConfig", () => {
-  it("renders four agents with per-agent models", () => {
+  it("renders the one agent, which answers the chat", () => {
     const config = buildOpenClawConfig(env, projectRoot);
 
     assert.equal(config.gateway.mode, "local");
     assert.deepEqual(
-      config.agents.list.map((agent) => [agent.id, agent.model]),
-      [
-        ["personal", "provider/best-general-model"],
-        ["admin", "provider/reliable-admin-model"],
-        ["health", "provider/supportive-health-model"],
-        ["research", "provider/research-model"],
-      ],
+      config.agents.list.map((agent) => [agent.id, agent.default, agent.model, agent.thinkingDefault]),
+      [["personal", true, "provider/best-general-model", "medium"]],
     );
+    assert.deepEqual(config.bindings.map(({ agentId }) => agentId), ["personal"]);
     assert.equal(config.stateDir, undefined);
     assert.equal(config.models, undefined);
     assert.equal(config.agents.defaults.model.primary, "provider/best-general-model");
     assert.deepEqual(config.agents.defaults.model.fallbacks, ["provider/fast-routine-model"]);
-    assert.equal(config.agents.defaults.models["provider/reliable-admin-model"].alias, "provider/reliable-admin-model");
+    assert.deepEqual(Object.keys(config.agents.defaults.models), ["provider/best-general-model", "provider/fast-routine-model"]);
+    assert.equal(config.agents.defaults.thinkingDefault, undefined);
   });
 
-  it("pins every agent's thinking level to medium without a global default", () => {
-    const config = buildOpenClawConfig(env, projectRoot);
+  it("follows the registry when there is another agent, and gives each its own model", () => {
+    const root = createTempProjectRoot();
+    const agentsPath = join(root, "config", "agents.json");
+    const [personal] = JSON.parse(readFileSync(agentsPath, "utf8"));
+    writeFileSync(agentsPath, JSON.stringify([personal, { ...personal, id: "second", default: false, modelEnv: "SECOND_MODEL", thinkingDefault: "low" }]));
+    const { agents } = buildOpenClawConfig({ ...env, SECOND_MODEL: "provider/second-model" }, root);
 
     assert.deepEqual(
-      config.agents.list.map((agent) => [agent.id, agent.thinkingDefault]),
-      [
-        ["personal", "medium"],
-        ["admin", "medium"],
-        ["health", "medium"],
-        ["research", "medium"],
-      ],
+      agents.list.map((agent) => [agent.id, agent.default, agent.model, agent.thinkingDefault]),
+      [["personal", true, "provider/best-general-model", undefined], ["second", false, "provider/second-model", "low"]],
     );
-    assert.equal(config.agents.defaults.thinkingDefault, undefined);
+    assert.deepEqual(Object.keys(agents.defaults.models), ["provider/best-general-model", "provider/second-model", "provider/fast-routine-model"]);
   });
 
   it("refuses to write a config with an unknown agent thinking level", () => {
@@ -156,12 +149,7 @@ describe("buildOpenClawConfig", () => {
     assert.deepEqual(defaults.skills, shared);
     assert.deepEqual(
       list.map(({ id, skills }) => [id, skills]),
-      [
-        ["personal", ["coaching", "contract-renewals", "stock-watch", "travel-deals", ...shared]],
-        ["admin", shared],
-        ["health", shared],
-        ["research", shared],
-      ],
+      [["personal", ["calendar-planning", "coaching", "contract-renewals", "min-golf", "stock-watch", "travel-deals", ...shared]]],
     );
   });
 

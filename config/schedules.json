@@ -14,14 +14,14 @@
     },
     {
       "id": "midday-check-in",
-      "agent": "health",
+      "agent": "personal",
       "time": "12:30",
       "enabled": false,
       "purpose": "Food, movement, energy, and schedule pressure check."
     },
     {
       "id": "workout-window",
-      "agent": "health",
+      "agent": "personal",
       "window": {
         "start": "16:00",
         "end": "19:00"

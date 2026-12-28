@@ -27,7 +27,7 @@ const routingExamples = [
   ["Sleep coach", "sleep coaching", { kind: "coaching", context: "sleep", mode: "sleep_coaching" }],
   ["Debrief my round", "golf debrief", { kind: "coaching", context: "golf", mode: "debrief" }],
   ["How do I fix my slice?", "golf technique question, not mental coaching", { kind: "golf_technique", context: "golf", mode: null }],
-  ["What is performance anxiety?", "factual question, not coaching; answer it, and route source-backed lookups to research", null],
+  ["What is performance anxiety?", "factual question, not coaching; answer it, with a source where it needs one", null],
   ["I haven't slept properly for months", "sleep health: suggest a professional assessment, no diagnosis", { kind: "sleep_health", context: "sleep", mode: null }],
   ["I feel hopeless and can't cope", "support first, not coaching", { kind: "support", context: "general", mode: null }],
 ];
@@ -127,14 +127,15 @@ describe("coaching routing", () => {
     expectCoaching(["Help me prepare mentally for this meeting"], { context: "work", mode: "pre_performance" });
   });
 
-  it("routes sleep coaching to health and other coaching to personal", () => {
-    assert.equal(classifyCoachingRequest("Sleep coach — I need to wake at 06:30").agent, "health");
-    assert.equal(classifyCoachingRequest("Help me wind down tonight").agent, "health");
-    assert.equal(classifyCoachingRequest("Pre-round coach").agent, "personal");
-    assert.equal(classifyCoachingRequest("Debrief today's work").agent, "personal");
+  it("names what a request gets, not who answers it", () => {
+    for (const message of ["Sleep coach — I need to wake at 06:30", "I haven't slept properly for months", "Pre-round coach", "Debrief today's work"]) {
+      const result = classifyCoachingRequest(message);
+      assert.ok(!("agent" in result), message);
+      assert.doesNotMatch(result.reason, /domain|\b(?:admin|personal|health) (?:handles|answers|agent)/, message);
+    }
   });
 
-  it("leaves ordinary meeting prep with admin instead of coaching", () => {
+  it("takes ordinary meeting prep for what it is, not for coaching", () => {
     assert.equal(classifyCoachingRequest("Help me prepare for my meeting with Tobias"), null);
   });
 
@@ -269,7 +270,6 @@ describe("coaching side effects and memory", () => {
       const result = classifyCoachingRequest(message);
       assert.equal(result.kind, "playbook", message);
       assert.equal(result.context, context, message);
-      assert.equal(result.agent, "personal", message);
       assert.equal(result.sideEffects, "memory", message);
       assert.equal(result.approvalRequired, false, message);
     }
@@ -335,7 +335,7 @@ describe("coaching safety", () => {
     }
   });
 
-  it("hands persistent or severe sleep trouble to health without a diagnosis", () => {
+  it("points persistent or severe sleep trouble to a doctor, without a diagnosis", () => {
     for (const message of [
       "I haven't slept properly for months",
       "I've been waking up at 3am every night for weeks",
@@ -345,7 +345,6 @@ describe("coaching safety", () => {
     ]) {
       const result = classifyCoachingRequest(message);
       assert.equal(result.kind, "sleep_health", message);
-      assert.equal(result.agent, "health", message);
       assert.match(result.reason, /no diagnosis/);
       assert.match(result.reason, /doctor or 1177/);
     }

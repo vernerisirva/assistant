@@ -233,14 +233,10 @@ describe("comparing Todoist titles", () => {
 });
 
 describe("the documented way to change a task by its title", () => {
-  it("is the one the agent is told, with asking when it isn't certain", () => {
-    const admin = readFileSync("agents/admin/AGENTS.md", "utf8");
-    assert.match(admin, /exact-update --match-content-stdin --action complete --dry-run <<'TITLE'`, the exact task title on its own line, then `TITLE`/);
-    assert.match(admin, /A `clarification_needed` result changed nothing: ask which of its `matches` the user means, never pick one, then use `--task-id`\./);
-  });
-
-  it("is in the command's own help", async () => {
-    const help = await runTodoistCli(["help"], { env: {} });
-    assert.ok(help.examples.some((example) => example.includes("exact-update --match-content")));
+  it("is in the help the agent reads, with asking when it isn't certain", async () => {
+    const { examples, results } = await runTodoistCli(["help"], { env: {} });
+    assert.ok(examples.includes("npm run --silent todoist -- exact-update --match-content-stdin --action complete --dry-run <<'TITLE'\nExact task title\nTITLE"));
+    assert.match(results, /`clarification_needed` changed nothing: ask which of its `matches` is meant, never pick one/);
+    assert.match(readFileSync("agents/personal/AGENTS.md", "utf8"), /Every other command, with its options: `npm run --silent todoist -- help`/);
   });
 });

@@ -9,52 +9,64 @@ import {
 const classify = (message, options) => buildInboxClassifierDebug({ message, ...options });
 
 describe("inbox classifier debug command", () => {
-  it("routes admin logistics messages to admin", () => {
+  it("recognizes logistics: mail, calendar, tasks and reminders", () => {
     const result = classify("What is on my calendar tomorrow and what Todoist tasks are due?");
 
-    assert.equal(result.selectedAgent, "admin");
+    assert.equal(result.topic, "logistics");
     assert.equal(result.sideEffecting, false);
     assert.equal(result.approvalRequired, false);
     assert.equal(result.action.intent, "no_action");
-    assert.match(result.reason, /admin/i);
+    assert.match(result.reason, /^Message mentions mail, the calendar, Todoist, reminders, or Min Golf\./);
   });
 
-  it("routes health routine messages to health", () => {
+  it("recognizes health, and that a changed routine needs approval", () => {
     const result = classify("Can you adjust my workout-window routine for today?");
 
-    assert.equal(result.selectedAgent, "health");
+    assert.equal(result.topic, "health");
     assert.equal(result.sideEffecting, true);
     assert.equal(result.approvalRequired, true);
     assert.match(result.hardStopPoints.join(" "), /routine/i);
   });
 
-  it("routes source-backed lookup messages to research", () => {
+  it("recognizes a lookup that needs sources", () => {
     const result = classify("Can you look up current nutrition research and cite sources?");
 
-    assert.equal(result.selectedAgent, "research");
+    assert.equal(result.topic, "research");
     assert.equal(result.sideEffecting, false);
     assert.equal(result.approvalRequired, false);
     assert.match(result.reason, /source-backed|research/i);
   });
 
-  it("routes calendar planning questions to admin as read-only work", () => {
+  it("shows calendar planning questions as read-only", () => {
     for (const message of [
       "What does my day look like?",
       "Where are my free blocks today?",
     ]) {
       const result = classify(message);
 
-      assert.equal(result.selectedAgent, "admin");
+      assert.equal(result.topic, "logistics");
       assert.equal(result.action.intent, "calendar.plan");
       assert.equal(result.sideEffecting, false);
       assert.equal(result.approvalRequired, false);
     }
   });
 
-  it("flags Min Golf booking-like messages as approval-gated admin work", () => {
+  it("names a topic, never someone the message would go to", () => {
+    const messages = [
+      "What is on my calendar tomorrow?", "Preview a calendar event Gym tomorrow at 17:30 for 60 minutes", "What should I eat today?", "Look up the opening hours", "Sleep coach", "Coach me", "Move it",
+      "I feel hopeless and can't cope", "I haven't slept properly for months", "I have 45 minutes, what should I do?", "Show my playbooks", "Hello",
+    ];
+    for (const message of messages) {
+      const result = classify(message);
+      assert.doesNotMatch(`${formatInboxClassifierDebug(result)}\n${JSON.stringify(result)}`, /\bagents?\b|\brout(?:es?|ing)\b|specialist|\b(?:admin|personal|health|research)(?:'s)? (?:handles|responds|recommends|runs|keeps|reads|domain)|for personal|to personal/i, message);
+    }
+    assert.deepEqual([...new Set(messages.map((message) => classify(message).topic))].sort(), ["general", "health", "logistics", "research"]);
+  });
+
+  it("flags Min Golf booking-like messages as approval-gated", () => {
     const result = classify("Can you book golf tomorrow morning?");
 
-    assert.equal(result.selectedAgent, "admin");
+    assert.equal(result.topic, "logistics");
     assert.equal(result.sideEffecting, true);
     assert.equal(result.approvalRequired, true);
     assert.equal(result.safety.reason, "Min Golf booking-like action requires Telegram approval.");
@@ -68,7 +80,7 @@ describe("inbox classifier debug command", () => {
     ]) {
       const result = classify(message);
 
-      assert.equal(result.selectedAgent, "admin");
+      assert.equal(result.topic, "logistics");
       assert.equal(result.sideEffecting, true);
       assert.equal(result.approvalRequired, true);
     }
@@ -79,7 +91,7 @@ describe("inbox classifier debug command", () => {
       actionOptions: { completeDetails: true, targetCalendarClear: true },
     });
 
-    assert.equal(result.selectedAgent, "admin");
+    assert.equal(result.topic, "logistics");
     assert.equal(result.action.intent, "calendar.create");
     assert.equal(result.action.mode, "execute_then_confirm");
     assert.equal(result.sideEffecting, true);
@@ -95,25 +107,25 @@ describe("inbox classifier debug command", () => {
 
   it("explains Todoist and memory side-effect implications", () => {
     const todoist = classify("Delete Todoist task Gym workout");
-    assert.equal(todoist.selectedAgent, "admin");
+    assert.equal(todoist.topic, "logistics");
     assert.equal(todoist.sideEffecting, true);
     assert.equal(todoist.approvalRequired, true);
     assert.match(todoist.safety.reason, /Todoist/i);
 
     const memory = classify("Remember that I prefer early workouts");
-    assert.equal(memory.selectedAgent, "personal");
+    assert.equal(memory.topic, "general");
     assert.equal(memory.sideEffecting, true);
     assert.equal(memory.approvalRequired, false);
     assert.match(memory.safety.reason, /memory/i);
 
     const sensitiveMemory = classify("Remember that I take heart medication");
-    assert.equal(sensitiveMemory.selectedAgent, "personal");
+    assert.equal(sensitiveMemory.topic, "general");
     assert.equal(sensitiveMemory.sideEffecting, true);
     assert.equal(sensitiveMemory.approvalRequired, true);
     assert.match(sensitiveMemory.safety.reason, /Sensitive memory/i);
   });
 
-  it("routes explicit local feedback through personal without approval", () => {
+  it("takes explicit local feedback without approval", () => {
     for (const message of [
       "That was useful",
       "That was annoying",
@@ -122,7 +134,7 @@ describe("inbox classifier debug command", () => {
     ]) {
       const result = classify(message);
 
-      assert.equal(result.selectedAgent, "personal");
+      assert.equal(result.topic, "general");
       assert.equal(result.action.intent, "feedback.capture");
       assert.equal(result.action.mode, "execute_then_confirm");
       assert.equal(result.sideEffecting, true);
@@ -134,7 +146,7 @@ describe("inbox classifier debug command", () => {
   it("keeps external feedback delivery approval-gated", () => {
     const result = classify("Send this feedback to Anna");
 
-    assert.equal(result.selectedAgent, "personal");
+    assert.equal(result.topic, "general");
     assert.equal(result.action.intent, "feedback.send");
     assert.equal(result.sideEffecting, true);
     assert.equal(result.approvalRequired, true);
@@ -149,7 +161,7 @@ describe("inbox classifier debug command", () => {
         actionOptions: { exactTaskTarget: true, completeDetails: true },
       });
 
-      assert.equal(result.selectedAgent, "admin");
+      assert.equal(result.topic, "logistics");
       assert.equal(result.sideEffecting, true);
       assert.equal(result.approvalRequired, false);
       assert.equal(result.action.mode, "execute_then_confirm");
@@ -167,7 +179,7 @@ describe("inbox classifier debug command", () => {
       },
     });
 
-    assert.equal(result.selectedAgent, "admin");
+    assert.equal(result.topic, "logistics");
     assert.equal(result.sideEffecting, true);
     assert.equal(result.approvalRequired, false);
     assert.equal(result.action.mode, "execute_then_confirm");
@@ -185,7 +197,7 @@ describe("inbox classifier debug command", () => {
       },
     });
 
-    assert.equal(result.selectedAgent, "admin");
+    assert.equal(result.topic, "logistics");
     assert.equal(result.sideEffecting, true);
     assert.equal(result.approvalRequired, true);
     assert.equal(result.action.mode, "approval_required");
@@ -200,7 +212,7 @@ describe("inbox classifier debug command", () => {
       },
     });
 
-    assert.equal(result.selectedAgent, "personal");
+    assert.equal(result.topic, "general");
     assert.equal(result.action.mode, "clarify");
     assert.equal(result.sideEffecting, false);
     assert.equal(result.approvalRequired, false);
@@ -216,7 +228,7 @@ describe("inbox classifier debug command", () => {
       },
     });
 
-    assert.equal(result.selectedAgent, "admin");
+    assert.equal(result.topic, "logistics");
     assert.equal(result.action.mode, "approval_required");
     assert.equal(result.sideEffecting, true);
     assert.equal(result.approvalRequired, true);
@@ -225,7 +237,7 @@ describe("inbox classifier debug command", () => {
   it("shows ambiguous Todoist changes as clarification needed", () => {
     const result = classify("Change my tasks");
 
-    assert.equal(result.selectedAgent, "personal");
+    assert.equal(result.topic, "general");
     assert.equal(result.action.mode, "clarify");
     assert.equal(result.sideEffecting, false);
     assert.equal(result.approvalRequired, false);
@@ -247,7 +259,7 @@ describe("inbox classifier debug command", () => {
   it("keeps ambiguous messages in clarify mode", () => {
     const result = classify("Move it to tomorrow");
 
-    assert.equal(result.selectedAgent, "personal");
+    assert.equal(result.topic, "general");
     assert.equal(result.action.mode, "clarify");
     assert.equal(result.confidence, "low");
     assert.equal(result.sideEffecting, false);
@@ -315,17 +327,17 @@ describe("inbox classifier debug command", () => {
   it("formats layer-aware wording for booking-like output", () => {
     const output = formatInboxClassifierDebug(classify("Can you book golf tomorrow morning?"));
 
-    assert.match(output, /Likely route: admin \(confidence: high\)/);
+    assert.match(output, /Topic: logistics \(confidence: high\)/);
     assert.match(output, /Action classifier:/);
     assert.match(output, /- Detected executable intent: no \(intent: no_action\)/);
-    assert.match(output, /Routing\/safety overlay:/);
+    assert.match(output, /Topic and safety overlay:/);
     assert.match(output, /- Side-effect signal: yes/);
     assert.match(output, /- Approval if executed: required/);
     assert.match(output, /Note: the base classifier did not detect an executable intent, but the safety overlay found side-effect language/);
     assert.match(output, /Hard stop points:/);
   });
 
-  it("routes performance coaching to personal as conversation with no side effects", () => {
+  it("shows performance coaching as conversation with no side effects", () => {
     for (const [message, mode] of [
       ["I just made a double bogey", "in_performance"],
       ["Pre-round coach", "pre_performance"],
@@ -335,7 +347,7 @@ describe("inbox classifier debug command", () => {
     ]) {
       const result = classify(message);
 
-      assert.equal(result.selectedAgent, "personal", message);
+      assert.equal(result.topic, "general", message);
       assert.equal(result.coaching.kind, "coaching", message);
       assert.equal(result.coaching.mode, mode, message);
       assert.equal(result.action.mode, "answer_only", message);
@@ -346,23 +358,23 @@ describe("inbox classifier debug command", () => {
     }
   });
 
-  it("routes sleep coaching and serious sleep trouble to health", () => {
+  it("shows sleep coaching and serious sleep trouble as health, with its stops", () => {
     const coaching = classify("Sleep coach — I need to wake at 06:30");
-    assert.equal(coaching.selectedAgent, "health");
+    assert.equal(coaching.topic, "health");
     assert.equal(coaching.coaching.mode, "sleep_coaching");
     assert.equal(coaching.sideEffecting, false);
     assert.match(coaching.hardStopPoints.join(" "), /Stop before diagnosis/);
 
     const referral = classify("I haven't slept properly for months");
-    assert.equal(referral.selectedAgent, "health");
+    assert.equal(referral.topic, "health");
     assert.equal(referral.coaching.kind, "sleep_health");
-    assert.match(referral.route.reason, /professional assessment rather than coaching/);
+    assert.match(referral.topicReason, /professional assessment rather than coaching/);
   });
 
   it("keeps the approval path of an action that arrives with a coaching request", () => {
     const calendar = classify("Help me focus and move my meeting to 3pm");
     assert.equal(calendar.coaching, null);
-    assert.equal(calendar.selectedAgent, "admin");
+    assert.equal(calendar.topic, "logistics");
 
     const todoist = classify("Coach me and add a Todoist task to practice putting");
     assert.equal(todoist.coaching, null);
@@ -380,7 +392,7 @@ describe("inbox classifier debug command", () => {
   it("shows an explicit playbook entry as one low-risk memory write", () => {
     const result = classify('My golf cue word is "commit"');
 
-    assert.equal(result.selectedAgent, "personal");
+    assert.equal(result.topic, "general");
     assert.equal(result.coaching.kind, "playbook");
     assert.equal(result.sideEffecting, true);
     assert.equal(result.approvalRequired, false);
@@ -412,13 +424,13 @@ describe("inbox classifier debug command", () => {
     ]) {
       assert.equal(classify(message).coaching, null, message);
     }
-    assert.equal(classify("Help me prepare for my meeting with Tobias").selectedAgent, "admin");
+    assert.equal(classify("Help me prepare for my meeting with Tobias").topic, "logistics");
   });
 
   it("formats the coaching block without implying an action", () => {
     const output = formatInboxClassifierDebug(classify("I just made a double bogey"));
 
-    assert.match(output, /Likely route: personal \(confidence: high\)/);
+    assert.match(output, /Topic: general \(confidence: high\)/);
     assert.match(output, /Coaching:\n- Kind: coaching \(context: golf\)\n- Mode: in_performance\n- Questions: none/);
     assert.match(output, /- Shape: immediate reset → next controllable action → at most one cue/);
     assert.match(output, /- Side-effect signal: no/);
@@ -439,11 +451,11 @@ describe("inbox classifier debug command", () => {
 describe("inbox classifier debug: focus and next action", () => {
   const focusHardStop = /^Stop before turning a focus recommendation into a Todoist task, Calendar change, reminder, or message/;
 
-  it("answers a next-action request in personal, as advice with no side effects", () => {
-    // "meeting" would otherwise route to admin.
+  it("shows a next-action request as advice with no side effects", () => {
+    // "meeting" would otherwise make it logistics.
     const result = classify("I have 90 minutes before my next meeting");
 
-    assert.equal(result.selectedAgent, "personal");
+    assert.equal(result.topic, "general");
     assert.equal(result.confidence, "high");
     assert.equal(result.focus.kind, "next_action");
     assert.equal(result.focus.availableMinutes, 90);
@@ -461,7 +473,7 @@ describe("inbox classifier debug: focus and next action", () => {
     ]) {
       const result = classify(message, options);
 
-      assert.equal(result.selectedAgent, "personal", message);
+      assert.equal(result.topic, "general", message);
       assert.equal(result.focus.writes, "focus-state", message);
       assert.equal(result.sideEffecting, true, message);
       assert.equal(result.approvalRequired, false, message);
@@ -546,7 +558,7 @@ describe("inbox classifier debug: focus and next action", () => {
   it("formats the focus block without implying an action", () => {
     const output = formatInboxClassifierDebug(classify("I have 45 minutes, what should I do?"));
 
-    assert.match(output, /Likely route: personal \(confidence: high\)/);
+    assert.match(output, /Topic: general \(confidence: high\)/);
     assert.match(output, /Focus:\n- Kind: next_action\n- Available time: 45 minutes\n- Uses the running focus session: no\n- Questions: at most 1/);
     assert.match(output, /- Shape: one primary recommendation with a one-line reason → optional fallback → one thing not worth starting now/);
     assert.match(output, /- Writes: nothing/);
@@ -568,7 +580,7 @@ describe("inbox classifier debug: playbooks", () => {
   it("uses a saved playbook alongside coaching, writing nothing", () => {
     const result = classify("Use my pre-round routine");
 
-    assert.equal(result.selectedAgent, "personal");
+    assert.equal(result.topic, "general");
     assert.equal(result.playbook.kind, "playbook_use");
     assert.equal(result.playbook.writes, "nothing");
     assert.equal(result.coaching.mode, "pre_performance");

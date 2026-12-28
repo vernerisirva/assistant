@@ -74,7 +74,7 @@ describe("todoist completed", () => {
 
   it("is what the prompts, the help and the setup guide name", async () => {
     assert.ok((await runTodoistCli(["help"], { env: {} })).commands.includes("completed"));
-    for (const path of ["agents/personal/AGENTS.md", "agents/admin/AGENTS.md", "docs/setup/todoist.md"]) {
+    for (const path of ["agents/personal/AGENTS.md", "docs/setup/todoist.md"]) {
       assert.match(readFileSync(path, "utf8"), /npm run todoist -- completed --since YYYY-MM-DD/, path);
     }
   });

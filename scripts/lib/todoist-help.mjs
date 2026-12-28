@@ -95,6 +95,10 @@ export function todoistHelp(about) {
     usage: Object.fromEntries(names.map((name) => [name, COMMANDS[name].usage])),
     everywhere: "--dry-run shows what a change would do and changes nothing. --text prints a task that is created or changed as text.",
     examples: about ? EXAMPLES.filter((example) => example.includes(` -- ${about}`)) : EXAMPLES,
+    results:
+      "`clarify` and `clarification_needed` changed nothing: ask which of its `matches` is meant, never pick one, and don't use the Inbox in place of a project it can't find. " +
+      "`no_change_needed` is no update either: say that the task already read that way. A comment or an added detail is exactly what the user said. " +
+      "From a picture take only which task is meant, and read the task itself for its text.",
     approval:
       "Deleting or reopening a task, and any change in a project others share, returns approval_required and changes nothing: show its text and wait. Its guidance has the command that takes the user's answer.",
   };
