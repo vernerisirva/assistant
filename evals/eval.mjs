@@ -220,8 +220,8 @@ async function down() {
   const running = readState(p.supervisor);
   if (!running || !(await isRunning())) return "It wasn't running.";
   process.kill(running.pid, "SIGTERM");
-  // The Gateway gets half a minute to finish what it is at.
-  for (let tries = 0; tries < 100 && existsSync(p.supervisor); tries += 1) await wait(500);
+  // The Gateway gets half a minute to finish what it is at, and so does what a scheduled job of it has started.
+  for (let tries = 0; tries < 160 && existsSync(p.supervisor); tries += 1) await wait(500);
   if (existsSync(p.supervisor)) throw new Error(`Process ${running.pid} doesn't stop.`);
   return "Stopped.";
 }

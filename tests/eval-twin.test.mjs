@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
@@ -12,7 +12,7 @@ import { addLine, readLines, readState, writeState } from "../evals/lib/files.mj
 import { createOutbound, isPrivate, verdict } from "../evals/lib/outbound.mjs";
 import { LIVE_PORT, PORTS, places, portsFrom } from "../evals/lib/places.mjs";
 import { sandboxProfile } from "../evals/lib/sandbox.mjs";
-import { MENTIONING, UNSEEN, forTwin, runJob, twinEnv, twinSettings, withoutConnectedServices, withoutMentions } from "../evals/lib/twin.mjs";
+import { MENTIONING, UNSEEN, endWithFamily, familyOf, forTwin, runJob, twinEnv, twinSettings, withoutConnectedServices, withoutMentions } from "../evals/lib/twin.mjs";
 import { loadAgentAccess, serviceArgs } from "../scripts/lib/agent-access.mjs";
 import { REQUIRED_ENV_KEYS } from "../scripts/lib/env.mjs";
 import { buildOpenClawConfig } from "../scripts/render-openclaw-config.mjs";
@@ -206,6 +206,16 @@ test("state is written whole, and a line cut off at the end is left out", () => 
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+test("what the Gateway has started ends with it, also with a group of its own", async () => {
+  const waits = "setTimeout(() => {}, 60_000);";
+  const starts = `const { spawn } = require("node:child_process"); const child = spawn(process.execPath, ["-e", ${JSON.stringify(waits)}], { detached: true, stdio: "ignore" }); console.log(child.pid); ${waits}`;
+  const gateway = spawn(process.execPath, ["-e", starts], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+  const job = Number(await new Promise((resolve) => gateway.stdout.once("data", (chunk) => resolve(String(chunk)))));
+  assert.deepEqual(familyOf([gateway.pid]), [gateway.pid, job]);
+  await endWithFamily(gateway.pid);
+  assert.deepEqual(familyOf([gateway.pid, job]), []);
 });
 
 test("a scheduled job is started by its name, and waited for", async () => {

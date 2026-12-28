@@ -101,13 +101,47 @@ export function startGateway(p) {
 }
 
 /** @returns false when nothing of the group is left */
-export function stopGroup(pid, signal = "SIGTERM") {
+function stopGroup(pid, signal = "SIGTERM") {
   try {
     process.kill(-pid, signal);
     return true;
   } catch (error) {
     if (error.code === "ESRCH") return false;
     throw error;
+  }
+}
+
+/** Those of some processes that still run, and everything they have started. */
+export function familyOf(pids) {
+  const running = execFileSync("/bin/ps", ["-Ao", "pid=,ppid="], { encoding: "utf8" }).trim().split("\n").map((line) => line.trim().split(/\s+/).map(Number));
+  const family = new Set(pids.filter((pid) => running.some(([one]) => one === pid)));
+  for (const pid of family) for (const [child, parent] of running) if (parent === pid) family.add(child);
+  return [...family];
+}
+
+/**
+ * Ends a Gateway with everything it has started, and waits until nothing of it runs. What a scheduled job starts has a
+ * group of its own and outlives the Gateway, and it would write into a twin that is being deleted or made again.
+ */
+export async function endWithFamily(pid, signal = "SIGTERM") {
+  const halfASecond = () => new Promise((resolve) => setTimeout(resolve, 500));
+  let family = familyOf([pid]);
+  for (let tries = 0; stopGroup(pid, tries === 0 ? signal : tries < 60 ? 0 : "SIGKILL"); tries += 1) {
+    await halfASecond();
+    family = familyOf(family);
+  }
+  for (let tries = 0; family.length > 0 && tries < 80; tries += 1) {
+    for (const one of family) endOne(one, tries < 60 ? signal : "SIGKILL");
+    await halfASecond();
+    family = familyOf(family);
+  }
+}
+
+function endOne(pid, signal) {
+  try {
+    process.kill(pid, signal);
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
   }
 }
 
