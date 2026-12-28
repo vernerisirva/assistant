@@ -7,7 +7,7 @@ import { always, asksAtMost, asksNothing, dayPattern, hasTask, makesTask, memory
 import { datesAt, inWords, moment, nextWeekday } from "../evals/lib/clock.mjs";
 import { languageOf } from "../evals/lib/language.mjs";
 import { changesBetween, inShort, readRecords } from "../evals/lib/records.mjs";
-import { followTurns } from "../evals/lib/turns.mjs";
+import { followTurns, isAnyOpen } from "../evals/lib/turns.mjs";
 
 const DATES = datesAt(moment("2026-12-29", "12:00"));
 const EMPTY = { memory: [], decisions: [], contracts: [], plans: [], stocks: [], questions: [], answers: [], sent: [], notices: [], unusualCommands: [], tasks: [], completed: [], taskChanges: [], events: [], calendarChanges: [] };
@@ -146,4 +146,9 @@ test("a turn is followed from its beginning to its end, with what it ran", (t) =
   assert.equal(two.endedAt, null);
   assert.equal(follow.limits().primary.used_percent, 12);
   assert.equal(followTurns(p).read().length, 0, "from now on");
+  const now = Date.parse("2026-12-29T09:10:00Z");
+  assert.equal(isAnyOpen([one, two], { since: 0, now }), true);
+  assert.equal(isAnyOpen([one], { since: 0, now }), false);
+  assert.equal(isAnyOpen([one, two], { since: now - 60_000, now }), false, "the Gateway was started again since");
+  assert.equal(isAnyOpen([one, two], { since: 0, now: now + 3_600_000 }), false, "nothing takes that long");
 });

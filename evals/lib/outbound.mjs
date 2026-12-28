@@ -25,6 +25,8 @@ export function isPrivate(address) {
   return PRIVATE.check(v4 ?? address, !v4 && isIP(address) === 6 ? "ipv6" : "ipv4");
 }
 
+/** Host names mean the same in capitals and with a dot at the end. */
+const plainHost = (host) => host.toLowerCase().replace(/\.$/, "");
 const isUnder = (host, names) => names.some((name) => host === name || host.endsWith(`.${name}`));
 
 /**
@@ -32,7 +34,7 @@ const isUnder = (host, names) => names.some((name) => host === name || host.ends
  * @returns "stand-in", "open" or "refused"
  */
 export function verdict({ host, port }, { standIns, model = false, signIn = false }) {
-  const name = host.toLowerCase().replace(/\.$/, "");
+  const name = plainHost(host);
   if (Number(port) !== 443 || isIP(name) || !name.includes(".") || /\.(?:local|localhost|internal|home\.arpa)$/.test(name)) return "refused";
   if (standIns.has(name)) return "stand-in";
   if (isUnder(name, REFUSED)) return "refused";
@@ -48,7 +50,7 @@ export function verdict({ host, port }, { standIns, model = false, signIn = fals
 export function createOutbound({ standIns, certificate, rules = {}, log = () => {} }) {
   const context = createSecureContext(certificate);
   const inside = createServer(async (request, response) => {
-    const host = (request.headers.host ?? "").replace(/:443$/, "");
+    const host = plainHost((request.headers.host ?? "").replace(/:443$/, ""));
     try {
       const { status, headers = {}, body = "" } = await standIns.get(host)({ method: request.method, url: new URL(request.url, `https://${host}`), headers: request.headers, body: await readRequest(request) });
       response.writeHead(status, headers).end(body);

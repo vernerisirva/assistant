@@ -10,10 +10,9 @@ import { always } from "./checks.mjs";
 import { datesAt, daysBetween, localDate } from "./clock.mjs";
 import { converse } from "./conversation.mjs";
 import { addLine, readLines, readState, writeState } from "./files.mjs";
-import { begin, chance, finish, newProgramme, tick, upcoming, whatNow } from "./programme.mjs";
+import { MOST_ANSWERS, begin, chance, finish, newProgramme, tick, upcoming, whatNow } from "./programme.mjs";
 import { changesBetween, inShort } from "./records.mjs";
 
-const MOST_ANSWERS = 3;
 /** A person needs a moment to read and type. */
 const TYPING_MS = [12_000, 45_000];
 const TRY_AGAIN_MS = 10 * 60_000;
@@ -26,7 +25,7 @@ const REAL_TIME = "real time";
  * @param folder where the programme is kept
  * @param act changes something around Hilla, by the names of the supervisor's calls: `act("todoist.add", "Call Mum")`
  * @param person the person's side of Telegram
- * @param hilla `{ follow(), records(), isHealthy(), limits() }`
+ * @param hilla `{ follow(), records(), isHealthy(), isBusy(), limits() }`
  */
 export function createRunner({ folder, scenarios, act, person, hilla, now = Date.now, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
   const files = programmeFiles(folder);
@@ -50,7 +49,7 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
   function collectUnasked(programme) {
     for (const message of person.messages({ after: programme.lastSeen })) {
       programme.lastSeen = message.id;
-      if (message.from === "hilla") record(programme, { id: `${programme.name}/unasked/${message.id}`, kind: "unasked", at: message.at, text: message.text, buttons: message.buttons });
+      if (message.from === "hilla") record(programme, { id: `${programme.name}/unasked/${message.id}`, kind: "unasked", at: message.at, text: message.text, buttons: message.buttons, ...(programme.unanswered ? { mayAnswer: programme.unanswered } : {}) });
     }
   }
 
@@ -110,6 +109,8 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
     const kept = step.keep?.(context) ?? {};
     const messages = person.messages({ after: lastSeen });
     programme.lastSeen = messages.at(-1)?.id ?? lastSeen;
+    // An answer that comes after the end belongs to this step, and not to those that nobody asked for.
+    programme.unanswered = rounds.some(({ ended }) => ended !== "done") ? `${programme.name}/${scenario.id}/${step.id}` : null;
     record(programme, {
       id: `${programme.name}/${scenario.id}/${step.id}`,
       kind: "step",
@@ -164,6 +165,8 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
       return "a step was left out";
     }
     if (!(await hilla.isHealthy())) return "the twin's Gateway doesn't answer";
+    // One that took longer than anybody would wait, or a scheduled job. Two at once couldn't be told apart.
+    if (hilla.isBusy()) return "Hilla is still at something";
     const step = what.scenario.steps[what.index];
     const state = programme.scenarios[what.scenario.id];
     if (step.needs && !step.needs(contextOf(state, { after: hilla.records() }))) {

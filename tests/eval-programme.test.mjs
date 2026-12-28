@@ -124,6 +124,33 @@ test("an answer the person has ready is given when Hilla asks for it, and only t
   assert.deepEqual(days.results().map((result) => wrote(result).map(({ text }) => text)), [["first?", "ja"], ["second?"]]);
 });
 
+test("nothing is written while Hilla is still at something, and what comes late is known as an answer", async (t) => {
+  let isBusy = true;
+  const days = await begun(t, { isBusy: () => isBusy, answer: () => false, scenarios: [scenario("one", saying("first", { on: { day: 1 }, between: ["10:00", "10:10"] })), scenario("two", saying("second", { on: { day: 1 }, between: ["10:20", "10:30"] }))] });
+  await days.until(START, "10:18");
+  assert.deepEqual(days.results(), []);
+  isBusy = false;
+  await days.until(START, "10:22");
+  isBusy = true;
+  await days.send("Here is what I found.");
+  await days.until(START, "11:20");
+  isBusy = false;
+  await days.until(START, "12:00");
+  const [first, late, second] = days.results();
+  assert.deepEqual([first.step, first.ended, late.kind, late.mayAnswer, second.step], ["first", ["no reaction"], "unasked", "baseline/one/first", "second"]);
+  assert.ok(second.at > late.at);
+});
+
+test("a day has at most so many messages, also with the answers a step may need", async (t) => {
+  const talkative = { say: Array.from({ length: 7 }, (_, index) => `line ${index}`), replies: [1, 2, 3, 4].map(() => ({ when: /./, say: "ok" })) };
+  const days = await begun(t, { scenarios: Array.from({ length: 4 }, (_, index) => scenario(`s${index}`, saying(`q${index}`, { on: { day: 1 }, between: ["09:00", "10:00"], ...talkative }))) });
+  await days.until(START, "21:45");
+  assert.equal(days.runner().status().sent[START], 20, "a third one could make it 30");
+  days.sleepUntil(addDays(START, 1), "08:00");
+  await days.until(addDays(START, 1), "12:00");
+  assert.equal(days.results().length, 4);
+});
+
 test("a trial does whole scenarios at once, leaves out what needs time, and stays apart", async (t) => {
   const days = evaluationDays({ startDate: START, scenarios: [scenario("one", saying("first", { on: { day: 3 }, world: [["todoist.add", "Call Mum"]] }), saying("next", { after: { days: 7 } }), { id: "look", after: { days: 1 }, observe: true, expect: "Quiet.", checks: [ok] }, saying("end", { needsTime: true }))] });
   t.after(() => days.close());

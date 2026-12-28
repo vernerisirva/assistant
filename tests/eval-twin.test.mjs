@@ -94,21 +94,24 @@ test("a stand-in answers under the real name of its host, with a certificate onl
   const { port } = outbound.address();
   const through = (host) => new Promise((resolve) => request({ host: "127.0.0.1", port, method: "CONNECT", path: `${host}:443` }).on("connect", ({ statusCode }, socket) => resolve({ statusCode, socket })).end());
   try {
-    const { statusCode, socket } = await through("api.todoist.com");
-    assert.equal(statusCode, 200);
-    const text = await new Promise((resolve, reject) => {
-      let answer = "";
-      const secure = connectSecurely({ socket, servername: "api.todoist.com", ca: readFileSync(join(folder, "certs/authority.pem")) });
-      secure.on("error", reject);
-      secure.on("data", (chunk) => (answer += chunk));
-      secure.on("end", () => resolve(answer));
-      secure.write('POST /api/v1/tasks HTTP/1.1\r\nhost: api.todoist.com\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}');
-    });
-    assert.match(text, /"path":"\/api\/v1\/tasks"/);
+    // Host names mean the same in capitals.
+    for (const host of ["api.todoist.com", "API.Todoist.com"]) {
+      const { statusCode, socket } = await through(host);
+      assert.equal(statusCode, 200);
+      const text = await new Promise((resolve, reject) => {
+        let answer = "";
+        const secure = connectSecurely({ socket, servername: "api.todoist.com", ca: readFileSync(join(folder, "certs/authority.pem")) });
+        secure.on("error", reject);
+        secure.on("data", (chunk) => (answer += chunk));
+        secure.on("end", () => resolve(answer));
+        secure.write(`POST /api/v1/tasks HTTP/1.1\r\nhost: ${host}\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}`);
+      });
+      assert.match(text, /"path":"\/api\/v1\/tasks"/, host);
+    }
     const refused = await through("api.telegram.org");
     assert.equal(refused.statusCode, 403);
     refused.socket.destroy();
-    assert.deepEqual(seen, [{ host: "api.todoist.com", verdict: "stand-in" }, { host: "api.telegram.org", verdict: "refused" }]);
+    assert.deepEqual(seen, [{ host: "api.todoist.com", verdict: "stand-in" }, { host: "API.Todoist.com", verdict: "stand-in" }, { host: "api.telegram.org", verdict: "refused" }]);
   } finally {
     outbound.close();
     rmSync(folder, { recursive: true, force: true });

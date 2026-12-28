@@ -15,8 +15,8 @@ import { createTodoist, emptyTodoist } from "../../evals/lib/todoist.mjs";
 
 const MINUTE = 60_000;
 
-/** @param answer `({ text, now }) => text | null`, what comes back to a message, @param limits of the ChatGPT plan */
-export function evaluationDays({ scenarios, startDate, answer = () => "Okej.", limits = () => null, plans = () => [] }) {
+/** @param answer `({ text, now }) => text`, what comes back to a message: null for a turn without a word, false for no turn, @param limits of the ChatGPT plan, @param isBusy `(now) => boolean` */
+export function evaluationDays({ scenarios, startDate, answer = () => "Okej.", limits = () => null, plans = () => [], isBusy = () => false }) {
   const folder = mkdtempSync(join(tmpdir(), "hilla-eval-days-"));
   let clock = moment(startDate, "06:00");
   const now = () => clock;
@@ -38,9 +38,10 @@ export function evaluationDays({ scenarios, startDate, answer = () => "Okej.", l
         for (const { id, from, text } of telegram.person.messages({ after: seen })) {
           seen = id;
           if (from !== "user" || !isUp) continue;
+          const said = answer({ text, now: clock });
+          if (said === false) continue;
           const at = date().toISOString();
           turns.push({ id: `turn-${(turnCount += 1)}`, startedAt: at, endedAt: at, asked: [text], calls: [] });
-          const said = answer({ text, now: clock });
           if (said) send(said);
         }
         return turns;
@@ -60,6 +61,7 @@ export function evaluationDays({ scenarios, startDate, answer = () => "Okej.", l
     follow,
     records: () => structuredClone({ ...empty, plans: plans(clock), tasks: todoist.state.tasks, completed: todoist.state.completed, taskChanges: todoist.state.changes, events: calendar.state.events, calendarChanges: calendar.state.changes }),
     isHealthy: async () => isUp,
+    isBusy: () => isBusy(clock),
     limits: () => limits(clock),
   };
   const wait = async (ms) => void (clock += ms);

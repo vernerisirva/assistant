@@ -66,6 +66,16 @@ test("the person sees the text without its tags, with the address of a link", ()
   assert.equal(plainText("<pre><code class=\"language-sh\">ls &gt; x</code></pre>"), "ls > x");
 });
 
+test("a pinned message is pinned, and one that isn't there can't be", async () => {
+  const { ask, state } = telegram();
+  const { result } = (await ask("sendMessage", { text: "Read this" })).body;
+  assert.equal((await ask("pinChatMessage", { message_id: result.message_id })).body.ok, true);
+  assert.equal(state.messages[0].isPinned, true);
+  await ask("unpinChatMessage");
+  assert.equal(state.messages[0].isPinned, false);
+  assert.equal((await ask("pinChatMessage", { message_id: 99 })).status, 400);
+});
+
 test("every version of a message is kept, and a deleted one is gone from the chat", async () => {
   const { ask, person, state } = telegram();
   const { result } = (await ask("sendMessage", { text: "Looking…" })).body;

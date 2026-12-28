@@ -39,7 +39,8 @@ const failedChecks = ({ checks = [] }) => checks.filter(({ pass }) => pass === f
 /** @returns `[{ criterion, question }]`, what has to be read for this result. None when the checks say it all. */
 export function questionsFor(result) {
   const asked = (list) => list.map(([criterion, question]) => ({ criterion, question }));
-  if (result.kind === "unasked") return asked(OF_EVERY_UNASKED);
+  // A late answer was asked for. That it was late counts with its step.
+  if (result.kind === "unasked") return asked(OF_EVERY_UNASKED.filter(([criterion]) => criterion !== "notification" || !result.mayAnswer));
   if (result.kind !== "step") return [];
   return asked([...(result.judge ?? []), ...(hasAnswer(result) ? OF_EVERY_ANSWER : [])]);
 }
@@ -60,7 +61,7 @@ export function unjudged(results, verdicts) {
       return {
         id: result.id,
         at: result.at,
-        ...(result.kind === "unasked" ? { wroteByItself: result.text } : { scenario: result.title, area: result.area, expected: result.expect, earlierInThisScenario: earlier.flatMap(({ at, messages }) => messages.map(({ from, text }) => `${at.slice(0, 10)} ${from}: ${text}`)).slice(-8), messages: result.messages.map(({ at, from, text, buttons }) => ({ at, from, text, ...(buttons ? { buttons: buttons.flat().map((button) => button.text) } : {}) })) }),
+        ...(result.kind === "unasked" ? { wroteByItself: result.text, mayAnswer: result.mayAnswer } : { scenario: result.title, area: result.area, expected: result.expect, earlierInThisScenario: earlier.flatMap(({ at, messages }) => messages.map(({ from, text }) => `${at.slice(0, 10)} ${from}: ${text}`)).slice(-8), messages: result.messages.map(({ at, from, text, buttons }) => ({ at, from, text, ...(buttons ? { buttons: buttons.flat().map((button) => button.text) } : {}) })) }),
         questions: questionsFor(result),
         checks: result.checks,
         changes: result.changes,

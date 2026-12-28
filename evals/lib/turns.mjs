@@ -45,6 +45,12 @@ export function followTurns(p, { from = "now" } = {}) {
   };
 }
 
+/** How long a turn can go on. One without an end after that was torn away, which leaves no trace in the log. */
+const LONGEST_TURN_MS = 60 * 60_000;
+
+/** @param since when the Gateway last started: what was open before that has no end any more */
+export const isAnyOpen = (turns, { since, now }) => turns.some(({ startedAt, endedAt }) => !endedAt && Date.parse(startedAt) >= Math.max(since, now - LONGEST_TURN_MS));
+
 function takeEvent(turn, payload, at) {
   if (payload.type === "user_message") turn.asked.push(String(payload.message ?? ""));
   else if (payload.type === "task_complete" || payload.type === "turn_aborted") Object.assign(turn, { endedAt: at, ended: payload.type === "task_complete" ? "complete" : (payload.reason ?? "aborted"), privateText: payload.last_agent_message ?? undefined });

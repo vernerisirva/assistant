@@ -13,7 +13,7 @@ export const TYPING_MS = 5_000;
 const TAGS = new Set(["b", "strong", "i", "em", "u", "ins", "s", "strike", "del", "span", "tg-spoiler", "a", "tg-emoji", "code", "pre", "blockquote"]);
 const FILES = { sendPhoto: "photo", sendDocument: "document", sendVoice: "voice", sendAudio: "audio", sendVideo: "video", sendAnimation: "animation", sendSticker: "sticker", sendVideoNote: "video_note" };
 /** Settings of the bot that change nothing in the chat. */
-const SETTINGS = new Set(["deleteWebhook", "setWebhook", "setMyCommands", "deleteMyCommands", "setMyDescription", "setMyShortDescription", "setChatMenuButton", "logOut", "close", "pinChatMessage", "unpinChatMessage"]);
+const SETTINGS = new Set(["deleteWebhook", "setWebhook", "setMyCommands", "deleteMyCommands", "setMyDescription", "setMyShortDescription", "setChatMenuButton", "logOut", "close"]);
 
 export const emptyChat = () => ({ nextUpdateId: 1, nextMessageId: 1, updates: [], messages: [], reactions: [], typingUntil: null, commands: [] });
 
@@ -95,6 +95,16 @@ export function createTelegram({ state, save = () => {}, log = () => {}, now = (
     },
     deleteMessage: (body) => {
       requireMessage(body).deletedAt = now().toISOString();
+      return true;
+    },
+    pinChatMessage: (body) => {
+      requireMessage(body).isPinned = true;
+      return true;
+    },
+    /** The last one that was pinned, when it isn't said which. */
+    unpinChatMessage: (body) => {
+      const message = body.message_id ? requireMessage(body) : state.messages.findLast(({ isPinned }) => isPinned);
+      if (message) message.isPinned = false;
       return true;
     },
     answerCallbackQuery: () => true,

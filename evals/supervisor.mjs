@@ -16,7 +16,7 @@ import { readRecords } from "./lib/records.mjs";
 import { readRequest } from "./lib/requests.mjs";
 import { createRunner } from "./lib/runner.mjs";
 import { createScriptedModel } from "./lib/scripted-model.mjs";
-import { followTurns } from "./lib/turns.mjs";
+import { followTurns, isAnyOpen } from "./lib/turns.mjs";
 import { endLeftover, prepare, startGateway, stopGroup } from "./lib/twin.mjs";
 import { STAND_IN_HOSTS, createWorld } from "./lib/world.mjs";
 import { SCENARIOS } from "./scenarios/index.mjs";
@@ -38,6 +38,7 @@ const model = scriptedModel ? createScriptedModel() : null;
 let gateway = null;
 let isWanted = false;
 let starts = 0;
+let startedAt = 0;
 
 function startTheGateway() {
   isWanted = true;
@@ -45,6 +46,7 @@ function startTheGateway() {
   const child = startGateway(p);
   gateway = child;
   starts += 1;
+  startedAt = Date.now();
   note("gateway started", { pid: child.pid, starts });
   const keep = (chunk) => appendFileSync(join(p.log, `gateway-${day()}.log`), chunk, { mode: 0o600 });
   child.stdout.on("data", keep);
@@ -107,12 +109,19 @@ const calls = {
 const earlier = followTurns(p, { from: "start" });
 earlier.read();
 const earlierLimits = earlier.limits();
+const all = followTurns(p);
 const runner = createRunner({
   folder: p.programme,
   scenarios: SCENARIOS,
   act: (name, ...args) => calls[name](...args),
   person: world.telegram.person,
-  hilla: { follow: () => followTurns(p), records: () => readRecords(p, { world: { todoist: world.todoist.state, calendar: world.calendar.state } }), isHealthy, limits: () => earlierLimits },
+  hilla: {
+    follow: () => followTurns(p),
+    records: () => readRecords(p, { world: { todoist: world.todoist.state, calendar: world.calendar.state } }),
+    isHealthy,
+    isBusy: () => world.telegram.person.isTyping() || isAnyOpen(all.read(), { since: startedAt, now: Date.now() }),
+    limits: () => earlierLimits,
+  },
 });
 const LOOK_EVERY_MS = 20_000;
 let lastWait = null;

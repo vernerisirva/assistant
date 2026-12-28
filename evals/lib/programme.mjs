@@ -95,13 +95,19 @@ export function whatNow(programme, scenarios, now) {
   if (time < RULES.awake[0] || time > RULES.awake[1]) return { wait: "the person is asleep" };
   if (programme.quietUntil && now < Date.parse(programme.quietUntil)) return { wait: "a pause" };
   if (isNearJob(now)) return { wait: "a scheduled job is about to run" };
-  if ((programme.sent[localDate(now)] ?? 0) >= RULES.mostMessagesADay) return { wait: "enough for today" };
+  const left = RULES.mostMessagesADay - (programme.sent[localDate(now)] ?? 0);
   const spent = overLimit(programme.limits, now);
   if (spent) return { wait: spent };
   const going = programme.conversation && all.find(({ scenario }) => scenario.id === programme.conversation);
   const due = (going ? [going] : all).filter(({ state }) => Date.parse(state.dueAt) <= now).sort((one, other) => Date.parse(one.state.dueAt) - Date.parse(other.state.dueAt));
-  return due.length > 0 ? { scenario: due[0].scenario, index: due[0].state.next } : { wait: "nothing is due" };
+  if (due.length === 0) return { wait: "nothing is due" };
+  const [{ scenario, state }] = due;
+  return mostMessages(scenario.steps[state.next]) > left ? { wait: "enough for today" } : { scenario, index: state.next };
 }
+
+/** A person answers a few times at most, whatever is asked. */
+export const MOST_ANSWERS = 3;
+const mostMessages = ({ say, press, replies = [] }) => (say || press ? [say].flat().length + Math.min(MOST_ANSWERS, replies.length) : 0);
 
 function isTooLate(step, state, now) {
   if (!step.latest) return false;
