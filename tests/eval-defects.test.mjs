@@ -12,10 +12,23 @@ import { fileURLToPath } from "node:url";
 import { createContractStore, runContractAction } from "../scripts/lib/contracts.mjs";
 import { readAnswer } from "../scripts/lib/decision-words.mjs";
 import { normalizeCustomRecipe, resolveRecipe } from "../scripts/lib/recipes.mjs";
+import { buildComparison } from "../scripts/lib/travel-deals.mjs";
 import { buildOpenClawConfig } from "../scripts/render-openclaw-config.mjs";
 
 const knownDefect = (id, shouldBe, holds) =>
-  test(`${id}: ${shouldBe}`, () => assert.throws(holds, AssertionError, "This is repaired. Move the test to where it belongs, without the wrapping."));
+  test(`${id}: ${shouldBe}`, () => {
+    try {
+      holds();
+    } catch (error) {
+      if (error instanceof AssertionError) return;
+      throw error;
+    }
+    assert.fail("This is repaired. Move the test to where it belongs, without the wrapping.");
+  });
+/** What a test needs to get as far as the defect. No AssertionError, so that it isn't taken for the defect itself. */
+const orStop = (isRight, result) => {
+  if (!isRight) throw new Error(JSON.stringify(result));
+};
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const answerTo = (reply) => readAnswer(reply, { today: "2026-12-28" });
@@ -40,7 +53,7 @@ knownDefect("known-price-called-unknown", "a contract with a price per kWh and a
     const terms = { priceModel: "fixed", fixedPriceOrePerKwh: 94, monthlyFeeSek: 49, annualConsumptionKwh: 12000 };
     const contract = { category: "electricity", provider: "Norrfiktiv El", terms, renewalDate: "2027-03-13", source: { type: "user_message" }, monitor: true };
     const preview = runContractAction("add", contract, { store: createContractStore({ stateDir }), today: "2026-12-28" });
-    assert.equal(preview.status, "preview");
+    orStop(preview.status === "preview", preview);
     assert.doesNotMatch(preview.telegramText, /price unknown/);
   } finally {
     rmSync(stateDir, { recursive: true, force: true });
@@ -55,4 +68,19 @@ knownDefect("recipe-steps-lose-their-ingredients", "a step says what goes in, an
   const recipe = { name: "Kokt ris", servings: 3, ingredients, steps: ["Koka {ris} med {vatten} enligt anvisningen.", "Låt det ånga av under lock."] };
   const [first] = resolveRecipe(normalizeCustomRecipe(recipe, { language: "sv" }), { language: "sv" }).steps;
   assert.match(first, /ris/);
+});
+
+knownDefect("priced-line-lists-unpriced-items", "a trip calls only that priced which has a price", () => {
+  const found = { currency: "EUR", status: "indicative", checkedAt: "2026-12-28T10:00:00Z" };
+  const stay = { item: "hotel", label: "Hotel Fiktiva", amount: 95, per: "room_night", forParty: { adults: 1, rooms: 1 }, source: "https://hotel.example.com/prices", ...found };
+  const rounds = { item: "green_fees", amount: 80, per: "round", rounds: 3, source: "https://golf.example.com/prices", ...found };
+  const bag = { item: "golf_bag", label: "Golf bag with the airline", status: "unavailable" };
+  const where = { title: "Costa del Sol", from: ["ARN"], to: ["AGP"], city: "Marbella", depart: "2027-02-14", return: "2027-02-19" };
+  const golf = { rounds: 3, courses: [{ name: "Fiktiva Golf", source: "https://golf.example.com" }], teeTimes: { status: "not_checked" } };
+  const option = { id: "A", ...where, golf, why: "Close to the courses.", advantages: ["Short transfers"], tradeOffs: ["Cool evenings"], costs: [stay, rounds, bag] };
+  const request = { title: "Golf in February", kind: "golf", travellers: 1, rooms: 1, rounds: 3 };
+  const fx = { sekPerUnit: { EUR: 11 }, date: "2026-12-28", source: "https://www.ecb.europa.eu/" };
+  const comparison = buildComparison({ request, fx, options: [option] }, { now: new Date("2026-12-28T12:00:00Z") });
+  orStop(comparison.ok, comparison);
+  assert.doesNotMatch(comparison.telegramText, /^Priced:.*Golf bag/m);
 });

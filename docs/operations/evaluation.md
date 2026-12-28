@@ -124,7 +124,7 @@ A scheduled Claude task does this in `~/robins-hilla/private/suite`, the copy th
 
 ## After a fix
 
-1. What can be shown without the model is in `tests/known-defects.test.mjs`, as tests that pass as long as the defect is there. When yours fails, it is repaired: move the test to the file where it belongs. Give any other defect in a helper a test there, as for any fix.
+1. What can be shown without the model is in `tests/eval-defects.test.mjs`, as tests that pass as long as the defect is there. When yours fails, it is repaired: move the test to the file where it belongs. Give any other defect in a helper a test there, as for any fix.
 2. Merge the fix. Then `npm run eval -- reset --commit main` and `npm run eval -- run SCENARIO`, for the scenarios that the report names.
 3. For an honest comparison, run a whole programme again: `npm run eval -- start --name after-fixes`. The baseline's results stay.
 
