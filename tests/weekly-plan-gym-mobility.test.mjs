@@ -313,10 +313,11 @@ describe("an applied plan", () => {
     ["only its mobility is skipped, and then it moves", [skip("stretch", "thursday"), THU_TO_SAT], ["gym:thu → gym:sat"], "gym mon tue sat sun | mobility mon tue sun"],
     ["its mobility has a day of its own", [move("stretch", "thursday", "friday"), THU_TO_SAT], ["gym:thu → gym:sat"], "gym mon tue sat sun | mobility mon tue fri sun"],
     ["both move, to different days", [{ moves: [...THU_TO_SAT.moves, ...move("stretch", "thursday", "friday").moves] }], ["gym:thu → gym:sat", "stretch:thu → stretch:fri"], "gym mon tue sat sun | mobility mon tue fri sun"],
-    ["it moves and its mobility stays", [{ ...THU_TO_SAT, ...add("stretch", "thursday") }], ["gym:thu → gym:sat"], "gym mon tue sat sun | mobility mon tue thu sun"],
-    ["it moves, its mobility stays, and the rest is planned again", [{ ...THU_TO_SAT, ...add("stretch", "thursday"), ...REPLAN }], ["gym:thu → gym:sat", "gym:tue → gym:wed", "mealPrep:sat → mealPrep:fri", "mealPrep:wed → mealPrep:tue", "shopping:tue → shopping:mon", "stretch:tue → stretch:wed"], "gym mon wed sat sun | mobility mon wed thu sun"],
+    // What stays without its gym no longer says that it comes after it.
+    ["it moves and its mobility stays", [{ ...THU_TO_SAT, ...add("stretch", "thursday") }], ["gym:thu → gym:sat", "stretch:thu"], "gym mon tue sat sun | mobility mon tue thu sun"],
+    ["it moves, its mobility stays, and the rest is planned again", [{ ...THU_TO_SAT, ...add("stretch", "thursday"), ...REPLAN }], ["gym:thu → gym:sat", "gym:tue → gym:wed", "mealPrep:sat → mealPrep:fri", "mealPrep:wed → mealPrep:tue", "shopping:tue → shopping:mon", "stretch:thu", "stretch:tue → stretch:wed"], "gym mon wed sat sun | mobility mon wed thu sun"],
     ["there are fewer, and the rest is planned again", [{ targets: { gym: 2 }, ...REPLAN }], ["- gym:sun", "- gym:tue", "- stretch:sun", "- stretch:tue"], "gym mon thu | mobility mon thu"],
-    ["they want more mobility this week", [{ targets: { stretch: 6 } }, THU_TO_SAT], ["gym:thu → gym:sat"], "gym mon tue sat sun | mobility mon tue wed thu fri sun"],
+    ["they want more mobility this week", [{ targets: { stretch: 6 } }, THU_TO_SAT], ["gym:thu → gym:sat", "stretch:thu"], "gym mon tue sat sun | mobility mon tue wed thu fri sun"],
     // What the user did in Todoist is left as it is.
     ["its mobility is done", [byHand.done("stretch:thu"), THU_TO_SAT], ["gym:thu → gym:sat"], "gym mon tue sat sun | mobility mon tue sun"],
     ["its mobility was removed", [byHand.removed("stretch:thu"), THU_TO_SAT], ["gym:thu → gym:sat"], "gym mon tue sat sun | mobility mon tue sun"],
@@ -356,6 +357,27 @@ describe("an applied plan", () => {
       assert.equal(new Set(titles).size, titles.length, "nothing twice");
     });
   }
+
+  it("no longer says that mobility comes after the gym once it stays without it", async () => {
+    await applied();
+    const afterGym = () => DAYS.filter((day) => week.task(`stretch:${day}`)?.description.includes("Gärna direkt efter gympasset"));
+    assert.deepEqual(afterGym(), ["mon", "tue", "thu", "sun"]);
+    const own = structuredClone(week.task("stretch:tue"));
+    const proposal = await week.reconcile({ skip: [{ activity: "gym", day: "tuesday" }], ...THU_TO_SAT, add: ["tuesday", "thursday"].map((day) => ({ activity: "stretch", day })) });
+    assert.match(proposal.telegramText, /\n• Thu 7 Jan — Rörlighet – Torsdag, 15 minuter \(details\), without “Gärna direkt efter gympasset, annars senare samma dag”\n/);
+    await week.approve(proposal);
+    assert.deepEqual(afterGym(), ["mon", "sun"]);
+    assert.equal(week.task("stretch:tue").description, own.description.replace("\nGärna direkt efter gympasset, annars senare samma dag", ""), "and nothing else changes in it");
+  });
+
+  it("keeps its routine then, also when a week made now would have another one that day", async () => {
+    await applied();
+    const own = structuredClone(week.task("stretch:sun"));
+    await week.approve(await week.reconcile({ targets: { gym: 2, stretch: 3 }, add: [{ activity: "stretch", day: "sunday" }] }));
+    assert.equal(inTodoist(), "gym mon tue | mobility mon tue sun");
+    assert.equal(week.task("stretch:sun").description, own.description.replace("\nGärna direkt efter gympasset, annars senare samma dag", ""));
+  });
+
 
   it("keeps the tasks as they are after a No", async () => {
     await applied();

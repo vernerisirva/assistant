@@ -195,6 +195,30 @@ export function changeableOperations({ operations, expected }, openTasks) {
 }
 
 /**
+ * What Todoist says of the plan's gym, for a change that moves gym off a
+ * competition (applyWeeklyPlanChanges), as days: `movable`, whose task the plan
+ * may still change; `gone`, whose session isn't there any more, as the user
+ * moved or removed it or its day has passed without it; and `taken`, that have
+ * other gym from today on.
+ *
+ * @param closed what became of the plan's tasks that aren't open (closedTaskState)
+ */
+export function gymInTodoist({ expected }, { canChange, openTasks, closed, today }) {
+  const open = new Map(openTasks.map((task) => [String(task.id), task]));
+  const gym = Object.entries(expected)
+    .filter(([opId, entry]) => splitOpId(opId)[0] === "gym" && entry?.taskId)
+    .map(([opId, { taskId }]) => ({ date: splitOpId(opId)[1], taskId, canMove: canChange.has(opId) }));
+  const isGone = ({ date, taskId }) => (open.has(taskId) ? dueDate(open.get(taskId)) !== date || date < today : closed.get(taskId) === "gone");
+  const mine = new Set(gym.filter(({ canMove }) => canMove).map(({ taskId }) => taskId));
+  const others = openTasks.filter((task) => isTheirs(task) && classifyExistingTask(task.content) === "gym" && !mine.has(String(task.id)));
+  return {
+    movable: gym.filter(({ canMove }) => canMove).map(({ date }) => date),
+    gone: gym.filter(isGone).map(({ date }) => date),
+    taken: others.map(dueDate).filter((date) => date >= today),
+  };
+}
+
+/**
  * The changes that turn what Todoist holds into the week the user wants.
  *
  * @param expected what the plan believes each of its operations became in Todoist
@@ -503,9 +527,11 @@ export function formatReconciliationProposal(document, record) {
       ...of("update").map(({ date, before, after }) => {
         const fields = [after.content !== before.content ? t`title` : null, after.description !== before.description ? t`details` : null, after.due !== before.due ? t`date, from ${shortWeekday(before.due)}` : null].filter(Boolean);
         const title = after.content === before.content ? before.content : `${before.content} → ${after.content}`;
-        const details = after.description !== before.description ? gist(after.description) : null;
         const text = `${title} (${fields.join(", ")})`;
-        return line(date, details ? t`${text}, now ${details}` : text);
+        if (after.description === before.description) return line(date, text);
+        const gone = lineGone(before.description, after.description);
+        const details = gist(after.description);
+        return line(date, gone ? t`${text}, without “${gone}”` : details ? t`${text}, now ${details}` : text);
       }),
     );
   }
@@ -542,9 +568,18 @@ function riskText({ changed, removed }) {
  * names the new content without pasting whole session plans into Telegram.
  */
 function gist(description) {
-  const line = String(description ?? "").split("\n").map((text) => text.trim()).find((text) => text.includes(" · "));
-  return line ? (line.length > 80 ? `${line.slice(0, 77)}…` : line) : null;
+  return short(linesOf(description).find((text) => text.includes(" · ")));
 }
+
+/** The one line a task's details lose, when that is all that changes in them. */
+function lineGone(before, after) {
+  const [was, is] = [linesOf(before), linesOf(after)];
+  const gone = was.filter((line) => !is.includes(line));
+  return gone.length === 1 && is.every((line) => was.includes(line)) ? short(gone[0]) : null;
+}
+
+const linesOf = (description) => String(description ?? "").split("\n").map((text) => text.trim());
+const short = (line) => (line ? (line.length > 80 ? `${line.slice(0, 77)}…` : line) : null);
 
 function withGist(content, description) {
   const details = gist(description);

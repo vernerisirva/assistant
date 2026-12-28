@@ -13,6 +13,8 @@
  * - `exactWeek` builds the changed week and takes from it only the tasks the
  *   change adds, removes, moves or alters. Every other task keeps its title,
  *   details and date to the letter.
+ * - A competition moves the gym of its day (weekly-plan.mjs), and `withLightGym`
+ *   keeps leg work away from it.
  * - The grocery list follows the cooking. While its task can still change, it
  *   is updated in place. Once it is done, past or the user's own version, what
  *   a change needs on top goes on a small list of its own, never a second full
@@ -29,10 +31,11 @@
  */
 import { isDeepStrictEqual } from "node:util";
 import { GOLF_ROLES_WITH_TASKS } from "./golf-week.mjs";
-import { buildWeeklyPlan, keepsOff, planGroceryTask, shoppingDay } from "./weekly-plan.mjs";
-import { resolvePlanDay, shortWeekday, weekDates, weekdayName } from "./weekly-plan-dates.mjs";
+import { buildWeeklyPlan, hasCompetition, keepsOff, planGroceryTask, shoppingDay } from "./weekly-plan.mjs";
+import { addDays, resolvePlanDay, shortWeekday, weekDates, weekdayList, weekdayName } from "./weekly-plan-dates.mjs";
 import { placeAgain } from "./weekly-plan-replan.mjs";
 import { t } from "./wording.mjs";
+import { assignGymSessions, gymWeek } from "./workouts.mjs";
 
 const PLAYING = new Set(["round", "competition", "lesson"]);
 const dateOf = (entry) => (typeof entry === "string" ? entry : entry.date);
@@ -206,7 +209,7 @@ export function exactWeek({ base, changes, changed: asked, named, canChange, tod
   const daysOff = [...golfDays.keys()].filter((date) => keepsOff(asked.inputs, "golf", date));
   const scope = before.golf ? golfChangeDays(changes, { golf: asked.inputs.golf, days: before.golf.days, weekStart: before.weekStart, today, replan, daysOff, leftOut: asked.golfLeftOut }) : null;
   const golf = scope ? holdGolfWeek(asked.inputs.golf, { before: base.inputs.golf, days: before.golf.days, scope, today }) : asked.inputs.golf;
-  const changed = replan ? placeAgain({ base, changes, changed: asked, golf, canChange, openTasks, today, config }) : asked;
+  const changed = withLightGym(replan ? placeAgain({ base, changes, changed: asked, golf, canChange, openTasks, today, config }) : asked, { base, canChange, today, config, replan });
   // Only a change to the menu gives a session another dish.
   const keepDishes = !["excludeIngredients", "removeMeals", "addMeals"].some((key) => changes[key] !== undefined);
   const built = buildWeeklyPlan({ ...changed.inputs, golf }, { config, food, newFrom: today, keepDishes });
@@ -241,13 +244,18 @@ export function exactWeek({ base, changes, changed: asked, named, canChange, tod
   // Whether a task that stays on its day may get new words.
   const reworded = {
     golf: golfReworded,
+    gym: (date) => Boolean(changed.traded?.includes(date)),
     mealPrep: (date) => {
       const [was, is] = [before, after].map((plan) => plan.food.prep.find((entry) => entry.date === date));
       const rewritten = (changes.addMeals ?? []).some((meal) => typeof meal === "object") && changed.inputs.food.addedMeals.some((meal) => meal.id === is.mealId);
       return rewritten || before.food.language !== after.food.language || was?.mealId !== is.mealId || was?.portions !== is.portions;
     },
   };
-  const altered = ({ opId, activity, date }) => date >= today && (swapped.has(opId) || Boolean(reworded[activity]?.(date)));
+  const altered = ({ opId, activity, date }) => swapped.has(opId) || Boolean(reworded[activity]?.(date));
+  // Mobility that stays when its gym goes keeps its routine, and only no longer says that it comes after the gym.
+  const { afterGym } = gymWeek(config.activities.gym, before.weekStart);
+  const linesOf = ({ payload }) => payload.description.split("\n");
+  const withoutGym = (operation) => ({ ...operation, payload: { ...operation.payload, description: linesOf(operation).filter((line) => line !== afterGym).join("\n") } });
 
   const known = new Set(base.operations.map((operation) => operation.opId));
   const wanted = new Map(after.operations.filter((operation) => operation.activity !== "shopping").map((operation) => [operation.opId, operation]));
@@ -255,7 +263,12 @@ export function exactWeek({ base, changes, changed: asked, named, canChange, tod
   const operations = [
     ...base.operations
       .filter(({ opId, activity }) => activity !== "shopping" && (has.has(opId) || !had.has(opId)))
-      .map((operation) => (has.has(operation.opId) && altered(operation) ? wanted.get(operation.opId) : operation)),
+      .map((operation) => {
+        if (operation.date < today || !has.has(operation.opId)) return operation;
+        const now = wanted.get(operation.opId);
+        if (altered(operation)) return now;
+        return operation.activity === "stretch" && !linesOf(now).includes(afterGym) ? withoutGym(operation) : operation;
+      }),
     // A task the plan should already have but doesn't was never created; it comes only when the change names it, or the whole rest of the week, or when they ask for what is missing.
     ...[...wanted.values()].filter(({ opId }) => !known.has(opId) && (!had.has(opId) || named.has(opId) || replan || retry)),
     ...groceries.operations,
@@ -278,6 +291,38 @@ export function exactWeek({ base, changes, changed: asked, named, canChange, tod
     tied,
     dropped: groceries.dropped ?? [],
     notes: [...(scope?.notes ?? []), ...(changed.notes ?? []), ...after.notes.filter((note) => !(before.notes ?? []).includes(note))],
+  };
+}
+
+/**
+ * Gym the day before a competition, or the same day, has little leg work, as in
+ * a plan that isn't created yet (assignGymSessions): it trades exercises with
+ * another session, as far as both tasks are still the plan's to change. That
+ * goes for a competition the change tells of, and for any when the rest of the
+ * week is planned again.
+ * @returns `changed` with the sessions as they are then, the days whose
+ *   exercises that changes (`traded`), and a note of it
+ */
+function withLightGym(changed, { base, canChange, today, config, replan }) {
+  const { inputs, moves } = changed;
+  const isNear = (date) => [date, addDays(date, 1)].some((day) => hasCompetition(inputs, day) && (replan || !hasCompetition(base.inputs, day)));
+  const gym = inputs.pins.filter((pin) => pin.activity === "gym");
+  if (!gym.some(({ date }) => isNear(date))) return changed;
+  const known = new Set(base.operations.map((operation) => operation.opId));
+  const idOf = (date) => `gym:${moves.find((move) => move.activity === "gym" && move.to === date)?.from ?? date}`;
+  const isOpen = (date) => date >= today && (!known.has(idOf(date)) || (canChange.has(idOf(date)) && Boolean(base.expected[idOf(date)])));
+  const sessions = assignGymSessions(gym.map(({ date }) => date).sort(), gymWeek(config.activities.gym, inputs.weekStart).sessions, {
+    golfNear: (date) => (isNear(date) ? "competition" : null),
+    kept: new Map(gym.map(({ date, session }) => [date, session])),
+    isFixed: (date) => !isOpen(date),
+  });
+  const traded = gym.filter(({ date, session }) => session && sessions.get(date).name !== session).map(({ date }) => date);
+  const eased = traded.filter(isNear);
+  return {
+    ...changed,
+    traded,
+    inputs: { ...inputs, pins: inputs.pins.map((pin) => (pin.activity === "gym" ? { ...pin, session: sessions.get(pin.date).name } : pin)) },
+    notes: [...(changed.notes ?? []), ...(eased.length > 0 ? [t`Less leg work in the gym on ${weekdayList(eased)}, so close to a competition`] : [])],
   };
 }
 

@@ -111,24 +111,26 @@ describe("gym sessions", () => {
     const [legs, upper] = gym.sessions;
     const before = (dates) => (date) => (dates.includes(date) ? "round" : null);
     // Monday's alternating session would be the leg session; Tuesday is a round.
-    const swapped = assignGymSessions(["2026-09-28", "2026-10-01"], gym.sessions, { golfTomorrow: before(["2026-09-28"]) });
+    const swapped = assignGymSessions(["2026-09-28", "2026-10-01"], gym.sessions, { golfNear: before(["2026-09-28"]) });
     assert.equal(swapped.get("2026-09-28"), upper);
     assert.equal(swapped.get("2026-10-01"), legs);
-    const only = assignGymSessions(["2026-09-29"], gym.sessions, { golfTomorrow: before(["2026-09-29"]) });
+    const only = assignGymSessions(["2026-09-29"], gym.sessions, { golfNear: before(["2026-09-29"]) });
     assert.equal(only.get("2026-09-29"), upper);
-    const free = assignGymSessions(["2026-09-28", "2026-10-01"], gym.sessions, { golfTomorrow: () => null });
+    const free = assignGymSessions(["2026-09-28", "2026-10-01"], gym.sessions, { golfNear: () => null });
     assert.deepEqual([...free.values()], [legs, upper]);
   });
 
-  it("spreads the leg sessions when one goes from the day before golf", () => {
+  /** The sessions of gym days in the programme, Monday to Sunday being 1 to 7, with golf near some of them. */
+  const days = (dates, golf, shown, { isTask = false, kind = "round" } = {}) => {
     const sessions = gymWeek(gym, gym.programme.startsOn).sessions;
     const dayOf = (day) => addDays(gym.programme.startsOn, day - 1);
-    const days = (dates, golf, shown, areTasks) => {
-      const kept = shown && new Map(Object.entries(shown).map(([day, name]) => [dayOf(Number(day)), `Helkropp ${name}`]));
-      const assigned = assignGymSessions(dates.map(dayOf), sessions, { golfTomorrow: (date) => (golf.map(dayOf).includes(date) ? "round" : null), kept, areTasks });
-      return dates.map((day) => assigned.get(dayOf(day)).name.replace("Helkropp ", "")).join(" ");
-    };
-    // Monday to Sunday are 1 to 7. In turn, when no golf is near.
+    const kept = shown && new Map(Object.entries(shown).map(([day, name]) => [dayOf(Number(day)), `Helkropp ${name}`]));
+    const assigned = assignGymSessions(dates.map(dayOf), sessions, { golfNear: (date) => (golf.map(dayOf).includes(date) ? kind : null), kept, isFixed: () => isTask });
+    return dates.map((day) => assigned.get(dayOf(day)).name.replace("Helkropp ", "")).join(" ");
+  };
+
+  it("spreads the leg sessions when one goes from the day before golf", () => {
+    // In turn, when no golf is near.
     assert.equal(days([1, 2, 4, 6], []), "A1 B1 A2 B2");
     // The leg session of the day before a round trades places with the one that keeps it furthest from the other. Sunday is beside Monday.
     assert.equal(days([1, 2, 4, 6], [4]), "A1 B1 B2 A2");
@@ -140,13 +142,29 @@ describe("gym sessions", () => {
     assert.equal(days([1, 5, 6, 7], [1, 2, 3]), "B1 A1 B2 A2");
     // In a week they have seen, only two trade places, and none that is a task.
     assert.equal(days([1, 2, 4, 7], [4], { 1: "A1", 2: "B1", 4: "A2", 7: "B2" }), "A1 A2 B1 B2");
-    assert.equal(days([1, 2, 4, 7], [4], { 1: "A1", 2: "B1", 4: "A2", 7: "B2" }, true), "A1 B1 A2 B2");
+    assert.equal(days([1, 2, 4, 7], [4], { 1: "A1", 2: "B1", 4: "A2", 7: "B2" }, { isTask: true }), "A1 B1 A2 B2");
     // With no day to trade with, it is one the week doesn't have yet.
     assert.equal(days([1], [1]), "B1");
     assert.equal(days([2, 4], [2, 4]), "B1 B2");
     // One more session beside a leg session isn't one too, when the week has neither yet.
     assert.equal(days([2, 3, 5], [], { 2: "A1", 5: "B1" }), "A1 B2 B1");
     assert.equal(days([2, 4, 5], [], { 2: "A1", 5: "B1" }), "A1 A2 B1");
+  });
+
+  it("near a competition, rather has a leg session less than two side by side", () => {
+    const near = { kind: "competition" };
+    // Of two that keep the leg sessions as far apart, the one after the competition gets this one.
+    const week = { 1: "A1", 2: "B1", 4: "A2", 7: "B2" };
+    assert.deepEqual([days([1, 2, 4, 7], [4], week), days([1, 2, 4, 7], [4], week, near)], ["A1 A2 B1 B2", "A1 B1 B2 A2"]);
+    // Tuesday could only have it beside Monday's: the week gets the light session it doesn't have instead.
+    const three = { 1: "A1", 2: "B1", 4: "A2" };
+    assert.deepEqual([days([1, 2, 4], [4], three), days([1, 2, 4], [4], three, near)], ["A1 A2 B1", "A1 B1 B2"]);
+    // So does a leg session the week has twice.
+    const five = { 1: "A1", 2: "B1", 3: "A2", 4: "B2", 7: "A1" };
+    assert.equal(days([1, 2, 3, 4, 7], [7], five, near), "A1 B1 A2 B2 B1");
+    // Nothing changes for one that is light already, or a task that can't change.
+    assert.equal(days([1, 2, 4, 7], [2, 7], week, near), "A1 B1 A2 B2");
+    assert.equal(days([1, 2, 4, 7], [4], week, { ...near, isTask: true }), "A1 B1 A2 B2");
   });
 
   it("in a real week, never puts the leg session before a round and keeps no gym on round days", () => {

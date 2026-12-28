@@ -118,6 +118,7 @@ import {
   describeOpenReconciliation,
   finishUnchanged,
   formatReconciliationProposal,
+  gymInTodoist,
   isReconcilable,
   namedOperations,
   openReconciliations,
@@ -1736,9 +1737,11 @@ async function proposeChanges({ planId, changes, replan = false, retry = false, 
   const golfContext = routines
     ? { today, previousWeek: previousGolfWeek(store.listPlans(), document.weekStart), normalWeekText: routines.normalWeek, unreadable: routines.unreadable, saved: routines.saved }
     : { today };
+  const usual = usualCounts(store.listPlans());
+  const apply = (known) => applyWeeklyPlanChanges(base.inputs, base.plan, changes, { config, food, golfContext, applied: { today, replan, retry, ...known }, usual, now });
   let changed;
   try {
-    changed = applyWeeklyPlanChanges(base.inputs, base.plan, changes, { config, food, golfContext, applied: { today, replan, retry }, usual: usualCounts(store.listPlans()), now });
+    changed = apply();
   } catch (error) {
     if (error instanceof GolfInputError) return clarification(planId, error.problems, context);
     if (error instanceof RecipeInputError) return recipeClarification(planId, error, context);
@@ -1755,7 +1758,10 @@ async function proposeChanges({ planId, changes, replan = false, retry = false, 
   const open = new Set(openTasks.map((task) => String(task.id)));
   const closed = await closedTaskStates(todoist, Object.values(base.expected).map((entry) => entry.taskId).filter((taskId) => !open.has(taskId)));
   const named = namedOperations(changes, document.weekStart);
-  const week = exactWeek({ base, changes, changed, named, canChange: changeableOperations(base, openTasks), today, config, food, replan, retry, openTasks });
+  const canChange = changeableOperations(base, openTasks);
+  // Only now is it known which gym sessions may leave a day the user competes on, and where they can go.
+  changed = apply({ gym: gymInTodoist(base, { canChange, openTasks, closed, today }) });
+  const week = exactWeek({ base, changes, changed, named, canChange, today, config, food, replan, retry, openTasks });
   await resolveConfiguredTarget(week, config, context);
   const planned = planReconciliation({ expected: base.expected, target: week.operations, openTasks, closed, named, moves: week.moves, tied: week.tied, dropped: week.dropped, today });
   const asked = [...(replan ? [t`The rest of the week, planned again`] : []), ...(retry ? [t`The tasks that couldn't be created`] : [])];

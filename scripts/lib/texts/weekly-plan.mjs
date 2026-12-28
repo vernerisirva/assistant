@@ -126,6 +126,20 @@ export default {
     "{0} ligger även på {1}, som du brukar undvika: annars får {2} pass inte plats.",
     "{0} on myös päivinä, joita yleensä vältät ({1}): muuten {2} kertaa ei mahdu.",
   ],
+  "Gym is on {0} too, although you compete then: {1} sessions don't fit otherwise.": [
+    "Gym ligger även på {0}, trots att du tävlar då: annars får {1} pass inte plats.",
+    "Kuntosali on myös päivinä, joina kilpailet ({0}): muuten {1} kertaa ei mahdu.",
+  ],
+  "Only {0} of {1} gym sessions: you compete on {2}, and one day stays free for recovery.": [
+    "Bara {0} av {1} gympass: du tävlar {2}, och en dag hålls fri för återhämtning.",
+    "Salikertoja on vain {0}, vaikka tavoite on {1}: kilpailet ({2}), ja yksi päivä jää vapaaksi palautumiseen.",
+  ],
+  "Only room for {0} of {1} gym sessions, as you compete on {2}.": [
+    "Bara {0} av {1} gympass får plats, eftersom du tävlar {2}.",
+    "Tilaa on vain {0} salikerralle, vaikka tavoite on {1}, koska kilpailet ({2}).",
+  ],
+  "Less leg work in the gym on {0}, so close to a competition": ["Mindre benträning på gymmet {0}, så nära en tävling", "Salilla vähemmän jalkatreeniä ({0}), koska kilpailu on niin lähellä"],
+  "Gym stays on {0}, as you chose that day": ["Gym ligger kvar på {0}, eftersom du valde den dagen", "Kuntosali pysyy ennallaan ({0}), koska valitsit sen päivän"],
   "I couldn't retrieve your Todoist tasks, so I can't safely rule out duplicates. I'll check again before creating anything, and ask you first if that week already has tasks this plan didn't account for.": [
     "Jag kunde inte hämta dina uppgifter i Todoist, så jag kan inte säkert utesluta dubbletter. Jag kontrollerar igen innan något skapas, och frågar dig först om veckan redan har uppgifter som planen inte räknade med.",
     "En saanut haettua Todoist-tehtäviäsi, joten en voi varmasti sulkea pois kaksoiskappaleita. Tarkistan uudelleen ennen kuin luon mitään ja kysyn ensin sinulta, jos viikolla on jo tehtäviä, joita suunnitelma ei ottanut huomioon.",
@@ -355,6 +369,7 @@ export default {
   details: ["detaljer", "tiedot"],
   "date, from {0}": ["datum, från {0}", "päivä, aiemmin {0}"],
   "{0}, now {1}": ["{0}, nu {1}", "{0}, nyt {1}"],
+  "{0}, without “{1}”": ["{0}, utan ”{1}”", "{0}, ilman riviä ”{1}”"],
   "Left as they are:": ["Lämnas som de är:", "Jäävät ennalleen:"],
   "Unchanged: {0} task already fits.": ["Oförändrat: {0} uppgift stämmer redan.", "Ennallaan: {0} tehtävä on jo kunnossa."],
   "Unchanged: {0} tasks already fit.": ["Oförändrat: {0} uppgifter stämmer redan.", "Ennallaan: {0} tehtävää on jo kunnossa."],
