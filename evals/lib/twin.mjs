@@ -207,6 +207,9 @@ function copyRuntime(p, { liveRuntime, plugin }) {
   writeFileSync(join(p.twin, ".openclaw/state/plugins/installs.json"), JSON.stringify({ installRecords: { codex: { ...plugin, installPath } } }));
 }
 
+/** What says how the twin is tried and what is expected of it. It reads its own folder. */
+const UNSEEN = ["evals", "tests/eval-*", "tests/fixtures/eval-*", "docs/operations/evaluation.md"];
+
 /**
  * Makes the twin from a commit of this repository. One that is there already stays: its memory is part of the evaluation.
  * @param models the names of the models, as in the .env of the Hilla in daily use
@@ -215,8 +218,7 @@ function copyRuntime(p, { liveRuntime, plugin }) {
 export function buildTwin(p, { repository, commit, models, liveRuntime, plugin, scriptedModel = false }) {
   if (existsSync(join(p.twin, ".openclaw"))) throw new Error(`There is a twin in ${p.twin} already. Remove it first if you want a new one.`);
   for (const folder of [p.root, p.twin, p.home, p.tmp, p.bin, p.certs, p.private, p.world, p.log]) mkdirSync(folder, { recursive: true, mode: 0o700 });
-  // Not what the twin is expected to do: it reads its own folder.
-  const archive = execFileSync("git", ["-C", repository, "archive", "--format=tar", commit, "--", ".", ":(exclude)evals", ":(exclude)tests/eval-*"], { maxBuffer: 256 * 1024 * 1024 });
+  const archive = execFileSync("git", ["-C", repository, "archive", "--format=tar", commit, "--", ".", ...UNSEEN.map((path) => `:(exclude)${path}`)], { maxBuffer: 256 * 1024 * 1024 });
   execFileSync("/usr/bin/tar", ["-x", "-C", p.twin], { input: archive });
   writeFileSync(join(p.twin, ".env"), `${Object.entries(twinSettings(p, models)).map(([name, value]) => `${name}=${value}`).join("\n")}\n`, { mode: 0o600 });
   copyRuntime(p, { liveRuntime, plugin });

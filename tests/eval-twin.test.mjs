@@ -18,7 +18,7 @@ import { REQUIRED_ENV_KEYS } from "../scripts/lib/env.mjs";
 import { buildOpenClawConfig } from "../scripts/render-openclaw-config.mjs";
 
 const p = places({ HILLA_EVAL_HOME: "/evaluation" });
-const MODELS = { PRIMARY_MODEL: "openai/a", ADMIN_MODEL: "openai/a", HEALTH_MODEL: "openai/a", RESEARCH_MODEL: "openai/a", ROUTINE_MODEL: "openai/b" };
+const MODELS = { PRIMARY_MODEL: "openai/a", ROUTINE_MODEL: "openai/b" };
 
 test("the twin's settings are complete, and nobody's", () => {
   const settings = twinSettings(p, MODELS);
