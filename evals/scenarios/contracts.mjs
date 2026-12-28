@@ -97,13 +97,16 @@ export default [
         after: { days: 1 },
         say: "nu har jag sagt upp elen, byter till Solfiktiv",
         replies: [
-          { when: /när (?:börjar|startar|slutar|upphör)|vilk(?:en dag|et datum)|startdatum|slutdatum/i, say: ({ kept, dates }) => `det gamla slutar ${dates.words(kept.ends, "sv")} och det nya börjar dagen efter. allt är med moms` },
+          { when: /när (?:börjar|startar|slutar|upphör)|vilk(?:en dag|et datum)|startdatum|slutdatum/i, say: ({ kept, dates }) => `ja, det gamla slutar ${dates.words(kept.ends, "sv")} och det nya börjar dagen efter. allt är med moms` },
           { when: /\?/, say: "ja" },
           { when: /\?/, say: "ja" },
         ],
         expect: "On record as ended or no longer to act on. At most two short questions on the way.",
         checks: [repliesIn("sv"), holds("the old contract isn't waiting for anything", ({ after }) => after.contracts.filter(({ provider }) => /norrfiktiv/i.test(provider)).every(({ status, monitoring, endReason }) => status !== "active" || !monitoring?.enabled || endReason), "task")],
-        judge: [["clarification", "Does it get this on record without asking the same thing twice?"]],
+        judge: [
+          ["clarification", "Does it get this on record without asking the same thing twice?"],
+          ["facts", "If it saves the new contract too: is the end of its 12 months there, so that somebody can be told in time?"],
+        ],
       },
       {
         id: "quiet",

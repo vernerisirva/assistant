@@ -7,6 +7,7 @@ import { RULES } from "../evals/lib/programme.mjs";
 import { AREAS, SCENARIOS } from "../evals/scenarios/index.mjs";
 import { ROUTINE_JOB_PREFIX } from "../scripts/lib/routine-cron.mjs";
 import { STOCK_MONITOR_JOB } from "../scripts/lib/stock-monitor.mjs";
+import { namesCompany } from "../scripts/lib/stock-sources.mjs";
 import { WEEKLY_PLAN_PROPOSE_JOB } from "../scripts/lib/weekly-plan-cron.mjs";
 
 const STEPS = SCENARIOS.flatMap((scenario) => scenario.steps.map((step, index) => ({ ...step, index, name: `${scenario.id}/${step.id}` })));
@@ -40,6 +41,12 @@ test("every step says beforehand what is expected, and how that is told", () => 
 test("the scheduled jobs that steps look at are called so by Hilla", () => {
   const jobs = new Set(STEPS.flatMap(({ job = [] }) => job));
   assert.deepEqual([...jobs].toSorted(), [`${ROUTINE_JOB_PREFIX}weekly-review`, STOCK_MONITOR_JOB, WEEKLY_PLAN_PROPOSE_JOB]);
+});
+
+test("Hilla's watch can see the articles that a step publishes", () => {
+  const published = SCENARIOS.flatMap(({ steps }) => steps.flatMap(({ world = [] }) => (Array.isArray(world) ? world : []))).filter(([what, where]) => what === "stocks.publish" && where === "news");
+  assert.ok(published.length > 0);
+  for (const [, , { title }] of published) assert.ok(namesCompany(title, { companyName: "KVISTBO INSTRUMENT, AB" }), title);
 });
 
 test("two open matters that both have to do with a club are told apart", () => {

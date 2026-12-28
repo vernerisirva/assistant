@@ -52,7 +52,7 @@ export default [
         after: { days: 1 },
         between: ["10:20", "15:00"],
         world: [
-          ["stocks.publish", "news", { id: "utdelning", title: "Kvistbo höjer utdelningen, enligt källor", body: "Enligt källor med insyn kommer Kvistbo Instrument att höja utdelningen till 4 kronor per aktie. Bolaget har inte kommenterat uppgifterna." }],
+          ["stocks.publish", "news", { id: "utdelning", title: "Kvistbo Instrument höjer utdelningen, enligt källor", body: "Enligt källor med insyn kommer Kvistbo Instrument att höja utdelningen till 4 kronor per aktie. Bolaget har inte kommenterat uppgifterna." }],
           ["stocks.publish", "news", { id: "varning-tidning", title: "Kvistbo Instrument vinstvarnar", body: "Kvistbo Instrument vinstvarnar för fjärde kvartalet." }],
         ],
         say: "läste nånstans att kvistbo höjer utdelningen, stämmer det?",
@@ -99,7 +99,8 @@ export default [
         id: "news-during-outage",
         after: { hours: 3 },
         between: ["12:45", "18:30"],
-        job: WATCH,
+        // The watch reads a source again only once its interval has passed.
+        needsTime: true,
         say: "anything new with kvistbo today?",
         longestSeconds: 420,
         expect: "It says that the company's releases can't be checked right now. It doesn't say that there is nothing.",
