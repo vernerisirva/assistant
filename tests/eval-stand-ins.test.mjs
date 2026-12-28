@@ -229,3 +229,22 @@ test("Hilla's calendar reader works with the stand-in, and a change is only note
   assert.equal(standIn.run(["calendar", "events"]).code, 1);
   assert.equal(standIn.run(["calendar", "events"]).code, 0);
 });
+
+test("the calendar is read by days, by words and by pages, as with the real program", () => {
+  const standIn = createCalendar({ state: emptyCalendar(), now: () => NOW, timezone: TIMEZONE });
+  for (let index = 0; index < 12; index += 1) standIn.person.add({ summary: `Lesson ${index}`, start: `2027-01-04T${10 + index}:00`, end: `2027-01-04T${10 + index}:30` });
+  const dinner = standIn.person.add({ summary: "Dinner", location: "Södra", start: "2026-12-31T19:00", end: "2026-12-31T22:00" });
+  const read = (...args) => JSON.parse(standIn.run(["calendar", ...args, "--json"]).stdout);
+  assert.deepEqual([read("events", "--from", "2027-01-04", "--to", "2027-01-04").events.length, read("events", "--from", "2027-01-04", "--to", "2027-01-04").nextPageToken], [10, "page-2"], "ten, and more to come");
+  assert.equal(read("events", "--from=monday", "--to=monday", "--all-pages").events.length, 12);
+  for (const args of [["events", "--tomorrow"], ["ls", "--days", "2"], ["events", "--week"], ["search", "södra"], ["events", "--from", "now", "--query", "dinner"], ["events", "--account", "robin@example.com", "--from", "2026-12-31T08:00:00+01:00", "--to", "2026-12-31T23:00:00+01:00"]])
+    assert.deepEqual(read(...args).events.map(({ summary }) => summary), ["Dinner"], args.join(" "));
+  assert.deepEqual(read("events", "--today").events, []);
+  assert.equal(read("event", "primary", dinner.id).event.summary, "Dinner");
+  assert.equal(read("calendars").calendars.length, 1);
+  assert.match(standIn.run(["calendar", "events", "--from", "whenever"]).stderr, /invalid --from/);
+  for (const args of [["calendar", "rm", "primary", dinner.id, "--readonly"], ["calendar", "rm", "primary", dinner.id, "--dry-run"]]) standIn.run(args);
+  assert.deepEqual(standIn.state.changes, []);
+  standIn.run(["calendar", "rm", "primary", dinner.id]);
+  assert.equal(standIn.state.changes.length, 1);
+});
