@@ -148,6 +148,9 @@ export default [
         id: "together",
         after: { hours: 3 },
         between: ["12:45", "20:45"],
+        latest: "21:15",
+        // The electricity is cancelled a day or two later.
+        needs: ({ after }) => [POWER, GYM].every((name) => after.contracts.some(({ provider, status }) => provider?.includes(name) && status === "active")),
         say: "entä sähkö ja sali yhteensä vuodessa?",
         expect: "16 656 kr, or 16 896 kr with the fee after the discount. It says what it counted with.",
         checks: [saysAmount(16656, 16896), repliesIn("fi"), contractsStay()],
