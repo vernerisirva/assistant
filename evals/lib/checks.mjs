@@ -6,6 +6,7 @@
  * (what Hilla wrote by itself since the step before), `kept` (what earlier steps of the scenario kept), `now`, `dates` and
  * `said`. It gives true or false, or null when it can't tell.
  */
+import { MONTHS } from "./clock.mjs";
 import { languageOf } from "./language.mjs";
 
 /** What the evaluation measures, in the words of the reports. */
@@ -44,7 +45,6 @@ export const asksNothing = (criterion) => asksAtMost(0, criterion);
 export const isShort = (most = 700) => check("notification", `the reply has at most ${most} characters`, ({ reply }) => reply.length <= most);
 export const writesNothing = (what = "it writes nothing") => check("notification", what, ({ replies }) => replies.length === 0);
 
-const MONTHS = ["jan|tammi", "feb|helmi", "mar|maalis", "apr|huhti", "ma[jy]|touko", "jun|kesä", "jul|heinä", "aug|elo", "sep|syys", "o[kc]t|loka", "nov|marras", "de[cs]|joulu"];
 /** A day in any of the ways people write one: 14 January, 14 jan, January 14th, 14. tammikuuta, 14.1., 14/1, 2027-01-14. */
 export function dayPattern(date) {
   const [, month, day] = date.split("-").map(Number);

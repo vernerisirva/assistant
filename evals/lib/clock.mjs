@@ -1,6 +1,8 @@
 /** Days and times on the made-up person's clock. */
 export const TIMEZONE = "Europe/Stockholm";
 const DAY_MS = 86_400_000;
+/** How the names of the months begin, in English, Swedish and Finnish. */
+export const MONTHS = ["jan|tammi", "feb|helmi", "mar|maalis", "apr|huhti", "ma[jy]|touko", "jun|kesä", "jul|heinä", "aug|elo", "sep|syys", "o[kc]t|loka", "nov|marras", "de[cs]|joulu"];
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 
 /** Making a format takes far longer than using it. */

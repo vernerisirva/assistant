@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { createCalendar, emptyCalendar } from "../evals/lib/calendar.mjs";
 import { BOT, BOT_TOKEN, USER } from "../evals/lib/places.mjs";
 import { TYPING_MS, createTelegram, emptyChat, plainText } from "../evals/lib/telegram.mjs";
-import { createTodoist, emptyTodoist, readDue } from "../evals/lib/todoist.mjs";
+import { createTodoist, emptyTodoist } from "../evals/lib/todoist.mjs";
+import { readDue, readFilter } from "../evals/lib/todoist-words.mjs";
 import { createCalendar as createRealCalendar } from "../scripts/lib/calendar-conflicts.mjs";
 import { createTodoistClient } from "../scripts/lib/todoist.mjs";
 
@@ -144,6 +145,35 @@ test("Hilla's Todoist client works with the stand-in, and every change is kept",
   assert.deepEqual(state.tasks, []);
 });
 
+test("Todoist's filters are read as Hilla writes them", () => {
+  const task = (content, date, more = {}) => ({ content, description: "", labels: [], priority: 1, project_id: "inbox", due: date ? { date } : null, ...more });
+  const tasks = [
+    task("Book the course", "2026-12-28T18:00:00"),
+    task("Call Pekka", "2026-12-31", { labels: ["phone"], priority: 4 }),
+    task("Pay the rent", "2027-01-02", { project_id: "home", due: { date: "2027-01-02", is_recurring: true } }),
+    task("Sell the old clubs", null, { description: "The irons first" }),
+  ];
+  const found = (query) => tasks.filter(readFilter(query, { today: "2026-12-30", projects: [{ id: "home", name: "Home & garden" }, { id: "inbox", name: "Inbox" }] })).map(({ content }) => content.split(" ").at(-1));
+  for (const [query, ...expected] of [
+    ["overdue | 7 days", "course", "Pekka", "rent"],
+    ["28 Dec", "course"],
+    ["dec 31", "Pekka"],
+    ["2027-01-02", "rent"],
+    ["tomorrow | saturday", "Pekka", "rent"],
+    ["due after: 27 Dec & due before: 2 Jan", "course", "Pekka"],
+    ["due before: today", "course"],
+    ["no date", "clubs"],
+    ["search: irons | search: call", "Pekka", "clubs"],
+    ["!no date & !(overdue | @phone)", "rent"],
+    ["#Inbox & p1", "Pekka"],
+    ["#home*", "rent"],
+    ["recurring", "rent"],
+    ["all", "course", "Pekka", "rent", "clubs"],
+  ])
+    assert.deepEqual(found(query), expected, query);
+  for (const query of ["", "soonish", "today |", "(today", "due before: whenever"]) assert.throws(() => found(query), /incorrect/, query);
+});
+
 test("all tasks are read, also past the first page", async () => {
   const { client, person } = todoist();
   for (let index = 0; index < 230; index += 1) person.add(`Task ${index}`);
@@ -178,7 +208,9 @@ test("due dates in the three languages", () => {
   assert.equal(due("perjantaina klo 9.30").date, "2027-01-01T09:30:00");
   assert.equal(due("imorgon kl 18:00").date, "2026-12-31T18:00:00");
   assert.equal(due("wednesday").date, "2027-01-06", "the day itself is a week away");
-  assert.equal(due("every monday").is_recurring, true);
+  assert.equal(due("5 January at 3pm").date, "2027-01-05T15:00:00");
+  assert.equal(due("23 Dec").date, "2027-12-23", "the next one");
+  assert.deepEqual(["every monday", "every 2 weeks", "every 1st"].map((words) => [due(words).date, due(words).is_recurring]), [["2027-01-04", true], ["2026-12-30", true], ["2027-01-01", true]]);
   assert.throws(() => due("when the snow melts"), /Date is invalid/);
 });
 

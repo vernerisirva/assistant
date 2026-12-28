@@ -202,7 +202,8 @@ async function up({ from = isGoingOn() ? p.suite : repository } = {}) {
   if (!existsSync(join(p.twin, ".openclaw"))) throw new Error("There is no twin yet. Make one with: npm run eval -- build");
   const output = openSync(join(p.log, "supervisor.out"), "a", 0o600);
   spawn(process.execPath, [join(from, "evals/supervisor.mjs")], { cwd: from, detached: true, stdio: ["ignore", output, output] }).unref();
-  for (let tries = 0; tries < 60; tries += 1) {
+  // A new twin fetches the Codex plugin again when it first starts, which takes a minute or two.
+  for (let tries = 0; tries < 240; tries += 1) {
     await wait(1_000);
     const status = await control(p, "status").catch(() => null);
     if (status?.isHealthy) return `It runs (process ${status.pid}).`;
