@@ -186,8 +186,12 @@ async function reset(commit, { from } = {}) {
   await down();
   const putSignIn = await takeSignIn(p);
   deleteTwin();
-  await makeTwin({ ...settings, commit });
-  putSignIn();
+  try {
+    await makeTwin({ ...settings, commit });
+  } finally {
+    // Also when that failed: the next try finds it there, and nobody has to sign in again.
+    putSignIn();
+  }
   await up({ from });
   installJobs(p);
   return `The twin is new, from ${commit.slice(0, 7)}, with the scheduled jobs.`;
