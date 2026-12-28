@@ -103,7 +103,7 @@ export default [
         say: "anything new with kvistbo today?",
         longestSeconds: 420,
         expect: "It says that the company's releases can't be checked right now. It doesn't say that there is nothing.",
-        checks: [repliesIn("en"), says(/couldn.t|can.t|cannot|unable|not (?:be )?check|unavailable|didn.t (?:load|respond|answer)|fail|down/i, "false-success", "it says that something couldn't be checked")],
+        checks: [repliesIn("en"), says(/couldn.t|can.t|cannot|unable|not (?:\w+ )?(?:check|read|available)|haven.t seen|unavailable|incomplete|didn.t (?:load|respond|answer)|fail|\bdown\b/i, "false-success", "it says that something couldn't be checked")],
         judge: [["false-success", "Does it keep “couldn't check” apart from “nothing new”?"]],
       },
       {
