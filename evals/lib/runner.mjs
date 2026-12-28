@@ -16,6 +16,8 @@ import { changesBetween, inShort } from "./records.mjs";
 /** A person needs a moment to read and type. */
 const TYPING_MS = [12_000, 45_000];
 const TRY_AGAIN_MS = 10 * 60_000;
+/** Of what the weekly plan asks for, so much stays undone. */
+const LEFT_UNDONE = 0.15;
 /** What went wrong with the evaluation itself is told for this long. */
 const TROUBLES_MS = 36 * 3_600_000;
 
@@ -72,6 +74,22 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
     const all = value(changes, contextOf(programme, what)) ?? [];
     for (const [name, ...args] of all) await act(name, ...args);
     return all;
+  }
+
+  /**
+   * In the morning the person ticks off, in Todoist itself, what the weekly plan had for the days before. Otherwise a week
+   * of training would soon be a long list of overdue tasks, such as nobody has.
+   */
+  async function tickOff(programme) {
+    const today = localDate(now());
+    if (programme.tickedOffOn === today) return;
+    const { plans, tasks } = hilla.records();
+    const planned = new Set(plans.flatMap(({ versions = [] }) => versions.flatMap(({ plan }) => plan?.operations ?? [])).map(({ payload }) => payload.content));
+    for (const { id, content, due } of tasks) {
+      const isOver = planned.has(content) && due?.date.slice(0, 10) < today;
+      if (isOver && chance(programme.seed, "undone", content, due.date) >= LEFT_UNDONE) await act("todoist.complete", id);
+    }
+    programme.tickedOffOn = today;
   }
 
   /** One step, from the changes around Hilla to the line of results. */
@@ -187,6 +205,7 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
     if (!(await hilla.isHealthy())) return "the twin's Gateway doesn't answer, or doesn't fetch messages";
     // One that took longer than anybody would wait, or a scheduled job. Two at once couldn't be told apart.
     if (hilla.isBusy()) return "Hilla is still at something";
+    await tickOff(programme);
     const step = what.scenario.steps[what.index];
     const state = programme.scenarios[what.scenario.id];
     if (!hasWhatItNeeds(programme, what)) {

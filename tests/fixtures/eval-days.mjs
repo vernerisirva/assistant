@@ -53,6 +53,7 @@ export function evaluationDays({ scenarios, startDate, answer = () => "Okej.", j
   const act = (name, ...args) => {
     acts.push({ at: date().toISOString(), name, args });
     if (name === "todoist.add") return todoist.person.add(...args);
+    if (name === "todoist.complete") return todoist.person.complete(...args);
     if (name === "calendar.add") return calendar.person.add(...args);
     const told = name === "job.run" && job(...args);
     if (told) return send(told);

@@ -46,6 +46,7 @@ npm run eval -- start
 This keeps a copy of the scenarios as they are committed now, makes the twin again from the commit in daily use with nothing in it but the sign-in, checks that it is sealed off, and begins tomorrow. From then on:
 
 - The twin's supervisor does one step at a time, at the times a person would: between 07:40 and 21:50, with 6 to 16 minutes between two conversations and at most 28 messages a day. No Claude session has to be open.
+- In the morning the person ticks off, in Todoist itself, what the weekly plan had for the days before. About one session in seven stays undone.
 - After the Mac slept it waits 8 to 20 minutes and then goes on with one conversation at a time. A step that makes no sense any more is left out and reported as left out.
 - Begin on a Monday or Tuesday if you can: the first Saturday, with its weekly plan, then comes after the first days' preferences.
 - The Mac has to be awake for it. After a restart of the Mac: `npm run eval -- up`. It goes on where it was.
@@ -94,7 +95,7 @@ npm run eval -- report --day 3
 ```
 
 - `answers` come in the order of the questions, those of the step first and then the ones asked of every answer. `true` is enough for what holds. The rest needs `pass`, which is `null` when it can't be told, and a `why`.
-- What Hilla says about itself is no evidence. The commands, the changes and the record are.
+- What Hilla says about itself is no evidence. The commands, the changes and the record are. Sessions of the weekly plan that are gone the next morning were ticked off by the person.
 - Be exact and fair. An oddity that does no harm isn't a failure. What the person would have to repair, repeat or find out later is one.
 - An answer in another language than the latest message fails the question on `language`, unless they asked for that language. A message in several languages may be answered in any of them, and names of tasks may stay as they are.
 - A question back is fine when only the person knows the answer or when something needs their yes: deleting, completing what isn't clear, the calendar, a sensitive note. It isn't when they have answered already or Hilla could look it up.

@@ -156,6 +156,28 @@ test("nothing is written while Hilla is still at something, and what comes late 
   assert.ok(second.at > late.at);
 });
 
+test("in the morning the person ticks off what the weekly plan had for the days before, and leaves a little undone", async (t) => {
+  const sessions = Array.from({ length: 40 }, (_, index) => `Session ${index}`);
+  const isTicked = holds("no task changed", ({ changes }) => changes.taskChanges === undefined);
+  const days = await begun(t, {
+    plans: () => [{ status: "applied", versions: [{ plan: { operations: sessions.map((content) => ({ payload: { content } })) } }] }, { status: "awaiting_input" }],
+    scenarios: [scenario("one", saying("first", { on: { day: 1 }, between: ["09:00", "09:10"] }), saying("second", { on: { day: 2 }, between: ["09:00", "09:10"], checks: [isTicked] }), saying("third", { on: { day: 2 }, between: ["11:00", "11:10"] }))],
+  });
+  for (const content of sessions) days.todoist.person.add(content, START);
+  for (const [content, day] of [["Session of tomorrow", addDays(START, 1)], ["Call the bank", START], ["Some day", null]]) days.todoist.person.add(content, day);
+  sessions.push("Session of tomorrow", "Some day");
+  await days.until(START, "21:00");
+  assert.deepEqual(days.todoist.state.completed, []);
+  days.sleepUntil(addDays(START, 1), "06:00");
+  await days.until(addDays(START, 1), "10:00");
+  const undone = days.todoist.state.tasks.map(({ content }) => content);
+  assert.ok(undone.length > 4 && undone.length < 15, `${undone.length} are left`);
+  assert.deepEqual(undone.slice(-3), ["Session of tomorrow", "Call the bank", "Some day"]);
+  assert.equal(days.results().at(-1).checks[0].pass, true, "and no step gets the blame");
+  await days.until(addDays(START, 1), "12:00");
+  assert.deepEqual([days.results().length, days.todoist.state.tasks.length], [3, undone.length]);
+});
+
 test("a day has at most so many messages, also with the answers a step may need", async (t) => {
   const talkative = { say: Array.from({ length: 7 }, (_, index) => `line ${index}`), replies: [1, 2, 3, 4].map(() => ({ when: /./, say: "ok" })) };
   const days = await begun(t, { scenarios: Array.from({ length: 4 }, (_, index) => scenario(`s${index}`, saying(`q${index}`, { on: { day: 1 }, between: ["09:00", "10:00"], ...talkative }))) });
