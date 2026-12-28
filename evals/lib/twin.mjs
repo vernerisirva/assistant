@@ -211,7 +211,10 @@ function copyRuntime(p, { liveRuntime, plugin }) {
 }
 
 /** What says how the twin is tried and what is expected of it. It reads its own folder. */
-const UNSEEN = ["evals", "tests/eval-*", "tests/fixtures/eval-*", "docs/operations/evaluation.md"];
+export const UNSEEN = ["evals", "tests/eval-*", "tests/fixtures/eval-*", "docs/operations/evaluation.md"].map((path) => `:(exclude)${path}`);
+/** The files that point to it elsewhere, each in lines of their own. */
+export const MENTIONING = ["README.md", "package.json", "config/command-policy.json", "docs/architecture/project-structure.md"];
+export const withoutMentions = (text) => text.replace(/^.*(?:\bevals\/|operations\/evaluation\.md|"eval",).*\n/gm, "");
 
 /**
  * Makes the twin from a commit of this repository. One that is there already stays: its memory is part of the evaluation.
@@ -221,8 +224,9 @@ const UNSEEN = ["evals", "tests/eval-*", "tests/fixtures/eval-*", "docs/operatio
 export function buildTwin(p, { repository, commit, models, liveRuntime, plugin, scriptedModel = false }) {
   if (existsSync(join(p.twin, ".openclaw"))) throw new Error(`There is a twin in ${p.twin} already. Remove it first if you want a new one.`);
   for (const folder of [p.root, p.twin, p.home, p.tmp, p.bin, p.certs, p.private, p.world, p.log]) mkdirSync(folder, { recursive: true, mode: 0o700 });
-  const archive = execFileSync("git", ["-C", repository, "archive", "--format=tar", commit, "--", ".", ...UNSEEN.map((path) => `:(exclude)${path}`)], { maxBuffer: 256 * 1024 * 1024 });
+  const archive = execFileSync("git", ["-C", repository, "archive", "--format=tar", commit, "--", ".", ...UNSEEN], { maxBuffer: 256 * 1024 * 1024 });
   execFileSync("/usr/bin/tar", ["-x", "-C", p.twin], { input: archive });
+  for (const file of MENTIONING.map((name) => join(p.twin, name))) writeFileSync(file, withoutMentions(readFileSync(file, "utf8")));
   writeFileSync(join(p.twin, ".env"), `${Object.entries(twinSettings(p, models)).map(([name, value]) => `${name}=${value}`).join("\n")}\n`, { mode: 0o600 });
   copyRuntime(p, { liveRuntime, plugin });
   const access = join(p.twin, "config/agent-access.json");

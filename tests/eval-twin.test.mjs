@@ -12,7 +12,7 @@ import { addLine, readLines, readState, writeState } from "../evals/lib/files.mj
 import { createOutbound, isPrivate, verdict } from "../evals/lib/outbound.mjs";
 import { LIVE_PORT, PORTS, places, portsFrom } from "../evals/lib/places.mjs";
 import { sandboxProfile } from "../evals/lib/sandbox.mjs";
-import { forTwin, twinEnv, twinSettings, withoutConnectedServices } from "../evals/lib/twin.mjs";
+import { MENTIONING, UNSEEN, forTwin, twinEnv, twinSettings, withoutConnectedServices, withoutMentions } from "../evals/lib/twin.mjs";
 import { loadAgentAccess, serviceArgs } from "../scripts/lib/agent-access.mjs";
 import { REQUIRED_ENV_KEYS } from "../scripts/lib/env.mjs";
 import { buildOpenClawConfig } from "../scripts/render-openclaw-config.mjs";
@@ -41,6 +41,18 @@ test("the twin differs from the Hilla in daily use only in what keeps it apart",
   const { gateway: ____, ...asRendered } = structuredClone(rendered);
   assert.deepEqual(rest, asRendered);
   assert.equal(forTwin(rendered, { p, token: "secret", scriptedModel: true }).plugins.entries.codex.config.appServer.args.at(-1), `openai_base_url="http://127.0.0.1:${PORTS.model}/v1"`);
+});
+
+test("the twin's copy of the repository doesn't say that it is being tried", () => {
+  const mention = /\bevals\/|operations\/evaluation\.md|"eval"/;
+  const files = execFileSync("git", ["grep", "-l", "-E", mention.source.replaceAll("\\b", "").replaceAll("\\/", "/"), "--", ".", ...UNSEEN], { encoding: "utf8" }).trim().split("\n");
+  assert.deepEqual(files.sort(), [...MENTIONING].sort(), "a new mention needs a place in this list");
+  for (const file of MENTIONING) {
+    const [before, after] = [readFileSync(file, "utf8"), withoutMentions(readFileSync(file, "utf8"))];
+    assert.doesNotMatch(after, mention, file);
+    assert.equal(before.split("\n").length - after.split("\n").length, 1, file);
+    if (file.endsWith(".json")) JSON.parse(after);
+  }
 });
 
 test("a second twin can have ports of its own, but never those of the Hilla in daily use", () => {
