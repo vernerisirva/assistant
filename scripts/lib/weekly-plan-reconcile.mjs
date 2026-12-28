@@ -204,7 +204,10 @@ export function changeableOperations({ operations, expected }, openTasks) {
  * @param named the operations the change names by day (namedOperations): a task
  *   the user removed comes back for these, or when the change alters it
  * @param moves the sessions that go to another day, as `{ from, to, needs }`
- *   operation ids; one with `needs` only makes room for that move
+ *   operation ids; one with `needs` only makes room for that move, or goes
+ *   along with it (`along`), as mobility does with the gym
+ * @param tied by operation id, the one without which this one leaves its day: it
+ *   stays where that has to stay
  * @param dropped tasks of a day that has passed which nothing needs any more
  * @param today nothing before this local date is added, changed or removed,
  *   except that a session missed before it may be moved, and a dropped one
@@ -213,7 +216,7 @@ export function changeableOperations({ operations, expected }, openTasks) {
  *   also when `leftAlone` lists that task for another reason; `gone` the plan's
  *   tasks the user removed that the wanted week doesn't have, or has afresh
  */
-export function planReconciliation({ expected, target, openTasks, closed = new Map(), named = new Set(), moves = [], dropped = [], today }) {
+export function planReconciliation({ expected, target, openTasks, closed = new Map(), named = new Set(), moves = [], tied = new Map(), dropped = [], today }) {
   const open = byId(openTasks);
   const parents = parentsOf(open.values());
   const targetIds = new Set(target.map((operation) => operation.opId));
@@ -249,8 +252,11 @@ export function planReconciliation({ expected, target, openTasks, closed = new M
     const task = before ? open.get(before.taskId) : null;
     if (reason) note({ opId: move.from, date: splitOpId(move.from)[1], title: before.content }, reason, task);
     else if (task) moving.set(move.to, { ...move, task });
-    else added.add(move.to);
+    // What only goes along isn't made again once the user removed it.
+    else if (!before || !move.along) added.add(move.to);
   }
+  // One that would only go along to a day that has a task like it doesn't move: its own day keeps it if it still wants one, and loses it otherwise.
+  const staying = new Set();
   // The plan's own grocery lists don't stand in each other's way: one more only holds what the others don't.
   const lists = new Set(Object.entries(expected).filter(([opId]) => splitOpId(opId)[0] === "shopping").map(([, before]) => before.taskId));
   for (let checked = false; !checked; ) {
@@ -261,17 +267,20 @@ export function planReconciliation({ expected, target, openTasks, closed = new M
       const operation = operationAt.get(to);
       const there = roomless ? null : standingOn(operation, open, { leaving: operation.activity === "shopping" ? lists : leaving });
       if (!roomless && !there) continue;
-      if (there) note({ opId: move.from }, there.unreadable ? "unreadable" : "occupied", move.task);
+      if (there && !there.unreadable && move.along) staying.add(move.from);
+      else if (there) note({ opId: move.from }, there.unreadable ? "unreadable" : "occupied", move.task);
       moving.delete(to);
       checked = false;
       break;
     }
   }
+  for (const move of moves) if (move.along && !moving.has(move.needs) && !added.has(move.needs)) added.delete(move.to);
   for (const [to, move] of moving) {
     changes.push({ ...update(operationAt.get(to), move.task.id, move.task, move.from), ...(today && dueDate(move.task) < today ? { overdue: true } : {}) });
   }
 
-  const arrivals = new Set(moves.map((move) => move.to));
+  const actual = moves.filter((move) => !staying.has(move.from));
+  const arrivals = new Set(actual.map((move) => move.to));
   const left = new Set([...moving.values()].map((move) => move.from));
   for (const operation of [...target].sort(byDate)) {
     if (today && operation.date < today) continue;
@@ -297,15 +306,16 @@ export function planReconciliation({ expected, target, openTasks, closed = new M
   // Tasks the plan made that the wanted week no longer has: replaced or
   // removed, unless they changed since, which leaves them to the user.
   const obsolete = [];
-  const departures = new Set(moves.map((move) => move.from));
+  const departures = new Set(actual.map((move) => move.from));
   for (const [opId, before] of Object.entries(expected)) {
     const [activity, date] = splitOpId(opId);
     if (targetIds.has(opId) || departures.has(opId) || (today && date < today && !dropped.includes(opId))) continue;
     const task = open.get(before.taskId);
     if (!task) continue;
     const reason = heldBack(before);
+    const leaver = expected[tied.get(opId)];
     if (reason) note({ opId, date, title: task.content }, reason, task);
-    else obsolete.push({ opId, activity, date, taskId: before.taskId, task });
+    else if (!leaver || !heldBack(leaver)) obsolete.push({ opId, activity, date, taskId: before.taskId, task });
   }
 
   const claimed = new Set([...changes.map((change) => change.taskId), ...obsolete.map((entry) => entry.taskId)]);

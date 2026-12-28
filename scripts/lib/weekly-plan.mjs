@@ -16,7 +16,7 @@
 import { createHash } from "node:crypto";
 import { isTheirs } from "./todoist-own.mjs";
 import { YES_TO, isPlainYes } from "./approval-language.mjs";
-import { changeUsual, datesOff, daysBack, nameDaysOff, readDaysOff, roomIn } from "./days-off.mjs";
+import { ON_GYM_DAYS, changeUsual, datesOff, daysBack, nameDaysOff, readDaysOff, requireOnGymDays, roomIn } from "./days-off.mjs";
 import { buildTodoistCreatePlan } from "./todoist-create.mjs";
 import { localDateInTimeZone } from "./routine-skips.mjs";
 import { isFood, namesOfIngredient, namesOfMeal } from "./food-words.mjs";
@@ -39,7 +39,7 @@ import {
   shoppingTask,
   termMatches,
 } from "./recipes.mjs";
-import { assignGymSessions, assignSessions, gymTask, stretchTask } from "./workouts.mjs";
+import { assignGymSessions, assignSessions, gymTask, gymWeek, stretchTask } from "./workouts.mjs";
 import {
   GOLF_ROLES_WITH_TASKS,
   GolfInputError,
@@ -158,7 +158,8 @@ export function formatLocalDateTime(iso, timezone = WEEKLY_PLAN_TIMEZONE) {
  * agent when it supplied them, then from the user's usual counts, then from
  * config, so a normal week needs no questions at all. The usual counts are kept
  * beside them (`usual`), so what one week gets never becomes the next week's
- * start. The golf week is not part of
+ * start. `stretchOnGymDays` says that this week's mobility goes with its gym:
+ * one on each gym day, and none elsewhere. The golf week is not part of
  * these inputs: it comes from the user's own answers (golf-week.mjs), and
  * `golf` stays null until they are complete. A saved practice focus passed as
  * golfPracticeFocus is not that week's focus, so it is accepted and ignored.
@@ -166,7 +167,7 @@ export function formatLocalDateTime(iso, timezone = WEEKLY_PLAN_TIMEZONE) {
  * @param food the food config, needed to give dishes the user added their
  *   own cooking sessions; the foods in its `limits.avoided`, from the user's
  *   memories, are left out as if they had said so for this week
- * @param usual the user's usual counts, `{ targets, since }` (usualCounts)
+ * @param usual the user's usual week, `{ targets, daysOff?, stretchOnGymDays?, since }` (usualCounts)
  * @param language the recipe language when the input names none: a saved
  *   preference, else the food config's default
  * @param asked the user asked for this plan in chat, so the counts and dishes
@@ -193,20 +194,33 @@ export function buildInitialPlanInputs(rawInput = {}, { config, food: foodConfig
     TARGET_KEYS.map((key) => [key, requireTargetCount(usual?.targets[key] ?? config.defaultTargets[key] ?? 0, key, config)]),
   );
   const targets = { ...usualTargets };
+  const isOnGymDays = (key) => key === "stretch" && input.targets?.stretch === ON_GYM_DAYS;
   for (const [key, value] of Object.entries(input.targets ?? {})) {
-    if (LEGACY_GOLF_TARGETS.includes(key)) continue;
+    if (LEGACY_GOLF_TARGETS.includes(key) || isOnGymDays(key)) continue;
     // Unless the user asked for it, a number leaves out the days they never want the activity on.
     targets[requireTargetKey(key)] = Math.min(requireTargetCount(value, key, config), asked ? Infinity : roomIn(usual?.daysOff, key));
   }
   normalizeTextList(input.golfPracticeFocus, "golfPracticeFocus", { max: 5 });
+  const preferences = normalizePreferences(input.preferences ?? {}, start, config);
+  // Mobility that goes with the gym, from now on or this week, has no days or number of its own, whatever the scheduled job makes of a memory, unless the user asked for another number.
+  const goesWithGym = Boolean(usual?.stretchOnGymDays);
+  if (goesWithGym || isOnGymDays("stretch")) preferences.stretch = { preferredDays: [], avoidDays: [] };
+  const stretchOnGymDays = isOnGymDays("stretch") || (goesWithGym && !(asked && input.targets?.stretch !== undefined && targets.stretch !== targets.gym));
+  if (stretchOnGymDays) targets.stretch = targets.gym;
 
   const inputs = {
     weekStart: start,
     targets,
-    usual: { targets: usualTargets, ...(usual?.daysOff ? { daysOff: structuredClone(usual.daysOff) } : {}), since: usual?.since ?? null },
+    usual: {
+      targets: usualTargets,
+      ...(usual?.daysOff ? { daysOff: structuredClone(usual.daysOff) } : {}),
+      ...(goesWithGym ? { stretchOnGymDays: true } : {}),
+      since: usual?.since ?? null,
+    },
+    ...(stretchOnGymDays ? { stretchOnGymDays } : {}),
     days: normalizeDayLoads(input.days ?? {}, start),
     skipDays: [],
-    preferences: withDaysOff(normalizePreferences(input.preferences ?? {}, start, config), usual?.daysOff, start),
+    preferences: withDaysOff(preferences, usual?.daysOff, start),
     pins: [],
     existing: normalizeExistingTasks(input.existingTasks ?? [], start),
     food: normalizeFoodInput(input.food ?? {}, { language: language ?? defaultLanguage(foodConfig), avoided: foodConfig?.limits?.avoided }),
@@ -214,7 +228,10 @@ export function buildInitialPlanInputs(rawInput = {}, { config, food: foodConfig
     question: normalizeOptionalText(input.question, "question", 280),
     notes: normalizeTextList(input.notes, "notes", { max: 5 }),
   };
-  if (asked) setOptional(inputs, "askedCounts", TARGET_KEYS.filter((key) => input.targets?.[key] !== undefined));
+  if (asked) {
+    setOptional(inputs, "askedCounts", TARGET_KEYS.filter((key) => input.targets?.[key] !== undefined && !isOnGymDays(key)));
+    setOptional(inputs, "daysNamed", TARGET_KEYS.filter(isOnGymDays));
+  }
   if (foodConfig) {
     const known = [...foodConfig.weeklyMealPlan.meals, ...inputs.food.customMeals, ...inputs.food.addedMeals.filter((meal) => typeof meal === "object")];
     const resolve = (ref) => {
@@ -477,7 +494,7 @@ export function buildWeeklyPlan(inputs, { config, food: foodConfig, today = null
   return {
     weekStart: inputs.weekStart,
     weekEnd: dates[6],
-    targets: { ...inputs.targets },
+    targets: { ...inputs.targets, ...(inputs.stretchOnGymDays ? { stretch: [...inputs.existing, ...placements].filter((entry) => entry.activity === "stretch").length } : {}) },
     ...(golf ? { golf } : {}),
     placements,
     schedule,
@@ -525,8 +542,22 @@ function schedulePlacements({ dates, inputs, notes, golfDays, today, newFrom, me
     placements.push({ activity, date, ...(explicit ? { explicit: true } : {}), ...(mealId ? { mealId } : {}), ...(session ? { session } : {}) });
   };
   const keepsDish = (pin) => Number(menu.keeps(pin));
+  // Mobility that goes with the gym is on every day that has gym, the user's own session too, and nowhere else but where
+  // they put it themselves. What is a task already stays: a change takes away what no longer belongs there.
+  const placeOnGymDays = () => {
+    for (const date of dates) {
+      const pin = inputs.pins.find((entry) => entry.activity === "stretch" && entry.date === date);
+      const task = Boolean(newFrom && pin);
+      if (!task && !pin?.explicit && !occupancy.get(date).has("gym")) continue;
+      if (!blocked("stretch", date, { explicit: pin?.explicit, task })) place("stretch", date, pin?.explicit, { session: pin?.session });
+    }
+  };
 
   for (const activity of PLACEMENT_ORDER) {
+    if (activity === "stretch" && inputs.stretchOnGymDays) {
+      placeOnGymDays();
+      continue;
+    }
     const target = inputs.targets[activity];
     const existingCount = inputs.existing.filter((entry) => entry.activity === activity).length;
     let need = Math.max(0, target - existingCount);
@@ -593,14 +624,18 @@ function schedulePlacements({ dates, inputs, notes, golfDays, today, newFrom, me
 const isSkipped = (inputs, activity, date) => inputs.skipDays.includes(date) || (inputs.skipped?.[activity]?.includes(date) ?? false);
 const isAvoided = (inputs, activity, date) => inputs.preferences[activity]?.avoidDays.includes(date) ?? false;
 
+/** Whether the whole day is off this week: the user skips it, or isn't available. */
+const isDayOff = (inputs, date) => inputs.skipDays.includes(date) || inputs.days[date]?.load === "unavailable";
+/** Whether they don't want this one activity on a day: they skip it there, or usually avoid it and asked for no number of it. */
+const isUnwanted = (inputs, activity, date) => (inputs.skipped?.[activity]?.includes(date) ?? false) || (isAvoided(inputs, activity, date) && !inputs.askedCounts?.includes(activity));
+
 /**
  * Whether the planner puts nothing of an activity on a day: the user skips it,
  * isn't available or usually avoids it. A number of sessions they asked for
  * comes before what they usually avoid: then such a day is only the last
  * choice (placementCost). What they put on a day themselves always stands.
  */
-export const keepsOff = (inputs, activity, date) =>
-  isSkipped(inputs, activity, date) || inputs.days[date]?.load === "unavailable" || (isAvoided(inputs, activity, date) && !inputs.askedCounts?.includes(activity));
+export const keepsOff = (inputs, activity, date) => isDayOff(inputs, date) || isUnwanted(inputs, activity, date);
 
 /**
  * How well a session fits a day, lower is better.
@@ -1007,8 +1042,13 @@ function buildOperations({ inputs, config, placements, golf, golfDays, recipes, 
   const golfTomorrow = (date) => golfEventOn(addDays(date, 1), { golfDays, inputs });
   const daysOf = (activity) => placements.filter((entry) => entry.activity === activity).map((entry) => entry.date);
   const keptOf = (activity) => new Map(placements.filter((entry) => entry.activity === activity && entry.session).map((entry) => [entry.date, entry.session]));
-  const gymSessions = assignGymSessions(daysOf("gym"), activities.gym.sessions, { golfTomorrow, kept: keptOf("gym"), areTasks });
-  const routines = assignSessions(daysOf("stretch"), activities.stretch.routines, keptOf("stretch"));
+  const gym = gymWeek(activities.gym, inputs.weekStart);
+  const gymSessions = assignGymSessions(daysOf("gym"), gym.sessions, { golfTomorrow, kept: keptOf("gym"), areTasks });
+  // A session has a mobility routine that goes with it; a task keeps the one it has.
+  const nameOf = (id) => activities.stretch.routines.find((routine) => routine.id === id)?.name;
+  const paired = [...gymSessions].filter(([, session]) => session.mobility).map(([date, session]) => [date, nameOf(session.mobility)]);
+  const routines = assignSessions(daysOf("stretch"), activities.stretch.routines, new Map(areTasks ? [...paired, ...keptOf("stretch")] : [...keptOf("stretch"), ...paired]));
+  const hasGym = (date) => gymSessions.has(date) || inputs.existing.some((entry) => entry.activity === "gym" && entry.date === date);
 
   const add = (activity, date, content, description) => {
     const plan = buildTodoistCreatePlan({ content, description, dueString: date });
@@ -1037,12 +1077,12 @@ function buildOperations({ inputs, config, placements, golf, golfDays, recipes, 
     const { activity, date } = entry;
     switch (activity) {
       case "gym": {
-        const task = gymTask(gymSessions.get(date), activities.gym, { weekdayIndex: weekdayIndex(date), beforeGolf: golfTomorrow(date) });
+        const task = gymTask(gymSessions.get(date), gym, { weekdayIndex: weekdayIndex(date), beforeGolf: golfTomorrow(date) });
         add(activity, date, task.content, task.description);
         break;
       }
       case "stretch": {
-        const task = stretchTask(routines.get(date), activities.stretch, { weekdayIndex: weekdayIndex(date) });
+        const task = stretchTask(routines.get(date), activities.stretch, { weekdayIndex: weekdayIndex(date), when: hasGym(date) ? gym.afterGym : null });
         add(activity, date, task.content, task.description);
         break;
       }
@@ -1120,6 +1160,12 @@ const GOLF_CHANGE_HINT =
  * stay (`{ day, except }`): the plan's sessions go to other days, and what the
  * user puts on such a day afterwards stands there by itself.
  *
+ * In a week where mobility goes with the gym (`stretchOnGymDays`), a gym
+ * session takes the mobility of its day along when it moves, also to a day
+ * that is off, and out of the week when it goes. What the user says of mobility
+ * itself comes first: a session of it stays where they put it, and a number or
+ * days of its own end this for the week, unless they come to the same.
+ *
  * In a plan whose tasks exist (`applied`), only what the change is about
  * moves. The days before `applied.today` are over: what they had stays and
  * counts, so nothing missed is caught up, and a change can't put anything
@@ -1131,9 +1177,10 @@ const GOLF_CHANGE_HINT =
  * @param golfContext `{ today, previousWeek, normalWeekText }` for golf changes
  * @param usual the user's usual counts as last kept (usualCounts); `now` dates a change to them
  * @param applied `{ today, replan, retry }` when the plan's tasks already exist
- * @returns `{ inputs, summary, note, moves, golfLeftOut, usualStays }`: the changed inputs,
+ * @returns `{ inputs, summary, note, moves, named, golfLeftOut, usualStays }`: the changed inputs,
  *   what changed in the user's terms, each session that goes to another day,
- *   and the days "golf only on …" leaves out
+ *   those this change puts or keeps on a day (`gym:2026-09-29`), and the days
+ *   "golf only on …" leaves out
  * @throws GolfInputError when a golf change cannot be traced to the user's words
  * @throws RecipeInputError when a recipe the user supplied is incomplete
  */
@@ -1175,20 +1222,27 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
   const noLongerSkipped = (activity, dates) => {
     if (inputs.skipped?.[activity]) inputs.skipped[activity] = inputs.skipped[activity].filter((date) => !dates.includes(date));
   };
-  // A change to an applied plan starts from the sessions the plan has: "gym 3 times" counts them, and none is added to make up a number.
-  if (applied) for (const key of TARGET_KEYS) inputs.targets[key] = existingOf(key) + settledOf(key) + pins.filter((pin) => pin.activity === key).length;
+  // A change to an applied plan starts from the sessions the plan has: "gym 3 times" counts them, and none is added to make up a number. Mobility that goes with the gym has as many as were placed.
+  for (const key of TARGET_KEYS) {
+    if (applied || (key === "stretch" && inputs.stretchOnGymDays)) inputs.targets[key] = existingOf(key) + settledOf(key) + pins.filter((pin) => pin.activity === key).length;
+  }
   const isSaidOfWeek = (activity) => changes.targets?.[activity] !== undefined || changes.activityDays?.[activity] !== undefined;
   const ofOpenWeek = applied ? [] : Object.entries({ ...lasting, ...unclear }).filter(([activity]) => !isSaidOfWeek(activity));
   const targets = { ...changes.targets, ...Object.fromEntries(ofOpenWeek) };
   const counted = new Set([...Object.keys(targets), ...Object.keys(changes.activityDays ?? {})]);
   // The newest word wins: a day that is off loses what the user had put there too, except what this same change puts there or says stays.
   const comingNow = new Set();
+  const clearedNow = new Set();
   const offWithDay = [];
   const golfOn = (date) => previousPlan.golf?.days.find((day) => day.date === date && [...GOLF_ROLES_WITH_TASKS, "existing"].includes(day.role));
   const clearDay = (date, line, except = []) => {
+    clearedNow.add(date);
     const there = pins.filter((pin) => pin.date === date);
     const stays = there.filter((pin) => comingNow.has(pin) || except.includes(pin.activity));
-    for (const pin of stays) pin.explicit = true;
+    for (const pin of stays) {
+      pin.explicit = true;
+      comingNow.add(pin);
+    }
     pins = pins.filter((pin) => pin.date !== date || stays.includes(pin));
     if (applied && !applied.replan) for (const pin of there) if (!stays.includes(pin) && !counted.has(pin.activity)) inputs.targets[pin.activity] -= 1;
     const golfStays = Boolean(inputs.golf) && except.includes("golf") && golfOn(date);
@@ -1197,7 +1251,7 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     const kept = [...(golfStays ? ["golf"] : []), ...stays.map((pin) => SCHEDULE_LABELS[pin.activity].toLowerCase())];
     summary.push(kept.length > 0 ? t`${line} except ${kept.join(" and ")}` : line);
   };
-  const isOff = (date) => inputs.skipDays.includes(date) || inputs.days[date]?.load === "unavailable";
+  const isOff = (date) => isDayOff(inputs, date);
   // A day that is back has its round or lesson again, unless its golf was off by itself. In an applied plan nothing comes back by itself.
   const reopenDay = (date) => {
     if (inputs.golf && !isOff(date) && !inputs.golf.unavailableDays.includes(date) && (!applied || applied.replan)) giveBackGolf(inputs.golf, date);
@@ -1224,6 +1278,21 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
   for (const [key, value] of Object.entries(targets)) {
     if (LEGACY_GOLF_TARGETS.includes(key)) throw new Error(GOLF_CHANGE_HINT);
     const activity = requireTargetKey(key);
+    if (activity === "stretch" && value === ON_GYM_DAYS) {
+      // Its days are the gym's now, so what it had by itself is over, except a day off for this week or from now on.
+      inputs.stretchOnGymDays = true;
+      const off = { stretch: [...(inputs.usual?.daysOff?.stretch ?? []), ...(inputs.daysOffOnce?.stretch ?? [])] };
+      inputs.preferences.stretch = { preferredDays: [], avoidDays: datesOff(off, activity, weekStart) };
+      if (inputs.askedCounts) inputs.askedCounts = inputs.askedCounts.filter((key) => key !== activity);
+      inputs.daysNamed = [...new Set([...(inputs.daysNamed ?? []), activity])];
+      for (const pin of pins) if (pin.activity === activity) delete pin.explicit;
+      const lasts = !applied && lasting[activity] === ON_GYM_DAYS;
+      const line = capital(nameCounts({ stretch: ON_GYM_DAYS }));
+      const back = daysBack(known, inputs.usual, activity);
+      summary.push(!lasts ? line : back ? t`${line} from now on, ${back} too` : t`${line} from now on`);
+      if (lasts) delete lasting[activity];
+      continue;
+    }
     const next = requireTargetCount(value, key, config);
     const before = inputs.targets[activity];
     inputs.askedCounts = [...new Set([...(inputs.askedCounts ?? []), activity])];
@@ -1532,6 +1601,36 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     });
   }
 
+  // Where mobility goes with the gym, it gets the gym's days when the week is built (schedulePlacements). A number or days of its own end that for this week, unless they come to the same.
+  const daysWith = (activity, sessions = [...inputs.existing, ...settled, ...pins]) => [...new Set(sessions.filter((entry) => entry.activity === activity).map((entry) => entry.date))].sort();
+  const askedStretch = counted.has("stretch") && targets.stretch !== ON_GYM_DAYS;
+  if (inputs.stretchOnGymDays && (askedStretch || offNow.stretch?.length === 0)) {
+    const asOften = inputs.targets.stretch === inputs.targets.gym - daysWith("gym").filter((date) => inputs.skipped?.stretch?.includes(date)).length;
+    const sameDays = changes.activityDays?.stretch === undefined || String(daysWith("stretch")) === String(daysWith("gym"));
+    if (!asOften || !sameDays || offNow.stretch?.length === 0) delete inputs.stretchOnGymDays;
+  }
+  if (inputs.stretchOnGymDays) {
+    const begins = !previousInputs.stretchOnGymDays || targets.stretch === ON_GYM_DAYS;
+    const gymDays = daysWith("gym");
+    const [hadGym, hadStretch] = ["gym", "stretch"].map((activity) => daysWith(activity, shown.pins));
+    // The mobility of a day the gym leaves doesn't stay behind, except where the user has it now.
+    const leaves = (pin) => pin.activity === "stretch" && !comingNow.has(pin) && !gymDays.includes(pin.date) && (begins ? !over(pin.date) : hadGym.includes(pin.date));
+    settled = settled.filter((pin) => !leaves(pin));
+    pins = pins.filter((pin) => !leaves(pin));
+    // A session without mobility stays without on another day: they skipped it, have it on a day of its own, or it is no longer one of the plan's tasks.
+    const isElsewhere = (date) => pins.some((pin) => pin.activity === "stretch" && pin.was === date && (pin.date !== date || !gymDays.includes(date)));
+    const hadNone = (date) => !begins && (previousInputs.skipped?.stretch?.includes(date) || (Boolean(applied) && !askedStretch && !hadStretch.includes(date) && !keepsOff(previousInputs, "stretch", date)));
+    const without = pins.filter((pin) => pin.activity === "gym" && pin.was && (isElsewhere(pin.was) || hadNone(pin.was)) && !sessionOn("stretch", pin.date)).map((pin) => pin.date);
+    if (without.length > 0) inputs.skipped = { ...inputs.skipped, stretch: [...new Set([...(inputs.skipped?.stretch ?? []), ...without])].sort() };
+    // Gym they put on a day that was off has its mobility there too. A day this same change takes off has only what they say stays.
+    const onDayOff = pins.filter((pin) => pin.activity === "gym" && (begins || comingNow.has(pin)) && isOff(pin.date) && !clearedNow.has(pin.date));
+    for (const { date } of onDayOff.filter((pin) => !isUnwanted(inputs, "stretch", pin.date))) {
+      const there = sessionOn("stretch", date);
+      if (there) there.explicit = true;
+      else pins.push({ activity: "stretch", date, explicit: true });
+    }
+  }
+
   inputs.pins = [...settled, ...pins].map(({ activity, date, explicit, mealId, session }) => ({
     activity,
     date,
@@ -1544,8 +1643,9 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
     summary,
     note: normalizeOptionalText(changes.note, "note", 200),
     moves: pins.filter((pin) => pin.was && pin.was !== pin.date).map(({ activity, was, date }) => ({ activity, from: was, to: date })),
+    named: [...comingNow].map(({ activity, date }) => `${activity}:${date}`),
     golfLeftOut,
-    usualStays: applied ? usualBesides({ ...inputs.targets, ...unclear }, [...counted, ...Object.keys(unclear)], inputs.usual) : {},
+    usualStays: applied ? usualBesides({ ...countsOf(inputs), ...unclear }, [...counted, ...Object.keys(unclear)], inputs.usual) : {},
   };
 }
 
@@ -1588,6 +1688,7 @@ export function assertRevisable(inputs) {
  * `{ replyText, gym?, stretch?, mealPrep?, daysOff? }`: the numbers that are
  * `lasting`, as their words clearly say so (lasting-words.mjs), and those that
  * are `unclear`. A number of times a week alone is for the week it is said of.
+ * For `stretch`, ON_GYM_DAYS says that it goes with the gym.
  * `daysOff` has the same two for the days they never want something on.
  */
 export function readUsual(raw, config) {
@@ -1596,20 +1697,27 @@ export function readUsual(raw, config) {
   if (Object.keys(counts).some((key) => key === "golf" || LEGACY_GOLF_TARGETS.includes(key))) {
     throw new Error("usual holds how many gym, stretch and mealPrep sessions a week has. Golf that should last is their normal golf week, saved in memory (golf/normal-week).");
   }
-  const said = Object.entries(counts).map(([key, value]) => [requireTargetKey(key), requireTargetCount(value, key, config)]);
-  if (typeof replyText !== "string" || !replyText.trim() || (said.length === 0 && daysOff === undefined)) {
+  if (typeof replyText !== "string" || !replyText.trim() || (Object.keys(counts).length === 0 && daysOff === undefined)) {
     throw new Error('usual needs the user\'s exact words and what should hold from now on: {"replyText": "EXACT USER WORDS", "gym": 4}.');
   }
+  const read = (key, value) => (key === "stretch" && value === ON_GYM_DAYS ? requireOnGymDays(replyText) : requireTargetCount(value, key, config));
+  const said = Object.entries(counts).map(([key, value]) => [requireTargetKey(key), read(key, value)]);
   const lasts = ([activity, count]) => saysItLasts(replyText, { activity, none: count === 0 });
   return { lasting: Object.fromEntries(said.filter(lasts)), unclear: Object.fromEntries(said.filter((entry) => !lasts(entry))), daysOff: readDaysOff(daysOff, replyText) };
 }
 
 /** Of the activities with a number of their own for one week, those whose usual number is another: `{ gym: 2 }`. */
 const usualBesides = (counts, activities, usual) =>
-  Object.fromEntries(TARGET_KEYS.filter((key) => usual && activities.includes(key) && counts[key] !== usual.targets[key]).map((key) => [key, usual.targets[key]]));
+  Object.fromEntries(Object.entries(usual ? countsOf(usual) : {}).filter(([key, count]) => activities.includes(key) && counts[key] !== count));
 
-/** "gym 4, stretch 5", in the language of now. */
-export const nameCounts = (counts) => TARGET_KEYS.filter((key) => counts[key] !== undefined).map((key) => `${retell(TARGET_LABELS[key]).toLowerCase()} ${counts[key]}`).join(", ");
+/** How often a week, or their usual one, has each activity: ON_GYM_DAYS for mobility that goes with the gym. */
+export const countsOf = ({ targets, stretchOnGymDays }) => ({ ...targets, ...(stretchOnGymDays ? { stretch: ON_GYM_DAYS } : {}) });
+
+/** "gym 4, stretch 5", or "gym 4, stretching on the gym days", in the language of now. */
+export const nameCounts = (counts) =>
+  TARGET_KEYS.filter((key) => counts[key] !== undefined)
+    .map((key) => (counts[key] === ON_GYM_DAYS ? t`stretching on the gym days` : `${retell(TARGET_LABELS[key]).toLowerCase()} ${counts[key]}`))
+    .join(", ");
 
 /** What to say when a number holds for one week and their usual one is another. */
 export const usualStaysLine = (counts) => t`Your usual stays ${nameCounts(counts)}; say “from now on” to change it.`;
@@ -1861,9 +1969,10 @@ export function formatPlanMessage(document, { version, deadline, changeSummary =
 
 /** Another number of sessions than usual, because the user set it: whose week it is for, and how to make it last. */
 function forThisPlanOnly({ inputs, plan }) {
-  const usual = usualBesides(plan.targets, [...(inputs.askedCounts ?? []), ...(inputs.daysNamed ?? [])], inputs.usual);
+  const counts = countsOf({ ...inputs, targets: plan.targets });
+  const usual = usualBesides(counts, [...(inputs.askedCounts ?? []), ...(inputs.daysNamed ?? [])], inputs.usual);
   for (const activity of Object.keys(inputs.daysOffOnce ?? {})) delete usual[activity];
-  const own = Object.fromEntries(Object.keys(usual).map((key) => [key, plan.targets[key]]));
+  const own = Object.fromEntries(Object.keys(usual).map((key) => [key, counts[key]]));
   return [
     ...(Object.keys(usual).length > 0 ? [`${t`For this plan only: ${nameCounts(own)}.`} ${usualStaysLine(usual)}`] : []),
     ...daysOffOnceLine(inputs),

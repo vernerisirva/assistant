@@ -23,7 +23,7 @@ import { buildStockMonitorJob } from "../scripts/lib/stock-monitor.mjs";
 import { buildWeeklyPlanCronJobs } from "../scripts/lib/weekly-plan-cron.mjs";
 import { runRoutineCli } from "../scripts/routine.mjs";
 import { runRoutineCronCli } from "../scripts/routines-cron.mjs";
-import { gymTask, stretchTask } from "../scripts/lib/workouts.mjs";
+import { blockStarts, gymTask, gymWeek, stretchTask } from "../scripts/lib/workouts.mjs";
 import { FAKE_TELEGRAM_ID, createFakeOpenClawCron, sampleRawJobs } from "./fixtures/fake-openclaw-cron.mjs";
 
 const schedules = JSON.parse(readFileSync("config/schedules.json", "utf8"));
@@ -43,9 +43,13 @@ const TODOIST_TODAY = [
   { content: "Rörlighet – Tisdag, 15 minuter", description: "Höftböjarstretch – 2 × 45 sek per sida." },
 ];
 
-/** Every gym session and mobility routine, as the weekly plan writes its task. */
+/** Every gym session, in each block of the programme and before it, and every mobility routine, as the weekly plan writes its task. */
 const { gym, stretch } = JSON.parse(readFileSync("config/weekly-plan.json", "utf8")).activities;
-const WORKOUT_TASKS = [...gym.sessions.map((session) => gymTask(session, gym, { weekdayIndex: 0 })), ...stretch.routines.map((routine) => stretchTask(routine, stretch, { weekdayIndex: 1 }))];
+const gymWeeks = [gym, ...blockStarts(gym.programme).map((weekStart) => gymWeek(gym, weekStart))];
+const WORKOUT_TASKS = [
+  ...gymWeeks.flatMap((settings) => settings.sessions.map((session) => gymTask(session, settings, { weekdayIndex: 0 }))),
+  ...stretch.routines.flatMap((routine) => [null, gym.programme.afterGym].map((when) => stretchTask(routine, stretch, { weekdayIndex: 1, when }))),
+];
 
 /** A live job in the Gateway's own shape, as `cron list` returns it. */
 function rawAgentTurn(spec, id, overrides = {}) {

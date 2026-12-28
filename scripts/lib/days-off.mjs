@@ -4,6 +4,9 @@
  * (`usual.daysOff`, weekdays by activity), so every plan starts from them,
  * whatever the Saturday job makes of a memory.
  *
+ * Mobility can also go with the gym instead of having days or a number of its
+ * own (`usual.stretchOnGymDays`): on every gym day, and on no other.
+ *
  * What the user asks for in one week still comes first: a session on that day,
  * or a number that needs it.
  */
@@ -15,6 +18,8 @@ import { listed, retell, t } from "./wording.mjs";
 const WEEKDAYS = Object.freeze(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]);
 const NAMES = Object.freeze({ gym: "gym", stretch: "stretching", mealPrep: "cooking" });
 const HELP = 'daysOff names the weekdays they never want an activity on: {"replyText": "EXACT USER WORDS", "daysOff": {"stretch": ["monday"]}}, and an empty list when any day is fine again.';
+/** What `usual` and `targets` have for `stretch` instead of a number when it goes with the gym. */
+export const ON_GYM_DAYS = "gym-days";
 // Any Monday-based week will do to see which weekdays the user's words name.
 const SOME_WEEK = "2026-10-26";
 
@@ -39,21 +44,39 @@ export function readDaysOff(raw, replyText) {
 }
 
 /**
+ * Whether the user's words can put mobility on the gym days: they name both, or neither, as an answer does.
+ * @throws when they name only one, so nothing is made up
+ */
+export function requireOnGymDays(replyText) {
+  if (!["gym", "stretch"].every((activity) => canBeAbout(replyText, activity))) throw new Error("The user's words don't put stretching on the gym days. Pass the number or the days they said.");
+  return ON_GYM_DAYS;
+}
+
+/**
  * The usual week with what the user says should hold from now on. A number
  * needs that many days: one that a day off leaves no room for ends it, unless
  * the same message says both.
- * @param counts the new numbers, by activity
+ *
+ * Mobility on the gym days (`stretchOnGymDays`) replaces the days it was off
+ * before. It holds until they want another number of it than of the gym, or it
+ * on any day; until then its number is the gym's.
+ * @param counts the new numbers, by activity; ON_GYM_DAYS for mobility that goes with the gym
  * @param daysOff the new days off, by activity; an empty list ends them
  */
 export function changeUsual(known, { counts = {}, daysOff = {}, since }) {
-  const off = { ...known?.daysOff, ...daysOff };
+  const { daysOff: before = {}, stretchOnGymDays: was = false } = known ?? {};
   const targets = { ...known?.targets, ...counts };
+  const starts = counts.stretch === ON_GYM_DAYS;
+  const asOften = counts.stretch === undefined || counts.stretch === targets.gym;
+  const onGymDays = starts || (was && asOften && daysOff.stretch?.length !== 0);
+  const off = { ...before, ...(starts ? { stretch: [] } : {}), ...daysOff };
   for (const activity of Object.keys(off)) {
     if (counts[activity] > roomIn(off, activity) && daysOff[activity] === undefined) delete off[activity];
     if (off[activity]?.length === 0) delete off[activity];
     targets[activity] = Math.min(targets[activity], roomIn(off, activity));
   }
-  return { targets, ...(Object.keys(off).length > 0 ? { daysOff: off } : {}), since };
+  if (onGymDays) targets.stretch = Math.min(targets.gym, roomIn(off, "stretch"));
+  return { targets, ...(Object.keys(off).length > 0 ? { daysOff: off } : {}), ...(onGymDays ? { stretchOnGymDays: true } : {}), since };
 }
 
 /** How many days a week an activity can have. */

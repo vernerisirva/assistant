@@ -30,7 +30,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { GOLF_ROLES_WITH_TASKS } from "./golf-week.mjs";
 import { buildWeeklyPlan, keepsOff, planGroceryTask, shoppingDay } from "./weekly-plan.mjs";
-import { resolvePlanDay, shortWeekday, weekdayName } from "./weekly-plan-dates.mjs";
+import { resolvePlanDay, shortWeekday, weekDates, weekdayName } from "./weekly-plan-dates.mjs";
 import { placeAgain } from "./weekly-plan-replan.mjs";
 import { t } from "./wording.mjs";
 
@@ -194,10 +194,11 @@ export function holdGolfWeek(golf, { before, days, scope, today }) {
  * @param replan the user asked for the rest of the week to be planned again
  * @param retry the user asked for the tasks that couldn't be created
  * @param openTasks the user's open Todoist tasks, to plan around
- * @returns `{ inputs, plan, operations, moves, dropped, notes }`: the week a
- *   later change starts from, its tasks, the sessions that go to another day,
- *   tasks of a day that has passed which nothing needs any more, and what the
- *   change asked for that the week can't have
+ * @returns `{ inputs, plan, operations, moves, tied, dropped, notes }`: the week
+ *   a later change starts from, its tasks, the sessions that go to another day,
+ *   those that only go because another does, tasks of a day that has passed
+ *   which nothing needs any more, and what the change asked for that the week
+ *   can't have
  */
 export function exactWeek({ base, changes, changed: asked, named, canChange, today, config, food, replan = false, retry = false, openTasks = [] }) {
   const { plan: before } = base;
@@ -232,7 +233,8 @@ export function exactWeek({ base, changes, changed: asked, named, canChange, tod
   };
   // A cooking session the planner would move has no place when there is no dish left for it.
   const placed = changed.moves.filter((entry) => !entry.chosen || has.has(`${entry.activity}:${entry.to}`));
-  const moves = [...placed.map((entry) => move(entry.activity, entry)), ...(scope?.moves ?? []).map((entry) => move("golf", entry))];
+  const { along, tied } = changed.inputs.stretchOnGymDays ? withTheGym(placed, { had, has, inputs: changed.inputs }) : { along: [], tied: new Map() };
+  const moves = [...placed.map((entry) => move(entry.activity, entry)), ...along, ...(scope?.moves ?? []).map((entry) => move("golf", entry))];
   // A day a session goes to or leaves has another one, if it has any.
   const swapped = new Set(moves.flatMap(({ from, to }) => [from, to]));
 
@@ -273,8 +275,41 @@ export function exactWeek({ base, changes, changed: asked, named, canChange, tod
     },
     operations: operations.sort((a, b) => a.date.localeCompare(b.date) || a.opId.localeCompare(b.opId)),
     moves: [...moves, ...(groceries.moves ?? [])],
+    tied,
     dropped: groceries.dropped ?? [],
     notes: [...(scope?.notes ?? []), ...(changed.notes ?? []), ...after.notes.filter((note) => !(before.notes ?? []).includes(note))],
+  };
+}
+
+/**
+ * What mobility that goes with the gym does because of it.
+ *
+ * @param sessions the sessions that go to another day, `{ activity, from, to }`
+ * @param had the tasks of the plan before the change (taskIds), `has` after it
+ * @returns `along`, the mobility each gym session that moves takes from its old
+ *   day to its new one, only if the session itself can go (`needs`): not when
+ *   the user moves it themself, and not where the new day has one that stays.
+ *   And `tied`, by operation id, the gym session without which mobility leaves
+ *   its day: where that has to stay, so does this
+ */
+function withTheGym(sessions, { had, has, inputs }) {
+  const of = (activity) => sessions.filter((entry) => entry.activity === activity);
+  const [gym, stretch] = [of("gym"), of("stretch")];
+  const at = (date) => `stretch:${date}`;
+  let along = gym.filter(
+    ({ from, to }) =>
+      had.has(at(from)) && has.has(at(to)) && (!has.has(at(from)) || gym.some((other) => other.to === from)) && !stretch.some((other) => other.from === from || other.to === to),
+  );
+  // Sessions may follow each other from day to day: one goes where another leaves, but not where one is left after all.
+  for (let count; count !== along.length; ) {
+    count = along.length;
+    along = along.filter(({ to }) => !had.has(at(to)) || along.some((other) => other.from === to));
+  }
+  const left = (activity, date) => had.has(`${activity}:${date}`) && !has.has(`${activity}:${date}`);
+  const dates = weekDates(inputs.weekStart).filter((date) => left("stretch", date) && left("gym", date) && !keepsOff(inputs, "stretch", date));
+  return {
+    along: along.map(({ from, to }) => ({ from: at(from), to: at(to), needs: `gym:${to}`, along: true })),
+    tied: new Map(dates.map((date) => [at(date), `gym:${date}`])),
   };
 }
 

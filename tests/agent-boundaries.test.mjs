@@ -345,7 +345,7 @@ describe("agent configuration", () => {
     // After a plan was applied: honest, reuse what fits, one approval for the whole proposal, no new authorization.
     assert.match(guide, /## After A Plan Was Applied\n\n- A change or golf answer after the plan was applied cannot go through `revise`: its tasks already exist, and nothing is undone\./);
     assert.match(guide, /with the same change JSON `revise` takes, holding only what the user asked for/);
-    assert.match(guide, /It makes that change and what the change itself needs, such as groceries for a new dish, and doesn't plan the rest of the week again: moving a gym session moves one task\./);
+    assert.match(guide, /It makes that change and what the change itself needs, such as groceries for a new dish, and doesn't plan the rest of the week again: moving a gym session moves one task, and its stretching when that goes with the gym\./);
     assert.match(guide, /It keeps every task that already fits, proposes exactly what to add, change \(title, details or date\) or remove, adds nothing for an activity that day already has, and leaves days that have passed and tasks the user changed, completed, made themselves, or removed \(unless the change names that day or changes that task\) as they are, saying so\. It changes nothing in Todoist\./);
     assert.match(guide, /A session missed on a day that has passed can still move: `I missed Monday's gym, I'll do it Friday` → `\{"moves":\[\{"activity":"gym","from":"monday","to":"friday"\}\]\}`/);
     // Planning the rest of the week again is the user's request, in their words, and never the agent's idea.
