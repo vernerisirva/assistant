@@ -11,6 +11,7 @@ This repo is the source of truth for Hilla's prompts, config templates, safety p
 - `scripts/`: command-line helpers for config rendering, status, routines, Todoist, memory, Min Golf, and quiet ops.
 - `scripts/lib/`: reusable helper modules with unit coverage.
 - `tests/`: Node test suite.
+- `evals/`: an evaluation in which a made-up person talks with a second Hilla (`docs/operations/evaluation.md`). Nothing that Hilla itself runs uses it.
 - `docs/`: product, architecture, operations, security, setup, and Codex-facing guidance.
 
 ## Generated Runtime Directories

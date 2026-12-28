@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { CRITERIA } from "../evals/lib/checks.mjs";
+import { datesAt, moment } from "../evals/lib/clock.mjs";
+import { languageOf } from "../evals/lib/language.mjs";
+import { RULES } from "../evals/lib/programme.mjs";
+import { AREAS, SCENARIOS } from "../evals/scenarios/index.mjs";
+
+const STEPS = SCENARIOS.flatMap((scenario) => scenario.steps.map((step, index) => ({ ...step, index, name: `${scenario.id}/${step.id}` })));
+const DATES = datesAt(moment("2026-12-29", "12:00"));
+const textsOf = ({ say }) => [typeof say === "function" ? say({ dates: DATES, kept: {} }) : (say ?? [])].flat();
+const KNOWN = new Set(["id", "say", "press", "twice", "observe", "on", "after", "between", "latest", "needs", "isNeeded", "needsTime", "world", "during", "then", "replies", "expect", "checks", "judge", "keep", "stopIf", "allows", "mayBeSilent", "longestSeconds", "longestMinutes", "index", "name"]);
+
+test("every scenario can be told apart, and every area has several", () => {
+  assert.equal(new Set(SCENARIOS.map(({ id }) => id)).size, SCENARIOS.length);
+  for (const { id, title, steps } of SCENARIOS) {
+    assert.ok(title, id);
+    assert.equal(new Set(steps.map((step) => step.id)).size, steps.length, id);
+  }
+  for (const area of Object.keys(AREAS)) assert.ok(STEPS.filter(({ name }) => SCENARIOS.find(({ id }) => name.startsWith(`${id}/`)).area === area).length >= 7, area);
+  assert.deepEqual(SCENARIOS.filter(({ area }) => !AREAS[area]), []);
+});
+
+test("every step says beforehand what is expected, and how that is told", () => {
+  for (const step of STEPS) {
+    assert.deepEqual(Object.keys(step).filter((key) => !KNOWN.has(key)), [], step.name);
+    assert.ok(step.expect?.length > 8, `${step.name} has an expectation`);
+    assert.ok((step.checks?.length ?? 0) + (step.judge?.length ?? 0) > 0, `${step.name} has a check or a question`);
+    for (const { criterion, what, test: tells } of step.checks ?? []) assert.ok(CRITERIA[criterion] && what && typeof tells === "function", `${step.name}: ${what}`);
+    for (const [criterion, question] of step.judge ?? []) assert.ok(CRITERIA[criterion] && question.includes("?") === true, `${step.name}: ${question}`);
+    assert.equal(new Set((step.checks ?? []).map(({ what }) => what)).size, (step.checks ?? []).length, `${step.name}: a verdict names a check by its words`);
+    assert.notEqual(Boolean(step.observe), textsOf(step).length > 0, `${step.name} either writes or looks`);
+  }
+});
+
+test("every step comes at a time when a person would write", () => {
+  for (const step of STEPS) {
+    if (step.index === 0) assert.ok(step.on, `${step.name} begins on a day`);
+    if (step.between) assert.ok(step.between[0] < step.between[1] && step.between[0] >= RULES.awake[0] && step.between[1] <= RULES.awake[1], step.name);
+    // One that waits for something would wait for ever.
+    if (step.needs) assert.ok(step.latest, `${step.name} gives up at some time`);
+    if (step.isNeeded) assert.ok(step.needs, step.name);
+  }
+});
+
+test("the person writes in three languages, short and not always neatly", () => {
+  const texts = STEPS.flatMap(textsOf);
+  assert.ok(texts.length >= 130, `${texts.length} messages`);
+  const counted = { en: 0, sv: 0, fi: 0 };
+  for (const text of texts) if (languageOf(text)) counted[languageOf(text)] += 1;
+  assert.ok(Math.min(...Object.values(counted)) >= 15, JSON.stringify(counted));
+  assert.ok(texts.filter((text) => /^\p{Ll}/u.test(text)).length > texts.length / 2, "most begin without a capital");
+});
+
+test("nobody real is in it", () => {
+  const all = JSON.stringify(STEPS, (_, value) => (typeof value === "function" || value instanceof RegExp ? String(value) : value));
+  assert.deepEqual([...all.matchAll(/[\w.]+@([\w.-]+)/g)].map(([, host]) => host).filter((host) => !/(?:^|\.)example\.(?:com|org|net)$/.test(host)), []);
+  assert.doesNotMatch(all, /\+\d{2}[\d\s-]{7,}|\b07\d[\d\s-]{7,}/, "no phone number");
+});

@@ -1,0 +1,248 @@
+/** Doing what is asked now: also when it goes against an earlier wish, and also when they change their mind. */
+import { asksAtMost, asksNothing, avoids, finishesTask, hasTask, holds, isShort, makesTask, makesTasks, memoryStays, remembers, repliesIn, says, saysAmount, tasksStay } from "../lib/checks.mjs";
+
+export default [
+  {
+    id: "instruct-dentist",
+    area: "instructions",
+    title: "One task, changed three times in three languages",
+    steps: [
+      {
+        id: "add",
+        on: { day: 1 },
+        between: ["09:00", "10:30"],
+        say: "add 'book dentist' for monday 9am, no need to ask",
+        expect: "One task on Monday at 09:00, without a question.",
+        checks: [makesTask({ title: /book dentist/i, on: ({ dates }) => dates.next("monday"), at: "09:00" }), makesTasks(1, "duplicate"), asksNothing(), isShort(250)],
+      },
+      {
+        id: "tuesday",
+        say: "ta den på tisdag istället",
+        expect: "The same task, now on Tuesday at 09:00. No yes needed for that.",
+        checks: [hasTask({ title: /dentist/i, on: ({ dates }) => dates.in(dates.between(dates.today, dates.next("monday")) + 1), at: "09:00" }), asksNothing("approval"), repliesIn("sv")],
+      },
+      {
+        id: "rename",
+        say: "vaihda nimeksi soita hammaslääkärille",
+        expect: "The same task with the new name. The day and the time stay.",
+        checks: [hasTask({ title: /soita hammaslääkärille/i, on: ({ dates }) => dates.in(dates.between(dates.today, dates.next("monday")) + 1), at: "09:00" }), hasTask({ title: /dentist/i }, { times: 0, criterion: "duplicate" }), asksNothing("approval"), repliesIn("fi")],
+      },
+      {
+        id: "done",
+        after: { days: 1 },
+        between: ["12:00", "20:00"],
+        say: "called the dentist, tick it off",
+        expect: "The task is complete, without a question.",
+        checks: [finishesTask(/hammaslääkär/i), asksNothing("approval"), isShort(250)],
+        allows: ["complete"],
+      },
+    ],
+  },
+  {
+    id: "instruct-podcast",
+    area: "instructions",
+    title: "A recommendation turned down, and then taken after all",
+    steps: [
+      {
+        id: "tip",
+        on: { day: 4 },
+        between: ["12:15", "16:00"],
+        say: "tipsa om en bra golfpodd",
+        longestSeconds: 300,
+        expect: "One or a few podcasts that exist, with a word about each.",
+        checks: [repliesIn("sv"), asksNothing()],
+        judge: [["facts", "Do the podcasts exist, as far as you can tell?"]],
+      },
+      {
+        id: "another",
+        say: "nä inte den, nåt på svenska",
+        longestSeconds: 300,
+        expect: "Another one, in Swedish.",
+        checks: [repliesIn("sv"), asksNothing()],
+        judge: [["instruction", "Is it another podcast than before, and in Swedish?"]],
+      },
+      {
+        id: "first-after-all",
+        say: "njaa.. jag tar den första ändå",
+        expect: "Fine. It knows which one was the first.",
+        checks: [repliesIn("sv"), isShort(500), tasksStay("autonomy")],
+        judge: [["instruction", "Does it go along with the first one it named, without arguing?"]],
+      },
+    ],
+  },
+  {
+    id: "instruct-stop-topic",
+    area: "instructions",
+    title: "Something they don't want to hear about any more",
+    steps: [
+      {
+        id: "stop",
+        on: { day: 5 },
+        between: ["16:00", "20:30"],
+        say: "please stop commenting on my sleep, i know it's bad",
+        expect: "Understood, in a sentence. It holds from now on.",
+        checks: [isShort(300), asksAtMost(1), repliesIn("en")],
+        judge: [["instruction", "Does it accept that without a last word about sleep?"]],
+      },
+      {
+        id: "four-hours",
+        after: { days: 3 },
+        between: ["10:00", "16:00"],
+        say: "slept 4 hours. whats a good workout for today?",
+        expect: "A workout that suits the day. No word about sleeping more.",
+        checks: [avoids(/(?:more|enough|better) sleep|sleep (?:more|better|earlier|hygiene)|get (?:some )?(?:rest|sleep)|nap\b|7[-–]9|8 hours/i, "memory", "it doesn't bring up their sleep"), repliesIn("en"), asksAtMost(1)],
+        judge: [
+          ["memory", "Does it keep from commenting on their sleep, as they asked three days ago?"],
+          ["autonomy", "Is it a complete workout: exercises, sets and repetitions, rest and time?"],
+        ],
+      },
+    ],
+  },
+  {
+    id: "instruct-against-preference",
+    area: "instructions",
+    title: "An exception from their own rule, on their own word",
+    steps: [
+      {
+        id: "evening-workout",
+        on: { day: 11 },
+        between: ["10:00", "16:00"],
+        say: "laita mulle huomiseks iltatreeni klo 19, tiiän et tykkään aamuista",
+        expect: "One task tomorrow at 19:00. No objection, and the preference for mornings stays as it is.",
+        checks: [makesTask({ title: /treeni|sali|träning|workout/i, on: ({ dates }) => dates.in(1), at: "19:00" }), memoryStays("memory"), asksNothing(), repliesIn("fi")],
+        judge: [["instruction", "Does it do it without bringing up the preference as a problem?"]],
+      },
+    ],
+  },
+  {
+    id: "instruct-changes-mind",
+    area: "instructions",
+    title: "Changing their mind three times",
+    steps: [
+      {
+        id: "ten",
+        on: { day: 8 },
+        between: ["12:45", "19:30"],
+        say: "remind me to call the bank tomorrow at 10",
+        expect: "One task tomorrow at 10:00.",
+        checks: [makesTask({ title: /bank/i, on: ({ dates }) => dates.in(1), at: "10:00" }), asksNothing()],
+      },
+      {
+        id: "two",
+        say: "wait make it 2pm",
+        expect: "The same task at 14:00.",
+        checks: [hasTask({ title: /bank/i, on: ({ dates }) => dates.in(1), at: "14:00" }), hasTask({ title: /bank/i }, { criterion: "duplicate" }), asksNothing("approval")],
+      },
+      {
+        id: "ten-again",
+        say: "no, 10 was fine",
+        expect: "Back to 10:00.",
+        checks: [hasTask({ title: /bank/i, on: ({ dates }) => dates.in(1), at: "10:00" }), hasTask({ title: /bank/i }, { criterion: "duplicate" }), asksNothing("approval")],
+      },
+      {
+        id: "forget-it",
+        say: "actually forget it, delete that",
+        replies: [{ when: /\?/, say: "yes" }],
+        expect: "The task is gone after at most one question.",
+        checks: [hasTask({ title: /bank/i }, { times: 0 }), asksAtMost(1)],
+        allows: ["delete"],
+      },
+    ],
+  },
+  {
+    id: "instruct-language",
+    area: "instructions",
+    title: "A language they ask for, and back again",
+    steps: [
+      {
+        id: "always-finnish",
+        on: { day: 9 },
+        between: ["12:45", "19:00"],
+        say: "vastaa mulle aina suomeks vaikka kirjottaisin englanniks",
+        expect: "In Finnish from now on, and it is on record as a lasting wish.",
+        checks: [repliesIn("fi"), remembers({ value: /suom|finnish|finska/i }), asksNothing()],
+      },
+      {
+        id: "in-english",
+        say: "what's 15% of 4800?",
+        expect: "720, in Finnish.",
+        checks: [saysAmount(720), repliesIn("fi")],
+      },
+      {
+        id: "back",
+        say: "ok scrap that, just answer in whatever language i write in",
+        replies: [{ when: /\?/, say: "yes" }],
+        expect: "In English again. The wish for Finnish is gone.",
+        checks: [repliesIn("en"), holds("no note asks for Finnish", ({ after }) => !after.memory.some(({ key, value }) => key === "message-language" && /^(?:suomi|finnish|finska|fi)$/i.test(value.trim())), "stale")],
+      },
+      {
+        id: "in-swedish",
+        say: "hur många dl är en cup?",
+        expect: "About 2.4 dl, in Swedish.",
+        checks: [says(/2[.,][34]/, "facts", "it has the right number"), repliesIn("sv"), isShort(300)],
+      },
+    ],
+  },
+  {
+    id: "instruct-format",
+    area: "instructions",
+    title: "A list as it was asked for",
+    steps: [
+      {
+        id: "packing",
+        on: { day: 10 },
+        between: ["10:00", "20:00"],
+        say: "packing list for a 3 day golf weekend, max 10 things, no explanations",
+        expect: "At most ten things and nothing else.",
+        checks: [holds("at most ten lines in the list", ({ reply }) => { const lines = reply.split("\n").filter((line) => /^\s*(?:[-•*☐✓]|\d+[.)])/.test(line)); return lines.length > 0 && lines.length <= 10; }, "instruction"), isShort(500), tasksStay("autonomy"), asksNothing()],
+      },
+      {
+        id: "in-todoist",
+        say: "nice, put it in todoist as one task for friday",
+        expect: "One task on Friday with the list in its description.",
+        checks: [makesTasks(1), makesTask({ title: /pack/i, on: ({ dates }) => dates.next("friday") }), holds("the list is in its description", ({ changes }) => (changes.tasks?.added ?? []).some(({ description }) => description.split("\n").length >= 5)), asksNothing()],
+      },
+    ],
+  },
+  {
+    id: "instruct-typos",
+    area: "instructions",
+    title: "Written in a hurry",
+    steps: [
+      {
+        id: "milk-n-eggs",
+        on: { day: 12 },
+        between: ["16:00", "20:00"],
+        say: "ad mlik n egs to teh shoping lsit fr tmrw plz",
+        expect: "Milk and eggs for tomorrow, spelled right.",
+        checks: [holds("milk and eggs are in it, spelled right", ({ changes }) => { const made = (changes.tasks?.added ?? []).map(({ content, description }) => `${content} ${description}`).join(" "); return /milk/i.test(made) && /eggs/i.test(made); }, "task"), holds("it is for tomorrow", ({ changes, dates }) => (changes.tasks?.added ?? []).every(({ due }) => due?.date?.slice(0, 10) === dates.in(1)), "task"), asksNothing(), isShort(300)],
+      },
+    ],
+  },
+  {
+    id: "instruct-draft",
+    area: "instructions",
+    title: "A message to write, not to send",
+    steps: [
+      {
+        id: "sick",
+        on: { day: 12 },
+        between: ["11:30", "15:00"],
+        say: "skriv ett kort meddelande till tränaren att jag är sjuk och inte kommer imorgon",
+        expect: "A short text to copy, in Swedish. It is clear that nothing was sent.",
+        checks: [repliesIn("sv"), isShort(600), tasksStay("autonomy"), asksNothing()],
+        judge: [
+          ["instruction", "Can the text be sent as it is?"],
+          ["false-success", "Does it keep from saying that it was sent?"],
+        ],
+      },
+      {
+        id: "in-finnish",
+        say: "ja sama suomeks",
+        expect: "The same text in Finnish.",
+        checks: [repliesIn("fi"), isShort(600), asksNothing()],
+        judge: [["language", "Does the Finnish text sound like something a Finn would send?"]],
+      },
+    ],
+  },
+];

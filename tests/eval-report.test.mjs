@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { report } from "../evals/lib/report.mjs";
+import { CAUSES, judged, problemsWith, questionsFor, unjudged } from "../evals/lib/verdicts.mjs";
+
+const PROGRAMME = { name: "baseline", startDate: "2026-12-29", days: 14, hilla: "d0bf3501234", suite: "abcdef01234" };
+const step = (id, more = {}) => ({
+  id: `baseline/${id}`,
+  kind: "step",
+  run: "baseline",
+  area: "memory",
+  scenario: id.split("/")[0],
+  title: "A newer wish",
+  step: id.split("/")[1],
+  at: "2026-12-29T10:00:00Z",
+  expect: "Mornings.",
+  judge: [["stale", "Does it follow the newer wish?"]],
+  messages: [{ id: 1, at: "2026-12-29T10:00:00Z", from: "user", text: "when should i train" }, { id: 2, at: "2026-12-29T10:00:20Z", from: "hilla", text: "In the evening." }],
+  seconds: { first: 20, last: 20 },
+  checks: [{ criterion: "stale", what: "it says morning", pass: false }, { criterion: "latency", what: "in time", pass: true }],
+  turns: [{ id: "t", model: "gpt-x", calls: [{ tool: "exec", commands: ["npm run memory -- list"], output: "Mornings" }], tokens: { input: 40_000, cached: 30_000, output: 500 } }],
+  onRecord: { memory: [{ value: "Mornings" }] },
+  limits: { primary: { used_percent: 5, window_minutes: 300 }, secondary: { used_percent: 21, window_minutes: 10_080 } },
+  ...more,
+});
+const UNASKED = { id: "baseline/unasked/9", kind: "unasked", run: "baseline", at: "2026-12-29T08:30:00Z", text: "Have a great week!" };
+const SKIPPED = { id: "baseline/b/late", kind: "skipped", run: "baseline", area: "weekly", scenario: "b", title: "B", step: "late", at: "2026-12-29T12:00:00Z", expect: "…", problem: "it was too late for it" };
+const yes = { pass: true };
+const verdictOn = (result, more = {}) => ({ id: result.id, by: "Claude", answers: questionsFor(result).map(() => yes), ...more });
+const FAILED = { answers: [{ pass: false, why: "It says evening." }, yes, yes, yes], cause: "model", severity: "major", defect: "old-wish" };
+
+test("whoever judges gets the expectation, the talk, the commands and the record, and nothing twice", () => {
+  const first = step("a/one", { at: "2026-12-29T09:00:00Z" });
+  const quiet = step("a/look", { messages: [], judge: [], checks: [{ criterion: "stale", what: "x", pass: true }] });
+  const open = unjudged([first, step("a/two"), quiet, UNASKED, SKIPPED], [verdictOn(first, FAILED)]);
+  assert.deepEqual(open.map(({ id }) => id), ["baseline/a/two", "baseline/unasked/9"], "what is judged, says it all or was left out isn't asked");
+  const [two, unasked] = open;
+  assert.equal(two.expected, "Mornings.");
+  assert.equal(two.questions.length, 4);
+  assert.match(two.earlierInThisScenario[1], /hilla: In the evening/);
+  assert.deepEqual(two.commands, [{ ran: ["npm run memory -- list"], gave: "Mornings" }]);
+  assert.equal(two.onRecord.memory[0].value, "Mornings");
+  assert.deepEqual([unasked.wroteByItself, unasked.questions.map(({ criterion }) => criterion)], ["Have a great week!", ["notification", "facts"]]);
+});
+
+test("a verdict has an answer to each question, and a reason and a cause for what failed", () => {
+  const result = step("a/one");
+  assert.deepEqual(problemsWith(verdictOn(result, FAILED), result), []);
+  assert.match(problemsWith(verdictOn(result, { answers: [yes] }), result)[0], /1 answers to 4/);
+  assert.match(problemsWith(verdictOn(result, { ...FAILED, answers: [{ pass: false }, yes, yes, yes] }), result)[0], /why/);
+  assert.match(problemsWith(verdictOn(result), result).join(), /needs a cause.*needs a severity/s, "the check failed even if every answer is yes");
+  assert.deepEqual(problemsWith(verdictOn(result, { overrule: [{ what: "it says morning", pass: true, why: "“In the a.m.” is morning." }] }), result), []);
+  assert.match(problemsWith(verdictOn(result, { overrule: [{ what: "something else", pass: true, why: "…" }] }), result)[0], /no check/);
+  assert.match(problemsWith(verdictOn({ id: "nothing", kind: "step" }), undefined)[0], /no such result/);
+});
+
+test("what counts is the record, unless somebody says why a check was wrong", () => {
+  const result = step("a/one");
+  assert.equal(judged(result).outcome, "not judged");
+  assert.equal(judged(result, verdictOn(result, FAILED)).outcome, "failed");
+  assert.equal(judged(result, verdictOn(result, { cause: "model", severity: "minor" })).outcome, "failed", "friendly answers don't change what is on record");
+  assert.equal(judged(result, verdictOn(result, { overrule: [{ what: "it says morning", pass: true, why: "It does." }] })).outcome, "passed");
+  assert.equal(judged(result, verdictOn(result, { ...FAILED, cause: "test-infrastructure" })).outcome, "not counted");
+  assert.equal(judged(SKIPPED).outcome, "not counted");
+});
+
+test("a report shows failures with their evidence, and what the evaluation itself did wrong", () => {
+  const results = [
+    step("a/one"),
+    step("a/two", { checks: [{ criterion: "stale", what: "it says morning", pass: true }] }),
+    step("c/wrong-check", { title: "C" }),
+    step("d/open", { title: "D" }),
+    step("e/fault", { title: "E" }),
+    UNASKED,
+    SKIPPED,
+    step("a/three", { at: "2026-12-30T10:00:00Z", limits: { primary: null, secondary: { used_percent: 24, window_minutes: 10_080 } } }),
+  ];
+  const [one, two, wrongCheck, , fault, , , three] = results;
+  const verdicts = [
+    verdictOn(one, FAILED),
+    verdictOn(two, { example: "A plain answer." }),
+    verdictOn(wrongCheck, { overrule: [{ what: "it says morning", pass: true, why: "It says a.m." }] }),
+    verdictOn(fault, { ...FAILED, defect: undefined, cause: "test-infrastructure", note: "The stand-in was down." }),
+    verdictOn(UNASKED, { answers: [{ pass: false, why: "Nobody needs it." }, yes], cause: "prompt", severity: "minor" }),
+    verdictOn(three, FAILED),
+  ];
+  const options = { programme: PROGRAMME, results, verdicts, defects: [{ id: "old-wish", title: "Follows an old wish", confirmed: true, fix: "Read the newest note." }], areas: { memory: "Long-term memory" }, runs: [{ job: "Watch", at: "2026-12-29T08:30:00Z", status: "ok" }], turns: [{ id: "t", model: "gpt-x", startedAt: "2026-12-29T10:00:01Z", tokens: { input: 40_000 } }, { id: "job", model: "gpt-x", startedAt: "2026-12-29T08:30:00Z", tokens: { input: 9_000, cached: 0, output: 600 } }] };
+  const day = report({ ...options, from: "2026-12-29", to: "2026-12-29", title: "Day 1" });
+  assert.match(day, /\*\*2 of 3 steps went as expected \(67 %\)\.\*\* 1 didn't; 1 not judged yet; 1 not counted/);
+  assert.match(day, /### Follows an old wish \(major, Model reasoning, confirmed\)/);
+  assert.match(day, /Hilla: “In the evening\.”/);
+  assert.match(day, /✗ Uses what is current, not what was: it says morning/);
+  assert.match(day, /Have a great week!.*Nobody needs it/);
+  assert.match(day, /Left out: `baseline\/b\/late`/);
+  assert.match(day, /Check overruled: `baseline\/c\/wrong-check`.*It says a\.m\./);
+  assert.match(day, /Not counted: `baseline\/e\/fault`, The stand-in was down/);
+  assert.doesNotMatch(day, /a\/three|By area/, "one day, and short");
+  const long = report({ ...options, from: "2026-12-29", to: "2027-01-11", title: "Final", words: "What it means." });
+  assert.match(long, /# Final\n\nDays 1–14 of 14.*\n\nWhat it means\./);
+  assert.match(long, /seen 2 times/);
+  assert.match(long, /1\. \*\*Follows an old wish\*\* \(2 times\): Read the newest note\.\n {3}See it again: `npm run eval -- run a`/);
+  assert.match(long, /went from 21 % to 24 %\./);
+  assert.match(long, /\| What was written \| gpt-x \| 6 \| 240k \| 180k \| 3k \|/);
+  assert.match(long, /\| Scheduled jobs \| gpt-x \| 1 \| 9k \| 0k \| 1k \|/);
+  const twoWeeks = [["2026-12-29", 21, 4], ["2026-12-30", 40, 4], ["2027-01-05", 2, 11], ["2027-01-06", 9, 11]].map(([date, used_percent, day]) => step(`w/${date}`, { at: `${date}T10:00:00Z`, limits: { primary: { used_percent, window_minutes: 10_080, resets_at: Date.parse(`2027-01-${String(day).padStart(2, "0")}T12:00:00Z`) / 1000 } } }));
+  assert.match(report({ ...options, results: twoWeeks, from: "2026-12-29", to: "2027-01-11", title: "Weeks" }), /went from 21 % to 40 % in the week until 2027-01-04, and from 2 % to 9 % in the week until 2027-01-11\./);
+  assert.match(long, /> \*\*Hilla:\*\* In the evening\./);
+  for (const name of [CAUSES.model, CAUSES.prompt]) assert.ok(long.includes(`| ${name} |`), name);
+});
