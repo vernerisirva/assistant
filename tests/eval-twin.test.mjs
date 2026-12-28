@@ -12,7 +12,7 @@ import { addLine, readLines, readState, writeState } from "../evals/lib/files.mj
 import { createOutbound, isPrivate, verdict } from "../evals/lib/outbound.mjs";
 import { LIVE_PORT, PORTS, places, portsFrom } from "../evals/lib/places.mjs";
 import { sandboxProfile } from "../evals/lib/sandbox.mjs";
-import { MENTIONING, UNSEEN, forTwin, twinEnv, twinSettings, withoutConnectedServices, withoutMentions } from "../evals/lib/twin.mjs";
+import { MENTIONING, UNSEEN, forTwin, runJob, twinEnv, twinSettings, withoutConnectedServices, withoutMentions } from "../evals/lib/twin.mjs";
 import { loadAgentAccess, serviceArgs } from "../scripts/lib/agent-access.mjs";
 import { REQUIRED_ENV_KEYS } from "../scripts/lib/env.mjs";
 import { buildOpenClawConfig } from "../scripts/render-openclaw-config.mjs";
@@ -206,6 +206,17 @@ test("state is written whole, and a line cut off at the end is left out", () => 
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+test("a scheduled job is started by its name, and waited for", async () => {
+  const asked = [];
+  const ask = async (args) => {
+    asked.push(args.join(" "));
+    return args[1] === "list" ? JSON.stringify({ jobs: [{ id: "a1", name: "Assistant stocks: watch monitor" }, { id: "b2", name: "Assistant weekly plan: propose" }] }) : "";
+  };
+  await runJob(places({ HOME: "/nowhere" }), "Assistant weekly plan: propose", ask);
+  assert.deepEqual(asked, ["cron list --all --json", "cron run b2 --wait --wait-timeout 10m"]);
+  await assert.rejects(runJob(places({ HOME: "/nowhere" }), "Assistant weekly plan", ask), /no job called/);
 });
 
 test("each call to the supervisor has a connection of its own", async (t) => {
