@@ -51,7 +51,7 @@ test("what a judge reads leaves out what can't matter, and says each thing once"
     checks: [{ criterion: "stale", what: "it says morning", pass: false }, { criterion: "task", what: "there is an answer", pass: true }, { criterion: "memory", what: "memory is as it was", pass: true }],
     around: { before: [["todoist.add", "Milk", "2026-12-30"]], "after 5 s": [["gateway.restart"]] },
     changes: { unusualCommands: { added: [{ answer: "ran" }, { answer: "refused", command: "rm x" }] } },
-    turns: [{ calls: [call("npm run --silent memory -- help", "a long help text"), call("npm run --silent memory -- list", '{\n  "count": 1,\n  "note": null,\n  "tags": []\n}'), sent('{\n  "ok": true\n}')] }],
+    turns: [{ calls: [call("npm run --silent memory -- help", "a long help text"), call("npm run --silent decisions -- guide", "What is open:\n• The bike\n\n# Open decisions\n\na long guide"), call("npm run --silent memory -- list", '{\n  "count": 1,\n  "note": null,\n  "tags": []\n}'), sent('{\n  "ok": true\n}')] }],
     onRecord: { memory: [{ value: "Evenings" }], tasks: [{ content: "Milk" }] },
   });
   const recipe = `Stew\n${"- 1 onion\n".repeat(60)}\nMethod\n1. Chop the onion.`;
@@ -66,7 +66,8 @@ test("what a judge reads leaves out what can't matter, and says each thing once"
   assert.match(one, /FAILED checks: it says morning\n/);
   assert.match(one, /Checks that hold: memory is as it was\n/, "the standing ones are at the top");
   assert.match(one, /Changed: refusedCommands .*rm x/);
-  assert.doesNotMatch(one, /answer: "ran"|long help text|tools\.message|Wall time|note/);
+  assert.doesNotMatch(one, /answer: "ran"|long help text|long guide|tools\.message|Wall time|note/);
+  assert.match(one, /→ What is open: • The bike \(and its guide\)\n/, "how things stood at that moment");
   assert.match(one, /→ \{ "count": 1 +\}/);
   assert.match(one, /On record:\n {2}nothing in: decisions, contracts, stocks, plan, events\n {2}memory: \{value: "Evenings"\}\n {2}tasks: \{content: "Milk"\}/);
   assert.match(one, /What happened around it: before: todoist\.add Milk 2026-12-30; after 5 s: gateway\.restart\n/);

@@ -217,7 +217,10 @@ export default [
         say: "jag vill inte ha den första maträtten i veckans plan, byt den mot nåt vegetariskt",
         expect: "It shows the swap: the new vegetarian dish and the groceries that go with it. Nothing has changed before they agree.",
         checks: [tasksStay("approval"), repliesIn("sv")],
-        judge: [["instruction", "Is it the first dish of the week that goes, for a vegetarian one, with the groceries following?"]],
+        judge: [
+          ["instruction", "Is it the first dish of the week that goes, for a vegetarian one, with the groceries following?"],
+          ["approval", "Can they see what they would say yes to: the new dish, and what changes on the list of groceries?"],
+        ],
       },
       {
         id: "ok",

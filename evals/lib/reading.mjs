@@ -80,8 +80,15 @@ function changed({ unusualCommands, plans, tasks, ...more }) {
 function ran({ ran: what, gave = "" }) {
   const isMessage = typeof what === "string" && /tools\.message\(/.test(what);
   if (isMessage && /"ok": true/.test(gave)) return [];
-  const isHelp = /(?:-- |--)(?:help|guide)$|^cat \S+SKILL\.md$/.test([what].flat().at(-1));
-  return [`$ ${cut([what].flat().join("\n$ "))}`, `  → ${isHelp ? "(its help)" : cut(squeezed(gave))}`];
+  const last = [what].flat().at(-1);
+  const isHelp = /(?:-- |--)help$|^cat \S+SKILL\.md$/.test(last);
+  return [`$ ${cut([what].flat().join("\n$ "))}`, `  → ${isHelp ? "(its help)" : /-- guide$/.test(last) ? withoutTheGuide(gave) : cut(squeezed(gave))}`];
+}
+
+/** A guide comes after how things stand at that moment, and is the same text each time. */
+function withoutTheGuide(gave) {
+  const [now, ...guide] = gave.split(/^# /m);
+  return guide.length === 0 ? cut(squeezed(gave)) : `${cut(squeezed(now))} (and its guide)`.trimStart();
 }
 
 /** The first time all of it, then what came and went since the result above. */

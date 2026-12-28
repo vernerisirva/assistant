@@ -9,7 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { createContractStore, runContractAction } from "../scripts/lib/contracts.mjs";
+import { compareContractOffers } from "../scripts/lib/contract-offers.mjs";
+import { createContractStore, normalizeContractFields, runContractAction } from "../scripts/lib/contracts.mjs";
 import { readAnswer } from "../scripts/lib/decision-words.mjs";
 import { createQuestionLog } from "../scripts/lib/open-questions.mjs";
 import { normalizeCustomRecipe, resolveRecipe } from "../scripts/lib/recipes.mjs";
@@ -80,6 +81,20 @@ knownDefect("known-price-called-unknown", "a contract with a price per kWh and a
   const preview = inTemporaryFolder((stateDir) => runContractAction("add", contract, { store: createContractStore({ stateDir }), today: "2026-12-28" }));
   orStop(preview.status === "preview", preview);
   assert.doesNotMatch(preview.telegramText, /price unknown/);
+});
+
+knownDefect("monthly-fee-saved-as-the-whole-price", "a new monthly fee isn't what electricity costs altogether", () => {
+  const terms = { agreement: "supply", priceModel: "fixed", fixedPriceOrePerKwh: 94, monthlyFeeSek: 49, pricesIncludeVat: true, annualConsumptionKwh: 12000 };
+  // "The fee is 49 kr until 12 January and 69 kr after that": 12 108 kr a year, and not 828.
+  const fields = { category: "electricity", provider: "Norrfiktiv El", terms, discountEndDate: "2027-01-12", nextPrice: { amount: 69, currency: "SEK", period: "month" }, renewalDate: "2027-03-13" };
+  const { value, problems } = normalizeContractFields(fields, { complete: true });
+  orStop(problems.length === 0, problems);
+  const checkedAt = "2026-12-28T08:30:00Z";
+  const offer = { id: "A", provider: "Solfiktiv El", terms: { priceModel: "fixed", fixedPriceOrePerKwh: 79, monthlyFeeSek: 89, pricesIncludeVat: true }, source: "https://example.com/pris", checkedAt };
+  const known = { evidence: "published", oneTimeFees: [], recurringFees: [], equivalence: "equivalent", eligibility: "open" };
+  const result = compareContractOffers({ contract: { ...value, status: "active", monitoring: { enabled: true, until: null }, history: [] }, research: { checkedAt, offers: [{ ...offer, ...known }] }, now: new Date("2026-12-28T09:00:00Z") });
+  orStop(result.comparison, result);
+  assert.notEqual(result.comparison.current.amount, 828);
 });
 
 knownDefect("recipe-steps-lose-their-ingredients", "a step says what goes in, and not only how much", () => {
