@@ -1691,9 +1691,9 @@ export function applyWeeklyPlanChanges(previousInputs, previousPlan, rawChanges,
       const goes = leaving.pop();
       pins = [...pins.filter((other) => other !== goes), pin];
     }
-    const taken = (applied?.gym.taken ?? []).map((date) => ({ activity: "gym", date }));
-    const isGone = (entry) => entry.activity === "gym" && Boolean(applied?.gym.gone.includes(entry.was ?? entry.date));
-    const others = [...inputs.existing, ...settled, ...pins, ...taken].filter((entry) => !isGone(entry) && !leaving.some((pin) => isOn(entry, "gym", pin.date)));
+    const { gone, taken } = applied?.gym ?? { gone: [], taken: [] };
+    const isGone = (entry) => entry.activity === "gym" && gone.includes(entry.was ?? entry.date);
+    const others = [...inputs.existing, ...settled, ...pins, ...taken.map((date) => ({ activity: "gym", date }))].filter((entry) => !isGone(entry) && !leaving.some((pin) => isOn(entry, "gym", pin.date)));
     const coming = applied ? Math.max(0, inputs.targets.gym - existingOf("gym") - settledOf("gym") - pins.filter((pin) => pin.activity === "gym").length) : 0;
     const found = gymAroundCompetitions(leaving, others, { inputs, config, isOpen, coming });
     for (const { session, to } of found.filter(({ to }) => to)) {
