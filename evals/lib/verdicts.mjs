@@ -45,6 +45,10 @@ export function questionsFor(result) {
   return asked([...(result.judge ?? []), ...(hasAnswer(result) ? OF_EVERY_ANSWER : [])]);
 }
 
+/** Whoever judges reads some twenty of these a day. The results have the rest. */
+const LONGEST_SHOWN = 1_500;
+const inBrief = (text) => (text?.length > LONGEST_SHOWN ? `${text.slice(0, LONGEST_SHOWN)}… (${text.length - LONGEST_SHOWN} more in the results)` : text);
+
 /** A failed check needs somebody to say why, also where there is nothing to read. */
 export const needsVerdict = (result) => questionsFor(result).length > 0 || failedChecks(result).length > 0;
 
@@ -65,7 +69,7 @@ export function unjudged(results, verdicts) {
         questions: questionsFor(result),
         checks: result.checks,
         changes: result.changes,
-        commands: result.turns?.flatMap(({ calls }) => calls.map(({ tool, commands, input, output }) => ({ ran: commands?.length > 0 ? commands : `${tool}: ${input}`, gave: output }))),
+        commands: result.turns?.flatMap(({ calls }) => calls.map(({ tool, commands, input, output }) => ({ ran: commands?.length > 0 ? commands.map(inBrief) : inBrief(`${tool}: ${input}`), gave: inBrief(output) }))),
         privateText: result.turns?.map(({ privateText }) => privateText).filter(Boolean),
         onRecord: result.onRecord,
         seconds: result.seconds,

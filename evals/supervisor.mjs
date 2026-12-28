@@ -68,9 +68,13 @@ async function stopTheGateway({ signal = "SIGTERM" } = {}) {
 
 const isHealthy = () => fetch(`http://127.0.0.1:${PORTS.gateway}/healthz`, { signal: AbortSignal.timeout(3_000) }).then(({ ok }) => ok, () => false);
 
+/** Every turn there was, also from before this start and those of the scheduled jobs. */
+const all = followTurns(p, { from: "start" });
+const isBusy = () => world.telegram.person.isTyping() || isAnyOpen(all.read(), { since: startedAt, now: Date.now() });
+
 /** What the harness may ask for. The names are those of the person's side and of the world. */
 const calls = {
-  status: async () => ({ pid: process.pid, gateway: gateway?.pid ?? null, isHealthy: await isHealthy(), starts, scriptedModel }),
+  status: async () => ({ pid: process.pid, gateway: gateway?.pid ?? null, isHealthy: await isHealthy(), isBusy: isBusy(), starts, scriptedModel }),
   "gateway.restart": async ({ signal } = {}) => {
     await stopTheGateway({ signal });
     startTheGateway();
@@ -105,11 +109,6 @@ const calls = {
   "programme.run": (ids, about) => runner.run(ids, about),
 };
 
-/** How much of the ChatGPT plan was used at the last answer before this start. */
-const earlier = followTurns(p, { from: "start" });
-earlier.read();
-const earlierLimits = earlier.limits();
-const all = followTurns(p);
 const runner = createRunner({
   folder: p.programme,
   scenarios: SCENARIOS,
@@ -119,8 +118,11 @@ const runner = createRunner({
     follow: () => followTurns(p),
     records: () => readRecords(p, { world: { todoist: world.todoist.state, calendar: world.calendar.state } }),
     isHealthy,
-    isBusy: () => world.telegram.person.isTyping() || isAnyOpen(all.read(), { since: startedAt, now: Date.now() }),
-    limits: () => earlierLimits,
+    isBusy,
+    limits: () => {
+      all.read();
+      return all.limits();
+    },
   },
 });
 const LOOK_EVERY_MS = 20_000;

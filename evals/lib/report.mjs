@@ -18,16 +18,17 @@ const middle = (sorted, part) => sorted[Math.min(sorted.length - 1, Math.floor(s
 /**
  * @param programme `{ name, startDate, hilla, suite, days }`, @param results and @param verdicts of the programme
  * @param defects `[{ id, title, fix, confirmed }]`, what the verdicts' `defect` stands for
- * @param areas the names of the areas, @param runs the scheduled jobs' runs
+ * @param areas the names of the areas, @param runs the scheduled jobs' runs, @param turns every turn of the model, theirs as well
  * @param from and @param to the first and the last day, @param title and @param words what stands at the top
  */
-export function report({ programme, results, verdicts, defects = [], areas, runs = [], from, to, title, words = "" }) {
+export function report({ programme, results, verdicts, defects = [], areas, runs = [], turns = [], from, to, title, words = "" }) {
   const verdictOf = new Map(verdicts.map((verdict) => [verdict.id, verdict]));
   const within = ({ at }) => localDate(new Date(at)) >= from && localDate(new Date(at)) <= to;
   const all = results.filter(within).map((result) => judged(result, verdictOf.get(result.id)));
   const steps = all.filter(({ kind }) => kind === "step");
   const unasked = all.filter(({ kind }) => kind === "unasked");
   const jobs = runs.filter(within);
+  const allTurns = turns.filter(({ startedAt }) => within({ at: startedAt }));
   const isLong = from !== to;
   const parts = [
     [`# ${title}`, about(programme, from, to), words.trim()],
@@ -40,7 +41,7 @@ export function report({ programme, results, verdicts, defects = [], areas, runs
     isLong ? ["## Missed chances to act by itself", pointList(all, ["autonomy", "clarification"])] : [],
     ["## What it wrote by itself", unaskedList(unasked, isLong)],
     isLong ? ["## Conversations worth reading", conversations(steps)] : [],
-    ["## Speed and use", speed(steps), use(all, from, to), scheduled(jobs)],
+    ["## Speed and use", speed(steps), use(all, allTurns), allowance(all), scheduled(jobs)],
     isLong ? ["## Recommended fixes", fixes(all, defects)] : [],
     ["## The evaluation itself", itself(all)],
   ];
@@ -152,17 +153,29 @@ function speed(steps) {
   return `The first answer came after ${Math.round(middle(seconds, 0.5))} seconds in half of the steps, after ${Math.round(middle(seconds, 0.9))} in nine of ten, and after ${Math.round(seconds.at(-1))} at the latest.`;
 }
 
-function use(all, from, to) {
-  const turns = all.flatMap((one) => one.turns ?? []);
-  if (turns.length === 0) return "";
-  const tokens = (name) => turns.reduce((sum, turn) => sum + (turn.tokens?.[name] ?? 0), 0);
-  const thousands = (number) => `${Math.round(number / 1000).toLocaleString("en-GB")}k`;
-  const models = [...new Set(turns.map(({ model }) => model).filter(Boolean))].join(", ");
-  const days = daysBetween(from, to) + 1;
-  const lines = [`${count(turns.length, "turn")} of the model for what was written (${models}): ${thousands(tokens("input"))} tokens in, ${thousands(tokens("cached"))} of them from the cache, and ${thousands(tokens("output"))} out${days > 1 ? `, about ${thousands((tokens("input") + tokens("output")) / days)} a day` : ""}.`];
-  const weekly = all.map(({ limits }) => [limits?.primary, limits?.secondary].find((window) => window?.window_minutes > 1_440)).filter(Boolean);
-  if (weekly.length > 0) lines.push(`The week's allowance of the ChatGPT plan, which the Hilla in daily use shares: ${weekly[0].used_percent} % used at first, ${weekly.at(-1).used_percent} % at the end. No other service costs anything.`);
-  return lines.join(" ");
+/** @param turns also those that nobody wrote for */
+function use(all, turns) {
+  const answers = all.flatMap((one) => one.turns ?? []);
+  const known = new Set(answers.map(({ id }) => id));
+  const sum = (list, name) => `${Math.round(list.reduce((total, { tokens }) => total + (tokens?.[name] ?? 0), 0) / 1000).toLocaleString("en-GB")}k`;
+  const rows = [["What was written", answers], ["Scheduled jobs", turns.filter(({ id }) => !known.has(id))]].flatMap(([what, list]) =>
+    [...Map.groupBy(list, ({ model }) => model ?? "unknown")].map(([model, some]) => [what, model, some.length, ...["input", "cached", "output"].map((name) => sum(some, name))]),
+  );
+  return rows.length > 0 ? table(["For", "Model", "Turns", "Tokens in", "From the cache", "Tokens out"], rows) : "";
+}
+
+/** The plan's week begins again at its own time, so each week stands by itself. */
+function allowance(all) {
+  const weeks = new Map();
+  for (const { limits } of all) {
+    const week = [limits?.primary, limits?.secondary].find((window) => window?.window_minutes > 1_440);
+    if (!week) continue;
+    const until = week.resets_at ? localDate(new Date(week.resets_at * 1000)) : "";
+    weeks.set(until, { first: weeks.get(until)?.first ?? week.used_percent, last: week.used_percent });
+  }
+  if (weeks.size === 0) return "";
+  const parts = [...weeks].map(([until, { first, last }]) => `from ${first} % to ${last} %${until ? ` in the week until ${until}` : ""}`);
+  return `The week's allowance of the ChatGPT plan, which the Hilla in daily use shares, went ${parts.join(", and ")}. No other service costs anything.`;
 }
 
 function scheduled(jobs) {

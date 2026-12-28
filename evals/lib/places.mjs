@@ -3,6 +3,9 @@
  * everything in it can be deleted. The twin (Hilla at one commit, with made-up accounts) sees `twin`, `home` and `tmp`, and
  * may read `runtime`, `bin` and `certs`. It can't see `private`: what it is expected to do, the chat, the stand-ins'
  * records and the results are there.
+ *
+ * The model reads these paths in every command, and the bot's name. They don't say that it is being tried, since one that
+ * knows may behave differently.
  */
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -20,16 +23,16 @@ export function portsFrom(first = "19789") {
 
 /** The made-up person and the bot they write to. */
 export const USER = Object.freeze({ id: 1000000001, first_name: "Robin", language_code: "sv" });
-export const BOT = Object.freeze({ id: 1000000002, first_name: "Hilla (test)", username: "hilla_eval_bot" });
+export const BOT = Object.freeze({ id: 1000000002, first_name: "Hilla", username: "robins_hilla_bot" });
 export const BOT_TOKEN = `${BOT.id}:made-up-token-of-the-evaluation-0000`;
 export const TODOIST_TOKEN = "made-up-todoist-token-of-the-evaluation";
 
 export function places(env = process.env) {
-  const root = resolve(env.HILLA_EVAL_HOME?.trim() || join(homedir(), "hilla-eval"));
+  const root = resolve(env.HILLA_EVAL_HOME?.trim() || join(homedir(), "robins-hilla"));
   const priv = join(root, "private");
   return Object.freeze({
     root,
-    twin: join(root, "twin"),
+    twin: join(root, "AI-assistant"),
     home: join(root, "home"),
     tmp: join(root, "tmp"),
     runtime: join(root, "runtime"),

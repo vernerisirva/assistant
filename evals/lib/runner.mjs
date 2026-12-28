@@ -16,10 +16,13 @@ import { changesBetween, inShort } from "./records.mjs";
 /** A person needs a moment to read and type. */
 const TYPING_MS = [12_000, 45_000];
 const TRY_AGAIN_MS = 10 * 60_000;
+/** What went wrong with the evaluation itself is told for this long. */
+const TROUBLES_MS = 36 * 3_600_000;
 
 export const programmeFiles = (folder) => ({ state: join(folder, "state.json"), results: join(folder, "results.jsonl"), verdicts: join(folder, "verdicts.jsonl"), trials: join(folder, "trials.jsonl"), trialState: join(folder, "trial.json"), defects: join(folder, "defects.json"), log: join(folder, "log.jsonl") });
 const ACCELERATED = "accelerated";
 const REAL_TIME = "real time";
+const BUSY = "a step is being carried out";
 
 /**
  * @param folder where the programme is kept
@@ -31,8 +34,11 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
   const files = programmeFiles(folder);
   const byId = new Map(scenarios.map((scenario) => [scenario.id, scenario]));
   let isBusy = false;
+  let saidLast = null;
 
-  const load = () => readState(files.state);
+  /** One for everybody who asks: whoever pauses or ends it may do so in the middle of a step. The file is for the next start. */
+  let current = null;
+  const load = () => (current ??= readState(files.state));
   const isTrial = ({ mode }) => mode === ACCELERATED;
   const save = (programme) => writeState(isTrial(programme) ? files.trialState : files.state, programme);
   const record = (programme, result) => addLine(isTrial(programme) ? files.trials : files.results, { run: programme.name, mode: programme.mode, hilla: programme.hilla, suite: programme.suite, day: dayNumber(programme), ...result });
@@ -105,7 +111,7 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
     const context = contextOf(state, { before, after, changes: changesBetween(before, after), replies: texts, reply: texts.join("\n\n"), lastReply: textOf(rounds.at(-1)), said, turns, seconds: rounds[0]?.seconds ?? null });
     const checks = [...(step.checks ?? []), ...(step.observe ? [] : always(step))].map((check) => ({ criterion: check.criterion, what: check.what, ...outcomeOf(check, context) }));
     await changeWorld(step.then, state);
-    programme.limits = follow.limits() ?? hilla.limits() ?? programme.limits;
+    programme.limits = hilla.limits() ?? programme.limits;
     const kept = step.keep?.(context) ?? {};
     const messages = person.messages({ after: lastSeen });
     programme.lastSeen = messages.at(-1)?.id ?? lastSeen;
@@ -144,6 +150,7 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
   async function next() {
     const programme = load();
     if (!programme) return "there is no programme";
+    if (programme.status === "ended") return "ended";
     if (localDate(now()) < programme.startDate) return `it starts on ${programme.startDate}`;
     if (tick(programme, now())) note("a gap", { until: programme.quietUntil });
     if (programme.active) {
@@ -152,8 +159,10 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
       programme.lastSeen = person.messages().at(-1)?.id ?? programme.lastSeen;
     }
     collectUnasked(programme);
+    programme.limits = hilla.limits() ?? programme.limits;
     const what = whatNow(programme, scenarios, now());
-    if (what.wait === "everything is done" && programme.status === "running") {
+    // Hilla may still write by itself on the last evening.
+    if (what.wait === "everything is done" && dayNumber(programme) > programme.days) {
       programme.status = "ended";
       note("ended");
     }
@@ -181,7 +190,6 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
 
   /** One at a time: a step takes minutes, and the supervisor asks every few seconds. */
   async function alone(action) {
-    if (isBusy) return "a step is being carried out";
     isBusy = true;
     try {
       return await action();
@@ -194,15 +202,24 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
   }
 
   return {
-    next: () => alone(next),
+    /** @returns what was done, or why nothing was */
+    async next() {
+      if (isBusy) return BUSY;
+      try {
+        return (saidLast = await alone(next));
+      } catch (error) {
+        saidLast = `a problem: ${error.message}`;
+        throw error;
+      }
+    },
     start({ name, startDate, about }) {
       const earlier = load();
       if (earlier && earlier.status !== "ended") throw new Error(`There is a programme already: ${earlier.name}.`);
       if (readLines(files.results).some(({ run }) => run === name)) throw new Error(`There are results of a programme called ${name} already.`);
       if (earlier) writeState(files.state.replace(/\.json$/, `-${earlier.name}.json`), earlier);
-      const programme = newProgramme({ name, startDate, scenarios, about: { ...about, mode: REAL_TIME } });
-      programme.lastSeen = person.messages().at(-1)?.id ?? 0;
-      save(programme);
+      current = newProgramme({ name, startDate, scenarios, about: { ...about, mode: REAL_TIME } });
+      current.lastSeen = person.messages().at(-1)?.id ?? 0;
+      save(current);
       note("started", { name, startDate });
       return this.status();
     },
@@ -210,8 +227,9 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
      * Whole scenarios at once, without the time between their steps. What they show is kept apart from the programme. What
      * needs a scheduled job or a day to pass can't be seen this way, so it is left out.
      */
-    run: (ids, about = {}) =>
-      alone(async () => {
+    async run(ids, about = {}) {
+      if (isBusy) throw new Error("Something is being carried out already. Try again in a few minutes.");
+      return alone(async () => {
         const real = load();
         // Both would write to the same Hilla, and the programme would find what it never said.
         if (real && real.status !== "ended") throw new Error(`The programme ${real.name} isn't over, and a trial would leave its traces in the same twin.`);
@@ -232,23 +250,30 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
           }
         }
         return readLines(files.trials).slice(count);
-      }),
+      });
+    },
+    /** A step that is going on is finished first. */
     pause(why) {
       const programme = load() ?? fail("There is no programme.");
       if (programme.status === "ended") throw new Error(`The programme ${programme.name} is over.`);
-      save({ ...programme, status: why ? `paused: ${why}` : "running" });
+      programme.status = why ? `paused: ${why}` : "running";
+      save(programme);
       note(why ? "paused" : "resumed", { why });
     },
     /** Before its time. What is known by then stays. */
     end(why) {
-      save({ ...(load() ?? fail("There is no programme.")), status: "ended", active: null });
+      const programme = load() ?? fail("There is no programme.");
+      programme.status = "ended";
+      save(programme);
       note("ended", { why });
     },
     status() {
       const programme = load();
       if (!programme) return null;
       const states = Object.values(programme.scenarios);
-      return { name: programme.name, hilla: programme.hilla, suite: programme.suite, startDate: programme.startDate, status: programme.status, day: dayNumber(programme), scenarios: { done: states.filter(({ status }) => status === "done").length, waiting: states.filter(({ status }) => status === "waiting").length, stopped: states.filter(({ status }) => status === "stopped").length }, sent: programme.sent, quietUntil: programme.quietUntil, limits: programme.limits, next: upcoming(programme, scenarios).slice(0, 8) };
+      const lately = new Date(now() - TROUBLES_MS).toISOString();
+      const troubles = readLines(files.log).filter(({ at, event }) => at > lately && !["step", "started"].includes(event));
+      return { name: programme.name, hilla: programme.hilla, suite: programme.suite, startDate: programme.startDate, status: programme.status, day: dayNumber(programme), scenarios: { done: states.filter(({ status }) => status === "done").length, waiting: states.filter(({ status }) => status === "waiting").length, stopped: states.filter(({ status }) => status === "stopped").length }, sent: programme.sent, now: isBusy ? BUSY : saidLast, quietUntil: programme.quietUntil, limits: programme.limits, next: upcoming(programme, scenarios).slice(0, 8), troubles };
     },
   };
 }

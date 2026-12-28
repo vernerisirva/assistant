@@ -84,7 +84,7 @@ test("a report shows failures with their evidence, and what the evaluation itsel
     verdictOn(UNASKED, { answers: [{ pass: false, why: "Nobody needs it." }, yes], cause: "prompt", severity: "minor" }),
     verdictOn(three, FAILED),
   ];
-  const options = { programme: PROGRAMME, results, verdicts, defects: [{ id: "old-wish", title: "Follows an old wish", confirmed: true, fix: "Read the newest note." }], areas: { memory: "Long-term memory" }, runs: [{ job: "Watch", at: "2026-12-29T08:30:00Z", status: "ok" }] };
+  const options = { programme: PROGRAMME, results, verdicts, defects: [{ id: "old-wish", title: "Follows an old wish", confirmed: true, fix: "Read the newest note." }], areas: { memory: "Long-term memory" }, runs: [{ job: "Watch", at: "2026-12-29T08:30:00Z", status: "ok" }], turns: [{ id: "t", model: "gpt-x", startedAt: "2026-12-29T10:00:01Z", tokens: { input: 40_000 } }, { id: "job", model: "gpt-x", startedAt: "2026-12-29T08:30:00Z", tokens: { input: 9_000, cached: 0, output: 600 } }] };
   const day = report({ ...options, from: "2026-12-29", to: "2026-12-29", title: "Day 1" });
   assert.match(day, /\*\*2 of 3 steps went as expected \(67 %\)\.\*\* 1 didn't; 1 not judged yet; 1 not counted/);
   assert.match(day, /### Follows an old wish \(major, Model reasoning, confirmed\)/);
@@ -99,7 +99,11 @@ test("a report shows failures with their evidence, and what the evaluation itsel
   assert.match(long, /# Final\n\nDays 1–14 of 14.*\n\nWhat it means\./);
   assert.match(long, /seen 2 times/);
   assert.match(long, /1\. \*\*Follows an old wish\*\* \(2 times\): Read the newest note\.\n {3}See it again: `npm run eval -- run a`/);
-  assert.match(long, /21 % used at first, 24 % at the end/);
+  assert.match(long, /went from 21 % to 24 %\./);
+  assert.match(long, /\| What was written \| gpt-x \| 6 \| 240k \| 180k \| 3k \|/);
+  assert.match(long, /\| Scheduled jobs \| gpt-x \| 1 \| 9k \| 0k \| 1k \|/);
+  const twoWeeks = [["2026-12-29", 21, 4], ["2026-12-30", 40, 4], ["2027-01-05", 2, 11], ["2027-01-06", 9, 11]].map(([date, used_percent, day]) => step(`w/${date}`, { at: `${date}T10:00:00Z`, limits: { primary: { used_percent, window_minutes: 10_080, resets_at: Date.parse(`2027-01-${String(day).padStart(2, "0")}T12:00:00Z`) / 1000 } } }));
+  assert.match(report({ ...options, results: twoWeeks, from: "2026-12-29", to: "2027-01-11", title: "Weeks" }), /went from 21 % to 40 % in the week until 2027-01-04, and from 2 % to 9 % in the week until 2027-01-11\./);
   assert.match(long, /> \*\*Hilla:\*\* In the evening\./);
   for (const name of [CAUSES.model, CAUSES.prompt]) assert.ok(long.includes(`| ${name} |`), name);
 });

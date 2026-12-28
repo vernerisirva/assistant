@@ -16,6 +16,7 @@ import { LIVE_PORT, places } from "./lib/places.mjs";
 import { readRuns } from "./lib/records.mjs";
 import { report } from "./lib/report.mjs";
 import { programmeFiles } from "./lib/runner.mjs";
+import { followTurns } from "./lib/turns.mjs";
 import { buildTwin, installJobs, installedPlugin, isSignedIn, signIn, takeSignIn } from "./lib/twin.mjs";
 import { problemsWith, unjudged } from "./lib/verdicts.mjs";
 import { AREAS } from "./scenarios/index.mjs";
@@ -206,7 +207,8 @@ async function down() {
   const running = readState(p.supervisor);
   if (!running || !(await isRunning())) return "It wasn't running.";
   process.kill(running.pid, "SIGTERM");
-  for (let tries = 0; tries < 40 && existsSync(p.supervisor); tries += 1) await wait(500);
+  // The Gateway gets half a minute to finish what it is at.
+  for (let tries = 0; tries < 100 && existsSync(p.supervisor); tries += 1) await wait(500);
   if (existsSync(p.supervisor)) throw new Error(`Process ${running.pid} doesn't stop.`);
   return "Stopped.";
 }
@@ -221,19 +223,24 @@ async function check() {
 
 /** Writes a report beside the results, and says how it begins. */
 async function makeReport({ day, interim = false, final = false, run, words }) {
-  const state = readState(files.state);
+  const latest = readState(files.state);
+  const isLatest = !run || run === latest?.name;
+  const state = isLatest ? latest : readState(files.state.replace(/\.json$/, `-${run}.json`));
   const results = allResults().filter((result) => result.run === (run ?? state?.name));
   if (results.length === 0) throw new Error("There are no results yet.");
-  const isTrial = results[0].mode !== state?.mode || !state;
+  const isTrial = !state;
   const programme = isTrial ? { ...results[0], name: run, startDate: localDate(new Date(results[0].at)), days: 1 } : state;
   const dateOf = (number) => addDays(programme.startDate, Number(number) - 1);
+  // What came late, because the Mac slept, belongs to it as well.
+  const lastDay = [dateOf(programme.days), ...results.filter(({ kind }) => kind === "step").map(({ at }) => localDate(new Date(at)))].sort().at(-1);
   const [from, to, title, file] = final
-    ? [programme.startDate, dateOf(programme.days), "Hilla evaluation: final report", "final"]
+    ? [programme.startDate, lastDay, "Hilla evaluation: final report", "final"]
     : interim
       ? [programme.startDate, dateOf(7), "Hilla evaluation: interim report", "interim"]
       : [dateOf(day ?? results.at(-1).day), dateOf(day ?? results.at(-1).day), `Hilla evaluation: ${isTrial ? run : `day ${day ?? results.at(-1).day}`}`, isTrial ? "trial" : `day-${String(day ?? results.at(-1).day).padStart(2, "0")}`];
-  const runs = isTrial ? [] : await readRuns(p, { since: programme.startDate }).catch(() => []);
-  const text = report({ programme, results, verdicts: readLines(files.verdicts), defects: readState(files.defects) ?? [], areas: AREAS, runs, from, to, title, words: words ? readFileSync(words, "utf8") : "" });
+  // The twin of an earlier programme is gone, and so is what only it had.
+  const [runs, turns] = isTrial || !isLatest ? [[], []] : [await readRuns(p, { since: programme.startDate }).catch(() => []), followTurns(p, { from: "start" }).read()];
+  const text = report({ programme, results, verdicts: readLines(files.verdicts), defects: readState(files.defects) ?? [], areas: AREAS, runs, turns, from, to, title, words: words ? readFileSync(words, "utf8") : "" });
   mkdirSync(p.reports, { recursive: true, mode: 0o700 });
   const path = join(p.reports, `${programme.name}-${file}.md`);
   writeFileSync(path, text, { mode: 0o600 });

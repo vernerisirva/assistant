@@ -91,9 +91,24 @@ test("nothing is written while the twin is down or somebody paused it", async (t
   assert.equal(days.results().length, 1);
 });
 
+test("a pause or an end in the middle of a step lets it finish, and then holds", async (t) => {
+  let act = () => {};
+  const days = await begun(t, { answer: () => (act(), "Okej."), scenarios: [scenario("one", saying("first", { on: { day: 1 }, between: ["09:00", "09:10"] }), saying("second"), saying("third"))] });
+  act = () => days.runner().pause("the owner needs the plan");
+  await days.until(START, "10:00");
+  assert.deepEqual([days.results().length, days.runner().status().status], [1, "paused: the owner needs the plan"]);
+  act = () => days.runner().end("enough");
+  days.runner().pause(null);
+  await days.until(START, "12:00");
+  assert.deepEqual([days.results().length, days.runner().status().status], [2, "ended"]);
+  days.restart();
+  assert.equal(await days.runner().next(), "ended");
+});
+
 test("what the Hilla in daily use needs of the ChatGPT plan is left to it", async (t) => {
   const resets = moment(START, "14:00") / 1000;
-  const limits = (now) => ({ primary: { used_percent: now < resets * 1000 ? 90 : 3, window_minutes: 300, resets_at: resets }, secondary: { used_percent: 20, window_minutes: 10_080, resets_at: resets + 600_000 } });
+  // Whoever used it: the scheduled jobs' turns tell it as well.
+  const limits = (now) => ({ primary: { used_percent: now < moment(START, "09:30") ? 60 : now < resets * 1000 ? 90 : 3, window_minutes: 300, resets_at: resets }, secondary: { used_percent: 20, window_minutes: 10_080, resets_at: resets + 600_000 } });
   const days = await begun(t, { limits, scenarios: [scenario("one", saying("first", { on: { day: 1 }, between: ["09:00", "09:10"] })), scenario("two", saying("second", { on: { day: 1 }, between: ["10:00", "10:10"] }))] });
   await days.until(START, "16:00");
   const [first, second] = days.results().map(({ at }) => localTime(new Date(at)));
@@ -167,11 +182,15 @@ test("a later programme has a name of its own, and the one before it stays", asy
   const days = await begun(t, { scenarios: [scenario("one", saying("first", { on: { day: 1 }, between: ["09:00", "09:10"] }))] });
   await assert.rejects(async () => days.runner().start({ name: "again", startDate: START }), /already/);
   await days.until(START, "10:00");
+  await days.send("Something came up on the last evening.");
+  assert.equal(days.runner().status().status, "running", "what Hilla writes by itself still counts");
+  days.sleepUntil(addDays(START, 14), "08:00");
+  await days.until(addDays(START, 14), "08:10");
   assert.equal(days.runner().status().status, "ended");
   assert.throws(() => days.runner().start({ name: "baseline", startDate: START }), /results/);
-  days.runner().start({ name: "after-the-fix", startDate: addDays(START, 1) });
-  await days.until(addDays(START, 1), "10:00");
-  assert.deepEqual(days.results().map(({ id }) => id), ["baseline/one/first", "after-the-fix/one/first"]);
+  days.runner().start({ name: "after-the-fix", startDate: addDays(START, 15) });
+  await days.until(addDays(START, 15), "10:00");
+  assert.deepEqual(days.results().map(({ id }) => id).filter((id) => !id.includes("unasked")), ["baseline/one/first", "after-the-fix/one/first"]);
 });
 
 test("a day of the programme, or its first Saturday", () => {

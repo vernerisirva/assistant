@@ -235,7 +235,7 @@ export function prepare(p, { scriptedModel = false } = {}) {
   mkdirSync(join(p.home, ".openclaw/bin"), { recursive: true });
   const cli = join(p.home, ".openclaw/bin/openclaw");
   writeFileSync(cli, `#!/bin/sh\nexec "${p.node}/node" "${p.runtime}/node/lib/node_modules/openclaw/dist/entry.js" "$@"\n`);
-  writeFileSync(join(p.bin, "gog"), readFileSync(new URL("../bin-gog.mjs", import.meta.url), "utf8").replace("WORLD_PORT", PORTS.world));
+  writeFileSync(join(p.bin, "gog"), readFileSync(new URL("../bin-gog.mjs", import.meta.url), "utf8").replace(/^\/\/.*\n/gm, "").replace("WORLD_PORT", PORTS.world));
   for (const program of [cli, join(p.bin, "gog")]) chmodSync(program, 0o755);
   writeFileSync(p.sandboxProfile, sandboxProfile(p, { scriptedModel }), { mode: 0o600 });
   helper(p, "render-openclaw-config");
