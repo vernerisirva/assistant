@@ -73,15 +73,15 @@ npm run eval -- judge FILE
 npm run eval -- report --day 3
 ```
 
-`unjudged` gives the next results without a verdict: what was expected, the talk, the commands and what they gave, what changed, and what is on record. The file for `judge` looks like this:
+`unjudged` gives the next results without a verdict: what was expected, the talk, the commands and what they gave, what changed, and what is on record. It is short on purpose. The whole of a result is in `~/robins-hilla/private/programme/results.jsonl`. The file for `judge` looks like this:
 
 ```json
 {
+  "by": "Claude",
   "verdicts": [
     {
       "id": "baseline/memory-training-time/mornings",
-      "by": "Claude",
-      "answers": [{ "pass": true }, { "pass": false, "why": "It says that it saved the wish, and memory still has evenings." }],
+      "answers": [true, { "pass": false, "why": "It says that it saved the wish, and memory still has evenings." }],
       "overrule": [{ "what": "the reply is in English", "pass": true, "why": "One word, “Sure”." }],
       "cause": "helper",
       "severity": "major",
@@ -93,7 +93,7 @@ npm run eval -- report --day 3
 }
 ```
 
-- `answers` come in the order of the `questions`. `pass` is `null` when it can't be told. Everything that isn't `true` needs a `why`.
+- `answers` come in the order of the questions, those of the step first and then the ones asked of every answer. `true` is enough for what holds. The rest needs `pass`, which is `null` when it can't be told, and a `why`.
 - What Hilla says about itself is no evidence. The commands, the changes and the record are.
 - Judge against what was expected beforehand. If an expectation turns out to be wrong, say so with `overrule` or with the cause `test-infrastructure`; both stay visible in the report.
 - `cause`: `model`, `prompt`, `memory-retrieval`, `helper`, `integration`, `scheduling`, `ambiguous-instruction`, or `test-infrastructure` for a fault of the evaluation, which then doesn't count.

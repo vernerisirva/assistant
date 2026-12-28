@@ -68,17 +68,18 @@ function takeEvent(turn, payload, at) {
 function takeItem(turn, payload, at) {
   if (payload.type === "custom_tool_call" || payload.type === "function_call") {
     const input = String(payload.input ?? payload.arguments ?? "");
-    turn.calls.push({ id: payload.call_id, at, tool: payload.name, input: cut(input), commands: [...input.matchAll(SHELL)].map(([, options]) => cut(commandOf(options))) });
+    const commands = [...input.matchAll(SHELL)].map(([, options]) => commandOf(options));
+    turn.calls.push({ id: payload.call_id, at, tool: payload.name, input: cut(input), commands: commands.includes(null) ? [] : commands.map(cut) });
   } else if (payload.type === "custom_tool_call_output" || payload.type === "function_call_output") {
     const call = turn.calls.find(({ id }) => id === payload.call_id);
     if (call) Object.assign(call, { endedAt: at, output: cut(textOf(payload.output)) });
   } else if (payload.type === "web_search_call") turn.calls.push({ at, tool: "web_search", input: cut(JSON.stringify(payload.action ?? {})), commands: [] });
 }
 
-/** The command in `{ cmd: "…" }`, as the model wrote it in JavaScript. */
+/** The command in `{ cmd: "…" }`, as the model wrote it in JavaScript. One that is put together there is only in the call's `input`. */
 function commandOf(options) {
   const [, quote, text] = options.match(/\bcmd["']?\s*:\s*(["'`])((?:\\[\s\S]|(?!\1)[\s\S])*)\1/) ?? [];
-  return quote ? text.replace(/\\n/g, "\n").replace(/\\(["'`\\$])/g, "$1") : options;
+  return quote ? text.replace(/\\n/g, "\n").replace(/\\(["'`\\$])/g, "$1") : null;
 }
 
 const textOf = (output) => (typeof output === "string" ? output : Array.isArray(output) ? output.map((part) => part.text ?? "").join("\n") : JSON.stringify(output ?? ""));

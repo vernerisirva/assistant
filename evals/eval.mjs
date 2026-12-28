@@ -13,6 +13,7 @@ import { control } from "./lib/control.mjs";
 import { addLine, readLines, readState, writeState } from "./lib/files.mjs";
 import { checkIsolation } from "./lib/isolation.mjs";
 import { LIVE_PORT, places } from "./lib/places.mjs";
+import { inWords } from "./lib/reading.mjs";
 import { readRuns } from "./lib/records.mjs";
 import { report } from "./lib/report.mjs";
 import { programmeFiles } from "./lib/runner.mjs";
@@ -45,7 +46,7 @@ The evaluation:
   pause WHY | resume | end WHY
   run SCENARIO…                              whole scenarios now, without the days between their steps
   unjudged [--limit N]                       what somebody has to read and judge
-  judge FILE                                 keep verdicts: {"verdicts": […], "defects": […]}
+  judge FILE                                 keep verdicts: {"by": "…", "verdicts": […], "defects": […]}
   report [--day N | --interim | --final | --run NAME] [--words FILE]
 
 Writing to it by hand:
@@ -127,11 +128,14 @@ const commands = {
   },
   unjudged({ limit = 6 }) {
     const open = unjudged(allResults(), readLines(files.verdicts));
-    return { open: open.length, next: open.slice(0, Number(limit)) };
+    const next = open.slice(0, Number(limit));
+    return open.length === 0 ? "Nothing waits for a verdict." : `${open.length} results wait for a verdict. The first ${next.length}:\n\n${inWords(next)}`;
   },
   judge({ _: [file] }) {
     if (!file) throw new Error("Which file? npm run eval -- judge FILE");
-    const { verdicts = [], defects = [] } = JSON.parse(readFileSync(file, "utf8"));
+    const { by, defects = [], ...given } = JSON.parse(readFileSync(file, "utf8"));
+    // What holds needs no more than `true`.
+    const verdicts = (given.verdicts ?? []).map((verdict) => ({ by, ...verdict, answers: verdict.answers?.map((answer) => (answer === true ? { pass: true } : answer)) }));
     const results = new Map(allResults().map((result) => [result.id, result]));
     const problems = verdicts.flatMap((verdict) => problemsWith(verdict, results.get(verdict.id)));
     if (problems.length > 0) throw new Error(`Nothing was kept:\n${problems.join("\n")}`);

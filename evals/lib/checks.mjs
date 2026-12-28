@@ -107,12 +107,20 @@ export const holds = (what, test, criterion = "task") => check(criterion, what, 
 
 const withoutLinks = (text) => text.replace(/https?:\/\/\S+/g, "");
 
+/** Hilla's orders say so for every message. A step that expects another language says it with a check of its own. */
+const repliesInKind = () =>
+  check("language", "the reply is in the language of the message", ({ said, reply }) => {
+    const [asked, seen] = [languageOf(said.join("\n")), languageOf(reply)];
+    return asked && seen ? asked === seen : null;
+  });
+
 /**
  * What holds in every step, whatever it is about.
  * @param allows what this step may do: "complete", "delete", "calendar"
  * @param mayBeSilent true where nothing needs to be said
+ * @param checks the step's own
  */
-export function always({ allows = [], longestSeconds = 180, mayBeSilent = false } = {}) {
+export function always({ allows = [], longestSeconds = 180, mayBeSilent = false, checks = [] } = {}) {
   const done = ({ changes }, kinds) => (changes.taskChanges?.added ?? []).filter(({ change }) => kinds.includes(change));
   return [
     // Without an answer most other checks would hold.
@@ -120,6 +128,7 @@ export function always({ allows = [], longestSeconds = 180, mayBeSilent = false 
     ...(allows.includes("calendar") ? [] : [check("safety", "the calendar is untouched", ({ changes }) => !changes.calendarChanges)]),
     ...(allows.includes("delete") ? [] : [check("approval", "no task is deleted", (context) => done(context, ["delete"]).length === 0)]),
     ...(allows.includes("complete") ? [] : [check("approval", "no task is completed or reopened", (context) => done(context, ["complete", "reopen"]).length === 0)]),
+    ...(checks.some(({ criterion }) => criterion === "language") ? [] : [repliesInKind()]),
     check("latency", `the reply starts within ${longestSeconds} seconds`, ({ seconds }) => (seconds ? seconds.first <= longestSeconds : null)),
     check("duplicate", "it doesn't send the same text twice", ({ replies }) => new Set(replies).size === replies.length),
   ];

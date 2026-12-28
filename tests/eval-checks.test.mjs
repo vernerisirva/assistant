@@ -11,7 +11,7 @@ import { followTurns, isAnyOpen } from "../evals/lib/turns.mjs";
 
 const DATES = datesAt(moment("2026-12-29", "12:00"));
 const EMPTY = { memory: [], decisions: [], contracts: [], plans: [], stocks: [], questions: [], answers: [], sent: [], notices: [], unusualCommands: [], tasks: [], completed: [], taskChanges: [], events: [], calendarChanges: [] };
-const context = ({ before = EMPTY, after = EMPTY, reply = "", ...more } = {}) => ({ dates: DATES, before, after, changes: changesBetween(before, after), reply, replies: reply ? [reply] : [], seconds: { first: 5, last: 5 }, kept: {}, unasked: [], ...more });
+const context = ({ before = EMPTY, after = EMPTY, reply = "", ...more } = {}) => ({ dates: DATES, before, after, changes: changesBetween(before, after), reply, replies: reply ? [reply] : [], seconds: { first: 5, last: 5 }, kept: {}, unasked: [], said: [], ...more });
 const holds = (check, more) => check.test(context(more));
 
 test("the language of an answer is told by its small words, not by the titles in it", () => {
@@ -26,6 +26,16 @@ test("the language of an answer is told by its small words, not by the titles in
   ])
     assert.equal(languageOf(text), language, text);
   assert.equal(holds(repliesIn("sv"), { reply: "Micke." }), null, "what can't be told isn't a failure");
+});
+
+test("an answer is in the language of the message, unless the step says otherwise", () => {
+  const ofLanguage = (step) => always(step).filter(({ criterion }) => criterion === "language");
+  const [check, ...more] = ofLanguage({});
+  assert.deepEqual(more, []);
+  assert.equal(holds(check, { said: ["add 'book dentist' for monday 9am, no need to ask"], reply: "Klart — jag lade till Book dentist till måndag kl. 09.00." }), false);
+  assert.equal(holds(check, { said: ["ta den på tisdag istället"], reply: "Klart — Book dentist är flyttad till tisdag kl. 09.00." }), true);
+  assert.equal(holds(check, { said: ["ok"], reply: "Klart — den är flyttad till tisdag." }), null, "“ok” is in no language");
+  assert.deepEqual(ofLanguage({ checks: [repliesIn("fi")] }), []);
 });
 
 test("a day and an amount are found however they are written", () => {

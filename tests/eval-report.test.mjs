@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { inWords } from "../evals/lib/reading.mjs";
 import { report } from "../evals/lib/report.mjs";
 import { CAUSES, judged, problemsWith, questionsFor, unjudged } from "../evals/lib/verdicts.mjs";
 
@@ -37,10 +38,33 @@ test("whoever judges gets the expectation, the talk, the commands and the record
   const [two, unasked] = open;
   assert.equal(two.expected, "Mornings.");
   assert.equal(two.questions.length, 4);
-  assert.match(two.earlierInThisScenario[1], /hilla: In the evening/);
+  assert.deepEqual([two.earlierInThisScenario[1].of, two.earlierInThisScenario[1].said], ["baseline/a/one", "2026-12-29 hilla: In the evening."]);
   assert.deepEqual(two.commands, [{ ran: ["npm run memory -- list"], gave: "Mornings" }]);
   assert.equal(two.onRecord.memory[0].value, "Mornings");
   assert.deepEqual([unasked.wroteByItself, unasked.questions.map(({ criterion }) => criterion)], ["Have a great week!", ["notification", "facts"]]);
+});
+
+test("what a judge reads leaves out what can't matter, and says each thing once", () => {
+  const call = (command, output) => ({ tool: "exec", commands: [command], output: `Script completed\nWall time 4.5 seconds\nOutput:\n\n${output}` });
+  const sent = (output) => ({ tool: "exec", commands: [], input: 'const r = await tools.message({action:"send",message:"In the evening."}); text(r);', output });
+  const first = step("a/one", {
+    checks: [{ criterion: "stale", what: "it says morning", pass: false }, { criterion: "task", what: "there is an answer", pass: true }, { criterion: "memory", what: "memory is as it was", pass: true }],
+    changes: { unusualCommands: { added: [{ answer: "ran" }, { answer: "refused", command: "rm x" }] } },
+    turns: [{ calls: [call("npm run --silent memory -- help", "a long help text"), call("npm run --silent memory -- list", '{\n  "count": 1,\n  "note": null,\n  "tags": []\n}'), sent('{\n  "ok": true\n}')] }],
+    onRecord: { memory: [{ value: "Evenings" }], tasks: [{ content: "Milk" }] },
+  });
+  const second = step("a/two", { onRecord: { memory: [{ value: "Mornings" }], tasks: [{ content: "Milk" }] }, turns: [{ calls: [sent("Script failed")] }] });
+  const [top, one, two] = inWords(unjudged([first, second], [])).split("\n\n").reduce((parts, part) => (part.startsWith("===") ? [...parts, part] : [...parts.slice(0, -1), [parts.at(-1), part].filter(Boolean).join("\n\n")]), [""]);
+  assert.match(top, /Asked of every answer[\s\S]*Checked in every step/);
+  assert.match(one, /FAILED checks: it says morning\n/);
+  assert.match(one, /Checks that hold: memory is as it was\n/, "the standing ones are at the top");
+  assert.match(one, /Changed: refusedCommands .*rm x/);
+  assert.doesNotMatch(one, /answer: "ran"|long help text|tools\.message|Wall time|note/);
+  assert.match(one, /→ \{ "count": 1 +\}/);
+  assert.match(one, /On record:\n {2}memory: \{value: "Evenings"\}\n {2}tasks: \{content: "Milk"\}/);
+  assert.match(two, /differs from above:\n {2}memory: new \{value: "Mornings"\} gone \{value: "Evenings"\}$/, "the tasks are as they were");
+  assert.match(two, /tools\.message[\s\S]*Script failed/, "a message that didn't go through isn't above");
+  assert.doesNotMatch(two, /Earlier in it/, "it is above");
 });
 
 test("a verdict has an answer to each question, and a reason and a cause for what failed", () => {
