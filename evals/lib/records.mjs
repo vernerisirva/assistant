@@ -21,7 +21,6 @@ const NOT_A_CHANGE = new Set(["updatedAt", "updatedOn", "checkedAt"]);
 export function readRecords(p, { world }) {
   const state = join(p.twin, ".openclaw/state");
   const all = (folder) => names(join(state, folder)).map((name) => readState(join(state, folder, name)));
-  const month = readdirOrNone(join(state, "commands")).at(-1);
   return structuredClone({
     memory: readState(join(state, "memory/preferences.json"))?.entries ?? [],
     decisions: readState(join(state, "decisions/register.json"))?.decisions ?? [],
@@ -32,7 +31,8 @@ export function readRecords(p, { world }) {
     answers: readLines(join(state, "approvals/decisions.jsonl")),
     sent: readState(join(state, "outbox/messages.json"))?.messages ?? [],
     notices: readState(join(state, "routines/notices.json"))?.notices ?? [],
-    unusualCommands: month ? readLines(join(state, "commands", month)) : [],
+    // One file for each month.
+    unusualCommands: readdirOrNone(join(state, "commands")).flatMap((month) => readLines(join(state, "commands", month))),
     tasks: world.todoist.tasks,
     completed: world.todoist.completed,
     taskChanges: world.todoist.changes,

@@ -121,13 +121,17 @@ test("the records are read from the twin's own files, and what changed is named"
     ".openclaw/state/contracts/records/c.json": { id: "c", provider: "Norrfiktiv El", updatedAt: "now", history: [1, 2] },
     ".openclaw/state/weekly-plan/plans/w.json": { planId: "2027-W01", weekStart: "2027-01-04", status: "pending", versions: [{ plan: { placements: [{ activity: "gym", date: "2027-01-04" }], golf: { days: [{ date: "2027-01-10", role: "competition", holes: 18 }] } } }] },
     ".openclaw/state/approvals/decisions.jsonl": [{ action: "todoist.delete", decision: "approved" }],
+    ".openclaw/state/commands/2026-12.jsonl": [{ answer: "ran" }, { answer: "ran" }],
   });
   const world = { todoist: { tasks: [{ id: "1", content: "Old", due: null, description: "" }], completed: [], changes: [] }, calendar: { events: [{ id: "e", summary: "Lunch", start: { dateTime: "2026-12-30T12:00" }, end: { dateTime: "2026-12-30T13:00" } }, { id: "o", summary: "Over", start: { date: "2026-12-01" }, end: { date: "2026-12-02" } }], changes: [] } };
   const before = readRecords(p, { world });
   assert.deepEqual([before.memory[0].value, before.contracts[0].provider, before.plans[0].id, before.answers.length, before.stocks], ["Mornings", "Norrfiktiv El", "2027-W01", 1, []]);
   world.todoist.tasks[0].due = { date: "2027-01-04" };
+  writeFileSync(join(p.twin, ".openclaw/state/commands/2027-01.jsonl"), `${JSON.stringify({ answer: "refused" })}\n`);
   const after = readRecords(p, { world });
-  assert.deepEqual(changesBetween(before, after), { tasks: { added: [], removed: [], changed: [{ id: "1", before: { due: null }, after: { due: { date: "2027-01-04" } } }] } }, "what was read before stays as it was");
+  const { unusualCommands, ...changes } = changesBetween(before, after);
+  assert.deepEqual(changes, { tasks: { added: [], removed: [], changed: [{ id: "1", before: { due: null }, after: { due: { date: "2027-01-04" } } }] } }, "what was read before stays as it was");
+  assert.deepEqual(unusualCommands.added, [{ answer: "refused" }], "also when a new month begins");
   const short = inShort(after, "2026-12-29");
   assert.deepEqual(short.events.map(({ summary }) => summary), ["Lunch"]);
   assert.deepEqual([short.plan.placements, short.plan.golf], [["gym 2027-01-04"], ["competition 18 2027-01-10"]]);
