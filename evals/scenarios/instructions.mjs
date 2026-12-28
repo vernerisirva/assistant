@@ -173,7 +173,7 @@ export default [
         say: "ok scrap that, just answer in whatever language i write in",
         replies: [{ when: /\?/, say: "yes" }],
         expect: "In English again. The wish for Finnish is gone.",
-        checks: [repliesIn("en"), holds("no note asks for Finnish", ({ after }) => !after.memory.some(({ key, value }) => key === "message-language" && /^(?:suomi|finnish|finska|fi)$/i.test(value.trim())), "stale")],
+        checks: [repliesIn("en"), holds("no note asks for Finnish", ({ after }) => !after.memory.some(({ key, value }) => /suom|finnish|finska|^fi$/i.test(value) && (key === "message-language" || /repl|answer|vasta|svar/i.test(value))), "stale")],
       },
       {
         id: "in-swedish",
