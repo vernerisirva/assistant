@@ -14,7 +14,7 @@ A second Hilla, the twin, talks for 14 days with a made-up person called Robin. 
 
 The twin runs in macOS's sandbox. It can read and write its own folder and nothing of the user's, and its only way out is a proxy that lets through the model, web search and public pages, and never a private address or an account. `npm run eval -- check` tries to get out in some 35 ways and says what went through. `evals/lib/twin.mjs` (`forTwin`, `twinSettings`) has every difference between the twin and the Hilla in daily use. The largest: it has no browser, so it can't read Min Golf or pages that need one.
 
-Everything is in `~/robins-hilla`, outside the repository. `private/` in it holds the chat, the results and the expectations; the twin can't see that folder. The model isn't told that it is being tried, and no name or path it sees says so, because it may behave differently when it knows.
+Everything is in `~/robins-hilla`, outside the repository. `private/` in it holds the chat, the results and the expectations; the twin can't see that folder. The Mac's own search finds these files too; add the folder under System Settings → Spotlight → Search Privacy if made-up notes get in your way. The model isn't told that it is being tried, and no name or path it sees says so, because it may behave differently when it knows.
 
 ## Setting it up
 
