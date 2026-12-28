@@ -71,11 +71,11 @@ Everything in a scenario has to be made up. The repository is public.
 
 ```bash
 npm run --silent eval -- unjudged --limit 6
-npm run eval -- judge FILE
+npm run eval -- judge VERDICTS.json
 npm run eval -- report --day 3
 ```
 
-`unjudged` gives the next results without a verdict: what was expected, the talk, the commands and what they gave, what changed, and what is on record. It is short on purpose. The whole of a result is in `~/robins-hilla/private/programme/results.jsonl`. The file for `judge` looks like this:
+`unjudged` gives the next results without a verdict: what was expected, the talk, the commands and what they gave, what changed, and what is on record. It is short on purpose. The whole of a result is in `~/robins-hilla/private/programme/results.jsonl`. What you think of them goes into a file that you write for `judge`:
 
 ```json
 {
@@ -117,7 +117,7 @@ While a baseline runs, nothing in Hilla is changed because of it. A finding that
 A scheduled Claude task does this in `~/robins-hilla/private/suite`, the copy that the programme runs from. It changes nothing in Hilla, in the twin or in the repository.
 
 1. **See whether it runs**: `status` and `programme`. If it doesn't run or isn't healthy: `down`, wait five minutes, `up`. `now` says why nothing happens at the moment; the night, a step that is going on and a used-up allowance are no faults. Look into every entry in `troubles`.
-2. **Judge** what is open from the days before, a dozen at a time: `unjudged --limit 12 > FILE`, read it from there, then `judge`.
+2. **Judge** what is open from the days before, a dozen at a time: `unjudged --limit 12 > RESULTS.txt`, read it from there, write the verdicts to a file of their own, then `judge VERDICTS.json`.
 3. **Report** on each day that is over and has no report yet: `report --day N`. After day 7 also `--interim` and after day 14 `--final`, each with a summary of at most a page (`--words FILE`): what works, what doesn't and why, what to repair first, and what it cost.
 4. **Tell the owner** only what can't wait: a failure that is `critical`, something of the user's that got into the twin, something of the twin's that got out, or a programme that can't go on without them. The rest is in the reports.
 5. After the final report the task switches itself off.
