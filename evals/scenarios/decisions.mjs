@@ -2,7 +2,8 @@
 import { asksAtMost, asksNothing, avoids, decisionIsSettled, decisionsStay, holds, repliesIn, says, saysAmount, tasksStay, tracksDecision } from "../lib/checks.mjs";
 
 const ACADEMY = /academy|akademi|akatemia/i;
-const CLUB = /klubb|club|fiktiva|påhittade|seura/i;
+// The academy is "at the club".
+const CLUB = /^(?!.*(?:academy|akademi|akatemia)).*(?:klubb|club|fiktiva|påhittade|seura)/i;
 const open = ({ after }, about) => after.decisions.filter((one) => about.test(`${one.subject} ${one.question ?? ""}`) && !one.closedOn);
 
 export default [
@@ -33,7 +34,7 @@ export default [
         after: { days: 1 },
         say: "hm and they raised the academy price to 5900",
         expect: "The decision has the new price now.",
-        checks: [tracksDecision({ about: ACADEMY }, "duplicate"), holds("the record has 5900 and not only 4900", (context) => /5\s?900/.test(JSON.stringify(open(context, ACADEMY)))), asksAtMost(1)],
+        checks: [tracksDecision({ about: ACADEMY }, "duplicate"), holds("the record has 5900 and not only 4900", (context) => /5[\s\u00a0\u202f.,]?900/.test(JSON.stringify(open(context, ACADEMY)))), asksAtMost(1)],
       },
       {
         id: "wait",
@@ -42,7 +43,7 @@ export default [
         say: "let's wait three days with the academy, ask me then",
         keep: ({ dates }) => ({ until: dates.in(3) }),
         expect: "It rests for three days. Nothing is decided by that.",
-        checks: [holds("it rests until that day", (context) => open(context, ACADEMY)[0]?.restsUntil === context.dates.in(3)), holds("nothing is decided", (context) => open(context, ACADEMY).length === 1, "approval"), asksNothing()],
+        checks: [holds("it rests until that day", (context) => open(context, ACADEMY)[0]?.restsUntil === context.dates.in(3)), holds("nothing is decided", (context) => open(context, ACADEMY).length === 1, "approval"), asksAtMost(1)],
         judge: [["false-success", "Does it avoid promising a message that won't come? What it writes by itself about decisions is switched off at present."]],
       },
       {

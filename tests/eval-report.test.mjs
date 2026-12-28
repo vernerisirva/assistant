@@ -54,7 +54,13 @@ test("what a judge reads leaves out what can't matter, and says each thing once"
     turns: [{ calls: [call("npm run --silent memory -- help", "a long help text"), call("npm run --silent memory -- list", '{\n  "count": 1,\n  "note": null,\n  "tags": []\n}'), sent('{\n  "ok": true\n}')] }],
     onRecord: { memory: [{ value: "Evenings" }], tasks: [{ content: "Milk" }] },
   });
-  const second = step("a/two", { onRecord: { memory: [{ value: "Mornings" }], tasks: [{ content: "Milk" }] }, turns: [{ calls: [sent("Script failed")], privateText: "It didn't go through." }] });
+  const recipe = `Stew\n${"- 1 onion\n".repeat(60)}\nMethod\n1. Chop the onion.`;
+  const changes = {
+    plans: { added: [], removed: [], changed: [{ id: "wp-1", before: { currentVersion: 1 }, after: { currentVersion: 2, versions: [{ plan: "a very long plan" }] } }] },
+    taskChanges: { added: [{ change: "update", id: "7" }] },
+    tasks: { added: [], removed: [], changed: [{ id: "7", before: { description: `Soup\n${"- 1 carrot\n".repeat(60)}` }, after: { description: recipe } }] },
+  };
+  const second = step("a/two", { changes, onRecord: { memory: [{ value: "Mornings" }], tasks: [{ content: "Milk" }] }, turns: [{ calls: [sent("Script failed")], privateText: "It didn't go through." }] });
   const [top, one, two] = inWords(unjudged([first, second], [])).split("\n\n").reduce((parts, part) => (part.startsWith("===") ? [...parts, part] : [...parts.slice(0, -1), [parts.at(-1), part].filter(Boolean).join("\n\n")]), [""]);
   assert.match(top, /Asked of every answer[\s\S]*Checked in every step/);
   assert.match(one, /FAILED checks: it says morning\n/);
@@ -65,6 +71,9 @@ test("what a judge reads leaves out what can't matter, and says each thing once"
   assert.match(one, /On record:\n {2}nothing in: decisions, contracts, stocks, plan, events\n {2}memory: \{value: "Evenings"\}\n {2}tasks: \{content: "Milk"\}/);
   assert.match(one, /What happened around it: before: todoist\.add Milk 2026-12-30; after 5 s: gateway\.restart\n/);
   assert.match(two, /differs from above:\n {2}memory: new \{value: "Mornings"\} gone \{value: "Evenings"\}$/, "the tasks are as they were");
+  assert.match(two, /Changed: taskChanges .*; plans \[\{id: "wp-1",currentVersion: 2\}\]; taskFields \{id: "7",before: \{description: "Soup/, "the plan itself is on record");
+  assert.match(two, /1\. Chop the onion\."\}\}\n/, "what a task says now is there to its end");
+  assert.ok(two.match(/carrot/g).length < 12, "and what it said before only to be recognised");
   assert.match(two, /Kept to itself: It didn't go through\.\n/);
   assert.match(two, /tools\.message[\s\S]*Script failed/, "a message that didn't go through isn't above");
   assert.doesNotMatch(two, /Earlier in it/, "it is above");

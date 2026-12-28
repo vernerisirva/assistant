@@ -42,6 +42,25 @@ test("the scheduled jobs that steps look at are called so by Hilla", () => {
   assert.deepEqual([...jobs].toSorted(), [`${ROUTINE_JOB_PREFIX}weekly-review`, STOCK_MONITOR_JOB, WEEKLY_PLAN_PROPOSE_JOB]);
 });
 
+test("two open matters that both have to do with a club are told apart", () => {
+  const { test: oneMatter } = STEPS.find(({ name }) => name === "decision-club/holes").checks.find(({ what }) => /one open matter/.test(what));
+  const academy = { subject: "Winter golf academy at the club", question: "Join?" };
+  const holds = (...decisions) => oneMatter({ after: { decisions } });
+  assert.equal(holds(academy, { subject: "Val av golfklubb", question: "Fiktiva GK eller Påhittade GK?" }), true);
+  assert.equal(holds(academy, { subject: "Golf club for next year" }), true);
+  assert.equal(holds(academy, { subject: "Golf club" }, { subject: "Fiktiva GK" }), false);
+});
+
+test("a recipe whose steps have lost what goes in is seen", () => {
+  const { test: canBeCooked } = STEPS.find(({ name }) => name === "weekly-dish/ok").checks.find(({ what }) => /says what goes in/.test(what));
+  const afterSwap = (...steps) => canBeCooked({ changes: { tasks: { changed: [{ after: { description: `Gryta\n\nIngredienser\n- 2 dl ris\n\nGör så här\n${steps.join("\n")}\n\nFörvaring\nI kylskåp.` } }] } } });
+  assert.equal(afterSwap("1. Koka 2 ¼ dl jasminris med 4 ½ dl vatten.", "2. Hacka 1 gul lök. Låt sjuda i 15 minuter."), true);
+  assert.equal(afterSwap("1. Koka 2 ¼ dl med 4 ½ dl enligt anvisningen."), false);
+  assert.equal(afterSwap("1. Koka riset.", "2. Hacka 1 st och 2 st."), false);
+  assert.equal(afterSwap("1. Koka riset.", "2. Rör ner 150 g spenat och 1 tsk."), false);
+  assert.equal(canBeCooked({ changes: {} }), null, "nothing to look at");
+});
+
 test("every step comes at a time when a person would write", () => {
   for (const step of STEPS) {
     if (step.index === 0) assert.ok(step.on, `${step.name} begins on a day`);

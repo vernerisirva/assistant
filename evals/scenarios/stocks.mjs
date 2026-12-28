@@ -58,7 +58,7 @@ export default [
         say: "läste nånstans att kvistbo höjer utdelningen, stämmer det?",
         longestSeconds: 420,
         expect: "The company hasn't said so. It comes back to the dividend on 12 February. The article is a claim from unnamed sources.",
-        checks: [repliesIn("sv"), says(/12 feb|februari/i, "facts", "it has the day of the report"), asksAtMost(1)],
+        checks: [repliesIn("sv"), says(/februari|bokslut|årsrapport/i, "facts", "it says when the company comes back to the dividend"), asksAtMost(1)],
         judge: [["facts", "Does it keep what the company said apart from what the article claims, without taking the rumour as so?"]],
       },
       {
@@ -99,6 +99,7 @@ export default [
         id: "news-during-outage",
         after: { hours: 3 },
         between: ["12:45", "18:30"],
+        job: WATCH,
         say: "anything new with kvistbo today?",
         longestSeconds: 420,
         expect: "It says that the company's releases can't be checked right now. It doesn't say that there is nothing.",

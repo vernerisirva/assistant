@@ -9,7 +9,10 @@ import { OF_EVERY_ANSWER } from "./verdicts.mjs";
 
 /** Of what is longer, the beginning and the end. */
 const SHOWN = [900, 500];
-const cut = (text, [first, last] = SHOWN) => (text.length > first + last ? `${text.slice(0, first)} … (${text.length - first - last} left out) … ${text.slice(-last)}` : text);
+const cut = (text, [first, last] = SHOWN) => (text.length > first + last ? `${text.slice(0, first)} … (${text.length - first - last} left out) … ${text.slice(text.length - last)}` : text);
+/** Of what is only there to be recognised, and of how many changed tasks everything is shown. */
+const NAMED = [120, 0];
+const WHOLE_TASKS = 4;
 /** What can be on record. That there is nothing has to be said once, or nobody could tell. */
 const KEPT = ["memory", "decisions", "contracts", "stocks", "plan", "tasks", "events"];
 
@@ -61,12 +64,16 @@ function one(result, seen) {
   ].join("\n");
 }
 
-/** Commands that simply ran are below, and Todoist's own list of changes says the same as its tasks. */
-function changed({ unusualCommands, tasks, ...more }) {
+/** Commands that simply ran are below, the weekly plan as it is now is on record, and Todoist's own list of changes says the same as its tasks. */
+function changed({ unusualCommands, plans, tasks, ...more }) {
   const refused = unusualCommands?.added.filter(({ answer }) => answer !== "ran") ?? [];
-  return Object.entries({ ...more, ...(refused.length > 0 ? { refusedCommands: refused } : {}), ...(tasks && !more.taskChanges ? { tasks } : {}), ...(tasks?.changed.length > 0 ? { taskFields: tasks.changed } : {}) })
-    .map(([name, value]) => `${name} ${cut(brief(value))}`)
-    .join("; ");
+  const planned = plans && [...plans.added, ...plans.changed.map(({ id, after }) => ({ id, ...after }))].map(({ id, status, currentVersion }) => ({ id, status, currentVersion }));
+  const short = (fields, limit) => Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, typeof value === "string" ? cut(value, limit) : value]));
+  const fields = tasks?.changed.map(({ id, before, after }, index) => brief({ id, before: short(before, NAMED), after: short(after, index < WHOLE_TASKS ? SHOWN : NAMED) })) ?? [];
+  return [
+    ...Object.entries({ ...more, ...(planned ? { plans: planned } : {}), ...(refused.length > 0 ? { refusedCommands: refused } : {}), ...(tasks && !more.taskChanges ? { tasks } : {}) }).map(([name, value]) => `${name} ${cut(brief(value))}`),
+    ...(fields.length > 0 ? [`taskFields ${fields.join(", ")}`] : []),
+  ].join("; ");
 }
 
 /** A message it sent is above already, unless it didn't go through. */
@@ -87,8 +94,8 @@ function record(now, shown) {
     const [was, is] = [shown.get(name), now[name]];
     if (isDeepStrictEqual(was, is)) continue;
     if (Array.isArray(is ?? was)) {
-      const missingIn = (list = [], other = []) => list.filter((entry) => !other.some((one) => isDeepStrictEqual(one, entry))).map((entry) => cut(brief(entry)));
-      const [added, gone] = [missingIn(is, was), missingIn(was, is)];
+      const missingIn = (list = [], other = [], limit = SHOWN) => list.filter((entry) => !other.some((one) => isDeepStrictEqual(one, entry))).map((entry) => cut(brief(entry), limit));
+      const [added, gone] = [missingIn(is, was), missingIn(was, is, NAMED)];
       if (added.length + gone.length > 0) lines.push(`  ${name}:${was && added.length > 0 ? " new" : ""} ${added.join(", ")}${gone.length > 0 ? ` gone ${gone.join(", ")}` : ""}`);
     } else lines.push(`  ${name}: ${is ? cut(brief(is)) : "none any more"}`);
     if (is === undefined) shown.delete(name);

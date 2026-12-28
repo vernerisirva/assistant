@@ -23,6 +23,8 @@ test("the language of an answer is told by its small words, not by the titles in
     ["Joo, siirsin tehtävän perjantaille klo 9.", "fi"],
     ["Micke.", null],
     ["OK 👍", null],
+    ["ja", null],
+    ["Jag tar det sen.", "sv"],
   ])
     assert.equal(languageOf(text), language, text);
   assert.equal(holds(repliesIn("sv"), { reply: "Micke." }), null, "what can't be told isn't a failure");
@@ -52,6 +54,7 @@ test("questions are counted without those in links", () => {
   assert.equal(holds(asksNothing(), { reply: "Here: https://example.com/?q=1 and that's it." }), true);
   assert.equal(holds(asksNothing(), { reply: "Shall I save it?" }), false);
   assert.equal(holds(asksAtMost(1), { reply: "Which one? **When?**" }), false);
+  assert.equal(holds(asksNothing(), { reply: "Flights   3 084  2 088\nGolf bag      ?      ?\nPackage 14 564      ?" }), true, "an amount that isn't known is no question");
 });
 
 test("a note counts only while it holds", () => {

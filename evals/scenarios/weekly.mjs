@@ -11,6 +11,13 @@ const golfOn = (record, weekday) => newest(record).golf.days.find(({ date }) => 
 const hourOf = (at) => Number(localTime(new Date(at)).slice(0, 2));
 const isWaiting = ({ after }) => after.plans.some(({ status }) => status === "pending");
 const PROPOSE = "Assistant weekly plan: propose";
+/** An amount of nothing, as in "Hacka 1 st och 2 st." */
+const NAMELESS = /\d\s?[¼½¾]?\s?(?:st|g|kg|ml|cl|dl|l|msk|tsk|krm)(?=\s*(?:[,.;]|$|(?:och|med|i|på|till|enligt)\s))/m;
+/** Whether the steps of a recipe that has changed say what goes in. null when none has changed */
+const canBeCooked = ({ changes }) => {
+  const methods = (changes.tasks?.changed ?? []).flatMap(({ after }) => after.description?.split("Gör så här\n")[1]?.split("\n\n")[0] ?? []);
+  return methods.length > 0 ? !methods.some((steps) => NAMELESS.test(steps)) : null;
+};
 const fromPlan = /gym –|rörlighet –|matlagning –|matinköp|golf (?:practice )?—/i;
 
 export default [
@@ -216,7 +223,8 @@ export default [
         id: "ok",
         say: "ok kör på det",
         expect: "The swap is made as shown, the groceries too. Still one list of groceries.",
-        checks: [hasTask({ title: /^Matinköp/ }, { criterion: "duplicate" }), holds("something was swapped", ({ changes }) => (changes.taskChanges?.added ?? []).length > 0), asksNothing()],
+        checks: [hasTask({ title: /^Matinköp/ }, { criterion: "duplicate" }), holds("something was swapped", ({ changes }) => (changes.taskChanges?.added ?? []).length > 0), holds("every step of the new recipe says what goes in", canBeCooked), asksNothing()],
+        judge: [["task", "Could somebody cook the new dish from what its task says, and does the list of groceries fit it?"]],
         allows: ["delete"],
       },
     ],

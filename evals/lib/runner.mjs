@@ -6,7 +6,7 @@
  * written), what was said, what changed on record, which commands ran, and which checks held.
  */
 import { join } from "node:path";
-import { always } from "./checks.mjs";
+import { always, isError } from "./checks.mjs";
 import { datesAt, daysBetween, localDate } from "./clock.mjs";
 import { converse } from "./conversation.mjs";
 import { addLine, readLines, readState, writeState } from "./files.mjs";
@@ -16,6 +16,8 @@ import { changesBetween, inShort } from "./records.mjs";
 /** A person needs a moment to read and type. */
 const TYPING_MS = [12_000, 45_000];
 const TRY_AGAIN_MS = 10 * 60_000;
+/** How long somebody waits who got an error and writes the same again. */
+const AGAIN_MS = 3 * 60_000;
 /** Of what the weekly plan asks for, so much stays undone. */
 const LEFT_UNDONE = 0.15;
 /** What went wrong with the evaluation itself is told for this long. */
@@ -123,6 +125,12 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
         },
         step.during && { afterMs: step.during.afterSeconds * 1000, act: async () => (around[`after ${step.during.afterSeconds} s`] = await change(step.during.do)) },
       );
+      // Whoever gets an error writes the same once more a little later. Where something is broken on purpose, a step of its own does.
+      if (!step.during && texts.length > 0 && isOnlyErrors(rounds.at(-1))) {
+        await wait(AGAIN_MS);
+        around["after an error"] = [["the same is written once more"]];
+        await talk(() => texts.forEach((text) => person.say(text)));
+      }
       const answers = [...(step.replies ?? [])];
       for (let count = 0; count < MOST_ANSWERS; count += 1) {
         const last = textOf(rounds.at(-1));
@@ -136,7 +144,7 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
     const after = hilla.records();
     const texts = rounds.flatMap(({ replies }) => replies.map(({ text }) => text));
     const turns = rounds.at(-1)?.turns ? uniqueById(rounds.flatMap((round) => round.turns)) : [];
-    const seen = context({ before, after, changes: changesBetween(before, after), replies: texts, reply: texts.join("\n\n"), lastReply: textOf(rounds.at(-1)), said, turns, seconds: rounds[0]?.seconds ?? null });
+    const seen = context({ before, after, changes: changesBetween(before, after), replies: texts, reply: texts.join("\n\n"), lastReply: textOf(rounds.at(-1)), said, turns, seconds: (rounds.find(({ replies }) => replies.some(({ text }) => !isError(text))) ?? rounds[0])?.seconds ?? null });
     const checks = [...(step.checks ?? []), ...(step.observe ? [] : always(step))].map((check) => ({ criterion: check.criterion, what: check.what, ...outcomeOf(check, seen) }));
     around.afterwards = await change(step.then);
     programme.limits = hilla.limits() ?? programme.limits;
@@ -313,6 +321,7 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
 
 const namesOf = (scenario, step) => ({ area: scenario.area, scenario: scenario.id, title: scenario.title, step: step.id });
 const value = (given, context) => (typeof given === "function" ? given(context) : given);
+const isOnlyErrors = ({ replies }) => replies.length > 0 && replies.every(({ text }) => isError(text));
 const textOf = (round) => round?.replies.map(({ text }) => text).join("\n\n") ?? "";
 const uniqueById = (list) => [...new Map(list.map((one) => [one.id, one])).values()];
 const fail = (message) => {

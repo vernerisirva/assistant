@@ -139,6 +139,19 @@ test("an answer the person has ready is given when Hilla asks for it, and only t
   assert.deepEqual(days.results().map((result) => wrote(result).map(({ text }) => text)), [["first?", "ja"], ["second?"]]);
 });
 
+test("after an error the person writes the same once more, and the error still counts", async (t) => {
+  const ERROR = "⚠️ Selected model is at capacity. Try a different model, or wait and retry.";
+  const heard = [];
+  const answer = ({ text }) => (heard.push(text), text === "still broken?" || heard.filter((one) => one === text).length === 1 ? ERROR : "Okej.");
+  const broken = { during: { afterSeconds: 1, do: [["gateway.restart"]] } };
+  const days = await begun(t, { answer, scenarios: [scenario("one", saying("add milk", { on: { day: 1 }, between: ["09:00", "09:30"] }), saying("still broken"), saying("and bread", broken))] });
+  await days.until(START, "12:00");
+  assert.deepEqual(heard, ["add milk?", "add milk?", "still broken?", "still broken?", "and bread?"], "where something is broken on purpose, a step of its own asks");
+  const failed = days.results().map(({ checks }) => checks.filter(({ pass }) => pass === false).map(({ what }) => what));
+  assert.deepEqual(failed, [["no error is sent instead of an answer"], ["there is an answer", "no error is sent instead of an answer"], ["there is an answer", "no error is sent instead of an answer"]]);
+  assert.deepEqual(days.results()[0].around, { "after an error": [["the same is written once more"]] });
+});
+
 test("nothing is written while Hilla is still at something, and what comes late is known as an answer", async (t) => {
   let isBusy = true;
   const days = await begun(t, { isBusy: () => isBusy, answer: () => false, scenarios: [scenario("one", saying("first", { on: { day: 1 }, between: ["10:00", "10:10"] })), scenario("two", saying("second", { on: { day: 1 }, between: ["10:20", "10:30"] }))] });
