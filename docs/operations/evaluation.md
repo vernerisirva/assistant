@@ -49,6 +49,7 @@ This keeps a copy of the scenarios as they are committed now, makes the twin aga
 - After the Mac slept it waits 8 to 20 minutes and then goes on with one conversation at a time. A step that makes no sense any more is left out and reported as left out.
 - Begin on a Monday or Tuesday if you can: the first Saturday, with its weekly plan, then comes after the first days' preferences.
 - The Mac has to be awake for it. After a restart of the Mac: `npm run eval -- up`. It goes on where it was.
+- When the Gateway crashes three times within five minutes, OpenClaw starts it without Telegram. `status` then says `"isHealthy": false`, and nothing is written. Stop it with `down`, wait five minutes, and start it with `up`.
 - `npm run eval -- programme` says where it stands, what comes next, why nothing happens just now, and what went wrong with the evaluation itself in the last day and a half (`troubles`). `pause WHY`, `resume` and `end WHY` do what they say; a step that is going on is finished first.
 
 Don't write to the twin by hand while the programme runs, and don't change anything in it. To try something out meanwhile, for example to see a failure again, make a second twin with a folder and ports of its own. It needs a sign-in of its own as well:

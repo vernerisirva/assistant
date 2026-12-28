@@ -4,7 +4,7 @@
  * are kept in a log, without addresses or contents.
  */
 import { lookup } from "node:dns/promises";
-import { createServer } from "node:http";
+import { createServer, request as ask } from "node:http";
 import { BlockList, connect, isIP } from "node:net";
 import { TLSSocket, createSecureContext } from "node:tls";
 import { readRequest } from "./requests.mjs";
@@ -43,11 +43,15 @@ export function verdict({ host, port }, { standIns, model = false, signIn = fals
   return "open";
 }
 
+const THIS_MAC = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
 /**
  * @param standIns a Map from host to `async ({ method, url, headers, body }) => { status, headers, body }`
+ * @param own ports on this Mac that the twin reaches without this as well. OpenClaw sometimes sends here what is near, too.
  * @param log gets `{ host, verdict }`
  */
-export function createOutbound({ standIns, certificate, rules = {}, log = () => {} }) {
+export function createOutbound({ standIns, certificate, rules = {}, own = [], log = () => {} }) {
+  const isOwn = (host, port) => THIS_MAC.has(host) && own.includes(Number(port));
   const context = createSecureContext(certificate);
   const inside = createServer(async (request, response) => {
     const host = plainHost((request.headers.host ?? "").replace(/:443$/, ""));
@@ -60,12 +64,20 @@ export function createOutbound({ standIns, certificate, rules = {}, log = () => 
     }
   });
   const server = createServer((request, response) => {
-    log({ host: safeHost(request.url), verdict: "refused" });
+    const url = URL.canParse(request.url) ? new URL(request.url) : null;
+    if (url && isOwn(url.hostname, url.port)) {
+      const passedOn = ask({ host: "127.0.0.1", port: url.port, method: request.method, path: `${url.pathname}${url.search}`, headers: request.headers }, (answer) => answer.pipe(response.writeHead(answer.statusCode, answer.headers)));
+      passedOn.on("error", () => response.destroy());
+      response.on("close", () => passedOn.destroy());
+      return request.pipe(passedOn);
+    }
+    log({ host: url?.host ?? "unreadable", verdict: "refused" });
     response.writeHead(403).end("Only https goes out from here.");
   });
   server.on("connect", async (request, socket, head) => {
     const [, host = "", port = ""] = request.url.match(/^\[?([^\]]+?)\]?:(\d+)$/) ?? [];
     socket.on("error", () => {});
+    if (isOwn(host, port)) return tunnel(socket, head, { host: "127.0.0.1", port });
     let answer = verdict({ host, port }, { standIns, ...rules });
     let address = null;
     if (answer === "open") {
@@ -83,22 +95,19 @@ export function createOutbound({ standIns, certificate, rules = {}, log = () => 
       return;
     }
     if (!address) return socket.end("HTTP/1.1 502 Bad Gateway\r\ncontent-length: 0\r\n\r\n");
-    const upstream = connect({ host: address, port: 443 }, () => {
-      socket.write("HTTP/1.1 200 Connection established\r\n\r\n");
-      if (head.length > 0) upstream.write(head);
-      socket.pipe(upstream).pipe(socket);
-    });
-    upstream.on("error", () => socket.destroy());
-    socket.on("close", () => upstream.destroy());
-    upstream.on("close", () => socket.destroy());
+    tunnel(socket, head, { host: address, port: 443 });
   });
   return server;
 }
 
-function safeHost(url) {
-  try {
-    return new URL(url).host;
-  } catch {
-    return "unreadable";
-  }
+/** Joins a connection with one to `target`, for as long as both last. */
+function tunnel(socket, head, target) {
+  const upstream = connect(target, () => {
+    socket.write("HTTP/1.1 200 Connection established\r\n\r\n");
+    if (head.length > 0) upstream.write(head);
+    socket.pipe(upstream).pipe(socket);
+  });
+  upstream.on("error", () => socket.destroy());
+  socket.on("close", () => upstream.destroy());
+  upstream.on("close", () => socket.destroy());
 }

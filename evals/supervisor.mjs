@@ -31,6 +31,7 @@ const outbound = createOutbound({
   standIns: world.standIns,
   certificate: certificates({ keys: p.keys, certs: p.certs, hosts: STAND_IN_HOSTS }),
   rules: { model: !scriptedModel, signIn },
+  own: [PORTS.gateway, PORTS.world],
   log: (entry) => addLine(join(p.log, `outbound-${day()}.jsonl`), { at: new Date().toISOString(), ...entry }),
 });
 const model = scriptedModel ? createScriptedModel() : null;
@@ -58,15 +59,18 @@ function startTheGateway() {
   });
 }
 
-/** @param signal SIGKILL for a Gateway that is torn away in the middle of something */
+/** Once, as macOS would. @param signal SIGKILL for a Gateway that is torn away in the middle of something */
 async function stopTheGateway({ signal = "SIGTERM" } = {}) {
   isWanted = false;
   const pid = gateway?.pid;
   if (!pid) return;
-  for (let tries = 0; stopGroup(pid, tries < 60 ? signal : "SIGKILL"); tries += 1) await new Promise((resolve) => setTimeout(resolve, 500));
+  for (let tries = 0; stopGroup(pid, tries === 0 ? signal : tries < 60 ? 0 : "SIGKILL"); tries += 1) await new Promise((resolve) => setTimeout(resolve, 500));
 }
 
-const isHealthy = () => fetch(`http://127.0.0.1:${PORTS.gateway}/healthz`, { signal: AbortSignal.timeout(3_000) }).then(({ ok }) => ok, () => false);
+const LONGEST_SILENCE_MS = 90_000;
+/** After a few crashes, OpenClaw starts without Telegram, and nobody would get an answer. */
+const isFetchingMessages = () => world.telegram.askedAt() > startedAt && Date.now() - world.telegram.askedAt() < LONGEST_SILENCE_MS;
+const isHealthy = async () => isFetchingMessages() && fetch(`http://127.0.0.1:${PORTS.gateway}/healthz`, { signal: AbortSignal.timeout(3_000) }).then(({ ok }) => ok, () => false);
 
 /** Every turn there was, also from before this start and those of the scheduled jobs. */
 const all = followTurns(p, { from: "start" });

@@ -38,6 +38,17 @@ test("a bot that waits gets the message at once, and only one can wait", async (
   close();
 });
 
+test("it knows when the bot last asked for messages, which tells a Gateway without Telegram from one that works", async () => {
+  const { ask, askedAt, handle, pass } = telegram();
+  handle({ path: "/botwrong/getUpdates" }, () => {});
+  await ask("getMe");
+  assert.equal(askedAt(), null);
+  pass(5_000);
+  await ask("getUpdates", { timeout: 0 });
+  pass(5_000);
+  assert.equal(askedAt() - NOW, 5_000);
+});
+
 test("the same message can arrive twice, with the same number", async () => {
   const { ask, person } = telegram();
   const { messageId, updateId } = person.say("Buy milk");

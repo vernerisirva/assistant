@@ -60,6 +60,7 @@ test("the twin gets nothing of the environment it is started from", () => {
   delete process.env.HILLA_EVAL_TEST_SECRET;
   assert.ok(!Object.values(env).some((value) => value.includes("secret")));
   assert.equal(env.HOME, "/evaluation/home");
+  assert.deepEqual([env.HTTPS_PROXY, env.OPENCLAW_PROXY_ACTIVE], [`http://127.0.0.1:${PORTS.outbound}`, "1"], "a renewed sign-in goes out there as well");
   assert.ok(!env.PATH.includes("homebrew"));
 });
 
@@ -114,6 +115,38 @@ test("a stand-in answers under the real name of its host, with a certificate onl
     assert.deepEqual(seen, [{ host: "api.todoist.com", verdict: "stand-in" }, { host: "API.Todoist.com", verdict: "stand-in" }, { host: "api.telegram.org", verdict: "refused" }]);
   } finally {
     outbound.close();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("what is near passes through as well, but only on the twin's own ports", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "hilla-eval-"));
+  const near = createServer(async (incoming, response) => {
+    let body = "";
+    for await (const chunk of incoming) body += chunk;
+    response.end(`${incoming.method} ${incoming.url} ${body}`);
+  });
+  const listening = (server) => new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
+  const nearPort = await listening(near);
+  const seen = [];
+  const outbound = createOutbound({ standIns: new Map(), own: [nearPort], certificate: certificates({ keys: join(folder, "keys"), certs: join(folder, "certs"), hosts: ["api.todoist.com"] }), log: (entry) => seen.push(entry) });
+  const port = await listening(outbound);
+  const asked = (options) => new Promise((resolve, reject) => request({ host: "127.0.0.1", port, agent: false, ...options }).on("response", async (response) => { let text = ""; for await (const chunk of response) text += chunk; resolve([response.statusCode, text]); }).on("connect", ({ statusCode }, socket) => resolve([statusCode, socket])).on("error", reject).end(options.method === "POST" ? "hello" : undefined));
+  try {
+    assert.deepEqual(await asked({ method: "POST", path: `http://127.0.0.1:${nearPort}/bot/send?x=1` }), [200, "POST /bot/send?x=1 hello"]);
+    const [status, socket] = await asked({ method: "CONNECT", path: `localhost:${nearPort}` });
+    assert.equal(status, 200);
+    const answer = await new Promise((resolve) => { let text = ""; socket.on("data", (chunk) => (text += chunk)).on("end", () => resolve(text)); socket.write("GET /near HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n"); });
+    assert.match(answer, /GET \/near/);
+    assert.deepEqual(seen, [], "nothing of it left this Mac");
+    assert.equal((await asked({ path: `http://127.0.0.1:${LIVE_PORT}/` }))[0], 403);
+    assert.equal((await asked({ path: `http://example.com:${nearPort}/` }))[0], 403);
+    const [refused, closed] = await asked({ method: "CONNECT", path: `127.0.0.1:${LIVE_PORT}` });
+    assert.equal(refused, 403);
+    closed.destroy();
+  } finally {
+    outbound.close();
+    near.close();
     rmSync(folder, { recursive: true, force: true });
   }
 });

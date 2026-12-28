@@ -173,7 +173,7 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
       save(programme);
       return "a step was left out";
     }
-    if (!(await hilla.isHealthy())) return "the twin's Gateway doesn't answer";
+    if (!(await hilla.isHealthy())) return "the twin's Gateway doesn't answer, or doesn't fetch messages";
     // One that took longer than anybody would wait, or a scheduled job. Two at once couldn't be told apart.
     if (hilla.isBusy()) return "Hilla is still at something";
     const step = what.scenario.steps[what.index];

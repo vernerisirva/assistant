@@ -24,6 +24,7 @@ export const emptyChat = () => ({ nextUpdateId: 1, nextMessageId: 1, updates: []
  */
 export function createTelegram({ state, save = () => {}, log = () => {}, now = () => new Date(), user, bot, token }) {
   let waiting = null;
+  let askedAt = null;
   /** The bot methods that fail from here on, by name: `{ status, description, times }`. */
   const failing = new Map();
   const chat = { id: user.id, type: "private", first_name: user.first_name };
@@ -173,6 +174,7 @@ export function createTelegram({ state, save = () => {}, log = () => {}, now = (
         give(all);
       };
       if (askedToken !== token) return answer({ status: 401, body: { ok: false, error_code: 401, description: "Unauthorized" } });
+      if (method === "getUpdates") askedAt = now();
       const failure = failing.get(method);
       if (failure) {
         if ((failure.times -= 1) <= 0) failing.delete(method);
@@ -194,6 +196,8 @@ export function createTelegram({ state, save = () => {}, log = () => {}, now = (
         answer({ status: 400, body: { ok: false, error_code: 400, description: `Bad Request: ${error.message}` } });
       }
     },
+    /** When the bot last asked for messages. */
+    askedAt: () => askedAt,
     /** The person's side. */
     person: {
       say(text, { replyTo } = {}) {

@@ -70,6 +70,9 @@ export function twinEnv(p) {
     NO_PROXY: direct,
     no_proxy: direct,
     NODE_USE_ENV_PROXY: "1",
+    // OpenClaw looks up some addresses itself otherwise, such as the one that renews the sign-in. Its setting `proxy.enabled`
+    // would say the same, but with it the Gateway never stops cleanly, and OpenClaw takes a few restarts for crashes.
+    OPENCLAW_PROXY_ACTIVE: "1",
     // Made when the stand-ins first run, which is after the twin itself.
     ...(existsSync(authority) ? { NODE_EXTRA_CA_CERTS: authority } : {}),
   };
