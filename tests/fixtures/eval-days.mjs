@@ -54,7 +54,8 @@ export function evaluationDays({ scenarios, startDate, answer = () => "Okej.", j
     acts.push({ at: date().toISOString(), name, args });
     if (name === "todoist.add") return todoist.person.add(...args);
     if (name === "calendar.add") return calendar.person.add(...args);
-    if (name === "job.run" && job(...args)) return send(job(...args));
+    const told = name === "job.run" && job(...args);
+    if (told) return send(told);
     return undefined;
   };
   const empty = { memory: [], decisions: [], contracts: [], stocks: [], questions: [], answers: [], sent: [], notices: [], unusualCommands: [] };
