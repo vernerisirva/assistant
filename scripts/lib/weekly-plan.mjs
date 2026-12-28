@@ -2014,7 +2014,10 @@ export function formatPlanMessage(document, { version, deadline, changeSummary =
   // Plans stored before recipes were required have no food language; they
   // show their extras, breakfast and backup lines exactly as before.
   const recipePlan = Boolean(plan.food.language);
-  const targets = TARGET_KEYS.map((key) => `${retell(TARGET_LABELS[key])} ${plan.targets[key]}`).join(" · ");
+  // Gym is counted as the week has it, like the mobility that goes with it: when that is fewer than it should be, a note says why.
+  const gymDays = plan.schedule.filter((day) => day.activities.some(({ activity }) => activity === "gym")).length;
+  const shown = plan.golf ? { ...plan.targets, gym: Math.min(plan.targets.gym, gymDays) } : plan.targets;
+  const targets = TARGET_KEYS.map((key) => `${retell(TARGET_LABELS[key])} ${shown[key]}`).join(" · ");
   // Which gym session and mobility routine each day gets, read from the tasks themselves.
   const sessions = recipePlan ? sessionNames(plan.operations) : new Map();
   const labelsOf = (day, { withGolf }) =>
