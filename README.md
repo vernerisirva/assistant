@@ -35,6 +35,7 @@ npm run inbox:debug -- "Can you book golf tomorrow morning?"
 - Travel & Deals skill: `docs/setup/travel-deals.md`
 - Contracts & renewals: `docs/setup/contracts.md`
 - Stock watch: `docs/setup/stocks.md`
+- Open decisions: `docs/setup/decisions.md`
 
 ## Safety
 

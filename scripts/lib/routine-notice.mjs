@@ -5,8 +5,8 @@
  *
  * Nobody asked for that message, so two mistakes count: noise, and something
  * that mattered and never came. A finding is therefore left out only for what
- * it is: planned in Todoist already, nothing the user has to do, too late, or
- * sent before. Never for how it is written. What the assistant can put right
+ * it is: planned in Todoist already, nothing the user has to do, too late,
+ * sent before, or settled by them. Never for how it is written. What the assistant can put right
  * (a missing part, a source it didn't name, a date that can be two days) goes
  * back to it once (`problems`). What is still wrong after that is sent as far
  * as it goes, and the notice says what isn't known. Each reason for leaving
@@ -17,6 +17,7 @@
  * assistant's.
  */
 import { deadlineText } from "./date-words.mjs";
+import { privateReason } from "./decision-record.mjs";
 import { daysBetween, localDay, readDeadline } from "./notice-deadline.mjs";
 import { maskCredentialShapes } from "./redact.mjs";
 import { cleanLine, comparableText } from "./text-safety.mjs";
@@ -31,8 +32,11 @@ const PARTS = ["whatChanged", "whyItMatters", "decision"];
 const KIND_NAMES = new Map([["problem", "risk"], ["warning", "risk"]]);
 // What these name is planned already or needs nobody.
 const NO_NEWS = /^(?:reminders?|recaps?|summar(?:y|ies)|priorit(?:y|ies)|tasks?|to-?dos?|plans?|workouts?|meals?|tips?|motivation|status|info|check-?ins?|greetings?)$/;
-// The user has to have done something by the deadline: once it has passed, there is nothing left to ask.
+// The user has to have done something by the deadline: once it has passed, there is nothing left to ask. Nor is there when
+// they have settled the matter. A change, a failure or a risk is news also then.
 const ENDS_WITH_DEADLINE = new Set(["decision", "deadline", "approval", "opportunity"]);
+// The calendar itself says whether two events still clash, and a connection whether it works. The rest stays open until it is settled.
+const STAYS_OPEN = new Set([...ENDS_WITH_DEADLINE, "change", "risk"]);
 // These can come from Todoist or from Hilla's own work. For any other kind that source means it is planned already.
 const FROM_WITHIN = new Set(["failure", "approval", "conflict"]);
 // A date further back than this is more often a wrong year than an old deadline.
@@ -43,17 +47,18 @@ const LONG_PASSED_DAYS = 60;
  * @param sent earlier findings the user has seen: `{ day, whatChanged, deadline }`
  * @param owed what Hilla itself waits for, which is added to the findings: `{ whatChanged, whyItMatters, decision }`, or
  *   null when that isn't known
+ * @param isSettled `(finding)`, whether the user has settled what it is about, or put it off (decision-match.mjs)
  * @param final the assistant has had its chance to correct this
  * @param language the one the user reads
  * @returns `text` to send; `problems`, what to correct first, as lines (empty when `final`); `included`, `dropped` with
- *   reasons, and `findings`, what the text holds, for the log
+ *   reasons, and `findings`, what the text holds, for the log, with the `decision` where that stays open until it is settled
  */
-export function buildRoutineNotice(routineId, findings, { timezone, now = new Date(), sent = [], owed = null, final = false, language }) {
+export function buildRoutineNotice(routineId, findings, { timezone, now = new Date(), sent = [], owed = null, isSettled = () => false, final = false, language }) {
   if (!findings || typeof findings !== "object" || !Array.isArray(findings.items)) {
     throw new Error('Findings must be a JSON object like {"items": []}.');
   }
 
-  const context = { now, timezone, today: localDay(now.getTime(), timezone), owed, sent, final };
+  const context = { now, timezone, today: localDay(now.getTime(), timezone), owed, sent, isSettled, final };
   const checked = findings.items.map((raw, index) => ({ index, ...checkFinding(raw, context) }));
   const problems = checked.filter(({ leftOut, fixes }) => !leftOut && fixes.length > 0);
 
@@ -74,12 +79,12 @@ export function buildRoutineNotice(routineId, findings, { timezone, now = new Da
     included: included.length,
     dropped,
     problems: final ? [] : problems.map(({ index, item, fixes }) => `Finding ${index + 1}${item?.kind ? ` (${item.kind})` : ""}: ${fixes.map(({ text }) => text).join("; ")}.`),
-    findings: included.map(({ kind, whatChanged, deadline, reasons }) => ({ kind, whatChanged, deadline: deadline?.day ?? null, reasons })),
+    findings: included.map(({ kind, whatChanged, deadline, decision, outside, reasons }) => ({ kind, whatChanged, deadline: deadline?.day ?? null, decision: outside && staysOpen({ kind, whatChanged, decision }) ? decision : "", reasons })),
   };
 }
 
 /** What a finding holds, and either why it is left out (`leftOut`) or what the assistant should correct in it (`fixes`). */
-function checkFinding(raw, { now, timezone, today, owed, final }) {
+function checkFinding(raw, { now, timezone, today, owed, isSettled, final }) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { item: null, leftOut: null, fixes: [problem("shape", "not an object")] };
 
   const written = String(raw.kind ?? "").trim().toLowerCase();
@@ -146,8 +151,12 @@ function checkFinding(raw, { now, timezone, today, owed, final }) {
     if (final || daysBetween(item.deadline.day, today) <= LONG_PASSED_DAYS) return leftOut("passed", "the deadline has passed");
     fix("deadline", `${deadlineText(item.deadline)} passed long ago: check the year, or leave the finding out`);
   }
+  if (ENDS_WITH_DEADLINE.has(item.kind) && isSettled({ whatChanged: item.whatChanged, decision: item.decision, deadline: item.deadline?.day ?? null })) return leftOut("settled", "the user has settled this or put it off");
   return { item, leftOut: null, fixes };
 }
+
+/** Whether it is an open decision until it is settled. What is private isn't kept track of without the user's yes. */
+const staysOpen = ({ kind, whatChanged, decision }) => STAYS_OPEN.has(kind) && !privateReason(whatChanged, decision);
 
 const problem = (code, text) => ({ code, text });
 
@@ -210,7 +219,8 @@ function deadlineLine({ kind, deadline }) {
   return deadline.passed ? t`Deadline: ${deadlineText(deadline)} (passed)` : t`Deadline: ${deadlineText(deadline)}`;
 }
 
-function shortened(text, limit) {
+/** The text, or as many of its words as fit. */
+export function shortened(text, limit) {
   if (text.length <= limit) return text;
   const start = text.slice(0, limit - 1).replace(/\p{Cs}$/u, "");
   return `${/\s/.test(start) ? start.replace(/\s+\S*$/u, "") : start}…`;

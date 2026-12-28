@@ -131,6 +131,8 @@ export const ACTION_WORDS = Object.freeze({
   "contract.renew": "renewing a contract in your register",
   "contract.end": "ending a contract in your register",
   "contract.remove": "deleting a contract from your register",
+  "decision.add": "keeping track of a private decision",
+  "decision.update": "changing a private decision you keep open",
   "stock.add": "following a stock",
   "stock.thesis": "changing why you follow a stock",
   "stock.ownership": "changing whether you own a stock",

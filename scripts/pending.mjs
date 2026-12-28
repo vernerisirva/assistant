@@ -6,7 +6,7 @@
  *   npm run --silent pending -- --answered  what the user agreed to and declined, the same way
  *   npm run --silent pending -- --text      only the telegramText
  *
- * Read-only. It reads the weekly plan store and the focus record, or the log
+ * Read-only. It reads the weekly plan store, the open decisions and the focus record, or the log
  * of decisions (approval-log.mjs), changes nothing, and never calls Todoist,
  * Calendar, Telegram, or a model.
  */
@@ -25,7 +25,7 @@ const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
 
 export const PENDING_COVERAGE =
-  "Covers a weekly plan awaiting review, a change to an applied plan that waits for approval, and a running focus session. Other approval prompts and questions asked in chat are not stored, so they are not listed.";
+  "Covers a weekly plan awaiting review, a change to an applied plan that waits for approval, the open decisions Hilla keeps track of, and a running focus session. Contracts with a deadline and clashes in the calendar are in npm run --silent decisions -- list. Other approval prompts and questions asked in chat are not stored, so they are not listed.";
 
 const ANSWERED_GUIDANCE =
   "Reply with telegramText. The log holds no titles, names or texts. If the user asks what an entry was about, say that you don't keep that, and don't guess; the weekly plan and the lists of memories, routines, contracts and stocks show what is saved now.";

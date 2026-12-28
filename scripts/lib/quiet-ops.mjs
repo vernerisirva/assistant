@@ -3,6 +3,7 @@
  * OpenClaw Gateway cron job, working on jobs normalized by live-cron.mjs.
  */
 import { CONTRACT_WATCH_JOB } from "./contract-watch.mjs";
+import { DECISION_CHECK_JOB } from "./decision-check.mjs";
 import { HOUSEKEEPING_JOB } from "./housekeeping.mjs";
 import {
   LIVE_CRON_SOURCE,
@@ -35,7 +36,7 @@ export function quietOpsStatus(jobs, { redact } = {}) {
  * @param schedules config/schedules.json
  */
 export function leftoverJobs(jobs, { daily, weekly }) {
-  const ours = new Set([...[...daily, weekly].map(({ id }) => routineJobName(id)), WEEKLY_PLAN_PROPOSE_JOB, WEEKLY_PLAN_APPLY_JOB, CONTRACT_WATCH_JOB, STOCK_MONITOR_JOB, HOUSEKEEPING_JOB]);
+  const ours = new Set([...[...daily, weekly].map(({ id }) => routineJobName(id)), WEEKLY_PLAN_PROPOSE_JOB, WEEKLY_PLAN_APPLY_JOB, CONTRACT_WATCH_JOB, STOCK_MONITOR_JOB, DECISION_CHECK_JOB, HOUSEKEEPING_JOB]);
   return cronJobs(jobs).filter(({ name }) => name.startsWith("Assistant ") && !ours.has(name));
 }
 
@@ -66,6 +67,7 @@ export function classifyQuietJob(job) {
   if (name.startsWith("Assistant weekly plan:")) return "weekly-plan";
   if (name.startsWith("Assistant contracts:")) return "contract-watch";
   if (name.startsWith("Assistant stocks:")) return "stock-watch";
+  if (name.startsWith("Assistant decisions:")) return "decision-check";
   if (name === HOUSEKEEPING_JOB) return "housekeeping";
   if (job?.schedule?.kind === "at" || name.startsWith("Reminder:")) return "reminder";
   if (lowerName.includes("golf") || description.includes("golf")) return "golf";
@@ -83,6 +85,8 @@ export function describeQuietJob(job, { redact = (text) => text } = {}) {
     nextRunAt: job.nextRunAt ?? null,
     lastRunAt: job.lastRunAt ?? null,
     lastStatus: job.lastStatus ?? null,
+    // It only notes something here: nobody gets what it prints.
+    ...(job.payload?.kind === "command" && job.delivery?.mode === "none" ? { sendsMessages: false } : {}),
   };
 }
 

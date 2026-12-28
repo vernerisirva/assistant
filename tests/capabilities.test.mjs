@@ -202,6 +202,7 @@ describe("capability registry", () => {
       "system.feedback": "feedback",
       "travel.research": "travel",
       "travel.itinerary": "travel",
+      "pending.decisions": "decisions",
       "contracts.register": "contracts",
       "contracts.overview": "contracts",
       "contracts.renewal-watch": "contracts",
@@ -484,7 +485,7 @@ describe("capability views", () => {
     const text = formatCapabilityView(view);
     assert.match(text, /^What needs your OK first\n/);
     assert.match(text, /act only after a clear yes/);
-    assert.match(text, /Done when you ask, with no second OK: focus sessions, remember things, personal playbooks, add tasks, change one task, change a check-in and feedback\./);
+    assert.match(text, /Done when you ask, with no second OK: focus sessions, open decisions, remember things, personal playbooks, add tasks, change one task, change a check-in and feedback\./);
     assert.match(text, /The weekly plan runs under the standing permission you gave it: it applies after its review window unless you cancel\./);
     assert.doesNotMatch(text, /\(needs your OK\)/);
   });

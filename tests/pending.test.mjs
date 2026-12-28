@@ -14,6 +14,7 @@ import {
   owedApprovals,
   redactPendingText,
 } from "../scripts/lib/pending.mjs";
+import { createDecisionStore, runDecisionAction } from "../scripts/lib/decision-register.mjs";
 import { createAwaitingDocument, createWeeklyPlanStore, recordApplyHold, recordGolfQuestion } from "../scripts/lib/weekly-plan-store.mjs";
 import { buildInitialPlanInputs } from "../scripts/lib/weekly-plan.mjs";
 import { emptyGolfInputs } from "../scripts/lib/golf-week.mjs";
@@ -87,7 +88,7 @@ describe("pending actions", () => {
 
       assert.deepEqual(result.items, []);
       assert.deepEqual(result.unavailable, []);
-      assert.deepEqual(result.checked.map((entry) => entry.source), ["weekly-plan", "focus"]);
+      assert.deepEqual(result.checked.map((entry) => entry.source), ["weekly-plan", "decisions", "focus"]);
       assert.equal(formatPendingActions(result), "Nothing is waiting on you right now.");
     } finally {
       state.cleanup();
@@ -207,7 +208,7 @@ describe("pending actions", () => {
 
       rmSync(join(state.stateDir, "weekly-plan"), { recursive: true, force: true });
       const onlyFocusBroken = collectPendingActions({ stateDir: state.stateDir, now: SATURDAY_0900 });
-      assert.equal(formatPendingActions(onlyFocusBroken), "I found nothing waiting on you in the weekly plan, but the focus session couldn't be checked.");
+      assert.equal(formatPendingActions(onlyFocusBroken), "I found nothing waiting on you in the weekly plan and your open decisions, but the focus session couldn't be checked.");
       assert.doesNotMatch(formatPendingActions(onlyFocusBroken), /Nothing is waiting on you/);
     } finally {
       state.cleanup();
@@ -219,7 +220,7 @@ describe("pending actions", () => {
     const state = withState();
     try {
       const none = collectPendingActions({ stateDir: state.stateDir, now: SATURDAY_0900, providers: failing });
-      assert.equal(formatPendingActions(none), "I couldn't check what's waiting on you: the weekly plan and the focus session couldn't be read.");
+      assert.equal(formatPendingActions(none), "I couldn't check what's waiting on you: the weekly plan, your open decisions and the focus session couldn't be read.");
 
       mkdirSync(join(state.stateDir, "weekly-plan", "plans"), { recursive: true });
       writeFileSync(join(state.stateDir, "weekly-plan", "plans", "wp-2026-W40-bad000.json"), "garbage");
@@ -227,8 +228,36 @@ describe("pending actions", () => {
       assert.equal(partial.unavailable[0].partial, true);
       assert.equal(
         formatPendingActions(partial),
-        "I found nothing waiting on you in the weekly plan and the focus session.\n\n1 weekly plan file(s) could not be read, so a plan may be missing.",
+        "I found nothing waiting on you in the weekly plan, your open decisions and the focus session.\n\n1 weekly plan file(s) could not be read, so a plan may be missing.",
       );
+    } finally {
+      state.cleanup();
+    }
+  });
+
+  it("lists the open decisions that need the user, by their last day, and says when they can't be read", async () => {
+    const state = withState();
+    try {
+      await proposePlan(state.stateDir);
+      const store = createDecisionStore({ stateDir: state.stateDir });
+      const track = (input, reply) => {
+        const context = { store, now: SATURDAY_0900, today: "2026-09-26", language: "en" };
+        const { decision } = runDecisionAction("add", input, context);
+        if (reply) assert.equal(runDecisionAction("answer", { id: decision.id, replyText: reply }, context).ok, true);
+      };
+      track({ kind: "opportunity", subject: "Autumn tournament", question: "Sign up?", deadline: "2026-10-02", options: ["Yes", "No"], recommendation: { choice: "yes" } });
+      track({ kind: "decision", subject: "Winter tyres", question: "New ones?", deadline: "2026-10-20" }, "Remind me in two weeks");
+      track({ kind: "commitment", subject: "Málaga trip", waitingFor: { who: "Erik", what: "which dates suit" } });
+      track({ kind: "decision", subject: "Calendar clash on Tue 29 Sep", question: "Which one gives way?", links: ["clash:0123456789ab"] });
+
+      const read = () => runPendingCli([], { env: {}, stateDir: state.stateDir, now: minutesAfter(SATURDAY_0900, 60) });
+      const { items, telegramText } = await read();
+      assert.deepEqual(items.map(({ source }) => source), ["weekly-plan", "decisions"]);
+      assert.match(telegramText, /\n\n2\. Autumn tournament: Sign up\? Decide by Fri 2 Oct\.$/);
+      assert.match(PENDING_GUIDANCE, /an open decision: npm run --silent decisions -- guide/);
+
+      writeFileSync(store.path, "{");
+      assert.match((await read()).telegramText, /I couldn't check your open decisions, so something there may be missing\.$/);
     } finally {
       state.cleanup();
     }

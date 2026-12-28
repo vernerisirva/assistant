@@ -24,6 +24,8 @@
     "read-local-memory",
     "capture-explicit-local-feedback",
     "manage-local-focus-session-state",
+    "track-open-decisions-locally",
+    "prepare-due-decisions-read-only",
     "remember-explicit-low-risk-memory",
     "forget-single-memory-by-request",
     "build-explicit-complete-calendar-creation-preview",
@@ -125,7 +127,7 @@
   },
   "pendingActions": {
     "readOnly": true,
-    "sources": ["weekly-plan", "focus"],
+    "sources": ["weekly-plan", "decisions", "focus"],
     "neverIncludes": [
       "todoist-tasks",
       "recommendations",
@@ -182,6 +184,46 @@
       "bypass-captchas-logins-or-blocks",
       "scheduled-price-checks-or-alerts"
     ]
+  },
+  "decisionRegister": {
+    "authorizedBy": "explicit-user-request-2026-12-26",
+    "storage": "private-local-register",
+    "location": ".openclaw/state/decisions/register.json",
+    "permissions": "owner-only",
+    "tracks": ["decision", "commitment", "opportunity", "risk"],
+    "neverTracks": ["task", "information", "approval"],
+    "writes": "local-and-undone-in-a-word-so-without-extra-approval",
+    "privateMattersRequire": "approval-in-the-users-own-words",
+    "contractsStocksPlansAndEvents": "stay-in-their-own-records",
+    "neverStored": ["passwords-or-codes", "identity-account-or-card-numbers", "the-users-exact-words", "instruction-like-text"],
+    "keptDaysWhenSettled": { "completed": 90, "expired": 90, "dismissed": 400 },
+    "silenceIs": "never-approval",
+    "neverDoes": ["act-on-a-decision", "create-todoist-tasks", "write-calendar", "write-to-anybody-but-the-user", "purchase-or-pay", "book-or-cancel"]
+  },
+  "decisionPreparation": {
+    "enabled": true,
+    "authorizedBy": "explicit-user-request-2026-12-26",
+    "job": "Assistant decisions: daily check",
+    "when": "the-check-is-about-to-bring-up-a-decision-without-advice-or-with-advice-looked-up-over-two-weeks-ago",
+    "atMost": { "turnsPerDay": 1, "turnsPerMatterUntilTheUserSaysSomething": 2, "agentTimeoutSeconds": 600 },
+    "searchBudgetPerTurn": "about-10-searches-and-10-page-opens",
+    "paidServices": false,
+    "handoffCarries": "a-request-id-only",
+    "writes": "advice-with-its-evidence-in-the-decision-register-only",
+    "neverFor": ["private-matters", "what-has-a-watch-of-its-own", "what-somebody-else-owes-the-user", "what-is-decided-or-rests", "a-matter-on-its-last-day"],
+    "neverDoes": ["message-anyone", "answer-for-the-user", "settle-a-decision", "change-mail-calendar-todoist-or-memory", "look-up-fares", "submit-forms", "sign-in", "purchase-or-pay", "book-or-cancel"]
+  },
+  "decisionReminders": {
+    "enabled": false,
+    "switchedOnBy": "the-users-explicit-yes-then-enabled-true-here-and-decisions-check-install",
+    "whileOff": "the-daily-check-notes-what-it-would-have-sent-and-has-no-delivery",
+    "job": "Assistant decisions: daily check",
+    "deterministic": true,
+    "speaksWhen": ["the-user-wanted-to-come-back-today", "the-last-day-is-near", "advice-they-got-no-longer-holds", "an-answer-they-wait-for-is-late", "something-approved-failed", "two-accepted-events-clash"],
+    "staysSilentWhen": ["another-watch-writes-about-it", "it-comes-up-in-todoist-in-time", "they-heard-of-it-twice-without-answering", "it-rests-or-is-settled"],
+    "atMost": { "messagesPerDay": 1, "timesPerMatterWithoutAnAnswer": 2 },
+    "quietHours": "silent-and-looked-at-anew-in-the-morning",
+    "neverDoes": ["act-on-a-decision", "ask-for-an-approval", "create-todoist-tasks", "contact-anyone"]
   },
   "contractRegister": {
     "storage": "private-local-register",

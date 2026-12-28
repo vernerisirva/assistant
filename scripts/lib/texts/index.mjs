@@ -7,10 +7,11 @@
  */
 import contracts from "./contracts.mjs";
 import dates from "./dates.mjs";
+import decisions from "./decisions.mjs";
 import golf from "./golf.mjs";
 import notices from "./notices.mjs";
 import recipes from "./recipes.mjs";
 import stocks from "./stocks.mjs";
 import weeklyPlan from "./weekly-plan.mjs";
 
-export const TEXTS = Object.freeze({ ...dates, ...notices, ...contracts, ...stocks, ...weeklyPlan, ...golf, ...recipes });
+export const TEXTS = Object.freeze({ ...dates, ...notices, ...contracts, ...stocks, ...weeklyPlan, ...golf, ...recipes, ...decisions });

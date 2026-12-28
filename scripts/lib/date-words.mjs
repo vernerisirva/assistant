@@ -83,6 +83,12 @@ export function timeText(iso, { timezone, withWeekday = false }) {
   return withWeekday ? deadlineText({ day, time }, { withYear: false }) : `${dayText(day, { withYear: false })}${clockText(time)}`;
 }
 
+/** From one instant to another: "Tue 5 Jan, 10:00–11:00", "tis 5 januari kl. 10.00–11.00". The end is left out when it is on another day. */
+export function spanText(from, to, { timezone }) {
+  const [start, end] = [from, to].map((moment) => onClock(moment, { timezone }));
+  return `${deadlineText(start, { withYear: false })}${start.day === end.day ? `–${currentLanguage() === "en" ? end.time : end.time.replace(":", ".")}` : ""}`;
+}
+
 /** When something happens, as a sentence says it: "21:00 on Saturday 26 Sep", "lördag 26 september kl. 21.00", "lauantaina 26.9. klo 21.00". */
 export function momentText(iso, { timezone }) {
   const { day, time } = onClock(iso, { timezone });
