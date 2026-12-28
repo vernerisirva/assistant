@@ -56,7 +56,7 @@ function one(result, seen) {
     ...says("Checks that hold", held.filter((what) => !STANDING_CHECKS.has(what)).join("; ")),
     ...says("Changed", changed(changes)),
     ...commands.flatMap(ran),
-    ...says("Kept to itself", privateText.map(cut).join(" / ")),
+    ...says("Kept to itself", privateText.map((text) => cut(text)).join(" / ")),
     ...(onRecord ? record(onRecord, seen.record) : []),
   ].join("\n");
 }

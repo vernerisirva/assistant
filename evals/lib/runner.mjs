@@ -62,7 +62,10 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
 
   const dayNumber = (programme) => daysBetween(programme.startDate, localDate(now())) + 1;
 
-  const hasWhatItNeeds = (programme, { scenario, index }) => scenario.steps[index].needs?.(contextOf(programme, { scenario }, { after: hilla.records() })) ?? true;
+  function hasWhatItNeeds(programme, { scenario, index }) {
+    const { needs } = scenario.steps[index];
+    return !needs || Boolean(needs(contextOf(programme, { scenario }, { after: hilla.records() })));
+  }
 
   /** What happens around Hilla: `[["todoist.add", "Call Mum"], …]`, or a function that gives such a list. @returns the list */
   async function changeWorld(programme, what, changes) {

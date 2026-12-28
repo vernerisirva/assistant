@@ -33,6 +33,7 @@ test("every step says beforehand what is expected, and how that is told", () => 
     for (const [criterion, question] of step.judge ?? []) assert.ok(CRITERIA[criterion] && question.includes("?") === true, `${step.name}: ${question}`);
     assert.equal(new Set((step.checks ?? []).map(({ what }) => what)).size, (step.checks ?? []).length, `${step.name}: a verdict names a check by its words`);
     assert.notEqual(Boolean(step.observe), textsOf(step).length > 0, `${step.name} either writes or looks`);
+    assert.ok(!step.job || !step.world, `${step.name}: a trial starts the job before anything else`);
   }
 });
 

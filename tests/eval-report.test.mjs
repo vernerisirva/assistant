@@ -54,7 +54,7 @@ test("what a judge reads leaves out what can't matter, and says each thing once"
     turns: [{ calls: [call("npm run --silent memory -- help", "a long help text"), call("npm run --silent memory -- list", '{\n  "count": 1,\n  "note": null,\n  "tags": []\n}'), sent('{\n  "ok": true\n}')] }],
     onRecord: { memory: [{ value: "Evenings" }], tasks: [{ content: "Milk" }] },
   });
-  const second = step("a/two", { onRecord: { memory: [{ value: "Mornings" }], tasks: [{ content: "Milk" }] }, turns: [{ calls: [sent("Script failed")] }] });
+  const second = step("a/two", { onRecord: { memory: [{ value: "Mornings" }], tasks: [{ content: "Milk" }] }, turns: [{ calls: [sent("Script failed")], privateText: "It didn't go through." }] });
   const [top, one, two] = inWords(unjudged([first, second], [])).split("\n\n").reduce((parts, part) => (part.startsWith("===") ? [...parts, part] : [...parts.slice(0, -1), [parts.at(-1), part].filter(Boolean).join("\n\n")]), [""]);
   assert.match(top, /Asked of every answer[\s\S]*Checked in every step/);
   assert.match(one, /FAILED checks: it says morning\n/);
@@ -65,6 +65,7 @@ test("what a judge reads leaves out what can't matter, and says each thing once"
   assert.match(one, /On record:\n {2}nothing in: decisions, contracts, stocks, plan, events\n {2}memory: \{value: "Evenings"\}\n {2}tasks: \{content: "Milk"\}/);
   assert.match(one, /What happened around it: before: todoist\.add Milk 2026-12-30; after 5 s: gateway\.restart\n/);
   assert.match(two, /differs from above:\n {2}memory: new \{value: "Mornings"\} gone \{value: "Evenings"\}$/, "the tasks are as they were");
+  assert.match(two, /Kept to itself: It didn't go through\.\n/);
   assert.match(two, /tools\.message[\s\S]*Script failed/, "a message that didn't go through isn't above");
   assert.doesNotMatch(two, /Earlier in it/, "it is above");
 });
