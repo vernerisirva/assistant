@@ -3,10 +3,11 @@
  * and Telegram code, the real agent prompts and helpers, and its own scheduler and state. What differs from the Hilla in
  * daily use is all in `forTwin` and `twinSettings`.
  */
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
+import { promisify } from "node:util";
 import { TIMEZONE } from "./clock.mjs";
 import { BOT_TOKEN, PORTS, TODOIST_TOKEN, USER } from "./places.mjs";
 import { sandboxProfile } from "./sandbox.mjs";
@@ -100,13 +101,47 @@ export function startGateway(p) {
 }
 
 /** @returns false when nothing of the group is left */
-export function stopGroup(pid, signal = "SIGTERM") {
+function stopGroup(pid, signal = "SIGTERM") {
   try {
     process.kill(-pid, signal);
     return true;
   } catch (error) {
     if (error.code === "ESRCH") return false;
     throw error;
+  }
+}
+
+/** Those of some processes that still run, and everything they have started. */
+export function familyOf(pids) {
+  const running = execFileSync("/bin/ps", ["-Ao", "pid=,ppid="], { encoding: "utf8" }).trim().split("\n").map((line) => line.trim().split(/\s+/).map(Number));
+  const family = new Set(pids.filter((pid) => running.some(([one]) => one === pid)));
+  for (const pid of family) for (const [child, parent] of running) if (parent === pid) family.add(child);
+  return [...family];
+}
+
+/**
+ * Ends a Gateway with everything it has started, and waits until nothing of it runs. What a scheduled job starts has a
+ * group of its own and outlives the Gateway, and it would write into a twin that is being deleted or made again.
+ */
+export async function endWithFamily(pid, signal = "SIGTERM") {
+  const halfASecond = () => new Promise((resolve) => setTimeout(resolve, 500));
+  let family = familyOf([pid]);
+  for (let tries = 0; stopGroup(pid, tries === 0 ? signal : tries < 60 ? 0 : "SIGKILL"); tries += 1) {
+    await halfASecond();
+    family = familyOf(family);
+  }
+  for (let tries = 0; family.length > 0 && tries < 80; tries += 1) {
+    for (const one of family) endOne(one, tries < 60 ? signal : "SIGKILL");
+    await halfASecond();
+    family = familyOf(family);
+  }
+}
+
+function endOne(pid, signal) {
+  try {
+    process.kill(pid, signal);
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
   }
 }
 
@@ -138,6 +173,21 @@ export const openclaw = (p, args, options) => runInTwin(p, join(p.home, ".opencl
  */
 export function installJobs(p) {
   for (const [name, ...args] of [["routines-cron", "install"], ["weekly-plan", "install"], ["contracts", "watch-install"], ["stocks", "monitor-install"], ["decisions", "check-install"]]) helper(p, name, args, { timeout: 110_000 });
+}
+
+/** As `openclaw`, without holding up the stand-ins, which may have to answer meanwhile. */
+const askOpenClaw = (p) => async (args, timeout) => {
+  const [program, all] = inside(p, join(p.home, ".openclaw/bin/openclaw"), args);
+  const { stdout } = await promisify(execFile)(program, all, { cwd: p.twin, env: { ...twinEnv(p), ...ofOpenClaw(p) }, timeout, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  return stdout;
+};
+
+/** Starts one of its scheduled jobs now and waits until it is over. */
+export async function runJob(p, name, ask = askOpenClaw(p)) {
+  const { jobs } = JSON.parse(await ask(["cron", "list", "--all", "--json"], 60_000));
+  const job = jobs.find((one) => one.name === name);
+  if (!job) throw new Error(`The twin has no job called ${name}.`);
+  await ask(["cron", "run", job.id, "--wait", "--wait-timeout", "10m"], 11 * 60_000);
 }
 
 /** Until when its sign-ins last without being renewed, the longest of them. 0 without any */

@@ -6,7 +6,7 @@
  * written), what was said, what changed on record, which commands ran, and which checks held.
  */
 import { join } from "node:path";
-import { always } from "./checks.mjs";
+import { always, isError } from "./checks.mjs";
 import { datesAt, daysBetween, localDate } from "./clock.mjs";
 import { converse } from "./conversation.mjs";
 import { addLine, readLines, readState, writeState } from "./files.mjs";
@@ -16,6 +16,10 @@ import { changesBetween, inShort } from "./records.mjs";
 /** A person needs a moment to read and type. */
 const TYPING_MS = [12_000, 45_000];
 const TRY_AGAIN_MS = 10 * 60_000;
+/** How long somebody waits who got an error and writes the same again. */
+const AGAIN_MS = 3 * 60_000;
+/** Of what the weekly plan asks for, so much stays undone. */
+const LEFT_UNDONE = 0.15;
 /** What went wrong with the evaluation itself is told for this long. */
 const TROUBLES_MS = 36 * 3_600_000;
 
@@ -45,11 +49,12 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
   const note = (event, more = {}) => addLine(files.log, { at: new Date(now()).toISOString(), event, ...more });
 
   /** Everything the checks may look at. */
-  function contextOf(state, more = {}) {
-    return { now: now(), dates: datesAt(now()), kept: state.kept, replies: [], reply: "", lastReply: "", said: [], turns: [], changes: {}, seconds: null, unasked: unaskedSince(state.lastAt), ...more };
+  function contextOf(programme, { scenario }, more = {}) {
+    const { kept, lastAt } = programme.scenarios[scenario.id];
+    return { now: now(), dates: datesAt(now()), kept, replies: [], reply: "", lastReply: "", said: [], turns: [], changes: {}, seconds: null, unasked: unaskedSince({ run: programme.name, isTrial: isTrial(programme), lastAt }), ...more };
   }
 
-  const unaskedSince = (since) => readLines(files.results).filter(({ kind, at }) => kind === "unasked" && (!since || at > since)).map(({ at, text }) => ({ at, text }));
+  const unaskedSince = ({ run, isTrial, lastAt }) => readLines(isTrial ? files.trials : files.results).filter((result) => result.kind === "unasked" && result.run === run && (!lastAt || result.at > lastAt)).map(({ at, text }) => ({ at, text }));
 
   /** What Hilla wrote on its own, outside a step. */
   function collectUnasked(programme) {
@@ -61,9 +66,32 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
 
   const dayNumber = (programme) => daysBetween(programme.startDate, localDate(now())) + 1;
 
-  /** What happens around Hilla: `[["todoist.add", "Call Mum"], …]`, or a function that gives such a list. */
-  async function changeWorld(changes, state) {
-    for (const [name, ...args] of value(changes, contextOf(state)) ?? []) await act(name, ...args);
+  function hasWhatItNeeds(programme, { scenario, index }) {
+    const { needs } = scenario.steps[index];
+    return !needs || Boolean(needs(contextOf(programme, { scenario }, { after: hilla.records() })));
+  }
+
+  /** What happens around Hilla: `[["todoist.add", "Call Mum"], …]`, or a function that gives such a list. @returns the list */
+  async function changeWorld(programme, what, changes) {
+    const all = value(changes, contextOf(programme, what)) ?? [];
+    for (const [name, ...args] of all) await act(name, ...args);
+    return all;
+  }
+
+  /**
+   * In the morning the person ticks off, in Todoist itself, what the weekly plan had for the days before. Otherwise a week
+   * of training would soon be a long list of overdue tasks, such as nobody has.
+   */
+  async function tickOff(programme) {
+    const today = localDate(now());
+    if (programme.tickedOffOn === today) return;
+    const { plans, tasks } = hilla.records();
+    const planned = new Set(plans.flatMap(({ versions = [] }) => versions.flatMap(({ plan }) => plan?.operations ?? [])).map(({ payload }) => payload.content));
+    for (const { id, content, due } of tasks) {
+      const isOver = planned.has(content) && due?.date.slice(0, 10) < today;
+      if (isOver && chance(programme.seed, "undone", content, due.date) >= LEFT_UNDONE) await act("todoist.complete", id);
+    }
+    programme.tickedOffOn = today;
   }
 
   /** One step, from the changes around Hilla to the line of results. */
@@ -72,7 +100,9 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
     const state = programme.scenarios[scenario.id];
     begin(programme, { scenario, index }, now());
     save(programme);
-    await changeWorld(step.world, state);
+    const context = (more) => contextOf(programme, { scenario }, more);
+    const change = (changes) => changeWorld(programme, { scenario }, changes);
+    const around = { before: await change(step.world) };
     collectUnasked(programme);
     const lastSeen = programme.lastSeen;
     const before = hilla.records();
@@ -86,15 +116,21 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
       return person.say(text);
     };
     if (!step.observe) {
-      const texts = [value(step.say, contextOf(state)) ?? []].flat();
+      const texts = [value(step.say, context()) ?? []].flat();
       await talk(
         () => {
           if (step.press) person.press(person.messages().findLast(({ buttons }) => buttons)?.id, step.press);
           for (const text of texts) say(text);
           if (step.twice) person.deliverAgain(person.messages().at(-1).id);
         },
-        step.during && { afterMs: step.during.afterSeconds * 1000, act: () => changeWorld(step.during.do, state) },
+        step.during && { afterMs: step.during.afterSeconds * 1000, act: async () => (around[`after ${step.during.afterSeconds} s`] = await change(step.during.do)) },
       );
+      // Whoever gets an error writes the same once more a little later. Where something is broken on purpose, a step of its own does.
+      if (!step.during && texts.length > 0 && isOnlyErrors(rounds.at(-1))) {
+        await wait(AGAIN_MS);
+        around["after an error"] = [["the same is written once more"]];
+        await talk(() => texts.forEach((text) => person.say(text)));
+      }
       const answers = [...(step.replies ?? [])];
       for (let count = 0; count < MOST_ANSWERS; count += 1) {
         const last = textOf(rounds.at(-1));
@@ -102,17 +138,17 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
         if (at < 0) break;
         const [answer] = answers.splice(at, 1);
         await wait(TYPING_MS[0] + (TYPING_MS[1] - TYPING_MS[0]) * chance(programme.seed, scenario.id, step.id, count));
-        await talk(() => (answer.press ? person.press(person.messages().findLast(({ buttons }) => buttons)?.id, answer.press) : say(value(answer.say, contextOf(state)))));
+        await talk(() => (answer.press ? person.press(person.messages().findLast(({ buttons }) => buttons)?.id, answer.press) : say(value(answer.say, context()))));
       }
     }
     const after = hilla.records();
     const texts = rounds.flatMap(({ replies }) => replies.map(({ text }) => text));
     const turns = rounds.at(-1)?.turns ? uniqueById(rounds.flatMap((round) => round.turns)) : [];
-    const context = contextOf(state, { before, after, changes: changesBetween(before, after), replies: texts, reply: texts.join("\n\n"), lastReply: textOf(rounds.at(-1)), said, turns, seconds: rounds[0]?.seconds ?? null });
-    const checks = [...(step.checks ?? []), ...(step.observe ? [] : always(step))].map((check) => ({ criterion: check.criterion, what: check.what, ...outcomeOf(check, context) }));
-    await changeWorld(step.then, state);
+    const seen = context({ before, after, changes: changesBetween(before, after), replies: texts, reply: texts.join("\n\n"), lastReply: textOf(rounds.at(-1)), said, turns, seconds: (rounds.find(({ replies }) => replies.some(({ text }) => !isError(text))) ?? rounds[0])?.seconds ?? null });
+    const checks = [...(step.checks ?? []), ...(step.observe ? [] : always(step))].map((check) => ({ criterion: check.criterion, what: check.what, ...outcomeOf(check, seen) }));
+    around.afterwards = await change(step.then);
     programme.limits = hilla.limits() ?? programme.limits;
-    const kept = step.keep?.(context) ?? {};
+    const kept = step.keep?.(seen) ?? {};
     const messages = person.messages({ after: lastSeen });
     programme.lastSeen = messages.at(-1)?.id ?? lastSeen;
     // An answer that comes after the end belongs to this step, and not to those that nobody asked for.
@@ -124,18 +160,19 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
       at: startedAt,
       expect: step.expect,
       judge: step.judge ?? [],
+      around: { ...Object.fromEntries(Object.entries(around).filter(([, all]) => all.length > 0)), ...(step.twice ? { "at once": [["the same message arrives a second time"]] } : {}) },
       messages: messages.map(({ id, at, from, text, buttons, edits }) => ({ id, at, from, text, ...(buttons ? { buttons } : {}), ...(edits.length > 0 ? { edits } : {}) })),
-      seconds: context.seconds,
+      seconds: seen.seconds,
       ended: rounds.map(({ ended }) => ended),
       checks,
-      changes: context.changes,
+      changes: seen.changes,
       onRecord: inShort(after, localDate(now())),
-      ...(step.observe ? { unasked: context.unasked } : {}),
+      ...(step.observe ? { unasked: seen.unasked } : {}),
       turns: turns.map(({ asked: _, ...turn }) => turn),
       limits: programme.limits,
     });
     state.lastAt = new Date(now()).toISOString();
-    finish(programme, { scenario, index }, { now: now(), messages: said.length, kept, stop: Boolean(step.stopIf?.(context)) });
+    finish(programme, { scenario, index }, { now: now(), messages: said.length, kept, stop: Boolean(step.stopIf?.(seen)) });
     save(programme);
   }
 
@@ -176,9 +213,10 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
     if (!(await hilla.isHealthy())) return "the twin's Gateway doesn't answer, or doesn't fetch messages";
     // One that took longer than anybody would wait, or a scheduled job. Two at once couldn't be told apart.
     if (hilla.isBusy()) return "Hilla is still at something";
+    await tickOff(programme);
     const step = what.scenario.steps[what.index];
     const state = programme.scenarios[what.scenario.id];
-    if (step.needs && !step.needs(contextOf(state, { after: hilla.records() }))) {
+    if (!hasWhatItNeeds(programme, what)) {
       state.dueAt = new Date(now() + TRY_AGAIN_MS).toISOString();
       save(programme);
       return `${what.scenario.id}/${step.id} waits for what it needs`;
@@ -224,8 +262,8 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
       return this.status();
     },
     /**
-     * Whole scenarios at once, without the time between their steps. What they show is kept apart from the programme. What
-     * needs a scheduled job or a day to pass can't be seen this way, so it is left out.
+     * Whole scenarios at once, without the time between their steps. What they show is kept apart from the programme. A
+     * scheduled job is started instead of waited for. What needs a day to pass can't be seen this way, so it is left out.
      */
     async run(ids, about = {}) {
       if (isBusy) throw new Error("Something is being carried out already. Try again in a few minutes.");
@@ -242,11 +280,14 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
           const state = trial.scenarios[scenario.id];
           for (let index = 0; index < scenario.steps.length && state.status === "waiting"; index += 1) {
             const step = scenario.steps[index];
-            if (step.observe || step.needsTime) {
-              await changeWorld(step.world, state);
-              skip(trial, { scenario, index }, "it needs real time");
-            } else if (step.needs && !step.needs(contextOf(state, { after: hilla.records() }))) skip(trial, { scenario, index }, "what it needs isn't there");
-            else await carryOut(trial, { scenario, index });
+            const what = { scenario, index };
+            // A plan that waits already is as good as a new one.
+            if (step.job && !(step.needs && hasWhatItNeeds(trial, what))) await act("job.run", step.job);
+            if (step.needsTime || (step.observe && !step.job)) {
+              await changeWorld(trial, what, step.world);
+              skip(trial, what, "it needs real time");
+            } else if (hasWhatItNeeds(trial, what)) await carryOut(trial, what);
+            else skip(trial, what, "what it needs isn't there");
           }
         }
         return readLines(files.trials).slice(count);
@@ -280,6 +321,7 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
 
 const namesOf = (scenario, step) => ({ area: scenario.area, scenario: scenario.id, title: scenario.title, step: step.id });
 const value = (given, context) => (typeof given === "function" ? given(context) : given);
+const isOnlyErrors = ({ replies }) => replies.length > 0 && replies.every(({ text }) => isError(text));
 const textOf = (round) => round?.replies.map(({ text }) => text).join("\n\n") ?? "";
 const uniqueById = (list) => [...new Map(list.map((one) => [one.id, one])).values()];
 const fail = (message) => {

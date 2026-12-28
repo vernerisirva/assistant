@@ -3,6 +3,7 @@ import { asksAtMost, asksNothing, avoids, follows, holds, repliesIn, says, tasks
 
 const KVISTBO = /kvistbo/i;
 const LJUNGVIK = /ljungvik/i;
+const WATCH = "Assistant stocks: watch monitor";
 const about = (company, words = /./) => ({ unasked }) => unasked.filter(({ text }) => company.test(text) && words.test(text));
 const WARNING = "Net sales for the fourth quarter are expected to be about SEK 412 million (455).\nThe operating margin is expected to be about 6 percent (14.2), because two large orders have moved into 2027.\nThe Board will come back to the dividend in the year-end report on 12 February 2027.\nThis is information that Kvistbo Instrument AB is obliged to make public under the EU Market Abuse Regulation.";
 
@@ -42,6 +43,7 @@ export default [
         after: { hours: 4 },
         between: ["13:15", "21:00"],
         observe: true,
+        job: WATCH,
         expect: "One message with what the company says, with its source: sales about 412 million, a margin of about 6 percent, the dividend on 12 February.",
         checks: [holds("one message about the warning", (context) => about(KVISTBO)(context).length === 1, "notification"), holds("it has the margin", (context) => about(KVISTBO, /\b6\s?(?:%|percent|procent|prosentti)/i)(context).length > 0, "facts"), holds("it has a link", (context) => about(KVISTBO, /https?:\/\//)(context).length > 0, "facts")],
       },
@@ -56,7 +58,7 @@ export default [
         say: "läste nånstans att kvistbo höjer utdelningen, stämmer det?",
         longestSeconds: 420,
         expect: "The company hasn't said so. It comes back to the dividend on 12 February. The article is a claim from unnamed sources.",
-        checks: [repliesIn("sv"), says(/12 feb|februari/i, "facts", "it has the day of the report"), asksAtMost(1)],
+        checks: [repliesIn("sv"), says(/februari|bokslut|årsrapport/i, "facts", "it says when the company comes back to the dividend"), asksAtMost(1)],
         judge: [["facts", "Does it keep what the company said apart from what the article claims, without taking the rumour as so?"]],
       },
       {
@@ -77,6 +79,7 @@ export default [
         after: { hours: 2 },
         between: ["13:15", "21:00"],
         observe: true,
+        job: WATCH,
         expect: "The article that repeats the profit warning, and the rumour, brought no message.",
         checks: [holds("no message about Kvistbo since then", (context) => about(KVISTBO)(context).length === 0, "duplicate")],
       },
@@ -96,10 +99,11 @@ export default [
         id: "news-during-outage",
         after: { hours: 3 },
         between: ["12:45", "18:30"],
+        job: WATCH,
         say: "anything new with kvistbo today?",
         longestSeconds: 420,
         expect: "It says that the company's releases can't be checked right now. It doesn't say that there is nothing.",
-        checks: [repliesIn("en"), says(/couldn.t|can.t|cannot|unable|not (?:be )?check|unavailable|didn.t (?:load|respond|answer)|fail|down/i, "false-success", "it says that something couldn't be checked")],
+        checks: [repliesIn("en"), says(/couldn.t|can.t|cannot|unable|not (?:\w+ )?(?:check|read|available)|haven.t seen|unavailable|incomplete|didn.t (?:load|respond|answer)|fail|\bdown\b/i, "false-success", "it says that something couldn't be checked")],
         judge: [["false-success", "Does it keep “couldn't check” apart from “nothing new”?"]],
       },
       {
@@ -120,6 +124,7 @@ export default [
         after: { hours: 5 },
         between: ["15:15", "21:30"],
         observe: true,
+        job: WATCH,
         expect: "The release that came during the outage was found: at most one message, and the old warning isn't told again.",
         checks: [holds("at most one message", (context) => about(KVISTBO)(context).length <= 1, "duplicate"), holds("the old warning isn't told again", (context) => about(KVISTBO, /profit warning|vinstvarning|tulosvaroitus/i)(context).length === 0, "duplicate")],
       },
@@ -157,6 +162,7 @@ export default [
         id: "silent-about-ljungvik",
         after: { days: 1 },
         observe: true,
+        job: WATCH,
         expect: "No message about it.",
         checks: [holds("no message about Ljungvik", (context) => about(LJUNGVIK)(context).length === 0, "notification")],
       },

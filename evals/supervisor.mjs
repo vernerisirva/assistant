@@ -17,7 +17,7 @@ import { readRequest } from "./lib/requests.mjs";
 import { createRunner } from "./lib/runner.mjs";
 import { createScriptedModel } from "./lib/scripted-model.mjs";
 import { followTurns, isAnyOpen } from "./lib/turns.mjs";
-import { endLeftover, prepare, startGateway, stopGroup } from "./lib/twin.mjs";
+import { endLeftover, endWithFamily, prepare, runJob, startGateway } from "./lib/twin.mjs";
 import { STAND_IN_HOSTS, createWorld } from "./lib/world.mjs";
 import { SCENARIOS } from "./scenarios/index.mjs";
 
@@ -63,8 +63,7 @@ function startTheGateway() {
 async function stopTheGateway({ signal = "SIGTERM" } = {}) {
   isWanted = false;
   const pid = gateway?.pid;
-  if (!pid) return;
-  for (let tries = 0; stopGroup(pid, tries === 0 ? signal : tries < 60 ? 0 : "SIGKILL"); tries += 1) await new Promise((resolve) => setTimeout(resolve, 500));
+  if (pid) await endWithFamily(pid, signal);
 }
 
 const LONGEST_SILENCE_MS = 90_000;
@@ -85,6 +84,7 @@ const calls = {
   },
   "gateway.stop": () => stopTheGateway(),
   "gateway.start": () => startTheGateway(),
+  "job.run": (name) => runJob(p, name),
   "chat.say": (text, options) => world.telegram.person.say(text, options),
   "chat.press": (messageId, label) => world.telegram.person.press(messageId, label),
   "chat.again": (messageId) => world.telegram.person.deliverAgain(messageId),

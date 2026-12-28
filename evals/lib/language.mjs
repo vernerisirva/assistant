@@ -2,7 +2,7 @@
 const WORDS = {
   en: "the and to of you that with your this not are was will can have or if but done added noted saved removed got from they it's i've there when what next week today tomorrow should would which only also",
   sv: "och att det är inte jag du som på för med den till av har kan om ett din ditt så vill från eller men ska nu klart klar när idag imorgon lagt vill också bara vilken vilka nästa vecka mig dig finns blir sparat tog behöver",
-  fi: "ja ei että mutta kun jos niin voin sinun minä tai myös ovat tämä nyt sen oli olen haluat onko vielä kuin sitten tehtävä lisäsin joka mitä ole huomenna tänään tehty selvä kiitos tallensin poistin ensi viikolla viikko ennen jälkeen kello sinulla sinulle vain kaikki",
+  fi: "ei että mutta kun jos niin voin sinun minä tai myös ovat tämä nyt oli olen haluat onko vielä kuin sitten tehtävä lisäsin joka mitä ole huomenna tänään tehty selvä kiitos tallensin poistin ensi viikolla viikko ennen jälkeen kello sinulla sinulle vain kaikki",
 };
 const OF = new Map(Object.entries(WORDS).flatMap(([language, words]) => words.split(" ").map((word) => [word, language])));
 /** Finnish says with endings what the others say with small words. */

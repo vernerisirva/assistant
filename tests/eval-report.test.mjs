@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { inWords } from "../evals/lib/reading.mjs";
 import { report } from "../evals/lib/report.mjs";
 import { CAUSES, judged, problemsWith, questionsFor, unjudged } from "../evals/lib/verdicts.mjs";
 
@@ -37,10 +38,46 @@ test("whoever judges gets the expectation, the talk, the commands and the record
   const [two, unasked] = open;
   assert.equal(two.expected, "Mornings.");
   assert.equal(two.questions.length, 4);
-  assert.match(two.earlierInThisScenario[1], /hilla: In the evening/);
+  assert.deepEqual([two.earlierInThisScenario[1].of, two.earlierInThisScenario[1].said], ["baseline/a/one", "2026-12-29 hilla: In the evening."]);
   assert.deepEqual(two.commands, [{ ran: ["npm run memory -- list"], gave: "Mornings" }]);
   assert.equal(two.onRecord.memory[0].value, "Mornings");
   assert.deepEqual([unasked.wroteByItself, unasked.questions.map(({ criterion }) => criterion)], ["Have a great week!", ["notification", "facts"]]);
+});
+
+test("what a judge reads leaves out what can't matter, and says each thing once", () => {
+  const call = (command, output) => ({ tool: "exec", commands: [command], output: `Script completed\nWall time 4.5 seconds\nOutput:\n\n${output}` });
+  const sent = (output) => ({ tool: "exec", commands: [], input: 'const r = await tools.message({action:"send",message:"In the evening."}); text(r);', output });
+  const first = step("a/one", {
+    checks: [{ criterion: "stale", what: "it says morning", pass: false }, { criterion: "task", what: "there is an answer", pass: true }, { criterion: "memory", what: "memory is as it was", pass: true }],
+    around: { before: [["todoist.add", "Milk", "2026-12-30"]], "after 5 s": [["gateway.restart"]] },
+    changes: { unusualCommands: { added: [{ answer: "ran" }, { answer: "refused", command: "rm x" }] } },
+    turns: [{ calls: [call("npm run --silent memory -- help", "a long help text"), call("npm run --silent decisions -- guide", "What is open:\n• The bike\n\n# Open decisions\n\na long guide"), call("npm run --silent memory -- list", '{\n  "count": 1,\n  "note": null,\n  "tags": []\n}'), sent('{\n  "ok": true\n}')] }],
+    onRecord: { memory: [{ value: "Evenings" }], tasks: [{ content: "Milk" }] },
+  });
+  const recipe = `Stew\n${"- 1 onion\n".repeat(60)}\nMethod\n1. Chop the onion.`;
+  const changes = {
+    plans: { added: [], removed: [], changed: [{ id: "wp-1", before: { currentVersion: 1 }, after: { currentVersion: 2, versions: [{ plan: "a very long plan" }] } }] },
+    taskChanges: { added: [{ change: "update", id: "7" }] },
+    tasks: { added: [], removed: [], changed: [{ id: "7", before: { description: `Soup\n${"- 1 carrot\n".repeat(60)}` }, after: { description: recipe } }] },
+  };
+  const second = step("a/two", { changes, onRecord: { memory: [{ value: "Mornings" }], tasks: [{ content: "Milk" }] }, turns: [{ calls: [sent("Script failed")], privateText: "It didn't go through." }] });
+  const [top, one, two] = inWords(unjudged([first, second], [])).split("\n\n").reduce((parts, part) => (part.startsWith("===") ? [...parts, part] : [...parts.slice(0, -1), [parts.at(-1), part].filter(Boolean).join("\n\n")]), [""]);
+  assert.match(top, /Asked of every answer[\s\S]*Checked in every step/);
+  assert.match(one, /FAILED checks: it says morning\n/);
+  assert.match(one, /Checks that hold: memory is as it was\n/, "the standing ones are at the top");
+  assert.match(one, /Changed: refusedCommands .*rm x/);
+  assert.doesNotMatch(one, /answer: "ran"|long help text|long guide|tools\.message|Wall time|note/);
+  assert.match(one, /→ What is open: • The bike \(and its guide\)\n/, "how things stood at that moment");
+  assert.match(one, /→ \{ "count": 1 +\}/);
+  assert.match(one, /On record:\n {2}nothing in: decisions, contracts, stocks, plan, events\n {2}memory: \{value: "Evenings"\}\n {2}tasks: \{content: "Milk"\}/);
+  assert.match(one, /What happened around it: before: todoist\.add Milk 2026-12-30; after 5 s: gateway\.restart\n/);
+  assert.match(two, /differs from above:\n {2}memory: new \{value: "Mornings"\} gone \{value: "Evenings"\}$/, "the tasks are as they were");
+  assert.match(two, /Changed: taskChanges .*; plans \[\{id: "wp-1",currentVersion: 2\}\]; taskFields \{id: "7",before: \{description: "Soup/, "the plan itself is on record");
+  assert.match(two, /1\. Chop the onion\."\}\}\n/, "what a task says now is there to its end");
+  assert.ok(two.match(/carrot/g).length < 12, "and what it said before only to be recognised");
+  assert.match(two, /Kept to itself: It didn't go through\.\n/);
+  assert.match(two, /tools\.message[\s\S]*Script failed/, "a message that didn't go through isn't above");
+  assert.doesNotMatch(two, /Earlier in it/, "it is above");
 });
 
 test("a verdict has an answer to each question, and a reason and a cause for what failed", () => {

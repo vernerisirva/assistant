@@ -3,20 +3,10 @@
  * api.todoist.com, so the helpers run unchanged. Every change is kept with its time, for telling what really happened.
  */
 import { randomBytes } from "node:crypto";
-import { addDays, localDate, weekdayOf } from "./clock.mjs";
+import { localDate } from "./clock.mjs";
+import { readDue, readFilter } from "./todoist-words.mjs";
 
 const PAGE = 50;
-const WEEKDAYS = [
-  ["sunday", "sun", "söndag", "sunnuntai", "sunnuntaina"],
-  ["monday", "mon", "måndag", "maanantai", "maanantaina"],
-  ["tuesday", "tue", "tisdag", "tiistai", "tiistaina"],
-  ["wednesday", "wed", "onsdag", "keskiviikko", "keskiviikkona"],
-  ["thursday", "thu", "torsdag", "torstai", "torstaina"],
-  ["friday", "fri", "fredag", "perjantai", "perjantaina"],
-  ["saturday", "sat", "lördag", "lauantai", "lauantaina"],
-];
-const DAYS = { today: 0, idag: 0, "i dag": 0, tänään: 0, tod: 0, tomorrow: 1, tom: 1, imorgon: 1, "i morgon": 1, huomenna: 1 };
-
 export const emptyTodoist = () => ({ projects: [{ id: "inbox0000000001", name: "Inbox", inbox_project: true, is_shared: false }], sections: [], tasks: [], completed: [], comments: [], changes: [], requestIds: {} });
 
 export function createTodoist({ state, save = () => {}, now = () => new Date(), timezone, token }) {
@@ -43,7 +33,7 @@ export function createTodoist({ state, save = () => {}, now = () => new Date(), 
     ["GET", /^\/sections$/, (_, { query }) => page(state.sections.filter(({ project_id: id }) => !query.project_id || id === query.project_id), query)],
     ["GET", /^\/sections\/([^/]+)$/, ([id]) => state.sections.find((section) => section.id === id) ?? refuse(404, "Section not found")],
     ["GET", /^\/tasks$/, (_, { query }) => page(state.tasks.filter((task) => (!query.project_id || task.project_id === query.project_id) && (!query.section_id || task.section_id === query.section_id) && (!query.label || task.labels.includes(query.label))), query)],
-    ["GET", /^\/tasks\/filter$/, (_, { query }) => page(state.tasks.filter(readFilter(query.query, { today: today() })), query)],
+    ["GET", /^\/tasks\/filter$/, (_, { query }) => page(state.tasks.filter(readFilter(query.query, { today: today(), projects: state.projects })), query)],
     ["GET", /^\/tasks\/completed\/by_completion_date$/, (_, { query }) => ({ items: state.completed.filter(({ completed_at: at }) => at >= query.since && at < query.until), next_cursor: null })],
     ["GET", /^\/tasks\/([^/]+)$/, ([id]) => state.tasks.find((task) => task.id === id) ?? state.completed.find((task) => task.id === id) ?? refuse(404, "Task not found")],
     ["POST", /^\/tasks$/, (_, { body }) => {
@@ -142,46 +132,4 @@ function page(all, { cursor, limit = PAGE }) {
   const from = Number(cursor ?? 0);
   const to = from + Number(limit);
   return { results: all.slice(from, to), next_cursor: to < all.length ? String(to) : null };
-}
-
-
-/**
- * A due date in words. Todoist reads many more; one this can't read is refused, and the record of changes then shows a gap in
- * the stand-in, not a mistake of Hilla's.
- */
-export function readDue(words, { today, timezone }) {
-  const text = String(words).trim().toLowerCase();
-  const [, clock] = text.match(/(?:^|\s)(?:at |kl\.? ?|klo ?)?(\d{1,2}[:.]\d{2})$/) ?? [];
-  const day = (clock ? text.slice(0, text.length - clock.length).replace(/(?:at|kl\.?|klo)\s*$/, "") : text).trim();
-  const isRecurring = /^(?:every|varje|joka)\b/.test(day);
-  const name = day.replace(/^(?:every|varje|joka)\s+/, "").replace(/^(?:on|på|next)\s+/, "");
-  const of = WEEKDAYS.findIndex((names) => names.includes(name));
-  let date = null;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(name)) date = name;
-  else if (Object.hasOwn(DAYS, name) || name === "") date = addDays(today, DAYS[name] ?? 0);
-  else if (of >= 0) date = addDays(today, (of - weekdayOf(today) + 7) % 7 || 7);
-  else if (isRecurring && ["day", "dag", "päivä"].includes(name)) date = today;
-  if (!date || Number.isNaN(Date.parse(date))) refuse(400, `Date is invalid: ${words}`);
-  const time = clock ? `T${clock.replace(".", ":").padStart(5, "0")}:00` : "";
-  return { date: `${date}${time}`, string: String(words), lang: "en", is_recurring: isRecurring, timezone: null, ...(time ? { zone: timezone } : {}) };
-}
-
-/** Todoist's filters, those Hilla's guides name: today, overdue, tomorrow, "7 days", "no date", "search: x", with | and &. */
-export function readFilter(query, { today }) {
-  const one = (words) => {
-    const text = words.trim().toLowerCase();
-    const day = (task) => task.due?.date?.slice(0, 10) ?? null;
-    const [, days] = text.match(/^(?:next )?(\d+) days$/) ?? [];
-    const [, wanted] = text.match(/^search: ?(.+)$/) ?? [];
-    if (text === "today") return (task) => day(task) === today;
-    if (text === "overdue") return (task) => day(task) !== null && day(task) < today;
-    if (text === "tomorrow") return (task) => day(task) === addDays(today, 1);
-    if (text === "no date") return (task) => day(task) === null;
-    if (text === "all" || text === "view all") return () => true;
-    if (days) return (task) => day(task) !== null && day(task) >= today && day(task) < addDays(today, Number(days));
-    if (wanted) return (task) => `${task.content} ${task.description}`.toLowerCase().includes(wanted);
-    return refuse(400, `The search query is incorrect: ${words}`);
-  };
-  const parts = String(query ?? "").split("|").map((some) => some.split("&").map((word) => one(word.replace(/[()]/g, ""))));
-  return (task) => parts.some((all) => all.every((is) => is(task)));
 }

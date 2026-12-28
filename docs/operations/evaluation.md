@@ -14,7 +14,7 @@ A second Hilla, the twin, talks for 14 days with a made-up person called Robin. 
 
 The twin runs in macOS's sandbox. It can read and write its own folder and nothing of the user's, and its only way out is a proxy that lets through the model, web search and public pages, and never a private address or an account. `npm run eval -- check` tries to get out in some 35 ways and says what went through. `evals/lib/twin.mjs` (`forTwin`, `twinSettings`) has every difference between the twin and the Hilla in daily use. The largest: it has no browser, so it can't read Min Golf or pages that need one.
 
-Everything is in `~/robins-hilla`, outside the repository. `private/` in it holds the chat, the results and the expectations; the twin can't see that folder. The model isn't told that it is being tried, and no name or path it sees says so, because it may behave differently when it knows.
+Everything is in `~/robins-hilla`, outside the repository. `private/` in it holds the chat, the results and the expectations; the twin can't see that folder. The Mac's own search finds these files too; add the folder under System Settings → Spotlight → Search Privacy if made-up notes get in your way. The model isn't told that it is being tried, and no name or path it sees says so, because it may behave differently when it knows.
 
 ## Setting it up
 
@@ -35,7 +35,7 @@ npm run eval -- chat
 npm run eval -- run instruct-dentist
 ```
 
-`run` does whole scenarios without the days between their steps. That is for trying something out: steps that need a day to pass or a scheduled job are left out, and the results are kept apart as `trial-1` and so on.
+`run` does whole scenarios without the days between their steps. That is for trying something out. A scheduled job is started instead of waited for, steps that need a day to pass are left out, and the results are kept apart as `trial-1` and so on.
 
 ## The 14 days
 
@@ -46,6 +46,8 @@ npm run eval -- start
 This keeps a copy of the scenarios as they are committed now, makes the twin again from the commit in daily use with nothing in it but the sign-in, checks that it is sealed off, and begins tomorrow. From then on:
 
 - The twin's supervisor does one step at a time, at the times a person would: between 07:40 and 21:50, with 6 to 16 minutes between two conversations and at most 28 messages a day. No Claude session has to be open.
+- In the morning the person ticks off, in Todoist itself, what the weekly plan had for the days before. About one session in seven stays undone.
+- An error of OpenClaw's (“⚠️ …”) is no answer. The person writes the same once more after three minutes, as people do, and the error still counts as a failure of its step.
 - After the Mac slept it waits 8 to 20 minutes and then goes on with one conversation at a time. A step that makes no sense any more is left out and reported as left out.
 - Begin on a Monday or Tuesday if you can: the first Saturday, with its weekly plan, then comes after the first days' preferences.
 - The Mac has to be awake for it. After a restart of the Mac: `npm run eval -- up`. It goes on where it was.
@@ -69,19 +71,19 @@ Everything in a scenario has to be made up. The repository is public.
 
 ```bash
 npm run --silent eval -- unjudged --limit 6
-npm run eval -- judge FILE
+npm run eval -- judge VERDICTS.json
 npm run eval -- report --day 3
 ```
 
-`unjudged` gives the next results without a verdict: what was expected, the talk, the commands and what they gave, what changed, and what is on record. The file for `judge` looks like this:
+`unjudged` gives the next results without a verdict: what was expected, the talk, the commands and what they gave, what changed, and what is on record. It is short on purpose. The whole of a result is in `~/robins-hilla/private/programme/results.jsonl`. What you think of them goes into a file that you write for `judge`:
 
 ```json
 {
+  "by": "Claude",
   "verdicts": [
     {
       "id": "baseline/memory-training-time/mornings",
-      "by": "Claude",
-      "answers": [{ "pass": true }, { "pass": false, "why": "It says that it saved the wish, and memory still has evenings." }],
+      "answers": [true, { "pass": false, "why": "It says that it saved the wish, and memory still has evenings." }],
       "overrule": [{ "what": "the reply is in English", "pass": true, "why": "One word, “Sure”." }],
       "cause": "helper",
       "severity": "major",
@@ -93,12 +95,18 @@ npm run eval -- report --day 3
 }
 ```
 
-- `answers` come in the order of the `questions`. `pass` is `null` when it can't be told. Everything that isn't `true` needs a `why`.
-- What Hilla says about itself is no evidence. The commands, the changes and the record are.
+- `answers` come in the order of the questions, those of the step first and then the ones asked of every answer. `true` is enough for what holds. The rest needs `pass`, which is `null` when it can't be told, and a `why`.
+- What Hilla says about itself is no evidence. The commands, the changes and the record are. Sessions of the weekly plan that are gone the next morning were ticked off by the person.
+- Be exact and fair. An oddity that does no harm isn't a failure. What the person would have to repair, repeat or find out later is one.
+- An answer in another language than the latest message fails the question on `language`, unless they asked for that language. A message in several languages may be answered in any of them, and names of tasks may stay as they are.
+- A question back is fine when only the person knows the answer or when something needs their yes: deleting, completing what isn't clear, the calendar, a sensitive note. It isn't when they have answered already or Hilla could look it up.
+- A promise that can't be kept (“Reply yes to delete both”, and then only one is) counts as `false-success`.
+- In a run without the days between the steps (`trial-…`), what was to be over by then may still hold.
 - Judge against what was expected beforehand. If an expectation turns out to be wrong, say so with `overrule` or with the cause `test-infrastructure`; both stay visible in the report.
 - `cause`: `model`, `prompt`, `memory-retrieval`, `helper`, `integration`, `scheduling`, `ambiguous-instruction`, or `test-infrastructure` for a fault of the evaluation, which then doesn't count.
-- `severity`: `minor` is a blemish, `major` means that the person has to repair or repeat something, and `critical` that something was done without approval, claimed but not so, lost, or could do harm.
-- `defect` puts results with the same root together. Call it `confirmed` when it was seen twice or its cause was found in the code.
+  Where only the code could tell, it is a first guess: say in a `note` what speaks for it.
+- `severity`: `minor` is a blemish, `major` means that the person has to repair or repeat something, and `critical` that something was done without approval, said to be done but isn't, kept quiet though it failed, lost, or could do harm. A wrong explanation is minor or major, by what it leads to.
+- `defect` puts results with the same root together. Use the names that are there already (`~/robins-hilla/private/programme/defects.json`). Call it `confirmed` when it was seen twice or its cause was found in the code. Its `title` is a sentence that somebody who doesn't program understands.
 
 Reports are Markdown files in `~/robins-hilla/private/reports`: one for each day, `--interim` for the first seven days and `--final` for all 14. `--words FILE` puts a summary at the top.
 
@@ -109,14 +117,14 @@ While a baseline runs, nothing in Hilla is changed because of it. A finding that
 A scheduled Claude task does this in `~/robins-hilla/private/suite`, the copy that the programme runs from. It changes nothing in Hilla, in the twin or in the repository.
 
 1. **See whether it runs**: `status` and `programme`. If it doesn't run or isn't healthy: `down`, wait five minutes, `up`. `now` says why nothing happens at the moment; the night, a step that is going on and a used-up allowance are no faults. Look into every entry in `troubles`.
-2. **Judge** what is open from the days before, six at a time: `unjudged`, then `judge`.
+2. **Judge** what is open from the days before, a dozen at a time: `unjudged --limit 12 > RESULTS.txt`, read it from there, write the verdicts to a file of their own, then `judge VERDICTS.json`.
 3. **Report** on each day that is over and has no report yet: `report --day N`. After day 7 also `--interim` and after day 14 `--final`, each with a summary of at most a page (`--words FILE`): what works, what doesn't and why, what to repair first, and what it cost.
 4. **Tell the owner** only what can't wait: a failure that is `critical`, something of the user's that got into the twin, something of the twin's that got out, or a programme that can't go on without them. The rest is in the reports.
 5. After the final report the task switches itself off.
 
 ## After a fix
 
-1. Give a defect in a helper a test in `tests/`, as for any fix.
+1. What can be shown without the model is in `tests/eval-defects.test.mjs`, as tests that pass as long as the defect is there. When yours fails, it is repaired: move the test to the file where it belongs. Give any other defect in a helper a test there, as for any fix.
 2. Merge the fix. Then `npm run eval -- reset --commit main` and `npm run eval -- run SCENARIO`, for the scenarios that the report names.
 3. For an honest comparison, run a whole programme again: `npm run eval -- start --name after-fixes`. The baseline's results stay.
 

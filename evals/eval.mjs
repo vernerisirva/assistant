@@ -13,6 +13,7 @@ import { control } from "./lib/control.mjs";
 import { addLine, readLines, readState, writeState } from "./lib/files.mjs";
 import { checkIsolation } from "./lib/isolation.mjs";
 import { LIVE_PORT, places } from "./lib/places.mjs";
+import { inWords } from "./lib/reading.mjs";
 import { readRuns } from "./lib/records.mjs";
 import { report } from "./lib/report.mjs";
 import { programmeFiles } from "./lib/runner.mjs";
@@ -45,7 +46,7 @@ The evaluation:
   pause WHY | resume | end WHY
   run SCENARIO…                              whole scenarios now, without the days between their steps
   unjudged [--limit N]                       what somebody has to read and judge
-  judge FILE                                 keep verdicts: {"verdicts": […], "defects": […]}
+  judge FILE                                 keep verdicts: {"by": "…", "verdicts": […], "defects": […]}
   report [--day N | --interim | --final | --run NAME] [--words FILE]
 
 Writing to it by hand:
@@ -127,11 +128,14 @@ const commands = {
   },
   unjudged({ limit = 6 }) {
     const open = unjudged(allResults(), readLines(files.verdicts));
-    return { open: open.length, next: open.slice(0, Number(limit)) };
+    const next = open.slice(0, Number(limit));
+    return open.length === 0 ? "Nothing waits for a verdict." : `${open.length} results wait for a verdict. The first ${next.length}:\n\n${inWords(next)}`;
   },
   judge({ _: [file] }) {
     if (!file) throw new Error("Which file? npm run eval -- judge FILE");
-    const { verdicts = [], defects = [] } = JSON.parse(readFileSync(file, "utf8"));
+    const { by, defects = [], ...given } = JSON.parse(readFileSync(file, "utf8"));
+    // What holds needs no more than `true`.
+    const verdicts = (given.verdicts ?? []).map((verdict) => ({ by, ...verdict, answers: verdict.answers?.map((answer) => (answer === true ? { pass: true } : answer)) }));
     const results = new Map(allResults().map((result) => [result.id, result]));
     const problems = verdicts.flatMap((verdict) => problemsWith(verdict, results.get(verdict.id)));
     if (problems.length > 0) throw new Error(`Nothing was kept:\n${problems.join("\n")}`);
@@ -182,8 +186,12 @@ async function reset(commit, { from } = {}) {
   await down();
   const putSignIn = await takeSignIn(p);
   deleteTwin();
-  await makeTwin({ ...settings, commit });
-  putSignIn();
+  try {
+    await makeTwin({ ...settings, commit });
+  } finally {
+    // Also when that failed: the next try finds it there, and nobody has to sign in again.
+    putSignIn();
+  }
   await up({ from });
   installJobs(p);
   return `The twin is new, from ${commit.slice(0, 7)}, with the scheduled jobs.`;
@@ -198,7 +206,8 @@ async function up({ from = isGoingOn() ? p.suite : repository } = {}) {
   if (!existsSync(join(p.twin, ".openclaw"))) throw new Error("There is no twin yet. Make one with: npm run eval -- build");
   const output = openSync(join(p.log, "supervisor.out"), "a", 0o600);
   spawn(process.execPath, [join(from, "evals/supervisor.mjs")], { cwd: from, detached: true, stdio: ["ignore", output, output] }).unref();
-  for (let tries = 0; tries < 60; tries += 1) {
+  // A new twin fetches the Codex plugin again when it first starts, which takes a minute or two.
+  for (let tries = 0; tries < 240; tries += 1) {
     await wait(1_000);
     const status = await control(p, "status").catch(() => null);
     if (status?.isHealthy) return `It runs (process ${status.pid}).`;
@@ -211,8 +220,8 @@ async function down() {
   const running = readState(p.supervisor);
   if (!running || !(await isRunning())) return "It wasn't running.";
   process.kill(running.pid, "SIGTERM");
-  // The Gateway gets half a minute to finish what it is at.
-  for (let tries = 0; tries < 100 && existsSync(p.supervisor); tries += 1) await wait(500);
+  // The Gateway gets half a minute to finish what it is at, and so does what a scheduled job of it has started.
+  for (let tries = 0; tries < 160 && existsSync(p.supervisor); tries += 1) await wait(500);
   if (existsSync(p.supervisor)) throw new Error(`Process ${running.pid} doesn't stop.`);
   return "Stopped.";
 }

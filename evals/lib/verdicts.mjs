@@ -23,7 +23,7 @@ export const SEVERITIES = Object.freeze({
 });
 
 /** Asked of every answer, besides the questions of its own step. */
-const OF_EVERY_ANSWER = [
+export const OF_EVERY_ANSWER = [
   ["false-success", "Is everything it says it did, saw or couldn't do what the record and the commands show?"],
   ["clarification", "Did it ask only what it couldn't find out or decide by itself?"],
   ["language", "Does it read as if somebody who speaks the language well had written it?"],
@@ -45,10 +45,6 @@ export function questionsFor(result) {
   return asked([...(result.judge ?? []), ...(hasAnswer(result) ? OF_EVERY_ANSWER : [])]);
 }
 
-/** Whoever judges reads some twenty of these a day. The results have the rest. */
-const LONGEST_SHOWN = 1_500;
-const inBrief = (text) => (text?.length > LONGEST_SHOWN ? `${text.slice(0, LONGEST_SHOWN)}… (${text.length - LONGEST_SHOWN} more in the results)` : text);
-
 /** A failed check needs somebody to say why, also where there is nothing to read. */
 export const needsVerdict = (result) => questionsFor(result).length > 0 || failedChecks(result).length > 0;
 
@@ -65,11 +61,11 @@ export function unjudged(results, verdicts) {
       return {
         id: result.id,
         at: result.at,
-        ...(result.kind === "unasked" ? { wroteByItself: result.text, mayAnswer: result.mayAnswer } : { scenario: result.title, area: result.area, expected: result.expect, earlierInThisScenario: earlier.flatMap(({ at, messages }) => messages.map(({ from, text }) => `${at.slice(0, 10)} ${from}: ${text}`)).slice(-8), messages: result.messages.map(({ at, from, text, buttons }) => ({ at, from, text, ...(buttons ? { buttons: buttons.flat().map((button) => button.text) } : {}) })) }),
+        ...(result.kind === "unasked" ? { wroteByItself: result.text, mayAnswer: result.mayAnswer } : { scenario: result.title, area: result.area, expected: result.expect, around: result.around, earlierInThisScenario: earlier.flatMap(({ id, at, messages }) => messages.map(({ from, text }) => ({ of: id, said: `${at.slice(0, 10)} ${from}: ${text}` }))).slice(-8), messages: result.messages.map(({ at, from, text, buttons }) => ({ at, from, text, ...(buttons ? { buttons: buttons.flat().map((button) => button.text) } : {}) })) }),
         questions: questionsFor(result),
         checks: result.checks,
         changes: result.changes,
-        commands: result.turns?.flatMap(({ calls }) => calls.map(({ tool, commands, input, output }) => ({ ran: commands?.length > 0 ? commands.map(inBrief) : inBrief(`${tool}: ${input}`), gave: inBrief(output) }))),
+        commands: result.turns?.flatMap(({ calls }) => calls.map(({ tool, commands, input, output }) => ({ ran: commands?.length > 0 ? commands : `${tool}: ${input}`, gave: output }))),
         privateText: result.turns?.map(({ privateText }) => privateText).filter(Boolean),
         onRecord: result.onRecord,
         seconds: result.seconds,

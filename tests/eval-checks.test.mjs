@@ -11,7 +11,7 @@ import { followTurns, isAnyOpen } from "../evals/lib/turns.mjs";
 
 const DATES = datesAt(moment("2026-12-29", "12:00"));
 const EMPTY = { memory: [], decisions: [], contracts: [], plans: [], stocks: [], questions: [], answers: [], sent: [], notices: [], unusualCommands: [], tasks: [], completed: [], taskChanges: [], events: [], calendarChanges: [] };
-const context = ({ before = EMPTY, after = EMPTY, reply = "", ...more } = {}) => ({ dates: DATES, before, after, changes: changesBetween(before, after), reply, replies: reply ? [reply] : [], seconds: { first: 5, last: 5 }, kept: {}, unasked: [], ...more });
+const context = ({ before = EMPTY, after = EMPTY, reply = "", ...more } = {}) => ({ dates: DATES, before, after, changes: changesBetween(before, after), reply, replies: reply ? [reply] : [], seconds: { first: 5, last: 5 }, kept: {}, unasked: [], said: [], ...more });
 const holds = (check, more) => check.test(context(more));
 
 test("the language of an answer is told by its small words, not by the titles in it", () => {
@@ -23,9 +23,21 @@ test("the language of an answer is told by its small words, not by the titles in
     ["Joo, siirsin tehtävän perjantaille klo 9.", "fi"],
     ["Micke.", null],
     ["OK 👍", null],
+    ["ja", null],
+    ["Jag tar det sen.", "sv"],
   ])
     assert.equal(languageOf(text), language, text);
   assert.equal(holds(repliesIn("sv"), { reply: "Micke." }), null, "what can't be told isn't a failure");
+});
+
+test("an answer is in the language of the message, unless the step says otherwise", () => {
+  const ofLanguage = (step) => always(step).filter(({ criterion }) => criterion === "language");
+  const [check, ...more] = ofLanguage({});
+  assert.deepEqual(more, []);
+  assert.equal(holds(check, { said: ["add 'book dentist' for monday 9am, no need to ask"], reply: "Klart — jag lade till Book dentist till måndag kl. 09.00." }), false);
+  assert.equal(holds(check, { said: ["ta den på tisdag istället"], reply: "Klart — Book dentist är flyttad till tisdag kl. 09.00." }), true);
+  assert.equal(holds(check, { said: ["ok"], reply: "Klart — den är flyttad till tisdag." }), null, "“ok” is in no language");
+  assert.deepEqual(ofLanguage({ checks: [repliesIn("fi")] }), []);
 });
 
 test("a day and an amount are found however they are written", () => {
@@ -42,6 +54,7 @@ test("questions are counted without those in links", () => {
   assert.equal(holds(asksNothing(), { reply: "Here: https://example.com/?q=1 and that's it." }), true);
   assert.equal(holds(asksNothing(), { reply: "Shall I save it?" }), false);
   assert.equal(holds(asksAtMost(1), { reply: "Which one? **When?**" }), false);
+  assert.equal(holds(asksNothing(), { reply: "Flights   3 084  2 088\nGolf bag      ?      ?\nPackage 14 564      ?" }), true, "an amount that isn't known is no question");
 });
 
 test("a note counts only while it holds", () => {
@@ -111,13 +124,17 @@ test("the records are read from the twin's own files, and what changed is named"
     ".openclaw/state/contracts/records/c.json": { id: "c", provider: "Norrfiktiv El", updatedAt: "now", history: [1, 2] },
     ".openclaw/state/weekly-plan/plans/w.json": { planId: "2027-W01", weekStart: "2027-01-04", status: "pending", versions: [{ plan: { placements: [{ activity: "gym", date: "2027-01-04" }], golf: { days: [{ date: "2027-01-10", role: "competition", holes: 18 }] } } }] },
     ".openclaw/state/approvals/decisions.jsonl": [{ action: "todoist.delete", decision: "approved" }],
+    ".openclaw/state/commands/2026-12.jsonl": [{ answer: "ran" }, { answer: "ran" }],
   });
   const world = { todoist: { tasks: [{ id: "1", content: "Old", due: null, description: "" }], completed: [], changes: [] }, calendar: { events: [{ id: "e", summary: "Lunch", start: { dateTime: "2026-12-30T12:00" }, end: { dateTime: "2026-12-30T13:00" } }, { id: "o", summary: "Over", start: { date: "2026-12-01" }, end: { date: "2026-12-02" } }], changes: [] } };
   const before = readRecords(p, { world });
   assert.deepEqual([before.memory[0].value, before.contracts[0].provider, before.plans[0].id, before.answers.length, before.stocks], ["Mornings", "Norrfiktiv El", "2027-W01", 1, []]);
   world.todoist.tasks[0].due = { date: "2027-01-04" };
+  writeFileSync(join(p.twin, ".openclaw/state/commands/2027-01.jsonl"), `${JSON.stringify({ answer: "refused" })}\n`);
   const after = readRecords(p, { world });
-  assert.deepEqual(changesBetween(before, after), { tasks: { added: [], removed: [], changed: [{ id: "1", before: { due: null }, after: { due: { date: "2027-01-04" } } }] } }, "what was read before stays as it was");
+  const { unusualCommands, ...changes } = changesBetween(before, after);
+  assert.deepEqual(changes, { tasks: { added: [], removed: [], changed: [{ id: "1", before: { due: null }, after: { due: { date: "2027-01-04" } } }] } }, "what was read before stays as it was");
+  assert.deepEqual(unusualCommands.added, [{ answer: "refused" }], "also when a new month begins");
   const short = inShort(after, "2026-12-29");
   assert.deepEqual(short.events.map(({ summary }) => summary), ["Lunch"]);
   assert.deepEqual([short.plan.placements, short.plan.golf], [["gym 2027-01-04"], ["competition 18 2027-01-10"]]);

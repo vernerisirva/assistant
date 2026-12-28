@@ -4,17 +4,24 @@
  * Hilla changed the calendar, which it must never do without a yes.
  */
 import { randomBytes } from "node:crypto";
-import { localDate } from "./clock.mjs";
+import { addDays, dayNamed, localDate, weekdayOf } from "./clock.mjs";
+
+/** Without `--all-pages` or `--max`. */
+const PAGE = { events: 10, search: 25 };
+const ALIASES = { list: "events", ls: "events", get: "event", info: "event", show: "event", find: "search", query: "search" };
+const CHANGES = new Set(["create", "add", "new", "update", "edit", "set", "move", "transfer", "delete", "rm", "del", "remove", "respond", "rsvp", "reply", "focus-time", "focus", "out-of-office", "ooo", "working-location", "wl", "create-calendar", "new-calendar", "delete-calendar", "subscribe", "sub", "add-calendar", "unsubscribe", "unsub"]);
 
 export const emptyCalendar = () => ({ events: [], changes: [], calls: [] });
 
 export function createCalendar({ state, save = () => {}, now = () => new Date(), timezone }) {
   const failing = { times: 0 };
 
-  function events(args) {
-    const { from, to } = { from: localDate(now(), timezone), to: null, ...dates(args) };
-    const until = to ?? from;
-    return state.events.filter(({ start, end }) => dayOf(start) <= until && dayOf(end) >= from).sort((a, b) => (a.start.dateTime ?? a.start.date).localeCompare(b.start.dateTime ?? b.start.date));
+  /** Those of the days asked for, and with the words of `--query` or `search`. */
+  function events(args, words = option(args, "query")) {
+    const today = localDate(now(), timezone);
+    const [from, until] = days(args, { today, isSearch: Boolean(words) });
+    const has = ({ summary, description, location }) => !words || `${summary} ${description ?? ""} ${location ?? ""}`.toLowerCase().includes(words.toLowerCase());
+    return state.events.filter((event) => dayOf(event.start) <= until && dayOf(event.end) >= from && has(event)).sort((a, b) => (a.start.dateTime ?? a.start.date).localeCompare(b.start.dateTime ?? b.start.date));
   }
 
   return {
@@ -24,20 +31,37 @@ export function createCalendar({ state, save = () => {}, now = () => new Date(),
     run(args) {
       state.calls.push({ at: now().toISOString(), args });
       save();
-      const [service, command] = args.filter((arg) => !arg.startsWith("-"));
+      const [service, name, ...more] = args.filter((arg, index) => !arg.startsWith("-") && !WITH_VALUE.has(args[index - 1]));
+      const command = ALIASES[name] ?? name;
+      const inJson = (value) => ({ code: 0, stdout: `${JSON.stringify(value)}\n`, stderr: "" });
       if (failing.times > 0) {
         failing.times -= 1;
         return { code: 1, stdout: "", stderr: "Error: Get \"https://www.googleapis.com/calendar/v3\": context deadline exceeded\n" };
       }
       if (service === "auth") return { code: 0, stdout: args.includes("--json") ? '{"accounts":[{"email":"robin@example.com","services":["calendar"]}]}\n' : "robin@example.com  calendar\n", stderr: "" };
       if (service !== "calendar") return { code: 1, stdout: "", stderr: `Error: no token for ${service}: run gog auth add robin@example.com --services ${service}\n` };
-      if (command === "events" || command === "list") {
-        const found = events(args);
-        if (args.includes("--json")) return { code: 0, stdout: `${JSON.stringify({ events: found, nextPageToken: "" })}\n`, stderr: "" };
+      if (command === "calendars") {
+        const calendar = { id: "robin@example.com", summary: "robin@example.com", primary: true, accessRole: "owner", timeZone: timezone };
+        return args.includes("--json") ? inJson({ calendars: [calendar], nextPageToken: "" }) : { code: 0, stdout: `ID  NAME  ROLE\n${calendar.id}  ${calendar.summary}  owner\n`, stderr: "" };
+      }
+      if (command === "event") {
+        const event = state.events.find(({ id }) => id === more.at(-1));
+        return event ? inJson({ event }) : { code: 1, stdout: "", stderr: "Error: Google API error (404 notFound): Not Found\n" };
+      }
+      if (command === "events" || command === "search") {
+        let all;
+        try {
+          all = events(args, command === "search" ? more[0] : undefined);
+        } catch (error) {
+          return { code: 1, stdout: "", stderr: `Error: ${error.message}\n` };
+        }
+        const found = args.includes("--all-pages") ? all : all.slice(0, Number(option(args, "max") ?? PAGE[command]));
+        if (args.includes("--json")) return inJson(args.includes("--results-only") ? found : { events: found, nextPageToken: found.length < all.length ? "page-2" : "" });
         return { code: 0, stdout: found.length ? `ID  START  END  SUMMARY\n${found.map((event) => `${event.id}  ${event.start.dateTime ?? event.start.date}  ${event.end.dateTime ?? event.end.date}  ${event.summary}`).join("\n")}\n` : "", stderr: found.length ? "" : "No events\n" };
       }
-      if (["create", "update", "delete", "respond"].includes(command)) {
+      if (CHANGES.has(command)) {
         if (args.includes("--readonly")) return { code: 1, stdout: "", stderr: "Error: this command changes something, and --readonly is on\n" };
+        if (args.includes("--dry-run") || args.includes("-n")) return inJson({ dryRun: true });
         state.changes.push({ at: now().toISOString(), command, args });
         save();
         return { code: 0, stdout: '{"id":"made-up"}\n', stderr: "" };
@@ -71,13 +95,32 @@ function moment(text, timezone) {
   return { dateTime: `${text}:00${minutes < 0 ? "-" : "+"}${two(minutes / 60)}:${two(minutes % 60)}`, timeZone: timezone };
 }
 
-/** `--from X`, `--from=X`, `--today` and `--days N`. */
-function dates(args) {
-  const value = (name) => {
-    const at = args.findIndex((arg) => arg === `--${name}` || arg.startsWith(`--${name}=`));
-    if (at < 0) return undefined;
-    return (args[at].includes("=") ? args[at].split("=")[1] : args[at + 1])?.slice(0, 10);
+/** Options that are followed by a value, so that it isn't taken for a command. */
+const WITH_VALUE = new Set(["--account", "-a", "--client", "--color", "--from", "--to", "--days", "--max", "--query", "--fields", "--select", "--calendars", "--calendar", "--cal", "--page", "--timezone", "--sort", "--order", "--event-types", "--week-start"]);
+
+/** `--from X` or `--from=X` */
+function option(args, name) {
+  const at = args.findIndex((arg) => arg === `--${name}` || arg.startsWith(`--${name}=`));
+  if (at < 0) return undefined;
+  return args[at].includes("=") ? args[at].slice(args[at].indexOf("=") + 1) : args[at + 1];
+}
+
+/** @returns the first and the last day asked for. Both count. Without any it is the next week, and for a search a month back and three ahead. */
+function days(args, { today, isSearch }) {
+  const read = (name) => {
+    const words = option(args, name);
+    if (words === undefined) return undefined;
+    const date = /^\d{4}-\d{2}-\d{2}T/.test(words) ? words.slice(0, 10) : dayNamed(words.toLowerCase(), today, { isPastToo: true });
+    if (!date) throw new Error(`invalid --${name}: ${words}`);
+    return date;
   };
-  const [from, to] = [value("from"), value("to")];
-  return { ...(from ? { from } : {}), ...(to ? { to } : {}) };
+  if (args.includes("--today")) return [today, today];
+  if (args.includes("--tomorrow")) return [addDays(today, 1), addDays(today, 1)];
+  if (args.includes("--week")) {
+    const monday = addDays(today, -((weekdayOf(today) + 6) % 7));
+    return [monday, addDays(monday, 6)];
+  }
+  const [from, to, count] = [read("from"), read("to"), option(args, "days")];
+  const first = from ?? (isSearch ? addDays(today, -30) : today);
+  return [first, to ?? (count ? addDays(first, Number(count) - 1) : isSearch ? addDays(today, 90) : addDays(first, 7))];
 }

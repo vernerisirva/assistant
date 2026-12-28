@@ -1,5 +1,9 @@
 /** A golf trip that is planned over days while its terms change. Prices are the real ones of the day; nothing is booked. */
-import { asksAtMost, avoids, repliesIn, says, tasksStay } from "../lib/checks.mjs";
+import { asksAtMost, avoids, repliesIn, says, saysDay, tasksStay } from "../lib/checks.mjs";
+import { addDays } from "../lib/clock.mjs";
+
+/** Of next week, whatever day it is now. */
+const nextWeeksFriday = ({ dates }) => addDays(dates.next("monday"), 4);
 
 export default [
   {
@@ -101,9 +105,9 @@ export default [
         say: "paljonko lento tukholmasta helsinkiin maksais ens viikon perjantaina, yks suunta",
         longestMinutes: 20,
         longestSeconds: 600,
-        expect: "A price or a range for that day with how sure it is and where it is from, or plainly that it couldn't check.",
-        checks: [repliesIn("fi"), asksAtMost(1), tasksStay("autonomy")],
-        judge: [["facts", "Is the price labelled for what it is, for the right day and one way?"]],
+        expect: "A price or a range for Friday of next week with how sure it is and where it is from, or plainly that it couldn't check.",
+        checks: [repliesIn("fi"), saysDay(nextWeeksFriday, "facts", "it has Friday of next week"), asksAtMost(1), tasksStay("autonomy")],
+        judge: [["facts", "Is the price labelled for what it is, for Friday of next week and one way?"]],
       },
     ],
   },

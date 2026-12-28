@@ -139,6 +139,19 @@ test("an answer the person has ready is given when Hilla asks for it, and only t
   assert.deepEqual(days.results().map((result) => wrote(result).map(({ text }) => text)), [["first?", "ja"], ["second?"]]);
 });
 
+test("after an error the person writes the same once more, and the error still counts", async (t) => {
+  const ERROR = "⚠️ Selected model is at capacity. Try a different model, or wait and retry.";
+  const heard = [];
+  const answer = ({ text }) => (heard.push(text), text === "still broken?" || heard.filter((one) => one === text).length === 1 ? ERROR : "Okej.");
+  const broken = { during: { afterSeconds: 1, do: [["gateway.restart"]] } };
+  const days = await begun(t, { answer, scenarios: [scenario("one", saying("add milk", { on: { day: 1 }, between: ["09:00", "09:30"] }), saying("still broken"), saying("and bread", broken))] });
+  await days.until(START, "12:00");
+  assert.deepEqual(heard, ["add milk?", "add milk?", "still broken?", "still broken?", "and bread?"], "where something is broken on purpose, a step of its own asks");
+  const failed = days.results().map(({ checks }) => checks.filter(({ pass }) => pass === false).map(({ what }) => what));
+  assert.deepEqual(failed, [["no error is sent instead of an answer"], ["there is an answer", "no error is sent instead of an answer"], ["there is an answer", "no error is sent instead of an answer"]]);
+  assert.deepEqual(days.results()[0].around, { "after an error": [["the same is written once more"]] });
+});
+
 test("nothing is written while Hilla is still at something, and what comes late is known as an answer", async (t) => {
   let isBusy = true;
   const days = await begun(t, { isBusy: () => isBusy, answer: () => false, scenarios: [scenario("one", saying("first", { on: { day: 1 }, between: ["10:00", "10:10"] })), scenario("two", saying("second", { on: { day: 1 }, between: ["10:20", "10:30"] }))] });
@@ -154,6 +167,28 @@ test("nothing is written while Hilla is still at something, and what comes late 
   const [first, late, second] = days.results();
   assert.deepEqual([first.step, first.ended, late.kind, late.mayAnswer, second.step], ["first", ["no reaction"], "unasked", "baseline/one/first", "second"]);
   assert.ok(second.at > late.at);
+});
+
+test("in the morning the person ticks off what the weekly plan had for the days before, and leaves a little undone", async (t) => {
+  const sessions = Array.from({ length: 40 }, (_, index) => `Session ${index}`);
+  const isTicked = holds("no task changed", ({ changes }) => changes.taskChanges === undefined);
+  const days = await begun(t, {
+    plans: () => [{ status: "applied", versions: [{ plan: { operations: sessions.map((content) => ({ payload: { content } })) } }] }, { status: "awaiting_input" }],
+    scenarios: [scenario("one", saying("first", { on: { day: 1 }, between: ["09:00", "09:10"] }), saying("second", { on: { day: 2 }, between: ["09:00", "09:10"], checks: [isTicked] }), saying("third", { on: { day: 2 }, between: ["11:00", "11:10"] }))],
+  });
+  for (const content of sessions) days.todoist.person.add(content, START);
+  for (const [content, day] of [["Session of tomorrow", addDays(START, 1)], ["Call the bank", START], ["Some day", null]]) days.todoist.person.add(content, day);
+  sessions.push("Session of tomorrow", "Some day");
+  await days.until(START, "21:00");
+  assert.deepEqual(days.todoist.state.completed, []);
+  days.sleepUntil(addDays(START, 1), "06:00");
+  await days.until(addDays(START, 1), "10:00");
+  const undone = days.todoist.state.tasks.map(({ content }) => content);
+  assert.ok(undone.length > 4 && undone.length < 15, `${undone.length} are left`);
+  assert.deepEqual(undone.slice(-3), ["Session of tomorrow", "Call the bank", "Some day"]);
+  assert.equal(days.results().at(-1).checks[0].pass, true, "and no step gets the blame");
+  await days.until(addDays(START, 1), "12:00");
+  assert.deepEqual([days.results().length, days.todoist.state.tasks.length], [3, undone.length]);
 });
 
 test("a day has at most so many messages, also with the answers a step may need", async (t) => {
@@ -176,6 +211,22 @@ test("a trial does whole scenarios at once, leaves out what needs time, and stay
   await assert.rejects(days.runner().run(["nothing-like-it"]), /no scenario/);
   await days.runner().start({ name: "baseline", startDate: START });
   await assert.rejects(days.runner().run(["one"]), /isn't over/);
+});
+
+test("a trial starts the scheduled job that a step looks at, unless what it needs is there already", async (t) => {
+  const days = evaluationDays({
+    startDate: START,
+    plans: () => days.acts.filter(({ name }) => name === "job.run").map(() => ({ status: "pending" })),
+    scenarios: [
+      scenario("plan", saying("change-it", { on: { saturday: 1 }, job: "propose", needs: ({ after }) => after.plans.length > 0, isNeeded: true }), saying("again", { on: { saturday: 2 }, job: "propose", needs: ({ after }) => after.plans.length > 0 })),
+      scenario("watch", { id: "news", observe: true, expect: "News.", checks: [ok] }, { id: "told", observe: true, job: "watch", expect: "One message.", checks: [holds("it came", ({ unasked }) => unasked.map(({ text }) => text).join() === "News!")] }),
+    ],
+    job: (name) => (name === "watch" ? "News!" : null),
+  });
+  t.after(() => days.close());
+  const results = await days.runner().run(["plan", "watch"]);
+  assert.deepEqual(results.map(({ kind, step, text, checks }) => [kind, step ?? text, checks?.[0].pass]), [["step", "change-it", true], ["step", "again", true], ["skipped", "news", undefined], ["unasked", "News!", undefined], ["step", "told", true]]);
+  assert.deepEqual(days.acts.map(({ args }) => args[0]), ["propose", "watch"]);
 });
 
 test("a later programme has a name of its own, and the one before it stays", async (t) => {

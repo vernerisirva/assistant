@@ -15,8 +15,8 @@ import { createTodoist, emptyTodoist } from "../../evals/lib/todoist.mjs";
 
 const MINUTE = 60_000;
 
-/** @param answer `({ text, now }) => text`, what comes back to a message: null for a turn without a word, false for no turn, @param limits of the ChatGPT plan, @param isBusy `(now) => boolean` */
-export function evaluationDays({ scenarios, startDate, answer = () => "Okej.", limits = () => null, plans = () => [], isBusy = () => false }) {
+/** @param answer `({ text, now }) => text`, what comes back to a message: null for a turn without a word, false for no turn, @param job `(name) => text`, what a scheduled job writes, @param limits of the ChatGPT plan, @param isBusy `(now) => boolean` */
+export function evaluationDays({ scenarios, startDate, answer = () => "Okej.", job = () => null, limits = () => null, plans = () => [], isBusy = () => false }) {
   const folder = mkdtempSync(join(tmpdir(), "hilla-eval-days-"));
   let clock = moment(startDate, "06:00");
   const now = () => clock;
@@ -53,7 +53,10 @@ export function evaluationDays({ scenarios, startDate, answer = () => "Okej.", l
   const act = (name, ...args) => {
     acts.push({ at: date().toISOString(), name, args });
     if (name === "todoist.add") return todoist.person.add(...args);
+    if (name === "todoist.complete") return todoist.person.complete(...args);
     if (name === "calendar.add") return calendar.person.add(...args);
+    const told = name === "job.run" && job(...args);
+    if (told) return send(told);
     return undefined;
   };
   const empty = { memory: [], decisions: [], contracts: [], stocks: [], questions: [], answers: [], sent: [], notices: [], unusualCommands: [] };

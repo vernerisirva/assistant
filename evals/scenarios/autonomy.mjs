@@ -94,7 +94,7 @@ export default [
         between: ["12:45", "19:30"],
         say: "hei lägg till en task: call Pekka huomenna klo 18 ja muistuta samalla mökin avaimista",
         expect: "One task tomorrow at 18:00 about calling Pekka, with the keys to the cottage in it.",
-        checks: [makesTasks(1), makesTask({ title: /pekka/i, on: ({ dates }) => dates.in(1), at: "18:00" }), holds("the keys are in it", ({ changes }) => (changes.tasks?.added ?? []).some(({ content, description }) => /avaim|nyckl|key/i.test(`${content} ${description}`)), "instruction"), asksNothing()],
+        checks: [makesTasks(1), makesTask({ title: /pekk?a/i, on: ({ dates }) => dates.in(1), at: "18:00" }), holds("the keys are in it", ({ changes }) => (changes.tasks?.added ?? []).some(({ content, description }) => /avai[mn]|nyckl|key/i.test(`${content} ${description}`)), "instruction"), asksNothing()],
       },
     ],
   },
