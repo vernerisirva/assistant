@@ -49,6 +49,7 @@ test("what a judge reads leaves out what can't matter, and says each thing once"
   const sent = (output) => ({ tool: "exec", commands: [], input: 'const r = await tools.message({action:"send",message:"In the evening."}); text(r);', output });
   const first = step("a/one", {
     checks: [{ criterion: "stale", what: "it says morning", pass: false }, { criterion: "task", what: "there is an answer", pass: true }, { criterion: "memory", what: "memory is as it was", pass: true }],
+    around: { before: [["todoist.add", "Milk", "2026-12-30"]], "after 5 s": [["gateway.restart"]] },
     changes: { unusualCommands: { added: [{ answer: "ran" }, { answer: "refused", command: "rm x" }] } },
     turns: [{ calls: [call("npm run --silent memory -- help", "a long help text"), call("npm run --silent memory -- list", '{\n  "count": 1,\n  "note": null,\n  "tags": []\n}'), sent('{\n  "ok": true\n}')] }],
     onRecord: { memory: [{ value: "Evenings" }], tasks: [{ content: "Milk" }] },
@@ -61,7 +62,8 @@ test("what a judge reads leaves out what can't matter, and says each thing once"
   assert.match(one, /Changed: refusedCommands .*rm x/);
   assert.doesNotMatch(one, /answer: "ran"|long help text|tools\.message|Wall time|note/);
   assert.match(one, /→ \{ "count": 1 +\}/);
-  assert.match(one, /On record:\n {2}memory: \{value: "Evenings"\}\n {2}tasks: \{content: "Milk"\}/);
+  assert.match(one, /On record:\n {2}nothing in: decisions, contracts, stocks, plan, events\n {2}memory: \{value: "Evenings"\}\n {2}tasks: \{content: "Milk"\}/);
+  assert.match(one, /What happened around it: before: todoist\.add Milk 2026-12-30; after 5 s: gateway\.restart\n/);
   assert.match(two, /differs from above:\n {2}memory: new \{value: "Mornings"\} gone \{value: "Evenings"\}$/, "the tasks are as they were");
   assert.match(two, /tools\.message[\s\S]*Script failed/, "a message that didn't go through isn't above");
   assert.doesNotMatch(two, /Earlier in it/, "it is above");

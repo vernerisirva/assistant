@@ -7,8 +7,11 @@ import { isDeepStrictEqual } from "node:util";
 import { always } from "./checks.mjs";
 import { OF_EVERY_ANSWER } from "./verdicts.mjs";
 
-const LONGEST_SHOWN = 1_200;
-const cut = (text) => (text.length > LONGEST_SHOWN ? `${text.slice(0, LONGEST_SHOWN)}… (${text.length - LONGEST_SHOWN} more in the results)` : text);
+/** Of what is longer, the beginning and the end. */
+const SHOWN = [900, 500];
+const cut = (text, [first, last] = SHOWN) => (text.length > first + last ? `${text.slice(0, first)} … (${text.length - first - last} left out) … ${text.slice(-last)}` : text);
+/** What can be on record. That there is nothing has to be said once, or nobody could tell. */
+const KEPT = ["memory", "decisions", "contracts", "stocks", "plan", "tasks", "events"];
 
 /** JSON without the quotes around names, and without what is empty. */
 const brief = (value) => (typeof value === "string" ? value : squeezed(JSON.stringify(value)).replace(/"([\w-]+)":/g, "$1: "));
@@ -31,7 +34,7 @@ export function inWords(open) {
 }
 
 function one(result, seen) {
-  const { id, at, scenario, area, expected, earlierInThisScenario = [], messages = [], wroteByItself, mayAnswer, questions, checks = [], changes = {}, commands = [], privateText = [], onRecord, seconds, ended = [] } = result;
+  const { id, at, scenario, area, expected, around = {}, earlierInThisScenario = [], messages = [], wroteByItself, mayAnswer, questions, checks = [], changes = {}, commands = [], privateText = [], onRecord, seconds, ended = [] } = result;
   const withResult = (wanted) => checks.filter(({ pass }) => pass === wanted).map(({ what, problem }) => (problem ? `${what} (${problem})` : what));
   const [failed, unclear, held] = [false, null, true].map(withResult);
   const earlier = earlierInThisScenario.filter(({ of }) => !seen.results.has(of));
@@ -42,6 +45,7 @@ function one(result, seen) {
     `=== ${id}`,
     `${at.slice(0, 16)}Z ${scenario ? `${scenario} (${area})` : "written by itself"}${seconds ? `, answered after ${seconds.first} s` : ""}${ended.some((how) => how !== "done") ? `, ended: ${ended.join(", ")}` : ""}`,
     ...says("Expected", expected),
+    ...says("What happened around it", Object.entries(around).map(([when, all]) => `${when}: ${all.map(([what, ...args]) => [what, ...args.map((arg) => cut(brief(arg), [200, 0]))].join(" ")).join(", ")}`).join("; ")),
     ...(earlier.length > 0 ? ["Earlier in it:", ...earlier.map(({ said }) => `  ${said}`)] : []),
     ...messages.map(({ from, text, buttons }) => `${from === "user" ? "Robin" : "Hilla"}: ${text}${buttons ? ` [${buttons.join("] [")}]` : ""}`),
     ...says("Hilla wrote", wroteByItself),
@@ -69,14 +73,16 @@ function changed({ unusualCommands, tasks, ...more }) {
 function ran({ ran: what, gave = "" }) {
   const isMessage = typeof what === "string" && /tools\.message\(/.test(what);
   if (isMessage && /"ok": true/.test(gave)) return [];
-  const isHelp = /(?:-- |--)help$/.test([what].flat().at(-1));
-  return [`$ ${[what].flat().join("\n$ ")}`, `  → ${isHelp ? "(its help)" : cut(squeezed(gave))}`];
+  const isHelp = /(?:-- |--)(?:help|guide)$|^cat \S+SKILL\.md$/.test([what].flat().at(-1));
+  return [`$ ${cut([what].flat().join("\n$ "))}`, `  → ${isHelp ? "(its help)" : cut(squeezed(gave))}`];
 }
 
 /** The first time all of it, then what came and went since the result above. */
 function record(now, shown) {
   const lines = [];
   const isFirst = shown.size === 0;
+  const empty = isFirst ? KEPT.filter((name) => !now[name]) : [];
+  if (empty.length > 0) lines.push(`  nothing in: ${empty.join(", ")}`);
   for (const name of new Set([...shown.keys(), ...Object.keys(now)])) {
     const [was, is] = [shown.get(name), now[name]];
     if (isDeepStrictEqual(was, is)) continue;

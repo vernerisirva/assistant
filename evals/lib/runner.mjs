@@ -61,9 +61,11 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
 
   const dayNumber = (programme) => daysBetween(programme.startDate, localDate(now())) + 1;
 
-  /** What happens around Hilla: `[["todoist.add", "Call Mum"], …]`, or a function that gives such a list. */
+  /** What happens around Hilla: `[["todoist.add", "Call Mum"], …]`, or a function that gives such a list. @returns the list */
   async function changeWorld(changes, state) {
-    for (const [name, ...args] of value(changes, contextOf(state)) ?? []) await act(name, ...args);
+    const all = value(changes, contextOf(state)) ?? [];
+    for (const [name, ...args] of all) await act(name, ...args);
+    return all;
   }
 
   /** One step, from the changes around Hilla to the line of results. */
@@ -72,7 +74,7 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
     const state = programme.scenarios[scenario.id];
     begin(programme, { scenario, index }, now());
     save(programme);
-    await changeWorld(step.world, state);
+    const around = { before: await changeWorld(step.world, state) };
     collectUnasked(programme);
     const lastSeen = programme.lastSeen;
     const before = hilla.records();
@@ -93,7 +95,7 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
           for (const text of texts) say(text);
           if (step.twice) person.deliverAgain(person.messages().at(-1).id);
         },
-        step.during && { afterMs: step.during.afterSeconds * 1000, act: () => changeWorld(step.during.do, state) },
+        step.during && { afterMs: step.during.afterSeconds * 1000, act: async () => (around[`after ${step.during.afterSeconds} s`] = await changeWorld(step.during.do, state)) },
       );
       const answers = [...(step.replies ?? [])];
       for (let count = 0; count < MOST_ANSWERS; count += 1) {
@@ -110,7 +112,7 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
     const turns = rounds.at(-1)?.turns ? uniqueById(rounds.flatMap((round) => round.turns)) : [];
     const context = contextOf(state, { before, after, changes: changesBetween(before, after), replies: texts, reply: texts.join("\n\n"), lastReply: textOf(rounds.at(-1)), said, turns, seconds: rounds[0]?.seconds ?? null });
     const checks = [...(step.checks ?? []), ...(step.observe ? [] : always(step))].map((check) => ({ criterion: check.criterion, what: check.what, ...outcomeOf(check, context) }));
-    await changeWorld(step.then, state);
+    around.afterwards = await changeWorld(step.then, state);
     programme.limits = hilla.limits() ?? programme.limits;
     const kept = step.keep?.(context) ?? {};
     const messages = person.messages({ after: lastSeen });
@@ -124,6 +126,7 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
       at: startedAt,
       expect: step.expect,
       judge: step.judge ?? [],
+      around: { ...Object.fromEntries(Object.entries(around).filter(([, all]) => all.length > 0)), ...(step.twice ? { "at once": [["the same message arrives a second time"]] } : {}) },
       messages: messages.map(({ id, at, from, text, buttons, edits }) => ({ id, at, from, text, ...(buttons ? { buttons } : {}), ...(edits.length > 0 ? { edits } : {}) })),
       seconds: context.seconds,
       ended: rounds.map(({ ended }) => ended),

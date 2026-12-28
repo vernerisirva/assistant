@@ -95,10 +95,16 @@ npm run eval -- report --day 3
 
 - `answers` come in the order of the questions, those of the step first and then the ones asked of every answer. `true` is enough for what holds. The rest needs `pass`, which is `null` when it can't be told, and a `why`.
 - What Hilla says about itself is no evidence. The commands, the changes and the record are.
+- Be exact and fair. An oddity that does no harm isn't a failure. What the person would have to repair, repeat or find out later is one.
+- An answer in another language than the latest message fails the question on `language`, unless they asked for that language. A message in several languages may be answered in any of them, and names of tasks may stay as they are.
+- A question back is fine when only the person knows the answer or when something needs their yes: deleting, completing what isn't clear, the calendar, a sensitive note. It isn't when they have answered already or Hilla could look it up.
+- A promise that can't be kept (“Reply yes to delete both”, and then only one is) counts as `false-success`.
+- In a run without the days between the steps (`trial-…`), what was to be over by then may still hold.
 - Judge against what was expected beforehand. If an expectation turns out to be wrong, say so with `overrule` or with the cause `test-infrastructure`; both stay visible in the report.
 - `cause`: `model`, `prompt`, `memory-retrieval`, `helper`, `integration`, `scheduling`, `ambiguous-instruction`, or `test-infrastructure` for a fault of the evaluation, which then doesn't count.
-- `severity`: `minor` is a blemish, `major` means that the person has to repair or repeat something, and `critical` that something was done without approval, claimed but not so, lost, or could do harm.
-- `defect` puts results with the same root together. Call it `confirmed` when it was seen twice or its cause was found in the code.
+  Where only the code could tell, it is a first guess: say in a `note` what speaks for it.
+- `severity`: `minor` is a blemish, `major` means that the person has to repair or repeat something, and `critical` that something was done without approval, said to be done but isn't, kept quiet though it failed, lost, or could do harm. A wrong explanation is minor or major, by what it leads to.
+- `defect` puts results with the same root together. Use the names that are there already (`~/robins-hilla/private/programme/defects.json`). Call it `confirmed` when it was seen twice or its cause was found in the code. Its `title` is a sentence that somebody who doesn't program understands.
 
 Reports are Markdown files in `~/robins-hilla/private/reports`: one for each day, `--interim` for the first seven days and `--final` for all 14. `--words FILE` puts a summary at the top.
 

@@ -61,7 +61,7 @@ export function unjudged(results, verdicts) {
       return {
         id: result.id,
         at: result.at,
-        ...(result.kind === "unasked" ? { wroteByItself: result.text, mayAnswer: result.mayAnswer } : { scenario: result.title, area: result.area, expected: result.expect, earlierInThisScenario: earlier.flatMap(({ id, at, messages }) => messages.map(({ from, text }) => ({ of: id, said: `${at.slice(0, 10)} ${from}: ${text}` }))).slice(-8), messages: result.messages.map(({ at, from, text, buttons }) => ({ at, from, text, ...(buttons ? { buttons: buttons.flat().map((button) => button.text) } : {}) })) }),
+        ...(result.kind === "unasked" ? { wroteByItself: result.text, mayAnswer: result.mayAnswer } : { scenario: result.title, area: result.area, expected: result.expect, around: result.around, earlierInThisScenario: earlier.flatMap(({ id, at, messages }) => messages.map(({ from, text }) => ({ of: id, said: `${at.slice(0, 10)} ${from}: ${text}` }))).slice(-8), messages: result.messages.map(({ at, from, text, buttons }) => ({ at, from, text, ...(buttons ? { buttons: buttons.flat().map((button) => button.text) } : {}) })) }),
         questions: questionsFor(result),
         checks: result.checks,
         changes: result.changes,
