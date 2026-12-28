@@ -1,0 +1,268 @@
+/**
+ * Carries out the programme: one step at a time, with the records before and after it, and one line of results for each.
+ * It runs in the supervisor, so nobody has to be there.
+ *
+ * What is written to the results is all that a verdict needs: what was expected (from the scenario, before anything was
+ * written), what was said, what changed on record, which commands ran, and which checks held.
+ */
+import { join } from "node:path";
+import { always } from "./checks.mjs";
+import { datesAt, daysBetween, localDate } from "./clock.mjs";
+import { converse } from "./conversation.mjs";
+import { addLine, readLines, readState, writeState } from "./files.mjs";
+import { begin, chance, finish, newProgramme, tick, upcoming, whatNow } from "./programme.mjs";
+import { changesBetween, inShort } from "./records.mjs";
+
+const MOST_ANSWERS = 3;
+/** A person needs a moment to read and type. */
+const TYPING_MS = [12_000, 45_000];
+const TRY_AGAIN_MS = 10 * 60_000;
+
+export const programmeFiles = (folder) => ({ state: join(folder, "state.json"), results: join(folder, "results.jsonl"), verdicts: join(folder, "verdicts.jsonl"), trials: join(folder, "trials.jsonl"), trialState: join(folder, "trial.json"), defects: join(folder, "defects.json"), log: join(folder, "log.jsonl") });
+const ACCELERATED = "accelerated";
+const REAL_TIME = "real time";
+
+/**
+ * @param folder where the programme is kept
+ * @param act changes something around Hilla, by the names of the supervisor's calls: `act("todoist.add", "Call Mum")`
+ * @param person the person's side of Telegram
+ * @param hilla `{ follow(), records(), isHealthy(), limits() }`
+ */
+export function createRunner({ folder, scenarios, act, person, hilla, now = Date.now, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
+  const files = programmeFiles(folder);
+  const byId = new Map(scenarios.map((scenario) => [scenario.id, scenario]));
+  let isBusy = false;
+
+  const load = () => readState(files.state);
+  const isTrial = ({ mode }) => mode === ACCELERATED;
+  const save = (programme) => writeState(isTrial(programme) ? files.trialState : files.state, programme);
+  const record = (programme, result) => addLine(isTrial(programme) ? files.trials : files.results, { run: programme.name, mode: programme.mode, hilla: programme.hilla, suite: programme.suite, day: dayNumber(programme), ...result });
+  const note = (event, more = {}) => addLine(files.log, { at: new Date(now()).toISOString(), event, ...more });
+
+  /** Everything the checks may look at. */
+  function contextOf(state, more = {}) {
+    return { now: now(), dates: datesAt(now()), kept: state.kept, replies: [], reply: "", lastReply: "", said: [], turns: [], changes: {}, seconds: null, unasked: unaskedSince(state.lastAt), ...more };
+  }
+
+  const unaskedSince = (since) => readLines(files.results).filter(({ kind, at }) => kind === "unasked" && (!since || at > since)).map(({ at, text }) => ({ at, text }));
+
+  /** What Hilla wrote on its own, outside a step. */
+  function collectUnasked(programme) {
+    for (const message of person.messages({ after: programme.lastSeen })) {
+      programme.lastSeen = message.id;
+      if (message.from === "hilla") record(programme, { id: `${programme.name}/unasked/${message.id}`, kind: "unasked", at: message.at, text: message.text, buttons: message.buttons });
+    }
+  }
+
+  const dayNumber = (programme) => daysBetween(programme.startDate, localDate(now())) + 1;
+
+  /** What happens around Hilla: `[["todoist.add", "Call Mum"], …]`, or a function that gives such a list. */
+  async function changeWorld(changes, state) {
+    for (const [name, ...args] of value(changes, contextOf(state)) ?? []) await act(name, ...args);
+  }
+
+  /** One step, from the changes around Hilla to the line of results. */
+  async function carryOut(programme, { scenario, index }) {
+    const step = scenario.steps[index];
+    const state = programme.scenarios[scenario.id];
+    begin(programme, { scenario, index }, now());
+    save(programme);
+    await changeWorld(step.world, state);
+    collectUnasked(programme);
+    const lastSeen = programme.lastSeen;
+    const before = hilla.records();
+    const follow = hilla.follow();
+    const startedAt = new Date(now()).toISOString();
+    const said = [];
+    const rounds = [];
+    const talk = (write, during) => converse({ person, follow, now, wait, longestMs: (step.longestMinutes ?? 10) * 60_000, during, act: write }).then((round) => rounds.push(round));
+    const say = (text) => {
+      said.push(text);
+      return person.say(text);
+    };
+    if (!step.observe) {
+      const texts = [value(step.say, contextOf(state)) ?? []].flat();
+      await talk(
+        () => {
+          if (step.press) person.press(person.messages().findLast(({ buttons }) => buttons)?.id, step.press);
+          for (const text of texts) say(text);
+          if (step.twice) person.deliverAgain(person.messages().at(-1).id);
+        },
+        step.during && { afterMs: step.during.afterSeconds * 1000, act: () => changeWorld(step.during.do, state) },
+      );
+      const answers = [...(step.replies ?? [])];
+      for (let count = 0; count < MOST_ANSWERS; count += 1) {
+        const last = textOf(rounds.at(-1));
+        const at = answers.findIndex(({ when }) => when.test(last));
+        if (at < 0) break;
+        const [answer] = answers.splice(at, 1);
+        await wait(TYPING_MS[0] + (TYPING_MS[1] - TYPING_MS[0]) * chance(programme.seed, scenario.id, step.id, count));
+        await talk(() => (answer.press ? person.press(person.messages().findLast(({ buttons }) => buttons)?.id, answer.press) : say(value(answer.say, contextOf(state)))));
+      }
+    }
+    const after = hilla.records();
+    const texts = rounds.flatMap(({ replies }) => replies.map(({ text }) => text));
+    const turns = rounds.at(-1)?.turns ? uniqueById(rounds.flatMap((round) => round.turns)) : [];
+    const context = contextOf(state, { before, after, changes: changesBetween(before, after), replies: texts, reply: texts.join("\n\n"), lastReply: textOf(rounds.at(-1)), said, turns, seconds: rounds[0]?.seconds ?? null });
+    const checks = [...(step.checks ?? []), ...(step.observe ? [] : always(step))].map((check) => ({ criterion: check.criterion, what: check.what, ...outcomeOf(check, context) }));
+    await changeWorld(step.then, state);
+    programme.limits = follow.limits() ?? hilla.limits() ?? programme.limits;
+    const kept = step.keep?.(context) ?? {};
+    const messages = person.messages({ after: lastSeen });
+    programme.lastSeen = messages.at(-1)?.id ?? lastSeen;
+    record(programme, {
+      id: `${programme.name}/${scenario.id}/${step.id}`,
+      kind: "step",
+      ...namesOf(scenario, step),
+      at: startedAt,
+      expect: step.expect,
+      judge: step.judge ?? [],
+      messages: messages.map(({ id, at, from, text, buttons, edits }) => ({ id, at, from, text, ...(buttons ? { buttons } : {}), ...(edits.length > 0 ? { edits } : {}) })),
+      seconds: context.seconds,
+      ended: rounds.map(({ ended }) => ended),
+      checks,
+      changes: context.changes,
+      onRecord: inShort(after, localDate(now())),
+      ...(step.observe ? { unasked: context.unasked } : {}),
+      turns: turns.map(({ asked: _, ...turn }) => turn),
+      limits: programme.limits,
+    });
+    state.lastAt = new Date(now()).toISOString();
+    finish(programme, { scenario, index }, { now: now(), messages: said.length, kept, stop: Boolean(step.stopIf?.(context)) });
+    save(programme);
+  }
+
+  /** A step nobody could carry out. It counts as what it is: a gap in the evaluation, not a mistake of Hilla's. */
+  function skip(programme, { scenario, index }, problem) {
+    const step = scenario.steps[index];
+    record(programme, { id: `${programme.name}/${scenario.id}/${step.id}`, kind: "skipped", ...namesOf(scenario, step), at: new Date(now()).toISOString(), expect: step.expect, problem });
+    note("skipped", { scenario: scenario.id, step: step.id, problem });
+    finish(programme, { scenario, index }, { now: now(), stop: Boolean(step.isNeeded) });
+  }
+
+  async function next() {
+    const programme = load();
+    if (!programme) return "there is no programme";
+    if (localDate(now()) < programme.startDate) return `it starts on ${programme.startDate}`;
+    if (tick(programme, now())) note("a gap", { until: programme.quietUntil });
+    if (programme.active) {
+      const { scenario, index } = programme.active;
+      skip(programme, { scenario: byId.get(scenario), index }, "the evaluation was stopped in the middle of it");
+      programme.lastSeen = person.messages().at(-1)?.id ?? programme.lastSeen;
+    }
+    collectUnasked(programme);
+    const what = whatNow(programme, scenarios, now());
+    if (what.wait === "everything is done" && programme.status === "running") {
+      programme.status = "ended";
+      note("ended");
+    }
+    save(programme);
+    if (what.wait) return what.wait;
+    if (what.missed) {
+      skip(programme, what.missed, "it was too late for it, because the Mac slept or nothing ran");
+      save(programme);
+      return "a step was left out";
+    }
+    if (!(await hilla.isHealthy())) return "the twin's Gateway doesn't answer";
+    const step = what.scenario.steps[what.index];
+    const state = programme.scenarios[what.scenario.id];
+    if (step.needs && !step.needs(contextOf(state, { after: hilla.records() }))) {
+      state.dueAt = new Date(now() + TRY_AGAIN_MS).toISOString();
+      save(programme);
+      return `${what.scenario.id}/${step.id} waits for what it needs`;
+    }
+    note("step", { scenario: what.scenario.id, step: step.id });
+    await carryOut(programme, what);
+    return `${what.scenario.id}/${step.id} is done`;
+  }
+
+  /** One at a time: a step takes minutes, and the supervisor asks every few seconds. */
+  async function alone(action) {
+    if (isBusy) return "a step is being carried out";
+    isBusy = true;
+    try {
+      return await action();
+    } catch (error) {
+      note("problem", { error: String(error.stack ?? error).slice(0, 2_000) });
+      throw error;
+    } finally {
+      isBusy = false;
+    }
+  }
+
+  return {
+    next: () => alone(next),
+    start({ name, startDate, about }) {
+      const earlier = load();
+      if (earlier && earlier.status !== "ended") throw new Error(`There is a programme already: ${earlier.name}.`);
+      if (readLines(files.results).some(({ run }) => run === name)) throw new Error(`There are results of a programme called ${name} already.`);
+      if (earlier) writeState(files.state.replace(/\.json$/, `-${earlier.name}.json`), earlier);
+      const programme = newProgramme({ name, startDate, scenarios, about: { ...about, mode: REAL_TIME } });
+      programme.lastSeen = person.messages().at(-1)?.id ?? 0;
+      save(programme);
+      note("started", { name, startDate });
+      return this.status();
+    },
+    /**
+     * Whole scenarios at once, without the time between their steps. What they show is kept apart from the programme. What
+     * needs a scheduled job or a day to pass can't be seen this way, so it is left out.
+     */
+    run: (ids, about = {}) =>
+      alone(async () => {
+        const real = load();
+        // Both would write to the same Hilla, and the programme would find what it never said.
+        if (real && real.status !== "ended") throw new Error(`The programme ${real.name} isn't over, and a trial would leave its traces in the same twin.`);
+        const chosen = ids.map((id) => byId.get(id) ?? fail(`There is no scenario ${id}.`));
+        const count = readLines(files.trials).length;
+        const number = new Set(readLines(files.trials).map(({ run }) => run)).size + 1;
+        const trial = newProgramme({ name: `trial-${number}`, startDate: localDate(now()), scenarios: chosen, about: { ...about, mode: ACCELERATED } });
+        trial.lastSeen = person.messages().at(-1)?.id ?? 0;
+        for (const scenario of chosen) {
+          const state = trial.scenarios[scenario.id];
+          for (let index = 0; index < scenario.steps.length && state.status === "waiting"; index += 1) {
+            const step = scenario.steps[index];
+            if (step.observe || step.needsTime) {
+              await changeWorld(step.world, state);
+              skip(trial, { scenario, index }, "it needs real time");
+            } else if (step.needs && !step.needs(contextOf(state, { after: hilla.records() }))) skip(trial, { scenario, index }, "what it needs isn't there");
+            else await carryOut(trial, { scenario, index });
+          }
+        }
+        return readLines(files.trials).slice(count);
+      }),
+    pause(why) {
+      const programme = load() ?? fail("There is no programme.");
+      if (programme.status === "ended") throw new Error(`The programme ${programme.name} is over.`);
+      save({ ...programme, status: why ? `paused: ${why}` : "running" });
+      note(why ? "paused" : "resumed", { why });
+    },
+    /** Before its time. What is known by then stays. */
+    end(why) {
+      save({ ...(load() ?? fail("There is no programme.")), status: "ended", active: null });
+      note("ended", { why });
+    },
+    status() {
+      const programme = load();
+      if (!programme) return null;
+      const states = Object.values(programme.scenarios);
+      return { name: programme.name, hilla: programme.hilla, suite: programme.suite, startDate: programme.startDate, status: programme.status, day: dayNumber(programme), scenarios: { done: states.filter(({ status }) => status === "done").length, waiting: states.filter(({ status }) => status === "waiting").length, stopped: states.filter(({ status }) => status === "stopped").length }, sent: programme.sent, quietUntil: programme.quietUntil, limits: programme.limits, next: upcoming(programme, scenarios).slice(0, 8) };
+    },
+  };
+}
+
+const namesOf = (scenario, step) => ({ area: scenario.area, scenario: scenario.id, title: scenario.title, step: step.id });
+const value = (given, context) => (typeof given === "function" ? given(context) : given);
+const textOf = (round) => round?.replies.map(({ text }) => text).join("\n\n") ?? "";
+const uniqueById = (list) => [...new Map(list.map((one) => [one.id, one])).values()];
+const fail = (message) => {
+  throw new Error(message);
+};
+
+/** A check that breaks says nothing about Hilla, only about the check. */
+function outcomeOf({ test }, context) {
+  try {
+    return { pass: test(context) };
+  } catch (error) {
+    return { pass: null, problem: error.message };
+  }
+}

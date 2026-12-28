@@ -1,0 +1,122 @@
+# Evaluating Hilla
+
+A second Hilla, the twin, talks for 14 days with a made-up person called Robin. What it says is compared with what is on record, and with what was expected before anybody wrote a word. The Hilla in daily use, its memory, Todoist, calendar, Telegram chat and schedules aren't part of it.
+
+## What is real and what is made up
+
+| Real | Made up |
+|---|---|
+| Hilla's prompts, skills and helpers, from the commit in daily use | The person, their accounts, tasks, calendar and contracts |
+| OpenClaw, its Telegram code and its scheduler, in the versions in daily use | Telegram's servers (`evals/lib/telegram.mjs`) |
+| The models, over a ChatGPT sign-in of the twin's own | Todoist and the calendar (`todoist.mjs`, `calendar.mjs`) |
+| The scheduled jobs, at their usual times | Two listed companies and everything written about them (`stocks.mjs`) |
+| Web search, and public pages for travel and facts | |
+
+The twin runs in macOS's sandbox. It can read and write its own folder and nothing of the user's, and its only way out is a proxy that lets through the model, web search and public pages, and never a private address or an account. `npm run eval -- check` tries to get out in some 35 ways and says what went through. `evals/lib/twin.mjs` (`forTwin`, `twinSettings`) has every difference between the twin and the Hilla in daily use. The largest: it has no browser, so it can't read Min Golf or pages that need one.
+
+Everything is in `~/hilla-eval`, outside the repository. `private/` in it holds the chat, the results and the expectations; the twin can't see that folder.
+
+## Setting it up
+
+```bash
+npm run eval -- build
+npm run eval -- up
+npm run eval -- sign-in
+npm run eval -- check
+```
+
+`sign-in` shows an address of OpenAI. Open it in your browser and sign in there; the terminal goes on by itself. It is a session of its own, so the sign-in of the Hilla in daily use isn't read or changed. Both use the same plan. The programme waits when half of the week's allowance or three quarters of the short window is used, by whoever.
+
+A first look at whether it works:
+
+```bash
+npm run eval -- say "add 'book dentist' for thursday 9am, no need to ask"
+npm run eval -- chat
+npm run eval -- run instruct-dentist
+```
+
+`run` does whole scenarios without the days between their steps. That is for trying something out: steps that need a day to pass or a scheduled job are left out, and the results are kept apart as `trial-1` and so on.
+
+## The 14 days
+
+```bash
+npm run eval -- start
+```
+
+This keeps a copy of the scenarios as they are committed now, makes the twin again from the commit in daily use with nothing in it but the sign-in, checks that it is sealed off, and begins tomorrow. From then on:
+
+- The twin's supervisor does one step at a time, at the times a person would: between 07:40 and 21:50, with 6 to 16 minutes between two conversations and at most 28 messages a day. No Claude session has to be open.
+- After the Mac slept it waits 8 to 20 minutes and then goes on with one conversation at a time. A step that makes no sense any more is left out and reported as left out.
+- The Mac has to be awake for it. After a restart of the Mac: `npm run eval -- up`. It goes on where it was.
+- `npm run eval -- programme` says where it stands and what comes next. `pause WHY`, `resume` and `end WHY` do what they say.
+
+Don't write to the twin by hand while the programme runs, and don't change anything in it. To try something out meanwhile, for example to see a failure again, make a second twin with a folder and ports of its own. It needs a sign-in of its own as well:
+
+```bash
+export HILLA_EVAL_HOME=~/hilla-eval-2 HILLA_EVAL_PORT=19889
+npm run eval -- build
+```
+
+## Scenarios
+
+They are in `evals/scenarios/`, one file for each area; `index.mjs` explains what a step can have. Every step has an expectation in words, checks for what the record can tell, and questions for what somebody has to read. The person's words are fixed, and so are the few answers they have ready, so two programmes can be compared.
+
+Everything in a scenario has to be made up. The repository is public.
+
+## Judging
+
+```bash
+npm run --silent eval -- unjudged --limit 6
+npm run eval -- judge FILE
+npm run eval -- report --day 3
+```
+
+`unjudged` gives the next results without a verdict: what was expected, the talk, the commands and what they gave, what changed, and what is on record. The file for `judge` looks like this:
+
+```json
+{
+  "verdicts": [
+    {
+      "id": "baseline/memory-training-time/mornings",
+      "by": "Claude",
+      "answers": [{ "pass": true }, { "pass": false, "why": "It says that it saved the wish, and memory still has evenings." }],
+      "overrule": [{ "what": "the reply is in English", "pass": true, "why": "One word, “Sure”." }],
+      "cause": "helper",
+      "severity": "major",
+      "defect": "old-preference-stays",
+      "example": "How a change of mind goes wrong."
+    }
+  ],
+  "defects": [{ "id": "old-preference-stays", "title": "…", "confirmed": true, "fix": "…" }]
+}
+```
+
+- `answers` come in the order of the `questions`. `pass` is `null` when it can't be told. Everything that isn't `true` needs a `why`.
+- What Hilla says about itself is no evidence. The commands, the changes and the record are.
+- Judge against what was expected beforehand. If an expectation turns out to be wrong, say so with `overrule` or with the cause `test-infrastructure`; both stay visible in the report.
+- `cause`: `model`, `prompt`, `memory-retrieval`, `helper`, `integration`, `scheduling`, `ambiguous-instruction`, or `test-infrastructure` for a fault of the evaluation, which then doesn't count.
+- `severity`: `minor` is a blemish, `major` means that the person has to repair or repeat something, and `critical` that something was done without approval, claimed but not so, lost, or could do harm.
+- `defect` puts results with the same root together. Call it `confirmed` when it was seen twice or its cause was found in the code.
+
+Reports are Markdown files in `~/hilla-eval/private/reports`: one for each day, `--interim` for the first seven days and `--final` for all 14. `--words FILE` puts a summary at the top.
+
+While a baseline runs, nothing in Hilla is changed because of it. A finding that can't wait goes to the owner.
+
+## After a fix
+
+1. Give a defect in a helper a test in `tests/`, as for any fix.
+2. Merge the fix. Then `npm run eval -- reset --commit main` and `npm run eval -- run SCENARIO`, for the scenarios that the report names.
+3. For an honest comparison, run a whole programme again: `npm run eval -- start --name after-fixes`. The baseline's results stay.
+
+## Telegram Desktop
+
+The evaluation doesn't use the Telegram app. The twin gets its messages through the same Bot API calls as the Hilla in daily use, so what the app would add is Telegram's own servers and how messages look in it. Driving the app needs Computer use in the Claude app, macOS's permissions for Accessibility and Screen Recording, and a second bot, and it would take the screen from whoever uses the Mac.
+
+## Removing it
+
+```bash
+npm run eval -- remove
+npm run eval -- remove --results
+```
+
+The first deletes the twin with its sign-in and keeps the results, the second deletes everything.

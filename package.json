@@ -18,6 +18,7 @@
     "calendar:plan": "node scripts/calendar-plan.mjs",
     "calendar:create": "node scripts/calendar-create.mjs",
     "review": "node scripts/review.mjs",
+    "eval": "node evals/eval.mjs",
     "todoist": "node scripts/todoist.mjs",
     "mingolf": "node scripts/mingolf.mjs",
     "memory": "node scripts/memory.mjs",

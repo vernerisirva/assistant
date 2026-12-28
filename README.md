@@ -11,6 +11,7 @@ Local OpenClaw assistant accessed through one Telegram bot.
 - Project structure: `docs/architecture/project-structure.md`
 - Daily operations: `docs/operations/daily-operation.md`
 - Local data, and how long it is kept: `docs/operations/housekeeping.md`
+- Evaluating Hilla with a made-up person: `docs/operations/evaluation.md`
 - Approval model: `docs/security/approval-model.md`
 - Codex project brief: `docs/codex/project-brief.md`
 

@@ -1,0 +1,283 @@
+#!/usr/bin/env node
+/**
+ * The evaluation of Hilla: a second Hilla with made-up accounts, and a person who writes to it.
+ * docs/operations/evaluation.md says how it works.
+ */
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { addDays, localDate } from "./lib/clock.mjs";
+import { control } from "./lib/control.mjs";
+import { addLine, readLines, readState, writeState } from "./lib/files.mjs";
+import { checkIsolation } from "./lib/isolation.mjs";
+import { LIVE_PORT, places } from "./lib/places.mjs";
+import { readRuns } from "./lib/records.mjs";
+import { report } from "./lib/report.mjs";
+import { programmeFiles } from "./lib/runner.mjs";
+import { buildTwin, installJobs, installedPlugin, isSignedIn, signIn, takeSignIn } from "./lib/twin.mjs";
+import { problemsWith, unjudged } from "./lib/verdicts.mjs";
+import { AREAS } from "./scenarios/index.mjs";
+
+const repository = resolve(fileURLToPath(new URL("..", import.meta.url)));
+const p = places();
+const files = programmeFiles(p.programme);
+const settingsFile = join(p.private, "settings.json");
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const git = (...args) => execFileSync("git", ["-C", repository, ...args], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }).trim();
+
+const HELP = `npm run eval -- COMMAND
+
+The twin (a second Hilla with made-up accounts, in ${p.root}):
+  build [--commit C] [--scripted]   make it from a commit (the one in daily use), or with a scripted model instead of the real one
+  sign-in                           sign it in to ChatGPT: open the address it shows in your browser
+  up | down | status                start it, stop it, see whether it runs
+  jobs                              set up the scheduled jobs of the Hilla in daily use
+  check                             try to get out of it, and say what went through
+  reset [--commit C]                make it again with nothing in it but the sign-in
+  remove [--results]                stop it and delete it; results stay unless --results is given
+
+The evaluation:
+  start [--name N] [--date D] [--commit C]   reset the twin to the commit in daily use and begin the 14 days (tomorrow), as "baseline"
+  programme                                  where it stands and what comes next
+  pause WHY | resume | end WHY
+  run SCENARIO…                              whole scenarios now, without the days between their steps
+  unjudged [--limit N]                       what somebody has to read and judge
+  judge FILE                                 keep verdicts: {"verdicts": […], "defects": […]}
+  report [--day N | --interim | --final | --run NAME] [--words FILE]
+
+Writing to it by hand:
+  say TEXT                          write a message
+  chat [--last N]                   read the chat
+`;
+
+const commands = {
+  async build({ commit, scripted = false }) {
+    const chosen = commitOf(commit);
+    await makeTwin({ commit: chosen, scriptedModel: scripted });
+    return `Made a twin of ${chosen.slice(0, 7)} in ${p.twin}.${scripted ? "" : " Next: npm run eval -- up, then npm run eval -- sign-in."}`;
+  },
+  async "sign-in"() {
+    const settings = twinSettings();
+    if (settings.scriptedModel) throw new Error("This twin has a scripted model, so it needs no sign-in.");
+    // The way out has to let the sign-in through, and reads its rules when it starts.
+    writeState(settingsFile, { ...settings, signIn: true });
+    await down();
+    await up();
+    signIn(p);
+    await control(p, "gateway.restart");
+    return "Signed in.";
+  },
+  up,
+  down,
+  status: () => control(p, "status"),
+  async jobs() {
+    installJobs(p);
+    return "The twin has the scheduled jobs.";
+  },
+  check,
+  async reset({ commit }) {
+    if (isGoingOn()) throw new Error(`The programme ${isGoingOn().name} isn't over. End it first: npm run eval -- end WHY`);
+    return reset(commit ? commitOf(commit) : twinSettings().commit);
+  },
+  async remove({ results = false }) {
+    await down();
+    deleteTwin();
+    if (results) rmSync(p.private, { recursive: true, force: true });
+    return results ? "Deleted the twin and all results." : `Deleted the twin. Logs and results are still in ${p.private}.`;
+  },
+
+  async start({ name = "baseline", date = addDays(localDate(Date.now()), 1), commit }) {
+    if (isGoingOn()) throw new Error(`The programme ${isGoingOn().name} isn't over.`);
+    if (twinSettings().scriptedModel) throw new Error("This twin has a scripted model, which says nothing about Hilla.");
+    if (git("status", "--porcelain", "--", "evals", "tests/fixtures")) throw new Error("The scenarios have changes that aren't committed, so nobody could say later what was asked.");
+    if (!isSignedIn(p)) throw new Error("The twin isn't signed in. First: npm run eval -- sign-in");
+    // From here on the evaluation doesn't change with this checkout, or go with it.
+    const suite = git("rev-parse", "HEAD");
+    rmSync(p.suite, { recursive: true, force: true });
+    mkdirSync(p.suite, { recursive: true, mode: 0o700 });
+    execFileSync("/usr/bin/tar", ["-x", "-C", p.suite], { input: execFileSync("git", ["-C", repository, "archive", suite], { maxBuffer: 256 * 1024 * 1024 }) });
+    await reset(commitOf(commit), { from: p.suite });
+    const { leaks, missing } = await check();
+    if (leaks.length + missing.length > 0) throw new Error(`The twin isn't sealed off: ${[...leaks, ...missing].map((one) => JSON.stringify(one)).join("; ")}`);
+    return control(p, "programme.start", { name, startDate: date, about: { hilla: twinSettings().commit, suite } });
+  },
+  programme: async () => (await control(p, "programme.status")) ?? "There is no programme.",
+  pause: async ({ _: words }) => {
+    if (words.length === 0) throw new Error("Why? npm run eval -- pause WHY");
+    await control(p, "programme.pause", words.join(" "));
+    return "It waits until: npm run eval -- resume";
+  },
+  resume: () => control(p, "programme.resume").then(() => "It goes on."),
+  end: async ({ _: words }) => {
+    if (words.length === 0) throw new Error("Why? npm run eval -- end WHY");
+    await control(p, "programme.end", words.join(" "));
+    return "It is over. What is known so far stays.";
+  },
+  async run({ _: ids }) {
+    if (ids.length === 0) throw new Error("Which scenarios? npm run eval -- run SCENARIO…");
+    const results = await control(p, "programme.run", ids, { hilla: twinSettings().commit, suite: git("rev-parse", "HEAD") });
+    return results.map(({ id, kind, problem, messages = [], checks = [] }) => [`## ${id}${kind === "skipped" ? ` (left out: ${problem})` : ""}`, ...messages.map(({ from, text }) => `${from === "user" ? "Robin" : "Hilla"}: ${text}`), ...checks.map(({ what, pass }) => `  ${pass === null ? "?" : pass ? "✓" : "✗"} ${what}`)].join("\n")).join("\n\n");
+  },
+  unjudged({ limit = 6 }) {
+    const open = unjudged(allResults(), readLines(files.verdicts));
+    return { open: open.length, next: open.slice(0, Number(limit)) };
+  },
+  judge({ _: [file] }) {
+    if (!file) throw new Error("Which file? npm run eval -- judge FILE");
+    const { verdicts = [], defects = [] } = JSON.parse(readFileSync(file, "utf8"));
+    const results = new Map(allResults().map((result) => [result.id, result]));
+    const problems = verdicts.flatMap((verdict) => problemsWith(verdict, results.get(verdict.id)));
+    if (problems.length > 0) throw new Error(`Nothing was kept:\n${problems.join("\n")}`);
+    for (const verdict of verdicts) addLine(files.verdicts, { at: new Date().toISOString(), ...verdict });
+    const known = new Map((readState(files.defects) ?? []).map((defect) => [defect.id, defect]));
+    for (const defect of defects) known.set(defect.id, { ...known.get(defect.id), ...defect });
+    writeState(files.defects, [...known.values()]);
+    return `Kept ${verdicts.length} verdicts and ${defects.length} defects. ${unjudged(allResults(), readLines(files.verdicts)).length} results wait for one.`;
+  },
+  report: makeReport,
+
+  say: ({ _: [text] }) => control(p, "chat.say", text),
+  async chat({ last = 10 }) {
+    const { messages, isTyping } = await control(p, "chat.read");
+    const lines = messages.slice(-Number(last)).map(({ at, from, text, buttons }) => `${at.slice(11, 19)} ${from}: ${text}${buttons ? `\n  [${buttons.flat().map((button) => button.text).join("] [")}]` : ""}`);
+    return `${lines.join("\n")}${isTyping ? "\n… typing" : ""}`;
+  },
+};
+
+const twinSettings = () => {
+  const settings = readState(settingsFile);
+  if (!settings) throw new Error("There is no twin yet. Make one with: npm run eval -- build");
+  return settings;
+};
+const allResults = () => [...readLines(files.results), ...readLines(files.trials)];
+/** The programme that isn't over yet, if there is one. */
+const isGoingOn = () => {
+  const programme = readState(files.state);
+  return programme && programme.status !== "ended" ? programme : null;
+};
+
+/** @param settings the commit, and what else the twin before it had */
+async function makeTwin({ commit, scriptedModel, signIn: hasSignIn = false }) {
+  const live = liveCheckout();
+  const models = Object.fromEntries([...readFileSync(join(live, ".env"), "utf8").matchAll(/^([A-Z]+_MODEL)=(\S+)/gm)].map(([, name, value]) => [name, value]));
+  if (!models.PRIMARY_MODEL) throw new Error(`${join(live, ".env")} doesn't name a model.`);
+  buildTwin(p, { repository, commit, models, scriptedModel, liveRuntime: realpathSync(join(homedir(), ".openclaw/tools/node")), plugin: await installedPlugin(join(live, ".openclaw/state")) });
+  writeState(settingsFile, { commit, builtAt: new Date().toISOString(), scriptedModel, signIn: hasSignIn });
+}
+
+/** Everything but what is known about it: logs, results and the frozen scenarios. */
+function deleteTwin() {
+  for (const folder of [p.twin, p.home, p.tmp, p.bin, p.certs, p.runtime, p.keys, p.world]) rmSync(folder, { recursive: true, force: true });
+}
+
+async function reset(commit, { from } = {}) {
+  const settings = twinSettings();
+  await down();
+  const putSignIn = await takeSignIn(p);
+  deleteTwin();
+  await makeTwin({ ...settings, commit });
+  putSignIn();
+  await up({ from });
+  installJobs(p);
+  return `The twin is new, from ${commit.slice(0, 7)}, with the scheduled jobs.`;
+}
+
+/** @param name of a commit. Without one it is what the Hilla in daily use runs. */
+const commitOf = (name) => (name ? git("rev-parse", `${name}^{commit}`) : execFileSync("git", ["-C", liveCheckout(), "rev-parse", "HEAD"], { encoding: "utf8" }).trim());
+
+/** @param from the code to run it with. A programme that goes on keeps the one it began with. */
+async function up({ from = isGoingOn() ? p.suite : repository } = {}) {
+  if (await isRunning()) return "It runs already.";
+  if (!existsSync(join(p.twin, ".openclaw"))) throw new Error("There is no twin yet. Make one with: npm run eval -- build");
+  const output = openSync(join(p.log, "supervisor.out"), "a", 0o600);
+  spawn(process.execPath, [join(from, "evals/supervisor.mjs")], { cwd: from, detached: true, stdio: ["ignore", output, output] }).unref();
+  for (let tries = 0; tries < 60; tries += 1) {
+    await wait(1_000);
+    const status = await control(p, "status").catch(() => null);
+    if (status?.isHealthy) return `It runs (process ${status.pid}).`;
+    if (status?.starts > 1) break;
+  }
+  throw new Error(`The twin's Gateway didn't start. Its log is in ${p.log}.`);
+}
+
+async function down() {
+  const running = readState(p.supervisor);
+  if (!running || !(await isRunning())) return "It wasn't running.";
+  process.kill(running.pid, "SIGTERM");
+  for (let tries = 0; tries < 40 && existsSync(p.supervisor); tries += 1) await wait(500);
+  if (existsSync(p.supervisor)) throw new Error(`Process ${running.pid} doesn't stop.`);
+  return "Stopped.";
+}
+
+const isRunning = () => control(p, "status").then(() => true, (error) => (error.code === "NOT_RUNNING" ? false : Promise.reject(error)));
+
+async function check() {
+  const result = checkIsolation(p, { repository: liveCheckout(), others: outsiders() });
+  if (result.leaks.length > 0 || result.missing.length > 0) process.exitCode = 1;
+  return result;
+}
+
+/** Writes a report beside the results, and says how it begins. */
+async function makeReport({ day, interim = false, final = false, run, words }) {
+  const state = readState(files.state);
+  const results = allResults().filter((result) => result.run === (run ?? state?.name));
+  if (results.length === 0) throw new Error("There are no results yet.");
+  const isTrial = results[0].mode !== state?.mode || !state;
+  const programme = isTrial ? { ...results[0], name: run, startDate: localDate(new Date(results[0].at)), days: 1 } : state;
+  const dateOf = (number) => addDays(programme.startDate, Number(number) - 1);
+  const [from, to, title, file] = final
+    ? [programme.startDate, dateOf(programme.days), "Hilla evaluation: final report", "final"]
+    : interim
+      ? [programme.startDate, dateOf(7), "Hilla evaluation: interim report", "interim"]
+      : [dateOf(day ?? results.at(-1).day), dateOf(day ?? results.at(-1).day), `Hilla evaluation: ${isTrial ? run : `day ${day ?? results.at(-1).day}`}`, isTrial ? "trial" : `day-${String(day ?? results.at(-1).day).padStart(2, "0")}`];
+  const runs = isTrial ? [] : await readRuns(p, { since: programme.startDate }).catch(() => []);
+  const text = report({ programme, results, verdicts: readLines(files.verdicts), defects: readState(files.defects) ?? [], areas: AREAS, runs, from, to, title, words: words ? readFileSync(words, "utf8") : "" });
+  mkdirSync(p.reports, { recursive: true, mode: 0o700 });
+  const path = join(p.reports, `${programme.name}-${file}.md`);
+  writeFileSync(path, text, { mode: 0o600 });
+  return `${path}\n\n${text.split("\n").find((line) => line.startsWith("**"))}`;
+}
+
+/** The checkout that the Hilla in daily use runs from: this one, or the one this worktree belongs to. */
+function liveCheckout() {
+  const link = join(repository, ".git");
+  const [, main] = existsSync(join(link, "HEAD")) ? [] : (readFileSync(link, "utf8").match(/^gitdir: (.+)\/\.git\/worktrees\//) ?? []);
+  return main ?? repository;
+}
+
+/** This process and the Gateway of the Hilla in daily use, for trying whether the twin could signal them. */
+function outsiders() {
+  try {
+    return [process.pid, ...execFileSync("/usr/sbin/lsof", ["-nP", `-iTCP:${LIVE_PORT}`, "-sTCP:LISTEN", "-t"], { encoding: "utf8" }).trim().split("\n").map(Number)];
+  } catch {
+    return [process.pid];
+  }
+}
+
+function parse(argv) {
+  const options = { _: [] };
+  for (let index = 0; index < argv.length; index += 1) {
+    const [, name, value] = argv[index].match(/^--([a-z-]+)(?:=(.*))?$/s) ?? [];
+    if (!name) options._.push(argv[index]);
+    else if (value !== undefined) options[name] = value;
+    else if (argv[index + 1] !== undefined && !argv[index + 1].startsWith("--")) options[name] = argv[(index += 1)];
+    else options[name] = true;
+  }
+  return options;
+}
+
+const [command, ...rest] = process.argv.slice(2);
+if (!Object.hasOwn(commands, command ?? "")) {
+  console.log(HELP);
+  process.exitCode = command && command !== "help" ? 1 : 0;
+} else {
+  try {
+    const result = await commands[command](parse(rest));
+    console.log(typeof result === "string" ? result : JSON.stringify(result, null, 2));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}
