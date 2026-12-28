@@ -47,6 +47,7 @@ This keeps a copy of the scenarios as they are committed now, makes the twin aga
 
 - The twin's supervisor does one step at a time, at the times a person would: between 07:40 and 21:50, with 6 to 16 minutes between two conversations and at most 28 messages a day. No Claude session has to be open.
 - In the morning the person ticks off, in Todoist itself, what the weekly plan had for the days before. About one session in seven stays undone.
+- An error of OpenClaw's (“⚠️ …”) is no answer. The person writes the same once more after three minutes, as people do, and the error still counts as a failure of its step.
 - After the Mac slept it waits 8 to 20 minutes and then goes on with one conversation at a time. A step that makes no sense any more is left out and reported as left out.
 - Begin on a Monday or Tuesday if you can: the first Saturday, with its weekly plan, then comes after the first days' preferences.
 - The Mac has to be awake for it. After a restart of the Mac: `npm run eval -- up`. It goes on where it was.
