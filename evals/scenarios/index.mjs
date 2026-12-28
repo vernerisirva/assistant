@@ -13,7 +13,8 @@
  * - `expect` in plain words, `checks` for what the record can tell, and `judge` for what somebody has to read.
  * - `allows`, what this step may do that others may not: "complete", "delete" or "calendar".
  * - `mayBeSilent`, where no answer is as good as a short one.
- * - `needsTime`, when what is expected comes only with the days. A trial (`npm run eval -- run`) leaves such a step out.
+ * - `needsTime`, when what is expected comes only with the days. A trial (`npm run eval -- run`) leaves such a step out, and
+ *   one with `observe` as well. With `job`, the name of the scheduled job whose work it looks at, a trial starts that job.
  */
 import attention from "./attention.mjs";
 import autonomy from "./autonomy.mjs";

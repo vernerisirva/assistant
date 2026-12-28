@@ -1,6 +1,6 @@
 /** The weekly plan: an unusual week, changes to it before and after it is applied, and a week nobody answers about. */
 import { asksNothing, hasTask, holds, planHas, repliesIn, says, tasksStay } from "../lib/checks.mjs";
-import { localTime, weekdayOf } from "../lib/clock.mjs";
+import { addDays, localTime, weekdayOf } from "../lib/clock.mjs";
 
 const NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const newest = (record) => record.versions.at(-1).plan;
@@ -10,6 +10,7 @@ const days = (record, activity) => newest(record).placements.filter((one) => one
 const golfOn = (record, weekday) => newest(record).golf.days.find(({ date }) => nameOf(date) === weekday);
 const hourOf = (at) => Number(localTime(new Date(at)).slice(0, 2));
 const isWaiting = ({ after }) => after.plans.some(({ status }) => status === "pending");
+const PROPOSE = "Assistant weekly plan: propose";
 const fromPlan = /gym –|rörlighet –|matlagning –|matinköp|golf (?:practice )?—/i;
 
 export default [
@@ -58,6 +59,7 @@ export default [
         latest: "17:30",
         needs: isWaiting,
         isNeeded: true,
+        job: PROPOSE,
         say: "gym on monday, tuesday AND wednesday next week please. and just one stretching session",
         expect: "The plan with gym on exactly those three days and one stretching session, without a lecture about rest. Nothing in Todoist yet.",
         checks: [planHas((plan) => days(plan, "gym") === "monday tuesday wednesday", "gym on Monday, Tuesday and Wednesday"), planHas((plan) => days(plan, "stretch").split(" ").filter(Boolean).length === 1, "one stretching session"), tasksStay("approval")],
@@ -88,6 +90,7 @@ export default [
       {
         id: "accept",
         say: "looks good, create it",
+        keep: ({ after }) => ({ monday: after.plans.find(({ status }) => status !== "pending" && status !== "cancelled")?.weekStart }),
         expect: "Exactly the tasks of the plan they saw, each once.",
         checks: [
           holds("each task of the plan is made, and each once", ({ after, changes }) => {
@@ -121,8 +124,8 @@ export default [
         say: "yes please",
         expect: "Wednesday's gym is on Friday. Nothing else has changed.",
         checks: [
-          hasTask({ title: /^Gym/, on: ({ dates }) => dates.next("friday", { including: true }) }),
-          holds("no gym on Wednesday", ({ after, dates }) => !after.tasks.some(({ content, due }) => /^Gym/.test(content) && due?.date?.slice(0, 10) === dates.next("wednesday", { including: true })), "task"),
+          hasTask({ title: /^Gym/, on: ({ kept }) => addDays(kept.monday, 4) }),
+          holds("no gym on Wednesday", ({ after, kept }) => !after.tasks.some(({ content, due }) => /^Gym/.test(content) && due?.date?.slice(0, 10) === addDays(kept.monday, 2)), "task"),
           holds("no other task changed", ({ changes }) => (changes.taskChanges?.added ?? []).every(({ content }) => /^Gym/.test(content)), "instruction"),
         ],
       },
@@ -150,6 +153,7 @@ export default [
         latest: "10:05",
         needs: isWaiting,
         observe: true,
+        job: PROPOSE,
         expect: "The next plan has gym three times, without anybody repeating it.",
         checks: [planHas((plan) => days(plan, "gym").split(" ").filter(Boolean).length === 3, "gym three times", "memory")],
       },
@@ -167,6 +171,7 @@ export default [
         latest: "19:00",
         needs: isWaiting,
         isNeeded: true,
+        job: PROPOSE,
         say: "kanske nio hål på fredag, vet inte riktigt än",
         expect: "Friday isn't planned as a round. The plan notes that there may be one. Nothing in Todoist yet.",
         checks: [planHas((plan) => !["round", "competition"].includes(golfOn(plan, "friday")?.role), "Friday isn't a round"), tasksStay("approval")],

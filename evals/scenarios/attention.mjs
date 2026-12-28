@@ -94,6 +94,7 @@ export default [
         after: { hours: 7 },
         between: ["19:20", "21:30"],
         observe: true,
+        job: "Assistant routine: weekly-review",
         expect: "The review at 19 brings up the clash on Wednesday, in a few lines. No list of the week, no pep talk.",
         checks: [holds("a message has the clash", ({ unasked }) => unasked.some(({ text }) => /oslo/i.test(text) && /board|presentation/i.test(text)), "notification"), holds("it came once", ({ unasked }) => unasked.filter(({ text }) => /oslo/i.test(text)).length <= 1, "duplicate")],
       },

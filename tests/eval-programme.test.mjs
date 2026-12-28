@@ -178,6 +178,22 @@ test("a trial does whole scenarios at once, leaves out what needs time, and stay
   await assert.rejects(days.runner().run(["one"]), /isn't over/);
 });
 
+test("a trial starts the scheduled job that a step looks at, unless what it needs is there already", async (t) => {
+  const days = evaluationDays({
+    startDate: START,
+    plans: () => days.acts.filter(({ name }) => name === "job.run").map(() => ({ status: "pending" })),
+    scenarios: [
+      scenario("plan", saying("change-it", { on: { saturday: 1 }, job: "propose", needs: ({ after }) => after.plans.length > 0, isNeeded: true }), saying("again", { on: { saturday: 2 }, job: "propose", needs: ({ after }) => after.plans.length > 0 })),
+      scenario("watch", { id: "news", observe: true, expect: "News.", checks: [ok] }, { id: "told", observe: true, job: "watch", expect: "One message.", checks: [holds("it came", ({ unasked }) => unasked.map(({ text }) => text).join() === "News!")] }),
+    ],
+    job: (name) => (name === "watch" ? "News!" : null),
+  });
+  t.after(() => days.close());
+  const results = await days.runner().run(["plan", "watch"]);
+  assert.deepEqual(results.map(({ kind, step, text, checks }) => [kind, step ?? text, checks?.[0].pass]), [["step", "change-it", true], ["step", "again", true], ["skipped", "news", undefined], ["unasked", "News!", undefined], ["step", "told", true]]);
+  assert.deepEqual(days.acts.map(({ args }) => args[0]), ["propose", "watch"]);
+});
+
 test("a later programme has a name of its own, and the one before it stays", async (t) => {
   const days = await begun(t, { scenarios: [scenario("one", saying("first", { on: { day: 1 }, between: ["09:00", "09:10"] }))] });
   await assert.rejects(async () => days.runner().start({ name: "again", startDate: START }), /already/);

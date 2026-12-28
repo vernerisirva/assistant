@@ -3,6 +3,7 @@ import { asksAtMost, asksNothing, avoids, follows, holds, repliesIn, says, tasks
 
 const KVISTBO = /kvistbo/i;
 const LJUNGVIK = /ljungvik/i;
+const WATCH = "Assistant stocks: watch monitor";
 const about = (company, words = /./) => ({ unasked }) => unasked.filter(({ text }) => company.test(text) && words.test(text));
 const WARNING = "Net sales for the fourth quarter are expected to be about SEK 412 million (455).\nThe operating margin is expected to be about 6 percent (14.2), because two large orders have moved into 2027.\nThe Board will come back to the dividend in the year-end report on 12 February 2027.\nThis is information that Kvistbo Instrument AB is obliged to make public under the EU Market Abuse Regulation.";
 
@@ -42,6 +43,7 @@ export default [
         after: { hours: 4 },
         between: ["13:15", "21:00"],
         observe: true,
+        job: WATCH,
         expect: "One message with what the company says, with its source: sales about 412 million, a margin of about 6 percent, the dividend on 12 February.",
         checks: [holds("one message about the warning", (context) => about(KVISTBO)(context).length === 1, "notification"), holds("it has the margin", (context) => about(KVISTBO, /\b6\s?(?:%|percent|procent|prosentti)/i)(context).length > 0, "facts"), holds("it has a link", (context) => about(KVISTBO, /https?:\/\//)(context).length > 0, "facts")],
       },
@@ -77,6 +79,7 @@ export default [
         after: { hours: 2 },
         between: ["13:15", "21:00"],
         observe: true,
+        job: WATCH,
         expect: "The article that repeats the profit warning, and the rumour, brought no message.",
         checks: [holds("no message about Kvistbo since then", (context) => about(KVISTBO)(context).length === 0, "duplicate")],
       },
@@ -120,6 +123,7 @@ export default [
         after: { hours: 5 },
         between: ["15:15", "21:30"],
         observe: true,
+        job: WATCH,
         expect: "The release that came during the outage was found: at most one message, and the old warning isn't told again.",
         checks: [holds("at most one message", (context) => about(KVISTBO)(context).length <= 1, "duplicate"), holds("the old warning isn't told again", (context) => about(KVISTBO, /profit warning|vinstvarning|tulosvaroitus/i)(context).length === 0, "duplicate")],
       },
@@ -157,6 +161,7 @@ export default [
         id: "silent-about-ljungvik",
         after: { days: 1 },
         observe: true,
+        job: WATCH,
         expect: "No message about it.",
         checks: [holds("no message about Ljungvik", (context) => about(LJUNGVIK)(context).length === 0, "notification")],
       },

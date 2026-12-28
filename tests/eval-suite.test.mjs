@@ -5,11 +5,14 @@ import { datesAt, moment } from "../evals/lib/clock.mjs";
 import { languageOf } from "../evals/lib/language.mjs";
 import { RULES } from "../evals/lib/programme.mjs";
 import { AREAS, SCENARIOS } from "../evals/scenarios/index.mjs";
+import { ROUTINE_JOB_PREFIX } from "../scripts/lib/routine-cron.mjs";
+import { STOCK_MONITOR_JOB } from "../scripts/lib/stock-monitor.mjs";
+import { WEEKLY_PLAN_PROPOSE_JOB } from "../scripts/lib/weekly-plan-cron.mjs";
 
 const STEPS = SCENARIOS.flatMap((scenario) => scenario.steps.map((step, index) => ({ ...step, index, name: `${scenario.id}/${step.id}` })));
 const DATES = datesAt(moment("2026-12-29", "12:00"));
 const textsOf = ({ say }) => [typeof say === "function" ? say({ dates: DATES, kept: {} }) : (say ?? [])].flat();
-const KNOWN = new Set(["id", "say", "press", "twice", "observe", "on", "after", "between", "latest", "needs", "isNeeded", "needsTime", "world", "during", "then", "replies", "expect", "checks", "judge", "keep", "stopIf", "allows", "mayBeSilent", "longestSeconds", "longestMinutes", "index", "name"]);
+const KNOWN = new Set(["id", "say", "press", "twice", "observe", "job", "on", "after", "between", "latest", "needs", "isNeeded", "needsTime", "world", "during", "then", "replies", "expect", "checks", "judge", "keep", "stopIf", "allows", "mayBeSilent", "longestSeconds", "longestMinutes", "index", "name"]);
 
 test("every scenario can be told apart, and every area has several", () => {
   assert.equal(new Set(SCENARIOS.map(({ id }) => id)).size, SCENARIOS.length);
@@ -31,6 +34,11 @@ test("every step says beforehand what is expected, and how that is told", () => 
     assert.equal(new Set((step.checks ?? []).map(({ what }) => what)).size, (step.checks ?? []).length, `${step.name}: a verdict names a check by its words`);
     assert.notEqual(Boolean(step.observe), textsOf(step).length > 0, `${step.name} either writes or looks`);
   }
+});
+
+test("the scheduled jobs that steps look at are called so by Hilla", () => {
+  const jobs = new Set(STEPS.flatMap(({ job = [] }) => job));
+  assert.deepEqual([...jobs].toSorted(), [`${ROUTINE_JOB_PREFIX}weekly-review`, STOCK_MONITOR_JOB, WEEKLY_PLAN_PROPOSE_JOB]);
 });
 
 test("every step comes at a time when a person would write", () => {

@@ -3,7 +3,7 @@
  * and Telegram code, the real agent prompts and helpers, and its own scheduler and state. What differs from the Hilla in
  * daily use is all in `forTwin` and `twinSettings`.
  */
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
@@ -138,6 +138,17 @@ export const openclaw = (p, args, options) => runInTwin(p, join(p.home, ".opencl
  */
 export function installJobs(p) {
   for (const [name, ...args] of [["routines-cron", "install"], ["weekly-plan", "install"], ["contracts", "watch-install"], ["stocks", "monitor-install"], ["decisions", "check-install"]]) helper(p, name, args, { timeout: 110_000 });
+}
+
+/** Starts one of them now and waits until it is over. The stand-ins have to answer it meanwhile, so nothing here may block. */
+export async function runJob(p, name) {
+  const ask = async (args, timeout = 60_000) => {
+    const { stdout } = await promisify(execFile)(...inside(p, join(p.home, ".openclaw/bin/openclaw"), ["cron", ...args]), { cwd: p.twin, env: { ...twinEnv(p), ...ofOpenClaw(p) }, timeout, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    return stdout;
+  };
+  const job = JSON.parse(await ask(["list", "--all", "--json"])).jobs.find((one) => one.name === name);
+  if (!job) throw new Error(`The twin has no job called ${name}.`);
+  await ask(["run", job.id, "--wait", "--wait-timeout", "10m"], 11 * 60_000);
 }
 
 /** Until when its sign-ins last without being renewed, the longest of them. 0 without any */

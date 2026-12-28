@@ -35,7 +35,7 @@ npm run eval -- chat
 npm run eval -- run instruct-dentist
 ```
 
-`run` does whole scenarios without the days between their steps. That is for trying something out: steps that need a day to pass or a scheduled job are left out, and the results are kept apart as `trial-1` and so on.
+`run` does whole scenarios without the days between their steps. That is for trying something out. A scheduled job is started instead of waited for, steps that need a day to pass are left out, and the results are kept apart as `trial-1` and so on.
 
 ## The 14 days
 
@@ -115,7 +115,7 @@ While a baseline runs, nothing in Hilla is changed because of it. A finding that
 A scheduled Claude task does this in `~/robins-hilla/private/suite`, the copy that the programme runs from. It changes nothing in Hilla, in the twin or in the repository.
 
 1. **See whether it runs**: `status` and `programme`. If it doesn't run or isn't healthy: `down`, wait five minutes, `up`. `now` says why nothing happens at the moment; the night, a step that is going on and a used-up allowance are no faults. Look into every entry in `troubles`.
-2. **Judge** what is open from the days before, six at a time: `unjudged`, then `judge`.
+2. **Judge** what is open from the days before, a dozen at a time: `unjudged --limit 12 > FILE`, read it from there, then `judge`.
 3. **Report** on each day that is over and has no report yet: `report --day N`. After day 7 also `--interim` and after day 14 `--final`, each with a summary of at most a page (`--words FILE`): what works, what doesn't and why, what to repair first, and what it cost.
 4. **Tell the owner** only what can't wait: a failure that is `critical`, something of the user's that got into the twin, something of the twin's that got out, or a programme that can't go on without them. The rest is in the reports.
 5. After the final report the task switches itself off.
