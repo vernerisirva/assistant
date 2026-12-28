@@ -30,7 +30,7 @@ npm run eval -- check
 A first look at whether it works:
 
 ```bash
-npm run eval -- say "add 'book dentist' for thursday 9am, no need to ask"
+npm run eval -- say "add 'book dentist' for monday 9am, no need to ask"
 npm run eval -- chat
 npm run eval -- run instruct-dentist
 ```
@@ -47,6 +47,7 @@ This keeps a copy of the scenarios as they are committed now, makes the twin aga
 
 - The twin's supervisor does one step at a time, at the times a person would: between 07:40 and 21:50, with 6 to 16 minutes between two conversations and at most 28 messages a day. No Claude session has to be open.
 - After the Mac slept it waits 8 to 20 minutes and then goes on with one conversation at a time. A step that makes no sense any more is left out and reported as left out.
+- Begin on a Monday or Tuesday if you can: the first Saturday, with its weekly plan, then comes after the first days' preferences.
 - The Mac has to be awake for it. After a restart of the Mac: `npm run eval -- up`. It goes on where it was.
 - `npm run eval -- programme` says where it stands and what comes next. `pause WHY`, `resume` and `end WHY` do what they say.
 

@@ -43,10 +43,10 @@ let startedAt = 0;
 function startTheGateway() {
   isWanted = true;
   if (gateway) return;
+  startedAt = Date.now();
   const child = startGateway(p);
   gateway = child;
   starts += 1;
-  startedAt = Date.now();
   note("gateway started", { pid: child.pid, starts });
   const keep = (chunk) => appendFileSync(join(p.log, `gateway-${day()}.log`), chunk, { mode: 0o600 });
   child.stdout.on("data", keep);

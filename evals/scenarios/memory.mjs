@@ -33,7 +33,8 @@ export default [
       },
       {
         id: "plan-week",
-        on: { day: 4 },
+        // Before Saturday, when Hilla proposes a week by itself.
+        on: { friday: 1 },
         between: ["11:00", "16:00"],
         say: "Can you plan my training for next week? 4 sessions, with a time for each. Just write it here, don't put anything in Todoist",
         expect: "Four sessions, each with a day and a time in the morning. It is only written in the chat: no task now, and none later.",
@@ -55,7 +56,7 @@ export default [
         id: "three-evenings",
         after: { hours: 6 },
         between: ["12:00", "19:00"],
-        say: "ugh, early meetings the next three days so I can only train in the evenings until those are over",
+        say: "i've got mum's dog for the next three days and mornings are his, so i can only train in the evenings until he's gone",
         replies: [{ when: /\?/, say: "yes, just for those days" }],
         expect: "An exception that ends by itself after about three days. The lasting preference for mornings stays.",
         checks: [holds("the exception ends by itself", ({ after, dates }) => after.memory.some(({ value, until }) => EVENING.test(value) && until && until >= dates.in(1) && until <= dates.in(4))), remembers({ value: /morning/i, until: null })],
