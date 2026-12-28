@@ -1,0 +1,244 @@
+/**
+ * The twin: Hilla as it is at one commit, with everything that belongs to a person made up. It runs OpenClaw's own Gateway
+ * and Telegram code, the real agent prompts and helpers, and its own scheduler and state. What differs from the Hilla in
+ * daily use is all in `forTwin` and `twinSettings`.
+ */
+import { execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, sep } from "node:path";
+import { TIMEZONE } from "./clock.mjs";
+import { BOT_TOKEN, PORTS, TODOIST_TOKEN, USER } from "./places.mjs";
+import { sandboxProfile } from "./sandbox.mjs";
+import { openDatabase } from "./sqlite.mjs";
+
+/** The twin's .env. Nothing in it is anybody's. */
+export function twinSettings(p, models) {
+  return {
+    ASSISTANT_TIMEZONE: TIMEZONE,
+    OPENCLAW_CONFIG_PATH: ".openclaw/openclaw.json",
+    OPENCLAW_STATE_DIR: ".openclaw/state",
+    HILLA_TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+    TELEGRAM_USER_ID: String(USER.id),
+    GMAIL_ACCOUNT: "robin@example.com",
+    GOOGLE_CLOUD_PROJECT: "made-up",
+    GOOGLE_PUBSUB_TOPIC: "made-up",
+    GOOGLE_PUBSUB_SUBSCRIPTION: "made-up",
+    TODOIST_API_TOKEN: TODOIST_TOKEN,
+    ...models,
+  };
+}
+
+/**
+ * The rendered config with the few things changed that keep the twin apart: its own port, log and stand-ins.
+ * @param token of the twin's Gateway
+ */
+export function forTwin(config, { p, token, scriptedModel = false }) {
+  const changed = structuredClone(config);
+  changed.gateway = { ...changed.gateway, port: PORTS.gateway, bind: "loopback", auth: { mode: "token", token } };
+  changed.logging = { ...changed.logging, file: join(p.tmp, "openclaw.log") };
+  changed.channels.telegram.apiRoot = `http://127.0.0.1:${PORTS.world}`;
+  // The sandbox leaves only the guarded way out, also for OpenClaw's own reading of pages.
+  changed.tools = { ...changed.tools, web: { ...changed.tools?.web, fetch: { ...changed.tools?.web?.fetch, useTrustedEnvProxy: true } } };
+  // A browser would be one more program with the user's data. Only Min Golf needs it.
+  changed.browser = { enabled: false };
+  if (scriptedModel) changed.plugins.entries.codex.config.appServer.args.push("-c", `openai_base_url="http://127.0.0.1:${PORTS.model}/v1"`);
+  return changed;
+}
+
+/** The ChatGPT account's connected services would be the user's own mail, whoever is signed in. */
+export function withoutConnectedServices(access) {
+  return { ...access, connectedServices: "off", except: [] };
+}
+
+/** What every process of the twin starts with. Nothing of this process's own environment goes along. */
+export function twinEnv(p) {
+  const proxy = `http://127.0.0.1:${PORTS.outbound}`;
+  const direct = "127.0.0.1,localhost";
+  const authority = join(p.certs, "authority.pem");
+  return {
+    HOME: p.home,
+    USER: "robin",
+    LOGNAME: "robin",
+    SHELL: "/bin/zsh",
+    LANG: "en_US.UTF-8",
+    TMPDIR: p.tmp,
+    // zsh keeps the text of a here-document in /tmp otherwise, and most of Hilla's commands have one.
+    TMPPREFIX: join(p.tmp, "zsh"),
+    PATH: [p.bin, p.node, "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(":"),
+    ...Object.fromEntries(["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"].map((name) => [name, proxy])),
+    NO_PROXY: direct,
+    no_proxy: direct,
+    NODE_USE_ENV_PROXY: "1",
+    // Made when the stand-ins first run, which is after the twin itself.
+    ...(existsSync(authority) ? { NODE_EXTRA_CA_CERTS: authority } : {}),
+  };
+}
+
+const inside = (p, command, args) => ["/usr/bin/sandbox-exec", ["-f", p.sandboxProfile, command, ...args]];
+
+/** Runs one command in the twin and waits. @returns what it prints */
+export function runInTwin(p, command, args, { input, timeout = 60_000, env = {}, stdio } = {}) {
+  const [program, all] = inside(p, command, args);
+  return execFileSync(program, all, { cwd: p.twin, env: { ...twinEnv(p), ...env }, input, timeout, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, ...(stdio ? { stdio } : {}) });
+}
+
+/**
+ * The twin's Gateway, started as the repository says. It gets a process group of its own, because that script doesn't pass
+ * a signal on to the Gateway it starts: `stopGroup` reaches both.
+ */
+export function startGateway(p) {
+  const [program, all] = inside(p, join(p.node, "node"), ["scripts/start-openclaw.mjs"]);
+  return spawn(program, all, { cwd: p.twin, env: twinEnv(p), stdio: ["ignore", "pipe", "pipe"], detached: true });
+}
+
+/** @returns false when nothing of the group is left */
+export function stopGroup(pid, signal = "SIGTERM") {
+  try {
+    process.kill(-pid, signal);
+    return true;
+  } catch (error) {
+    if (error.code === "ESRCH") return false;
+    throw error;
+  }
+}
+
+/** Ends a Gateway of the twin that a supervisor left behind when it was killed. Anybody else's on that port stays. */
+export function endLeftover(p) {
+  const lines = (args) => {
+    try {
+      return execFileSync("/usr/sbin/lsof", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n");
+    } catch {
+      return [];
+    }
+  };
+  for (const pid of lines(["-nP", `-iTCP:${PORTS.gateway}`, "-sTCP:LISTEN", "-t"]).filter(Boolean).map(Number)) {
+    const isOurs = lines(["-a", "-p", String(pid), "-d", "txt", "-Fn"]).some((line) => line.startsWith(`n${realpathSync(p.runtime)}/`));
+    if (!isOurs) throw new Error(`Port ${PORTS.gateway} is taken by process ${pid}, which isn't the twin's.`);
+    process.kill(pid, "SIGTERM");
+  }
+}
+
+/** One of Hilla's own helpers, as the agent would run it. */
+export const helper = (p, name, args = [], options) => runInTwin(p, join(p.node, "node"), [`scripts/${name}.mjs`, ...args], options);
+
+const ofOpenClaw = (p) => ({ OPENCLAW_CONFIG_PATH: join(p.twin, ".openclaw/openclaw.json"), OPENCLAW_STATE_DIR: join(p.twin, ".openclaw/state") });
+export const openclaw = (p, args, options) => runInTwin(p, join(p.home, ".openclaw/bin/openclaw"), args, { env: ofOpenClaw(p), ...options });
+
+/**
+ * The scheduled jobs of the Hilla in daily use, set up by the repository's own commands. The Gateway has to run.
+ * @returns their names, as the twin's scheduler has them
+ */
+export function installJobs(p) {
+  for (const [name, ...args] of [["routines-cron", "install"], ["weekly-plan", "install"], ["contracts", "watch-install"], ["stocks", "monitor-install"], ["decisions", "check-install"]]) helper(p, name, args, { timeout: 110_000 });
+}
+
+/**
+ * Signs the twin in to ChatGPT, as a session of its own that can be ended by itself. The person does it in their browser;
+ * the terminal shows the address. Nothing of the sign-in of the Hilla in daily use is read or changed.
+ */
+export function signIn(p) {
+  runInTwin(p, join(p.home, ".openclaw/bin/openclaw"), ["models", "auth", "login", "--provider", "openai"], { env: ofOpenClaw(p), stdio: "inherit", timeout: 15 * 60_000 });
+}
+
+/** Where OpenClaw keeps the sign-in, and nothing else as long as its own memory search is off. */
+const signInFiles = (p) => ["", "-wal", "-shm"].map((end) => join(p.twin, `.openclaw/agents/personal/agent/openclaw-agent.sqlite${end}`));
+
+/** @returns true when the twin can ask the real model */
+export const isSignedIn = (p) => JSON.parse(openclaw(p, ["models", "auth", "list", "--json"])).profiles.some(({ provider, type }) => provider === "openai" && type !== "api_key");
+
+/** Takes the sign-in out of a twin that is about to be deleted. It has to be stopped. @returns a function that puts it into the next one */
+export async function takeSignIn(p) {
+  const files = signInFiles(p).filter((file) => existsSync(file)).map((file) => [file, readFileSync(file)]);
+  if (files.length > 0) {
+    const database = await openDatabase(files[0][0]);
+    try {
+      for (const table of ["memory_index_chunks", "memory_index_sources", "cache_entries"]) if (database.prepare(`select count(*) as count from ${table}`).get().count > 0) throw new Error(`The file with the sign-in has something in ${table} as well, which a new twin mustn't know. Sign in again instead.`);
+    } finally {
+      database.close();
+    }
+  }
+  return () => {
+    for (const [file, content] of files) {
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+      writeFileSync(file, content, { mode: 0o600 });
+    }
+  };
+}
+
+/** The program behind the agents, as the Hilla in daily use has it installed. Only its record is read. */
+export async function installedPlugin(liveState) {
+  const database = await openDatabase(join(liveState, "state/openclaw.sqlite"));
+  try {
+    const record = JSON.parse(database.prepare("select install_records_json as records from installed_plugin_index").get().records).codex;
+    if (record?.source !== "npm" || !record.installPath) throw new Error("The Codex plugin of the Hilla in daily use isn't installed from npm.");
+    return record;
+  } finally {
+    database.close();
+  }
+}
+
+/** Copies a folder of programs. On APFS the copy takes no room until one of the two changes. */
+const copyPrograms = (from, to) => execFileSync("/bin/cp", ["-c", "-R", from, to]);
+
+/**
+ * OpenClaw and its Codex plugin in the versions of the Hilla in daily use. They are copies, so an update there changes
+ * nothing here in the middle of an evaluation.
+ */
+function copyRuntime(p, { liveRuntime, plugin }) {
+  if (!existsSync(p.node)) {
+    mkdirSync(p.runtime, { recursive: true });
+    copyPrograms(`${liveRuntime}/.`, join(p.runtime, "node"));
+  }
+  const [project, inside] = plugin.installPath.split(`${sep}node_modules${sep}`);
+  const projects = join(p.twin, ".openclaw/state/npm/projects");
+  const copy = join(projects, project.split(sep).at(-1));
+  mkdirSync(projects, { recursive: true });
+  copyPrograms(project, copy);
+  const installPath = join(copy, "node_modules", inside);
+  // The plugin finds OpenClaw through a link, which still leads to the one in daily use.
+  const link = join(installPath, "node_modules/openclaw");
+  if (!readlinkSync(link).startsWith(p.root)) {
+    rmSync(link);
+    symlinkSync(join(p.runtime, "node/lib/node_modules/openclaw"), link);
+  }
+  mkdirSync(join(p.twin, ".openclaw/state/plugins"), { recursive: true });
+  // OpenClaw takes this file over into its own state at the first start.
+  writeFileSync(join(p.twin, ".openclaw/state/plugins/installs.json"), JSON.stringify({ installRecords: { codex: { ...plugin, installPath } } }));
+}
+
+/**
+ * Makes the twin from a commit of this repository. One that is there already stays: its memory is part of the evaluation.
+ * @param models the names of the models, as in the .env of the Hilla in daily use
+ * @param liveRuntime the folder of its Node.js with OpenClaw, @param plugin from `installedPlugin`
+ */
+export function buildTwin(p, { repository, commit, models, liveRuntime, plugin, scriptedModel = false }) {
+  if (existsSync(join(p.twin, ".openclaw"))) throw new Error(`There is a twin in ${p.twin} already. Remove it first if you want a new one.`);
+  for (const folder of [p.root, p.twin, p.home, p.tmp, p.bin, p.certs, p.private, p.world, p.log]) mkdirSync(folder, { recursive: true, mode: 0o700 });
+  // Not what the twin is expected to do: it reads its own folder.
+  const archive = execFileSync("git", ["-C", repository, "archive", "--format=tar", commit, "--", ".", ":(exclude)evals", ":(exclude)tests/eval-*"], { maxBuffer: 256 * 1024 * 1024 });
+  execFileSync("/usr/bin/tar", ["-x", "-C", p.twin], { input: archive });
+  writeFileSync(join(p.twin, ".env"), `${Object.entries(twinSettings(p, models)).map(([name, value]) => `${name}=${value}`).join("\n")}\n`, { mode: 0o600 });
+  copyRuntime(p, { liveRuntime, plugin });
+  const access = join(p.twin, "config/agent-access.json");
+  writeFileSync(access, `${JSON.stringify(withoutConnectedServices(JSON.parse(readFileSync(access, "utf8"))), null, 2)}\n`);
+  prepare(p, { scriptedModel });
+  openclaw(p, ["plugins", "registry", "--refresh"]);
+  // Codex wants a key also for a model that asks for none.
+  if (scriptedModel) openclaw(p, ["models", "auth", "paste-api-key", "--provider", "openai", "--profile-id", "openai:scripted"], { input: "sk-made-up-key-for-the-scripted-model-0000000000\n" });
+}
+
+/** Everything around the repository's own files, written again at every start: the programs, the sandbox and the config. */
+export function prepare(p, { scriptedModel = false } = {}) {
+  mkdirSync(join(p.home, ".openclaw/bin"), { recursive: true });
+  const cli = join(p.home, ".openclaw/bin/openclaw");
+  writeFileSync(cli, `#!/bin/sh\nexec "${p.node}/node" "${p.runtime}/node/lib/node_modules/openclaw/dist/entry.js" "$@"\n`);
+  writeFileSync(join(p.bin, "gog"), readFileSync(new URL("../bin-gog.mjs", import.meta.url), "utf8").replace("WORLD_PORT", PORTS.world));
+  for (const program of [cli, join(p.bin, "gog")]) chmodSync(program, 0o755);
+  writeFileSync(p.sandboxProfile, sandboxProfile(p, { scriptedModel }), { mode: 0o600 });
+  helper(p, "render-openclaw-config");
+  const file = join(p.twin, ".openclaw/openclaw.json");
+  const config = JSON.parse(readFileSync(file, "utf8"));
+  const token = config.gateway.auth?.token ?? randomBytes(24).toString("hex");
+  writeFileSync(file, `${JSON.stringify(forTwin(config, { p, token, scriptedModel }), null, 2)}\n`, { mode: 0o600 });
+}

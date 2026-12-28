@@ -1,0 +1,44 @@
+/**
+ * A model that says what it is told to, for trying everything around the model: Telegram, the Gateway, Codex, the helpers
+ * and their state. It speaks the part of OpenAI's Responses API that Codex uses. No conversation is judged with it.
+ *
+ * A step is `{ run: "command" }`, which Codex carries out, or `{ say: "text" }`, which sends a message and ends the turn. As
+ * with the real model, only OpenClaw's `message` tool reaches the chat, and what a turn ends with stays unseen.
+ */
+import { createServer } from "node:http";
+import { readRequest } from "./requests.mjs";
+
+export function createScriptedModel() {
+  const steps = [];
+  const requests = [];
+  let count = 0;
+
+  const server = createServer(async (request, response) => {
+    const path = request.url.split("?")[0];
+    if (request.method === "GET" && path.endsWith("/models")) return json(response, { object: "list", data: [], models: [] });
+    if (request.method !== "POST" || !path.endsWith("/responses")) return json(response, { error: { message: `No such address: ${path}` } }, 404);
+    const body = await readRequest(request);
+    requests.push(body);
+    const step = steps.shift() ?? { end: "NO_REPLY" };
+    const id = `resp_${++count}`;
+    const code = step.run ? `text(JSON.stringify(await tools.exec_command(${JSON.stringify({ cmd: step.run, yield_time_ms: 30_000 })})));` : `text(JSON.stringify(await tools.message(${JSON.stringify({ action: "send", message: step.say })})));`;
+    const item = step.end
+      ? { type: "message", id: `msg_${count}`, role: "assistant", status: "completed", content: [{ type: "output_text", text: step.end, annotations: [] }] }
+      : { type: "custom_tool_call", id: `ctc_${count}`, call_id: `call_${count}`, name: "exec", input: code, status: "completed" };
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    const send = (type, data) => response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
+    send("response.created", { response: { id, object: "response", status: "in_progress", output: [] } });
+    if (step.waitMs) await new Promise((resolve) => setTimeout(resolve, step.waitMs));
+    send("response.output_item.added", { output_index: 0, item: { ...item, ...(item.type === "message" ? { content: [] } : {}) } });
+    if (step.end) send("response.output_text.delta", { item_id: item.id, output_index: 0, content_index: 0, delta: step.end });
+    send("response.output_item.done", { output_index: 0, item });
+    send("response.completed", { response: { id, object: "response", status: "completed", output: [item], usage: { input_tokens: 1, input_tokens_details: { cached_tokens: 0 }, output_tokens: 1, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 2 } } });
+    response.end();
+  });
+
+  return { server, requests, /** What comes next. */ script: (...more) => steps.push(...more.flatMap((step) => (step.say ? [step, { end: "NO_REPLY" }] : [step]))) };
+}
+
+function json(response, value, status = 200) {
+  response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
+}
