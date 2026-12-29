@@ -33,7 +33,7 @@ test("the twin has the models in daily use, or another main one", () => {
   assert.deepEqual(modelsFrom(env), { PRIMARY_MODEL: "openai/gpt-5.6-sol", HEALTH_MODEL: "openai/gpt-5.6-sol", ROUTINE_MODEL: "openai/gpt-5.6-luna" });
   assert.deepEqual(modelsFrom(env, "openai/gpt-6.1"), { PRIMARY_MODEL: "openai/gpt-6.1", HEALTH_MODEL: "openai/gpt-6.1", ROUTINE_MODEL: "openai/gpt-5.6-luna" });
   assert.deepEqual(modelsFrom("PRIMARY_MODEL=openai/a\nADMIN_MODEL=openai/a\nROUTINE_MODEL=openai/a\n", "openai/b"), { PRIMARY_MODEL: "openai/b", ADMIN_MODEL: "openai/b", ROUTINE_MODEL: "openai/a" }, "the jobs keep theirs");
-  for (const name of [true, "", "gpt-6.1", "openai/gpt 6", "openai/a\nTODOIST_API_TOKEN=b"]) assert.throws(() => modelsFrom(env, name), /isn't the name of a model/, String(name));
+  for (const name of [true, "", "gpt-6.1", "openai/gpt 6", "openai/a\nTODOIST_API_TOKEN=b", "openrouter/meta-llama/llama:free"]) assert.throws(() => modelsFrom(env, name), /isn't the name of a model that a ChatGPT sign-in gives/, String(name));
   assert.throws(() => modelsFrom("ROUTINE_MODEL=openai/b\n"), /doesn't name a main model/);
 });
 

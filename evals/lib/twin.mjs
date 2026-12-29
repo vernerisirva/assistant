@@ -21,7 +21,8 @@ import { openDatabase } from "./sqlite.mjs";
 export function modelsFrom(env, main) {
   const models = Object.fromEntries([...env.matchAll(/^([A-Z]+_MODEL)=(\S+)/gm)].map(([, name, value]) => [name, value]));
   if (!models.PRIMARY_MODEL) throw new Error("The .env of the Hilla in daily use doesn't name a main model.");
-  if (main !== undefined && !/^[\w-]+\/[\w.-]+$/.test(main)) throw new Error(`${main} isn't the name of a model, such as openai/gpt-5.6-luna.`);
+  // The sign-in is ChatGPT's, and nothing else is let out: a model from anywhere else couldn't answer.
+  if (main !== undefined && !/^openai\/[\w.-]+$/.test(main)) throw new Error(`${main} isn't the name of a model that a ChatGPT sign-in gives, such as openai/gpt-5.6-luna.`);
   return Object.fromEntries(Object.entries(models).map(([name, value]) => [name, main && name !== "ROUTINE_MODEL" && value === models.PRIMARY_MODEL ? main : value]));
 }
 
