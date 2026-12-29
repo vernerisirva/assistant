@@ -37,20 +37,21 @@ export const repaired = (url, source) => neededIn(url, source).reduce((text, { l
 
 /** How Node is told to load this. Node splits `NODE_OPTIONS` at spaces, and a file URL has none. */
 export const repairOption = (projectRoot) => `--import=${pathToFileURL(resolve(projectRoot, "scripts/lib/openclaw-repairs.mjs")).href}`;
+const REPAIR_OPTION = / ?--import=file:\/\/\S*\/openclaw-repairs\.mjs(?= |$)/;
 
 /**
  * How it stands, for the health check.
  * @param command the OpenClaw command that starts the Gateway
- * @param wrapper the script the Mac starts it with (launchd.mjs), or null where it doesn't
+ * @param isLoaded whether the Gateway starts with this
  */
-export function describeRepairs({ command, wrapper }) {
+export function describeRepairs({ command, isLoaded }) {
   const dist = distOf(command);
   const needed = readdirSync(dist).flatMap((name) => {
     const path = `/openclaw/dist/${name}`;
     return REPAIRS.some(({ file }) => file.test(path)) ? neededIn(path, readFileSync(join(dist, name), "utf8")) : [];
   });
   if (needed.length === 0) return { ok: true, detail: "it steps in with nothing to correct in this OpenClaw, so scripts/lib/openclaw-repairs.mjs can go" };
-  if (wrapper !== null && !wrapper.includes("openclaw-repairs.mjs")) return { ok: false, detail: "it can't step in: the Gateway starts without scripts/lib/openclaw-repairs.mjs. Run npm run install:launchd" };
+  if (!isLoaded) return { ok: false, detail: "it can't step in: the Gateway starts without scripts/lib/openclaw-repairs.mjs. Run npm run install:launchd" };
   return { ok: true, detail: `it steps in, with ${needed.length === 1 ? "one correction" : `${needed.length} corrections`} to this OpenClaw when the Gateway starts` };
 }
 
@@ -60,10 +61,10 @@ function distOf(command) {
   return named && existsSync(named) ? named : join(dirname(realpathSync(command)), "dist");
 }
 
-/** Corrects what this process loads of OpenClaw. The programs it starts are none of its business and never see the option. */
+/** Corrects what this process loads of OpenClaw. The programs it starts are none of its business: they get the other options, as they were. */
 function start() {
-  const options = process.env.NODE_OPTIONS.split(" ").filter((option) => option && !option.endsWith(import.meta.url));
-  if (options.length > 0) process.env.NODE_OPTIONS = options.join(" ");
+  const others = process.env.NODE_OPTIONS.replace(REPAIR_OPTION, "");
+  if (others.trim()) process.env.NODE_OPTIONS = others;
   else delete process.env.NODE_OPTIONS;
   registerHooks({
     load(url, context, nextLoad) {
@@ -76,7 +77,7 @@ function start() {
   });
 }
 
-if (process.env.NODE_OPTIONS?.includes(import.meta.url)) {
+if (REPAIR_OPTION.test(process.env.NODE_OPTIONS ?? "")) {
   try {
     start();
   } catch {

@@ -20,7 +20,7 @@ import { loadCommandPolicy } from "./lib/command-policy.mjs";
 import { projectPath, readJson, safeGeneratedPath } from "./lib/config.mjs";
 import { mergedEnv, requiredEnvReport, REQUIRED_ENV_KEYS } from "./lib/env.mjs";
 import { lookAround, sizeText } from "./lib/housekeeping.mjs";
-import { GATEWAY_WRAPPER_PATH } from "./lib/launchd.mjs";
+import { GATEWAY_WRAPPER_PATH, wrapperCorrectsOpenClaw } from "./lib/launchd.mjs";
 import { createGatewayCron } from "./lib/live-cron.mjs";
 import { describeRepairs } from "./lib/openclaw-repairs.mjs";
 import { takesOwnTurns } from "./lib/own-turns.mjs";
@@ -50,7 +50,9 @@ try {
 let spareCheck;
 try {
   const wrapper = join(homedir(), GATEWAY_WRAPPER_PATH);
-  const { ok, detail } = describeRepairs({ command: resolveOpenClawRuntime({ env }).command, wrapper: existsSync(wrapper) ? readFileSync(wrapper, "utf8") : null });
+  // Where the Mac doesn't start the Gateway, npm run start:openclaw does, and that always loads them.
+  const isLoaded = !existsSync(wrapper) || wrapperCorrectsOpenClaw(readFileSync(wrapper, "utf8"));
+  const { ok, detail } = describeRepairs({ command: resolveOpenClawRuntime({ env }).command, isLoaded });
   spareCheck = ["spare-model", ok, detail];
 } catch (error) {
   spareCheck = ["spare-model", false, error.message];

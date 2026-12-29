@@ -3,10 +3,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { join } from "node:path";
+import { buildGatewayWrapperScript, wrapperCorrectsOpenClaw } from "../scripts/lib/launchd.mjs";
 import { REPAIRS, describeRepairs, repairOption, repaired } from "../scripts/lib/openclaw-repairs.mjs";
 
 const [WITHDRAWN, OVERLOADED] = REPAIRS;
@@ -22,30 +22,33 @@ function withOpenClaw({ usage = USAGE, policy = POLICY }, run) {
   writeFileSync(join(dist, "usage-state-Ab-1.js"), usage);
   writeFileSync(join(dist, "embedded-agent-Cd_2.js"), policy);
   writeFileSync(join(dist, "package.json"), '{"type":"module"}');
-  const command = join(root, "openclaw");
-  writeFileSync(command, `#!/bin/sh\nexec node "${dist}/entry.js" "$@"\n`);
-  try {
-    return run({ dist, command });
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-}
-
-/** What a program sees of it, started with these options. */
-function inside(dist, options) {
-  const script = `
-    const { isModelScopedCooldownReason: isForOneModel } = await import(${JSON.stringify(pathToFileURL(join(dist, "usage-state-Ab-1.js")).href)});
-    const { resolveAuthProfileFailureReason: heldAgainst } = await import(${JSON.stringify(pathToFileURL(join(dist, "embedded-agent-Cd_2.js")).href)});
+  // What a program sees of it, and what the programs that it starts would get.
+  writeFileSync(join(dist, "entry.js"), `
+    import { isModelScopedCooldownReason as isForOneModel } from "./usage-state-Ab-1.js";
+    import { resolveAuthProfileFailureReason as heldAgainst } from "./embedded-agent-Cd_2.js";
     const of = (values, ask) => Object.fromEntries(values.map((value) => [value, ask(value)]));
     console.log(JSON.stringify({
       forOneModel: of(["rate_limit", "timeout", "model_not_found", "auth", "billing"], isForOneModel),
       held: of(["overloaded", "rate_limit", "model_not_found", "auth"], (failoverReason) => heldAgainst({ failoverReason })),
       scheduled: heldAgainst({ failoverReason: "rate_limit", transientRateLimit: true, policy: "local_transient" }),
       options: process.env.NODE_OPTIONS ?? null,
-    }));`;
-  const lines = execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env: { ...process.env, NODE_OPTIONS: options } }).trim().split("\n");
+    }));`);
+  const command = join(root, "openclaw");
+  writeFileSync(command, `#!/bin/sh\nexec "${process.execPath}" "${dist}/entry.js" "$@"\n`);
+  chmodSync(command, 0o755);
+  try {
+    return run({ root, dist, command });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+/** What it says when it is started like this. */
+function started(program, args, env) {
+  const lines = execFileSync(program, args, { encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: "/nowhere", ...env } }).trim().split("\n");
   return { ...JSON.parse(lines.at(-1)), said: lines.slice(0, -1) };
 }
+const inside = (dist, options) => started(process.execPath, [join(dist, "entry.js")], { NODE_OPTIONS: options });
 
 describe("the spare model and OpenClaw", () => {
   it("nothing else is held back for a model that is overloaded or gone, and all else stays as it was", () => {
@@ -62,10 +65,34 @@ describe("the spare model and OpenClaw", () => {
     });
   });
 
-  it("what the Gateway starts doesn't load it as well, and keeps the other options", () => {
-    withOpenClaw({}, ({ dist }) => {
+  it("what the Gateway starts doesn't load it as well, and gets the other options as they were", () => {
+    withOpenClaw({}, ({ root, dist }) => {
       assert.equal(inside(dist, repairOption(".")).options, null);
       assert.equal(inside(dist, `--no-warnings ${repairOption(".")} --stack-trace-limit=5`).options, "--no-warnings --stack-trace-limit=5");
+      const quoted = `--require "${join(root, "two  spaces.cjs")}"`;
+      writeFileSync(join(root, "two  spaces.cjs"), "");
+      assert.equal(inside(dist, `${quoted} ${repairOption(".")}`).options, quoted);
+    });
+  });
+
+  it("the Mac's start script brings it into the Gateway and into no other command", () => {
+    withOpenClaw({}, ({ root, command }) => {
+      const project = join(root, "the project");
+      const file = join(project, "scripts/lib/openclaw-repairs.mjs");
+      cpSync("scripts/lib/openclaw-repairs.mjs", file);
+      const script = buildGatewayWrapperScript({ projectRoot: project, openclawCommand: command });
+      writeFileSync(join(root, "start"), script);
+      const gateway = started("/bin/sh", [join(root, "start"), "gateway", "--port", "18789"]);
+      assert.deepEqual([gateway.forOneModel.model_not_found, gateway.held.overloaded, gateway.options, gateway.said.length], [true, null, null, 2]);
+      assert.deepEqual(started("/bin/sh", [join(root, "start"), "models"]).said, []);
+
+      // Told by the lines that do it, not by a word in the script.
+      assert.equal(wrapperCorrectsOpenClaw(script), true);
+      assert.equal(wrapperCorrectsOpenClaw(script.replace(/^ {2}export NODE_OPTIONS.*$/m, "  : openclaw-repairs.mjs")), false);
+      assert.equal(wrapperCorrectsOpenClaw(script.replaceAll("the%20project", "another%20project")), false);
+      rmSync(file);
+      assert.equal(wrapperCorrectsOpenClaw(script), false);
+      assert.deepEqual(started("/bin/sh", [join(root, "start"), "gateway"]).said, [], "and the Gateway starts without it");
     });
   });
 
@@ -81,12 +108,10 @@ describe("the spare model and OpenClaw", () => {
 
   it("the health check says when it is missing and when it can go", () => {
     withOpenClaw({}, ({ command }) => {
-      assert.deepEqual(describeRepairs({ command, wrapper: "exec openclaw" }), { ok: false, detail: "it can't step in: the Gateway starts without scripts/lib/openclaw-repairs.mjs. Run npm run install:launchd" });
-      const corrected = { ok: true, detail: "it steps in, with 2 corrections to this OpenClaw when the Gateway starts" };
-      assert.deepEqual(describeRepairs({ command, wrapper: `export NODE_OPTIONS='${repairOption("/somewhere")}'` }), corrected);
-      assert.deepEqual(describeRepairs({ command, wrapper: null }), corrected, "started by hand");
+      assert.deepEqual(describeRepairs({ command, isLoaded: false }), { ok: false, detail: "it can't step in: the Gateway starts without scripts/lib/openclaw-repairs.mjs. Run npm run install:launchd" });
+      assert.deepEqual(describeRepairs({ command, isLoaded: true }), { ok: true, detail: "it steps in, with 2 corrections to this OpenClaw when the Gateway starts" });
     });
-    withOpenClaw({ usage: "", policy: "" }, ({ command }) => assert.match(describeRepairs({ command, wrapper: null }).detail, /can go$/));
+    withOpenClaw({ usage: "", policy: "" }, ({ command }) => assert.match(describeRepairs({ command, isLoaded: true }).detail, /can go$/));
   });
 
   const managed = join(homedir(), ".openclaw/tools/node/lib/node_modules/openclaw");
