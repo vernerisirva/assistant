@@ -64,7 +64,7 @@ export function buildGatewayWrapperScript({ projectRoot, openclawCommand }) {
   ].join("\n");
 }
 
-/** Two faults of this OpenClaw, corrected while the Gateway starts (openclaw-repairs.mjs). Another branch may not have the file. */
+/** Faults of this OpenClaw, corrected while the Gateway starts (openclaw-repairs.mjs). Another branch may not have the file. */
 const correctionLines = (projectRoot) => [
   'if [ "${1:-}" = gateway ] && [ -f "$project_dir/scripts/lib/openclaw-repairs.mjs" ]; then',
   `  export NODE_OPTIONS="\${NODE_OPTIONS:+$NODE_OPTIONS }"${shellQuote(repairOption(projectRoot))}`,
