@@ -14,6 +14,17 @@ export default {
   "{0} a quarter": ["{0} i kvartalet", "{0} neljännesvuodessa"],
   "{0} a year": ["{0} om året", "{0} vuodessa"],
 
+  // What electricity costs, by the parts of its price.
+  "the market price": ["marknadspriset", "markkinahinta"],
+  "a fixed price": ["fast pris", "kiinteä hinta"],
+  "not known: {0}": ["inte känt: {0}", "ei tiedossa: {0}"],
+  "the price per kWh": ["priset per kWh", "hinta kWh:lta"],
+  "what the supplier adds per kWh": ["elbolagets påslag per kWh", "myyjän marginaali kWh:lta"],
+  "the monthly fee": ["månadsavgiften", "kuukausimaksu"],
+  "{0} at {1} kWh": ["{0} vid {1} kWh", "{0}, kun kulutus on {1} kWh"],
+  "without VAT": ["utan moms", "ilman arvonlisäveroa"],
+  "{0} with VAT": ["{0} med moms", "{0} arvonlisäveroineen"],
+
   "last day to cancel": ["sista dag att säga upp", "viimeinen irtisanomispäivä"],
   "last day to give notice": ["sista dag för uppsägning", "irtisanomisilmoituksen viimeinen päivä"],
   "discount ends": ["rabatten upphör", "alennus päättyy"],
@@ -23,6 +34,7 @@ export default {
   ends: ["upphör", "päättyy"],
   "renews or ends": ["förnyas eller upphör", "uusiutuu tai päättyy"],
   "{0}, not checked against the terms": ["{0}, inte kontrollerad mot villkoren", "{0}, ei tarkistettu ehdoista"],
+  "{0}, which has passed.": ["{0}, som redan har passerat.", "{0}, joka on jo mennyt."],
   "notice period unknown, so the real deadline may be earlier": [
     "uppsägningstiden är okänd, så den verkliga tidsgränsen kan vara tidigare",
     "irtisanomisaika ei ole tiedossa, joten todellinen määräpäivä voi olla aiemmin",
@@ -141,10 +153,14 @@ export default {
   "the price after the discount ends isn't known": ["priset efter rabatten är inte känt", "alennuksen jälkeinen hinta ei ole tiedossa"],
   "the price after your price guarantee ends isn't known": ["priset efter prisgarantin är inte känt", "hintatakuun jälkeinen hinta ei ole tiedossa"],
   "your yearly use in kWh isn't known": ["din årsförbrukning i kWh är inte känd", "vuosikulutuksesi (kWh) ei ole tiedossa"],
-  "your current prices aren't all known": ["alla dina nuvarande priser är inte kända", "kaikki nykyiset hintasi eivät ole tiedossa"],
+  "your own price per kWh isn't known": ["ditt eget pris per kWh är inte känt", "oma kWh-hintasi ei ole tiedossa"],
+  "what your supplier adds to the market price isn't known": ["ditt elbolags påslag på marknadspriset är inte känt", "sähkönmyyjäsi marginaali ei ole tiedossa"],
+  "your own monthly fee isn't known": ["din egen månadsavgift är inte känd", "oma kuukausimaksusi ei ole tiedossa"],
   "your current price isn't known": ["ditt nuvarande pris är inte känt", "nykyinen hintasi ei ole tiedossa"],
   "{0} not confirmed": ["inte bekräftat: {0}", "ei vahvistettu: {0}"],
   "your own {0} isn't saved, so I can't compare it": ["{0}: ditt nuvarande värde är inte sparat, så jag kan inte jämföra", "{0}: nykyistä tietoasi ei ole tallennettu, joten en voi verrata"],
+  "price per kWh": ["pris per kWh", "kWh-hinta"],
+  "monthly fee": ["månadsavgift", "kuukausimaksu"],
   deductible: ["självrisk", "omavastuu"],
   cover: ["skydd", "vakuutusturva"],
   speed: ["hastighet", "nopeus"],
@@ -163,8 +179,6 @@ export default {
   "the market price hour by hour, yours is a monthly average": ["marknadspriset timme för timme, ditt är ett månadsmedel", "markkinahinta tunneittain, sinulla on kuukausikeskiarvo"],
   "a monthly average of the market price, yours goes hour by hour": ["ett månadsmedel av marknadspriset, ditt går timme för timme", "markkinahinnan kuukausikeskiarvo, sinulla hinta vaihtuu tunneittain"],
   "for price area {0}, not your {1}": ["för elområde {0}, inte ditt ({1})", "hinta-alueelle {0}, sinun alueesi on {1}"],
-  "whether your current prices include VAT isn't known": ["om dina nuvarande priser är med moms är inte känt", "ei tiedossa, sisältävätkö nykyiset hintasi arvonlisäveron"],
-  "prices on a different VAT basis": ["det ena priset är med moms, det andra utan", "toinen hinta sisältää arvonlisäveron, toinen ei"],
   "doesn't mention {0}, which you have now": ["nämner inte {0}, som du har nu", "ei mainitse: {0} (sinulla on nyt)"],
   "less cover or service than now": ["sämre skydd eller innehåll än nu", "suppeampi turva tai palvelu kuin nyt"],
   "cover or service not confirmed": ["skydd eller innehåll inte bekräftat", "turvaa tai palvelua ei ole vahvistettu"],
@@ -174,6 +188,7 @@ export default {
   "start and other one-time fees not stated": ["startavgift och andra engångsavgifter anges inte", "aloitusmaksua ja muita kertamaksuja ei ilmoiteta"],
   "invoice and other regular fees not stated": ["faktureringsavgift och andra löpande avgifter anges inte", "laskutusmaksua ja muita toistuvia maksuja ei ilmoiteta"],
   "fees not stated": ["avgifter anges inte", "maksuja ei ilmoiteta"],
+  "other fees not stated": ["andra avgifter anges inte", "muita maksuja ei ilmoiteta"],
 
   // What an offer costs, and how that compares.
   "your quote": ["din offert", "sinun tarjouksesi"],
@@ -194,6 +209,7 @@ export default {
   "no public price; ask for a quote": ["inget offentligt pris; be om offert", "ei julkista hintaa; pyydä tarjous"],
   "your supplier's charges": ["din elleverantörs avgifter", "sähkönmyyjäsi maksut"],
   "what you pay now": ["det du betalar nu", "nykyinen hintasi"],
+  "what you have": ["det du har", "nykyinen sopimuksesi"],
   staying: ["att stanna kvar", "nykyisen sopimuksen jatkaminen"],
   "about the same as {0}": ["ungefär lika mycket som {0}", "suunnilleen samanhintainen kuin {0}"],
   "about {0} less than {1}": ["ungefär {0} billigare än {1}", "noin {0} halvempi kuin {1}"],
@@ -214,12 +230,10 @@ export default {
 
   // The user's own side.
   "Now {0}": ["Nu {0}", "Nyt {0}"],
-  "Now a fixed price": ["Nu ett fast pris", "Nyt kiinteä hinta"],
-  "Now a market-linked price": ["Nu ett pris som följer marknaden", "Nyt markkinahintaa seuraava hinta"],
+  "from {0}: {1}": ["från {0}: {1}", "{0} alkaen: {1}"],
   "after the discount {0}": ["efter rabatten {0}", "alennuksen jälkeen {0}"],
   "after the price guarantee {0}": ["efter prisgarantin {0}", "hintatakuun jälkeen {0}"],
   "from the renewal {0}": ["från förnyelsen {0}", "uusiutumisesta alkaen {0}"],
-  "your supplier adds about {0} a year to the market price": ["din elleverantör lägger på ungefär {0} om året på marknadspriset", "sähkönmyyjäsi lisää markkinahintaan noin {0} vuodessa"],
   "assuming {0} kWh a year ({1})": ["antaget {0} kWh om året ({1})", "oletuksena {0} kWh vuodessa ({1})"],
   "at {0} kWh a year": ["vid {0} kWh om året", "kulutuksella {0} kWh vuodessa"],
   "You're bound to {0} until {1}, and what leaving earlier costs isn't known.": [
@@ -235,7 +249,12 @@ export default {
     "Min jämförelse från {0} byggde på uppgifter du har ändrat sedan dess; säg ”kolla erbjudanden igen” för en ny.",
     "Vertailuni ({0}) perustui tietoihin, joita olet sen jälkeen muuttanut; sano ”tarkista tarjoukset uudelleen”, niin teen uuden.",
   ],
-  "I can't make a responsible recommendation yet: {0}.": ["Jag kan inte ge en ansvarsfull rekommendation än: {0}.", "En voi vielä antaa vastuullista suositusta: {0}."],
+  "The comparison is incomplete, so I can't recommend anything yet: {0}.": [
+    "Jämförelsen är ofullständig, så jag kan inte rekommendera något än: {0}.",
+    "Vertailu on puutteellinen, joten en voi vielä suositella mitään: {0}.",
+  ],
+  "not everything about the offer from {0} is known ({1})": ["allt om erbjudandet från {0} är inte känt ({1})", "kaikkea yhtiön {0} tarjouksesta ei tiedetä ({1})"],
+  "what {0} offers isn't the same as what you have": ["det {0} erbjuder är inte samma sak som det du har", "yhtiön {0} tarjous on erilainen kuin nykyinen sopimuksesi"],
   "I found no alternative with a price I could compare": ["jag hittade inget alternativ med ett pris jag kunde jämföra", "en löytänyt vaihtoehtoa, jonka hintaa olisin voinut verrata"],
   "no alternative is clearly better for the same cover": ["inget alternativ är klart bättre för samma skydd", "mikään vaihtoehto ei ole selvästi parempi samalla turvalla"],
   "leaving during the binding period may cost more than it saves": ["att lämna under bindningstiden kan kosta mer än det sparar", "irtautuminen määräaikana voi maksaa enemmän kuin se säästää"],
@@ -244,6 +263,10 @@ export default {
   "ask {0} for the price it offers now, which is lower than yours.": [
     "be {0} om det pris som erbjuds nu, som är lägre än ditt.",
     "pyydä yhtiöltä {0} hintaa, jota se nyt tarjoaa; se on alempi kuin omasi.",
+  ],
+  "take the new price from {0}: it looks clearly cheaper than what you have now. Check the terms before you sign; I can't do it for you.": [
+    "ta det nya priset från {0}: det ser klart billigare ut än det du har nu. Kontrollera villkoren innan du skriver på; det kan jag inte göra åt dig.",
+    "ota yhtiön {0} uusi hinta: se näyttää selvästi halvemmalta kuin nykyinen sopimuksesi. Tarkista ehdot ennen kuin allekirjoitat; en voi tehdä sitä puolestasi.",
   ],
   "ask {0} to extend your discount or lower the new price before you decide.": [
     "be {0} förlänga din rabatt eller sänka det nya priset innan du bestämmer dig.",
@@ -268,6 +291,10 @@ export default {
     "överväg att byta till {0}: det ser klart billigare ut för samma tjänst. Kontrollera villkoren innan du skriver på; jag kan inte byta åt dig.",
     "harkitse vaihtamista: {0} näyttää selvästi halvemmalta samasta palvelusta. Tarkista ehdot ennen kuin allekirjoitat; en voi vaihtaa puolestasi.",
   ],
+  "consider switching to {0}, unless {1} offers you less than about {2} a year from {3}. The comparison is incomplete: {4}. Check the terms before you sign; I can't switch for you.": [
+    "överväg att byta till {0}, om inte {1} erbjuder dig mindre än ungefär {2} om året från {3}. Jämförelsen är ofullständig: {4}. Kontrollera villkoren innan du skriver på; jag kan inte byta åt dig.",
+    "harkitse vaihtamista: {0} on halvempi, ellei {1} tarjoa {3} alkaen hintaa, joka on alle {2} vuodessa. Vertailu on puutteellinen: {4}. Tarkista ehdot ennen kuin allekirjoitat; en voi vaihtaa puolestasi.",
+  ],
 
   // The frame of a comparison.
   "{0}: better offers?": ["{0}: finns det bättre erbjudanden?", "{0}: onko parempia tarjouksia?"],
@@ -289,6 +316,10 @@ export default {
   "Grid fees and energy tax are paid to your grid operator whichever supplier you pick, so they're left out.": [
     "Elnätsavgift och energiskatt betalar du till ditt elnätsbolag vilket elhandelsbolag du än väljer, så de är inte med.",
     "Sähkönsiirto ja sähkövero maksetaan verkkoyhtiölle, valitsitpa minkä myyjän tahansa, joten ne eivät ole mukana.",
+  ],
+  "I've taken the prices to include VAT; tell me if one of them doesn't.": [
+    "Jag har räknat med att priserna är med moms; säg till om något inte är det.",
+    "Oletin, että hinnat sisältävät arvonlisäveron; kerro, jos jokin niistä ei sisällä.",
   ],
   "Limits: {0}.": ["Begränsningar: {0}.", "Rajoitukset: {0}."],
   "Also checked: {0}": ["Även kontrollerat: {0}", "Tarkistettu myös: {0}"],

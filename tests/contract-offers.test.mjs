@@ -133,7 +133,7 @@ describe("contract offers: insurance", () => {
     const comparison = ok(compare(car, [quote], { origin: "chat" }));
     assert.equal(comparison.recommendation.kind, "consider_switching");
     const reply = formatOfferReply(car, comparison, { today: TODAY });
-    assert.match(reply, /Provider A: about 5 000 SEK over 12 months \(your quote\)\. About 1 300 SEK less than staying\. from you/);
+    assert.match(reply, /Provider A: about 5 000 SEK over 12 months \(your quote\)\. About 1 300 SEK less than staying\.\n/);
     assert.match(reply, /consider switching to Provider A: it looks clearly cheaper for the same cover\. Check the terms before you sign; I can't switch for you\./);
     // The scheduled research can never carry a quote: only the user can get one.
     assert.equal(compare(car, [quote], { origin: "watch" }).ok, false);
@@ -157,7 +157,7 @@ describe("contract offers: electricity", () => {
     assert.deepEqual(fixedPrice.gaps, ["a fixed price, not market-linked like yours"]);
     assert.equal(comparison.recommendation.kind, "consider_switching");
     const reply = text(electricity, comparison);
-    assert.match(reply, /Now a market-linked price; your supplier adds about 1 209 SEK a year to the market price; at 9000 kWh a year\./);
+    assert.match(reply, /^Now the market price \+ 6,9 öre\/kWh \+ 49 SEK a month \(1 209 SEK a year on top of the market price\); at 9 000 kWh a year\./);
     assert.match(reply, /- Grön El: 609 SEK a year on top of the market price \(markup 2,9 öre\/kWh, 29 SEK a month\) \(published price\)\. About 600 SEK less than your supplier's charges\./);
     assert.match(reply, /- Fast Kraft: about 8 523 SEK a year \(89,5 öre\/kWh fixed, 39 SEK a month\) \(published price\)\. A fixed price, not market-linked like yours; 12-month binding period\./);
     assert.match(reply, /Grid fees and energy tax are paid to your grid operator whichever supplier you pick, so they're left out\./);
@@ -176,18 +176,22 @@ describe("contract offers: electricity", () => {
     const none = ok(compare(unknownUse, [spot()], { deadline: atBindingEnd }));
     assert.equal(none.current.amount, null);
     assert.equal(none.recommendation.kind, "insufficient_information");
-    assert.match(text(unknownUse, none), /I can't make a responsible recommendation yet: your yearly use in kWh isn't known\./);
+    assert.match(text(unknownUse, none), /The comparison is incomplete, so I can't recommend anything yet: your yearly use in kWh isn't known\./);
     const assumed = ok(compare(unknownUse, [spot()], { deadline: atBindingEnd, extra: { consumption: { kwh: 12_000, source: "assumption", basis: "a typical house without electric heating" } } }));
     assert.equal(assumed.current.amount, Math.round(6.9 * 120 + 49 * 12));
-    assert.match(text(unknownUse, assumed), /assuming 12000 kWh a year \(a typical house without electric heating\)/);
+    assert.match(text(unknownUse, assumed), /assuming 12 000 kWh a year \(a typical house without electric heating\)/);
+    const saved = ok(compare(electricity, [spot()], { deadline: atBindingEnd, extra: { consumption: { kwh: 20_000, source: "assumption", basis: "a typical house" } } }));
+    assert.deepEqual(saved.consumption, { kwh: 9000, source: "register", basis: null }, "what the user told comes before an assumption");
+    assert.equal(ok(compare(electricity, [spot()], { deadline: atBindingEnd, extra: { consumption: { kwh: 8000, source: "user" } } })).kwh, 8000, "and what they say now before both");
     assert.match(compare(unknownUse, [spot()], { extra: { consumption: { kwh: 12_000, source: "assumption" } } }).problems.join(), /consumption\.basis: say what the assumed yearly use is based on/);
   });
 
-  it("refuses a grid agreement, mixed VAT bases and a single price for an electricity offer", () => {
+  it("refuses a grid agreement, a single price and a page's price without its parts", () => {
     assert.match(compare({ ...electricity, terms: { ...electricity.terms, agreement: "grid" } }, []).problems.join(), /grid agreement \(elnät\), which can't be moved to another company/);
-    assert.match(compare(electricity, [spot(), fixed({ terms: { priceModel: "fixed", fixedPriceOrePerKwh: 70, monthlyFeeSek: 39, pricesIncludeVat: false } })]).problems.join(), /give every electricity price on the same VAT basis/);
     assert.match(compare(electricity, [spot({ price: sek(500, "month") })]).problems.join(), /electricity offers are priced by their terms/);
     assert.match(compare(electricity, [spot({ terms: { priceModel: "spot", monthlyFeeSek: 29, pricesIncludeVat: true } })]).problems.join(), /terms\.markupOrePerKwh: is required/);
+    assert.match(compare(electricity, [spot({ terms: { priceModel: "spot", markupOrePerKwh: 2.9, monthlyFeeSek: 29 } })]).problems.join(), /terms\.pricesIncludeVat: say whether the prices include VAT/);
+    assert.match(compare(electricity, [fixed({ id: "A", terms: { priceModel: "fixed", fixedPriceOrePerKwh: 0.79, monthlyFeeSek: 29, pricesIncludeVat: true } })]).problems.join(), /terms\.fixedPriceOrePerKwh: is in hundredths/);
   });
 
   it("knows nothing about the price after a price guarantee unless the user gave it", () => {
@@ -195,6 +199,146 @@ describe("contract offers: electricity", () => {
     delete guarantee.terms.markupOrePerKwh;
     const comparison = ok(compare(guarantee, [fixed({ id: "A" })], { deadline: { kind: "price_guarantee_end", date: "2027-01-15", deadline: true, provisional: false, basis: null } }));
     assert.deepEqual(comparison.recommendation, { kind: "insufficient_information", offer: null, reason: "the price after your price guarantee ends isn't known" });
+    assert.equal(comparison.current.openFrom, "2027-01-15");
+    const told = { ...guarantee, nextTerms: { priceGuaranteeEndDate: { fixedPriceOrePerKwh: 120 } } };
+    const known = ok(compare(told, [fixed({ id: "A" })], { deadline: { kind: "price_guarantee_end", date: "2027-01-15", deadline: true, provisional: false, basis: null } }));
+    assert.deepEqual([known.current.amount, known.current.openFrom], [120 * 90 + 12 * 49, undefined]);
+  });
+});
+
+describe("contract offers: electricity the user was offered", () => {
+  // 94 öre and 49 kr a month, which becomes 69 kr on 12 January, for 12 000 kWh a year until 13 March.
+  const mine = Object.freeze({
+    category: "electricity",
+    provider: "Exempel El",
+    autoRenewal: "unknown",
+    discountEndDate: "2027-01-12",
+    renewalDate: "2027-03-13",
+    noticePeriod: { value: 2, unit: "months", verified: true },
+    terms: { agreement: "supply", priceModel: "fixed", fixedPriceOrePerKwh: 94, monthlyFeeSek: 49, annualConsumptionKwh: 12_000 },
+    nextTerms: { discountEndDate: { monthlyFeeSek: 69 } },
+  });
+  /** "79 öre per kWh fixed for 12 months, but 89 kr a month", as they told it. */
+  const theirs = (terms = {}, more = {}) => ({
+    id: "A",
+    provider: "Annan El",
+    evidence: "indicative",
+    terms: { priceModel: "fixed", fixedPriceOrePerKwh: 79, monthlyFeeSek: 89, ...terms },
+    binding: { months: 12 },
+    equivalence: "unknown",
+    eligibility: "unknown",
+    source: "user",
+    checkedAt: "2026-12-01T09:20:00Z",
+    ...more,
+  });
+  const inHand = (offered, contract = mine) => {
+    const comparison = ok(compare(contract, [offered], { origin: "chat", deadline: { kind: "discount_end", date: "2027-01-12", deadline: true, provisional: false, basis: null } }));
+    return { comparison, offer: comparison.offers[0], advice: comparison.recommendation, reply: text(contract, comparison) };
+  };
+
+  it("is weighed at once with what it costs in all, and never asked for again", () => {
+    const { comparison, offer, advice, reply } = inHand(theirs());
+    assert.deepEqual([comparison.current.amount, offer.cost.amount, offer.difference], [12_108, 10_548, 1560], "not 828 kr, twelve times the new fee");
+    assert.deepEqual([offer.match, offer.gaps, advice.kind, advice.offer], ["comparable", [], "consider_switching", "A"]);
+    assert.match(reply, /^Now 94 öre\/kWh \+ 49 SEK a month \(about 11 868 SEK a year\); from 12 Jan 2027: 94 öre\/kWh \+ 69 SEK a month \(about 12 108 SEK a year\); at 12 000 kWh a year\.\n/);
+    assert.match(reply, /- Annan El: about 10 548 SEK a year \(79 öre\/kWh fixed, 89 SEK a month\) \(your quote\)\. About 1 560 SEK less than what you have\. Other fees not stated; 12-month binding period\.\n/);
+    assert.doesNotMatch(reply, /request a quote|ask .* for/i);
+  });
+
+  it("is worth a switch while the price after the renewal isn't known, unless the provider then offers as little", () => {
+    const { advice, reply } = inHand(theirs());
+    assert.equal(advice.kind, "consider_switching");
+    assert.match(reply, /consider switching to Annan El, unless Exempel El offers you less than about 10 548 SEK a year from 13 Mar 2027\. The comparison is incomplete: the price after the renewal isn't known\./);
+    const known = inHand(theirs(), { ...mine, nextTerms: { ...mine.nextTerms, renewalDate: { fixedPriceOrePerKwh: 99 } } });
+    assert.deepEqual([known.comparison.current.amount, known.offer.laterDifference], [Math.round((2 * 12_108 + 10 * 12_708) / 12), 12_708 - 10_548]);
+    assert.doesNotMatch(known.reply, /incomplete|unless/);
+    const dearer = inHand(theirs({ fixedPriceOrePerKwh: 95 }));
+    assert.deepEqual([dearer.offer.difference, dearer.advice.kind, dearer.advice.reason], [-360, "insufficient_information", "the price after the renewal isn't known"], "nobody knows yet whether staying is cheaper");
+  });
+
+  it("is compared with VAT on both sides, and an assumption about that is said", () => {
+    assert.match(inHand(theirs()).reply, /I've taken the prices to include VAT; tell me if one of them doesn't\./);
+    const both = { ...mine, terms: { ...mine.terms, pricesIncludeVat: true } };
+    const stated = inHand(theirs({ pricesIncludeVat: true }), both);
+    assert.doesNotMatch(stated.reply, /VAT/);
+    const without = inHand(theirs({ pricesIncludeVat: false }), both);
+    assert.deepEqual([without.offer.cost.amount, without.offer.difference], [13_185, 12_108 - 13_185], "10 548 and a quarter of it");
+    assert.match(without.reply, /- Annan El: about 13 185 SEK a year with VAT \(79 öre\/kWh fixed, 89 SEK a month, without VAT\)/);
+    const fees = inHand(theirs({ pricesIncludeVat: false }, { intro: { amount: 0, months: 6 }, oneTimeFees: [{ label: "Start", amount: 100 }], recurringFees: [{ label: "Invoice", amount: 20, period: "month" }] }), both);
+    assert.equal(fees.offer.cost.amount, Math.round(1.25 * (9480 + 6 * 89 + 100 + 12 * 20)));
+  });
+
+  it("leaves the comparison incomplete when a part of its price or of mine is missing, and names it", () => {
+    const noFee = inHand(theirs({ monthlyFeeSek: null }));
+    assert.deepEqual([noFee.offer.cost, noFee.offer.gaps, noFee.advice.kind], [null, ["monthly fee not confirmed"], "insufficient_information"]);
+    assert.match(noFee.reply, /The comparison is incomplete, so I can't recommend anything yet: not everything about the offer from Annan El is known \(monthly fee not confirmed\); the price after the renewal isn't known\./);
+    const onlyFee = inHand(theirs({ priceModel: null, fixedPriceOrePerKwh: null }));
+    assert.deepEqual(onlyFee.offer.gaps, ["price per kWh not confirmed"]);
+    const { monthlyFeeSek, ...terms } = mine.terms;
+    const unknownFee = inHand(theirs(), { ...mine, terms, nextTerms: null, discountEndDate: null });
+    assert.equal(unknownFee.comparison.current.amount, null);
+    assert.match(unknownFee.reply, /^Now 94 öre\/kWh; not known: the monthly fee; at 12 000 kWh a year\./);
+    assert.match(unknownFee.reply, /The comparison is incomplete, so I can't recommend anything yet: your own monthly fee isn't known\./);
+  });
+
+  it("isn't taken for the same when it follows the market and mine doesn't, or is for another area", () => {
+    const market = inHand(theirs({ priceModel: "spot", fixedPriceOrePerKwh: null, markupOrePerKwh: 4, monthlyFeeSek: 39 }));
+    assert.deepEqual([market.offer.match, market.offer.difference], ["different", null]);
+    assert.match(market.reply, /- Annan El: 948 SEK a year on top of the market price .* Market-linked, not fixed like yours/);
+    assert.match(market.reply, /yet: what Annan El offers isn't the same as what you have; the price after the renewal isn't known\./);
+    const elsewhere = inHand(theirs({ priceArea: "SE1" }), { ...mine, terms: { ...mine.terms, priceArea: "SE3" } });
+    assert.deepEqual([elsewhere.offer.match, elsewhere.offer.gaps], ["different", ["for price area SE1, not your SE3"]]);
+  });
+
+  it("is to be taken, not asked for, when it is from the one I have", () => {
+    const { advice, reply } = inHand(theirs({ monthlyFeeSek: 69 }, { provider: "Exempel El" }));
+    assert.equal(advice.kind, "negotiate");
+    assert.match(reply, /My recommendation: take the new price from Exempel El: it looks clearly cheaper than what you have now\. Check the terms before you sign; I can't do it for you\./);
+  });
+
+  it("is weighed against the bill when that is all I know, but not against a monthly fee that was saved as one", () => {
+    const { annualConsumptionKwh } = mine.terms;
+    const bill = { ...mine, discountEndDate: null, nextTerms: null, terms: { agreement: "supply", annualConsumptionKwh }, currentPrice: sek(1020, "month") };
+    const { comparison, offer } = inHand(theirs(), bill);
+    assert.deepEqual([comparison.current.amount, comparison.current.certainty, offer.difference], [12_240, "stated", 1692]);
+    const wrong = inHand(theirs(), { ...mine, nextTerms: null, nextPrice: sek(69, "month") });
+    assert.equal(wrong.comparison.current.amount, 11_868, "as the parts say, and not 828");
+    assert.equal(wrong.comparison.recommendation.kind, "consider_switching");
+  });
+
+  it("ends with the last day to act on it", () => {
+    const { comparison } = inHand(theirs());
+    const last = (today, contract = mine) => formatOfferReply(contract, comparison, { today }).split("\n\n").at(-1);
+    assert.equal(last(TODAY), "Last day to give notice 13 Jan 2027 (2 months' notice).");
+    assert.equal(last("2027-01-20"), "Last day to give notice 13 Jan (2 months' notice), which has passed.");
+    assert.equal(last(TODAY, { ...mine, noticePeriod: null, autoRenewal: "yes" }), "Renews 13 Mar 2027 (notice period unknown, so the real deadline may be earlier).");
+    assert.match(last(TODAY, { ...mine, noticePeriod: null, renewalDate: null }), /^My recommendation/);
+  });
+});
+
+describe("contract offers: what else the user was offered", () => {
+  it("needs no quote for broadband: what they were offered is theirs to take, however it was sent in", () => {
+    for (const evidence of ["indicative", "personalized_quote"]) {
+      const offered = offer({ evidence, source: "user", price: sek(299, "month"), terms: { downloadMbps: 250, uploadMbps: 250 }, eligibility: "unknown", oneTimeFees: [], recurringFees: [] });
+      const comparison = ok(compare(broadband, [offered], { origin: "chat" }));
+      assert.deepEqual([comparison.offers[0].match, comparison.recommendation.kind], ["comparable", "consider_switching"], evidence);
+      const unknownFees = ok(compare(broadband, [{ ...offered, oneTimeFees: undefined, recurringFees: undefined }], { origin: "chat" }));
+      assert.equal(unknownFees.recommendation.kind, "insufficient_information", evidence);
+      assert.match(text(broadband, unknownFees), /not everything about the offer from Provider A is known \(fees not stated\)\./);
+    }
+  });
+
+  it("is still to be asked for when it's a premium they only saw, since that isn't for them", () => {
+    const seen = offer({ evidence: "indicative", source: "user", price: sek(4800), terms: { coverage: "Helförsäkring", deductible: { amount: 2000, currency: "SEK" } } });
+    const comparison = ok(compare({ ...car, nextPrice: null, discountEndDate: null, renewalDate: null }, [seen], { origin: "chat", deadline: null }));
+    assert.deepEqual([comparison.offers[0].match, comparison.recommendation.kind], ["incomplete", "request_quote"]);
+  });
+
+  it("is never asked for again when a detail is missing: the comparison is incomplete, and says why", () => {
+    const quote = offer({ evidence: "personalized_quote", source: "user", price: sek(4800), terms: { coverage: "Helförsäkring" }, eligibility: "unknown" });
+    const comparison = ok(compare({ ...car, nextPrice: null, discountEndDate: null, renewalDate: null }, [quote], { origin: "chat", deadline: null }));
+    assert.equal(comparison.recommendation.kind, "insufficient_information");
+    assert.match(text(car, comparison), /not everything about the offer from Provider A is known \(deductible not confirmed\)\./);
   });
 });
 
@@ -243,7 +387,7 @@ describe("contract offers: like for like", () => {
     assert.equal(ok(compare(flat, [offer({ price: sek(440, "month"), terms: fastLine })], { deadline: null })).recommendation.kind, "keep");
     assert.equal(ok(compare(broadband, [offer({ price: sek(540, "month"), terms: fastLine })])).recommendation.kind, "negotiate");
     assert.equal(ok(compare(broadband, [])).recommendation.kind, "negotiate");
-    assert.match(text(flat, ok(compare(flat, [], { deadline: null }))), /I found no alternatives with a price I could check\.\n\nI can't make a responsible recommendation yet: I found no alternative with a price I could compare\./);
+    assert.match(text(flat, ok(compare(flat, [], { deadline: null }))), /I found no alternatives with a price I could check\.\n\nThe comparison is incomplete, so I can't recommend anything yet: I found no alternative with a price I could compare\./);
   });
 });
 
@@ -290,7 +434,7 @@ describe("contract offers: evidence and sources", () => {
   it("is pure: no network, files or processes, and nothing that could act for the user", () => {
     const source = readFileSync("scripts/lib/contract-offers.mjs", "utf8");
     const imports = [...source.matchAll(/^import [\s\S]*? from "([^"]+)";$/gm)].map((match) => match[1]);
-    assert.deepEqual(imports.sort(), ["./contract-dates.mjs", "./contracts.mjs", "./travel-deals.mjs", "./word-forms.mjs", "./wording.mjs"]);
+    assert.deepEqual(imports.sort(), ["./contract-dates.mjs", "./contracts.mjs", "./electricity.mjs", "./travel-deals.mjs", "./word-forms.mjs", "./wording.mjs"]);
     assert.doesNotMatch(source, /\bfetch\(|child_process|node:fs|node:net|todoist|sendMessage/);
   });
 });

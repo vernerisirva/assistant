@@ -102,6 +102,11 @@ export function daysBetween(from, to) {
   return Math.round((toUtcMs(to) - toUtcMs(from)) / DAY_MS);
 }
 
+/** Whole months from one date to a later one, twelve at most. */
+export function monthsBetween(from, to) {
+  return Math.max(0, Math.min(12, Math.round(daysBetween(from, to) / (365 / 12))));
+}
+
 export function lastDayOfMonth(date) {
   const [year, month] = parts(date);
   return isoFrom(year, month, daysInMonth(year, month));

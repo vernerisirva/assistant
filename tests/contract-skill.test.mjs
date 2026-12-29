@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { CONTRACT_SKILL_PATH, parseContractsArgs } from "../scripts/contracts.mjs";
 import { EVIDENCE_LEVELS } from "../scripts/lib/contract-offers.mjs";
 import { CONTRACT_WATCH_JOB, contractWatchSettings } from "../scripts/lib/contract-watch.mjs";
-import { CONTRACT_FIELDS, TERM_FIELDS, checkContractText } from "../scripts/lib/contracts.mjs";
+import { CONTRACT_FIELDS, TERM_FIELDS, checkContractText, normalizeContractFields } from "../scripts/lib/contracts.mjs";
 import { copyAgentSkills } from "../scripts/render-openclaw-config.mjs";
 
 const skill = readFileSync(CONTRACT_SKILL_PATH, "utf8");
@@ -89,6 +89,20 @@ describe("contract-renewals SKILL.md", () => {
     }
     for (const field of CONTRACT_FIELDS) assert.ok(skill.includes(field), `the skill names ${field}`);
     for (const term of Object.keys(TERM_FIELDS)) assert.ok(skill.includes(`\`${term}\``), `the skill names the term ${term}`);
+  });
+
+  it("keeps the parts of an electricity price apart, and shows how with input the helper takes", () => {
+    assert.match(skill, /Leave both out for electricity: the helper works out what it costs from the parts of its price/);
+    assert.match(skill, /a new monthly fee changes the fee and nothing else, unless the user says the whole agreement is new/);
+    assert.match(skill, /Don't ask about VAT: the helper takes prices to include it, and says so/);
+    const shown = JSON.parse(`{${/is `("discountEndDate": .*?\}\})`/.exec(skill)[1]}}`);
+    const renewal = JSON.parse(/a new price from the renewal is `(.*?)`/.exec(skill)[1]);
+    for (const fields of [shown, { nextTerms: renewal }]) assert.deepEqual(normalizeContractFields(fields, { category: "electricity" }), { value: fields, problems: [] });
+  });
+
+  it("weighs an offer the user already has, and never has them ask for it again", () => {
+    assert.match(skill, /An offer the user already has .* needs no search: submit it at once with `"source": "user"` and what they told you/);
+    assert.match(skill, /Leave out what they didn't say; the reply names what is missing\. Never ask them to request it again\./);
   });
 
   it("promises renewal alerts only when the daily check is really running, and never watches on its own", () => {

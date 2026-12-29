@@ -55,13 +55,14 @@ import {
   describeContractName,
   describeKeyDate,
   ensurePrivateDir,
-  formatPrice,
   isLink,
   noticeBasis,
+  pricesOf,
   renewalVerb,
   resolveContract,
   resolveContractsDir,
 } from "./contracts.mjs";
+import { openPriceDays } from "./electricity.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
 import { reconcileOutbox, standingPermission, tellOfLastDay } from "./watch-messages.mjs";
 import { LANGUAGES, inLanguage, retell, t } from "./wording.mjs";
@@ -240,7 +241,7 @@ function watchStateProblem(document, contractId) {
  * notice period moves the deadline but leaves the comparison valid.
  */
 export function comparisonInputsDigest(record) {
-  const keys = ["category", "provider", "product", "currentPrice", "nextPrice", "terms"];
+  const keys = ["category", "provider", "product", "currentPrice", "nextPrice", "terms", ...(record.nextTerms ? ["nextTerms"] : [])];
   return changeDigest("comparison-inputs", { payload: Object.fromEntries(keys.map((key) => [key, record[key] ?? null])) });
 }
 
@@ -316,7 +317,7 @@ export function evaluateContract(record, state, { today, settings }) {
   }
   const event = { type: "milestone", milestone, skipped: open.slice(0, -1).map((candidate) => candidate.id), daysLeft, research };
   if (milestone.kind === "prepare") {
-    event.missing = prepareGaps(record, deadline);
+    event.missing = prepareGaps(record, deadline, { today });
     event.researchInDays = Math.max(daysLeft - settings.milestones.find((candidate) => candidate.kind === "research").daysBefore, 1);
   }
   return { cycle, deadline, event };
@@ -343,11 +344,18 @@ function renewalNoticeUnknown(record, date) {
   return contractKeyDates(record).some((entry) => entry.kind === "renewal" && entry.provisional && entry.date >= date);
 }
 
+/** Whether nobody has said what electricity costs after this deadline. */
+function isPriceOpen(record, { kind }, { today }) {
+  const field = { discount_end: "discountEndDate", price_guarantee_end: "priceGuaranteeEndDate" }[kind] ?? "renewalDate";
+  return !record.nextPrice && openPriceDays(record, today).some((day) => day.field === field);
+}
+
 /** What the prepare milestone asks for, most important first. Nothing missing: it stays silent. */
-export function prepareGaps(record, deadline) {
+export function prepareGaps(record, deadline, { today }) {
   const gaps = [];
+  const asksPrice = record.category === "electricity" ? isPriceOpen(record, deadline, { today }) : !record.nextPrice;
   if (deadline.provisional || renewalNoticeUnknown(record, deadline.date)) gaps.push(deadline.kind === "notice_deadline" ? t`whether the notice period is right (it's in the terms)` : t`the notice period for cancelling (it's in the terms or the renewal notice)`);
-  if (!record.nextPrice && ["discount_end", "price_guarantee_end", "renewal", "notice_deadline", "cancellation_deadline"].includes(deadline.kind)) {
+  if (asksPrice && ["discount_end", "price_guarantee_end", "renewal", "notice_deadline", "cancellation_deadline"].includes(deadline.kind)) {
     if (deadline.kind === "discount_end") gaps.push(t`the price after the discount, if you have it (the renewal notice usually says)`);
     else if (deadline.kind === "price_guarantee_end") gaps.push(t`the price after the price guarantee, if you have it (the renewal notice usually says)`);
     else gaps.push(t`the price after the renewal, if you have it (the renewal notice usually says)`);
@@ -413,10 +421,15 @@ function recommendationReminder(record, research, { today }) {
   if (research.inputsDigest !== comparisonInputsDigest(record)) {
     return t`My comparison from ${when} used details you've changed since; say “check offers again” for a new one.`;
   }
-  return formatRecommendation(record, research.comparison, { from: when });
+  return formatRecommendation(record, research.comparison, { today, from: when });
 }
 
-const priceLine = ({ currentPrice, nextPrice }) => (currentPrice ? (nextPrice ? t`You pay ${formatPrice(currentPrice)}, then ${formatPrice(nextPrice)}.` : t`You pay ${formatPrice(currentPrice)}.`) : null);
+/** What it costs now, and what comes next as far as that is known. */
+function priceLine(record, { today }) {
+  const { now, next } = pricesOf(record, { today });
+  if (!now) return null;
+  return next.length > 0 ? t`You pay ${now}, then ${next[0].text}.` : t`You pay ${now}.`;
+}
 
 /**
  * The next deadline as something the user has to decide, for the overview of their open decisions (decision-sources.mjs).
@@ -432,7 +445,7 @@ export function openDeadline(record, state, { today }) {
     date: deadline.date,
     daysLeft,
     restsUntil: cycle?.snoozedUntil > today ? cycle.snoozedUntil : null,
-    text: sentences(deadlineSentence(record, deadline, daysLeft, { today }), recommendationReminder(record, state?.research, { today }) ?? priceLine(record)),
+    text: sentences(deadlineSentence(record, deadline, daysLeft, { today }), recommendationReminder(record, state?.research, { today }) ?? priceLine(record, { today })),
   };
 }
 
@@ -485,7 +498,8 @@ export function renderAlert(record, { cycle, deadline, event, research, research
     else if (researchFailed || event.research === "exhausted") lines.push(t`I couldn't check current offers this time, so there's no comparison.`);
     const reminder = recommendationReminder(record, research, { today });
     if (reminder) lines.push(reminder);
-    if (record.currentPrice && !reminder) lines.push(priceLine(record));
+    const price = reminder ? null : priceLine(record, { today });
+    if (price) lines.push(price);
   }
   lines.push("", replyHint(deadline, { today }));
   return lines.join("\n");
@@ -547,6 +561,7 @@ export function researchBrief(record, state, { today, language = "en" }) {
     product: record.product,
     currentPrice: record.currentPrice,
     nextPrice: record.nextPrice,
+    nextTerms: record.nextTerms,
     autoRenewal: record.autoRenewal,
     renewalDate: record.renewalDate,
     discountEndDate: record.discountEndDate,
@@ -569,7 +584,7 @@ export function researchBrief(record, state, { today, language = "en" }) {
       "Give each price on the page's own basis: amount, currency (the contract's), period (month, quarter, year), and an introductory price as intro {amount per month, months}, with the regular price after it in price.",
       "Look for fees: oneTimeFees [{label, amount}] for start, delivery or connection, and recurringFees [{label, amount, period}] for invoices and the like. [] says the page has none. Leave a list out when you couldn't tell; it is then told to the user as not stated.",
       "terms: every term of this contract that the page states for the offer (cover level, deductible, add-ons, speeds, data, access, what is included). What is left out is told to the user as not confirmed.",
-      "Electricity: only supply (elhandel, sähkönmyynti) offers. Give terms.priceModel (spot is the price by the hour, variable a monthly average), fixedPriceOrePerKwh or markupOrePerKwh, monthlyFeeSek and pricesIncludeVat, all on the same VAT basis; no single price. A fixed price needs its priceArea. For a contract in euros the prices per kWh are in cents, the monthly fee is in euros and the price area is FI; a listed price that runs until further notice (toistaiseksi voimassa) is fixed, with that as a difference.",
+      "Electricity: only supply (elhandel, sähkönmyynti) offers. Give terms.priceModel (spot is the price by the hour, variable a monthly average), fixedPriceOrePerKwh or markupOrePerKwh, monthlyFeeSek and pricesIncludeVat (each offer as its page gives it; VAT is added where it is missing); no single price. A fixed price needs its priceArea. For a contract in euros the prices per kWh are in cents, the monthly fee is in euros and the price area is FI; a listed price that runs until further notice (toistaiseksi voimassa) is fixed, with that as a difference.",
       "equivalence says how its cover or service compares with the current contract: equivalent, better, worse or unknown. eligibility: open, new_customers_only, conditions_apply or unknown. Never assume a discount applies.",
       "checkedAt is UTC with a Z, as from date -u +%Y-%m-%dT%H:%M:%SZ. Free text holds no prices, links or instructions.",
       `The user reads limitations, differences, the names of fees and the basis of an estimate: write those in ${LANGUAGES[language]}.`,
