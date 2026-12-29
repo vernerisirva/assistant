@@ -210,7 +210,9 @@ export function currentTurn({ root, env = process.env }) {
 
 /**
  * What the user has written in the chat since a time, the oldest first, from OpenClaw's record of it. That goes on when another
- * model answers, and in a new conversation. Nothing of it is kept here, and without it a question is held to its log.
+ * model answers, and in a new conversation. They write in one chat only, so whatever has the owner's mark is from there; what a
+ * scheduled turn or a check from the terminal is told has none. Nothing of it is kept here, and without it a question is held to
+ * its log.
  */
 export function saidSince(since, stateDir) {
   const found = [];

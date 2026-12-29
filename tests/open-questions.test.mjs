@@ -521,9 +521,12 @@ describe("a second try at the same message", () => {
   });
 });
 
-/** A line of OpenClaw's record of a chat. */
-const said = (content, timestamp, { role = "user", isOwner = true } = {}) =>
-  `${JSON.stringify({ type: "message", id: "m1", parentId: null, timestamp: new Date(timestamp).toISOString(), message: { role, content, timestamp, idempotencyKey: "k", sourceChannel: "telegram", ...(role === "user" ? { __openclaw: { senderIsOwner: isOwner } } : {}) } })}\n`;
+/** A line of OpenClaw's record of a conversation. */
+const line = (content, timestamp, { role = "user", sourceChannel = "telegram", mark } = {}) =>
+  `${JSON.stringify({ type: "message", id: "m1", parentId: null, timestamp: new Date(timestamp).toISOString(), message: { role, content, timestamp, idempotencyKey: "k", sourceChannel, __openclaw: { ...mark } } })}\n`;
+const said = (content, timestamp) => line(content, timestamp, { mark: { senderIsOwner: true } });
+/** What a scheduled turn or a check from the terminal is told, in a conversation of its own. */
+const told = (content, timestamp) => line(content, timestamp, { sourceChannel: "webchat" });
 
 describe("what the user has written in the chat since a question", () => {
   it("is read from every conversation, also one that has ended, and is theirs alone", () => {
@@ -532,8 +535,9 @@ describe("what the user has written in the chat since a question", () => {
       const folder = join(stateDir, "agents/personal/sessions");
       mkdirSync(folder, { recursive: true });
       const write = (name, text) => writeFileSync(join(folder, name), text);
-      write("a.jsonl.reset.2026-10-26T09-05-00.000Z", said("before", START - 1) + said("No, keep it", START + 60_000) + said("I kept it.", START + 61_000, { role: "assistant" }));
-      write("b.jsonl", said("Summarise my mail", START + 50_000, { isOwner: false }) + said("What's the weather?", START + 30_000) + '{"type":"message","message":{"role":"user","senderIsOwner":true');
+      write("a.jsonl.reset.2026-10-26T09-05-00.000Z", said("before", START - 1) + said("No, keep it", START + 60_000) + line("I kept it.", START + 61_000, { role: "assistant" }));
+      write("b.jsonl", line("Summarise my mail", START + 50_000, { mark: { senderIsOwner: false } }) + said("What's the weather?", START + 30_000) + '{"type":"message","message":{"role":"user","senderIsOwner":true');
+      write("scheduled.jsonl", told("Don't save it. Leave the tasks as they are.", START + 55_000));
       write("b.trajectory.jsonl", said("a copy", START + 40_000));
       write("sessions.json", said("not a conversation", START + 40_000));
       write("old.jsonl", said("changed long ago", START + 40_000));
