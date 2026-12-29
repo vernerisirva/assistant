@@ -8,7 +8,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { compareContractOffers } from "../scripts/lib/contract-offers.mjs";
 import { createContractStore, normalizeContractFields, runContractAction } from "../scripts/lib/contracts.mjs";
 import { readAnswer } from "../scripts/lib/decision-words.mjs";
@@ -16,7 +15,6 @@ import { createQuestionLog } from "../scripts/lib/open-questions.mjs";
 import { normalizeCustomRecipe, resolveRecipe } from "../scripts/lib/recipes.mjs";
 import { checkConsent } from "../scripts/lib/shown-proposal.mjs";
 import { buildComparison } from "../scripts/lib/travel-deals.mjs";
-import { buildOpenClawConfig } from "../scripts/render-openclaw-config.mjs";
 
 const knownDefect = (id, shouldBe, holds) =>
   test(`${id}: ${shouldBe}`, () => {
@@ -42,7 +40,6 @@ function inTemporaryFolder(work) {
   }
 }
 
-const root = fileURLToPath(new URL("..", import.meta.url));
 const answerTo = (reply) => readAnswer(reply, { today: "2026-12-28" });
 
 for (const reply of ["let's wait three days", "vänta tre dagar", "odotetaan kolme päivää"]) {
@@ -68,12 +65,6 @@ for (const reply of ["no, keep it", "nej, behåll den", "ei, pidä se"]) {
     assert.deepEqual(answers, ["refused", "ask"]);
   });
 }
-
-knownDefect("spare-model-never-steps-in", "the agent has a second model for when the first is overloaded", () => {
-  // OpenClaw takes a model given as plain text without the fallbacks of the defaults.
-  const { agents } = buildOpenClawConfig({ HILLA_TELEGRAM_BOT_TOKEN: "made-up", TELEGRAM_USER_ID: "1", PRIMARY_MODEL: "openai/a", ROUTINE_MODEL: "openai/b" }, root);
-  assert.deepEqual(agents.list.map(({ model = agents.defaults.model }) => model.fallbacks), [["openai/b"]]);
-});
 
 knownDefect("known-price-called-unknown", "a contract with a price per kWh and a monthly fee has a price", () => {
   const terms = { priceModel: "fixed", fixedPriceOrePerKwh: 94, monthlyFeeSek: 49, annualConsumptionKwh: 12000 };

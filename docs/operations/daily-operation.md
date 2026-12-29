@@ -409,6 +409,12 @@ Hilla is one agent, `personal`. `admin`, `health` and `research` were retired in
 
 This changes nothing in the chat by itself: only `personal` answers there, and OpenClaw lets it hand nothing to another agent.
 
+### When The Main Model Is Overloaded Or Withdrawn
+
+`PRIMARY_MODEL` in `.env` answers. When it is overloaded, over its limit, doesn't respond or is no longer offered, `ROUTINE_MODEL` steps in, and the chat gets one line about it: `↪️ Model Fallback: … (selected …; …)`. OpenClaw then tries the main model again every five minutes and says when it is back. Where both name the same model there is no spare.
+
+A model that is gone for good leaves Hilla on the spare. What the account still offers this version of Codex is in `.openclaw/agents/personal/agent/codex-home/models_cache.json` (`slug`). To choose another main model, change `PRIMARY_MODEL` and run `npm run render:config`; the Gateway takes it over without a restart.
+
 ### Signing In To The Model Again
 
 When an agent's sign-in to its model has expired, its scheduled turns fail and it doesn't answer in chat. Hilla says so once in Telegram, since that needs no model. The Gateway's wrapper runs any OpenClaw command with this project's settings, so these list the agent's sign-ins and sign in again:
