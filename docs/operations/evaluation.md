@@ -139,17 +139,41 @@ A scheduled Claude task does this in `~/robins-hilla/private/suite`, the copy th
 
 ## Through the real Telegram
 
-The programme doesn't use it. The twin gets its messages through the same Bot API calls as the Hilla in daily use, so what the real one adds is Telegram's own servers and how messages look in an app. A few conversations now and then are enough for that, beside the programme and not in place of it. It isn't built yet; this is the smallest setup that keeps it apart from the owner's own Telegram.
+The programme doesn't use it. The twin gets its messages through the same Bot API calls as the Hilla in daily use, so what the real one adds is Telegram's own servers and how messages look in an app. A few conversations now and then are enough for that, beside the programme and not in place of it.
 
-**Telegram's test servers, in the browser of the Claude app.** They are separate from the real ones, with accounts, bots and chats of their own. No second phone number is needed, nothing is installed, and nobody's screen, pointer or own chats are touched. The owner does this once, in about ten minutes. It has been tried up to the phone number; the rest is as Telegram describes it:
+They go through **Telegram's test servers, in the browser of the Claude app**. These are separate from the real ones, with accounts, bots and chats of their own. No second phone number is needed, nothing is installed, and nobody's screen, pointer or own chats are touched. The twin still can't reach Telegram, and doesn't know of any of this: the stand-in passes its calls on to `https://api.telegram.org/bot<token>/test/…`, swaps the made-up numbers for those of the test account, and keeps the same record as always (`evals/lib/telegram-relay.mjs`). Only the test account is heard. What anybody else writes to the bot is dropped, and only that it was dropped is noted. Text and buttons go through, both ways. Pictures, voice messages, other files and later changes to one's own message don't.
+
+Use a second twin for it, with [a folder and ports of its own](#the-14-days), never the one a programme runs in. The commands below need the same two settings before them, `HILLA_EVAL_HOME` and `HILLA_EVAL_PORT`.
+
+### Once, By The Owner
+
+This takes about ten minutes. Anybody can sign in with [Telegram's own test numbers](https://core.telegram.org/api/auth#test-accounts), and Telegram wipes them now and then, so nothing real belongs there.
 
 1. Open `https://web.telegram.org/k/?test=1` in the browser of the Claude app. “Test DC” stands at the bottom right. If it doesn't, stop: these would be the real servers.
-2. “Log in by phone number”. Empty the field completely, also the country's code, and type `+999662` and four random digits. The code is `22222`. Call the account Robin. These are [Telegram's own test numbers](https://core.telegram.org/api/auth#test-accounts): anybody can sign in with them, and Telegram wipes them now and then, so nothing real belongs there.
-3. Write `/newbot` to @BotFather there and follow it. The token goes into a file of the second twin that neither Hilla nor the repository sees, never into a chat with Claude.
+2. “Log in by phone number”. Empty the field completely, also the country's code, and type `+999662` and four random digits. The code is `22222`. Call the account Robin.
+3. Write `/newbot` to @BotFather there and follow it. Call the bot Hilla.
+4. Run `npm run eval -- telegram-bot` in a terminal and paste the token when it asks. It isn't shown, and it stays in `private/telegram-test-bot.json` of the twin's folder, which the twin can't read. Never paste it into a chat with Claude.
 
-What has to be built for it: the stand-in for Telegram passes the twin's calls on to `https://api.telegram.org/bot<token>/test/…` and keeps the same record as now. OpenClaw has no setting for the test servers, and this way it needs none, and the token stays outside the twin. A message that nobody of the evaluation wrote isn't passed on. Before each message whoever writes checks three things: “Test DC”, the name of the bot, and that it is the bot this twin answers for. If one of them is missing, nothing is written.
+A twin whose chat has messages already needs a `reset` before that, because Telegram wouldn't know them.
 
-**Telegram Desktop** shows the same, in the app itself. It takes more, and somebody has to be there each time:
+### A Conversation By Hand
+
+Whoever writes does this, a person or Claude with the tools for its browser. Nothing here writes by itself: `say`, `run` and `start` refuse while the twin has such a bot.
+
+1. `npm run eval -- telegram-check` asks the test servers whether the token still belongs to that bot. It says whether a message may be written now, what the page has to show, and its address.
+2. Open the address. Before anything is written, all of this has to hold: the address still has `?test=1`, “Test DC” is on the page, the open chat has the bot's name, and its profile has the bot's @username. If one of them is missing, nothing is written.
+3. The first time, write only `/start` and the code that `telegram-check` gives. The twin then knows the account, and Hilla doesn't see that message. `telegram-check` says when it has worked.
+4. Write one message. `npm run eval -- chat` shows it within a few seconds. If it doesn't, stop and find out why.
+5. When `npm run eval -- status` says `"isBusy": false`, Hilla is done. Compare the page with `chat`: each message, its formatting and its buttons. One that is only on the page was sent while Telegram's answer got lost. `stand-ins-….jsonl` in the twin's `private/log` then has a `sendMessage` with status 502 for it, and that isn't a fault of Hilla's.
+6. Press buttons on the page as well. Check the page again (2.) whenever it was loaded anew or another chat was open.
+
+Claude never opens the chat with @BotFather, where the token stands, writes in no other chat, and never uses the owner's own Telegram.
+
+A `reset` keeps the bot, but the twin then knows nothing of what the app still shows. `npm run eval -- telegram-bot --off` forgets the bot, and after one more `reset` the chat is made up again.
+
+### In Telegram Desktop
+
+The app itself shows the same. It takes more, and somebody has to be there each time:
 
 - [Computer use](https://code.claude.com/docs/en/desktop#let-claude-use-your-computer) switched on in the settings of the Claude app.
 - macOS's permissions Accessibility, for clicking and typing, and Screen Recording, for seeing. macOS 27.0 to 27.2 may call the first one “Device Control and Data Access”. Both are for the Claude app as a whole, not for one app only.

@@ -26,7 +26,8 @@ const { scriptedModel = false, signIn = false } = readState(join(p.private, "set
 const day = () => new Date().toISOString().slice(0, 10);
 const note = (event, more = {}) => addLine(join(p.log, `supervisor-${day()}.jsonl`), { at: new Date().toISOString(), event, ...more });
 
-const world = createWorld({ folder: p.world, timezone: TIMEZONE, log: (entry) => addLine(join(p.log, `stand-ins-${day()}.jsonl`), { at: new Date().toISOString(), ...entry }) });
+const testBot = readState(p.testBot);
+const world = createWorld({ folder: p.world, timezone: TIMEZONE, testBot: testBot && { known: testBot, remember: (known) => writeState(p.testBot, known) }, log: (entry) => addLine(join(p.log, `stand-ins-${day()}.jsonl`), { at: new Date().toISOString(), ...entry }) });
 const outbound = createOutbound({
   standIns: world.standIns,
   certificate: certificates({ keys: p.keys, certs: p.certs, hosts: STAND_IN_HOSTS }),
@@ -75,9 +76,15 @@ const isHealthy = async () => isFetchingMessages() && fetch(`http://127.0.0.1:${
 const all = followTurns(p, { from: "start" });
 const isBusy = () => world.telegram.person.isTyping() || isAnyOpen(all.read(), { since: startedAt, now: Date.now() });
 
+/** What the scenarios write by themselves can't go through Telegram, where only somebody at the app can write. */
+const needsMadeUpChat = (carryOut) => (...args) => {
+  if (world.relay) throw new Error("This twin's chat goes through Telegram's test servers, so nothing is written there by itself. Before a programme: npm run eval -- telegram-bot --off");
+  return carryOut(...args);
+};
+
 /** What the harness may ask for. The names are those of the person's side and of the world. */
 const calls = {
-  status: async () => ({ pid: process.pid, gateway: gateway?.pid ?? null, isHealthy: await isHealthy(), isBusy: isBusy(), starts, scriptedModel }),
+  status: async () => ({ pid: process.pid, gateway: gateway?.pid ?? null, isHealthy: await isHealthy(), isBusy: isBusy(), starts, scriptedModel, testBot: testBot?.bot.username ?? null }),
   "gateway.restart": async ({ signal } = {}) => {
     await stopTheGateway({ signal });
     startTheGateway();
@@ -90,6 +97,10 @@ const calls = {
   "chat.again": (messageId) => world.telegram.person.deliverAgain(messageId),
   "chat.read": (options) => ({ messages: world.telegram.person.messages(options), isTyping: world.telegram.person.isTyping(), waiting: world.telegram.state.updates.length }),
   "chat.fail": (method, failure) => void world.telegram.failing.set(method, failure),
+  "telegram.check": () => {
+    if (!world.relay) throw new Error("This twin has no bot on Telegram's test servers. Give it one: npm run eval -- telegram-bot");
+    return world.relay.check();
+  },
   "todoist.read": () => world.todoist.state,
   "todoist.add": (...args) => world.todoist.person.add(...args),
   "todoist.complete": (id) => world.todoist.person.complete(id),
@@ -105,12 +116,12 @@ const calls = {
   "stocks.outage": (host, status) => world.stocks.outage(host, status),
   "model.script": (...steps) => model.script(...steps),
   "model.requests": () => model.requests,
-  "programme.start": (options) => runner.start(options),
+  "programme.start": needsMadeUpChat((options) => runner.start(options)),
   "programme.status": () => runner.status(),
   "programme.pause": (why) => runner.pause(why),
   "programme.resume": () => runner.pause(null),
   "programme.end": (why) => runner.end(why),
-  "programme.run": (ids, about) => runner.run(ids, about),
+  "programme.run": needsMadeUpChat((ids, about) => runner.run(ids, about)),
 };
 
 const runner = createRunner({
@@ -159,6 +170,7 @@ const listen = (server, ...where) =>
 async function stop() {
   note("stopping");
   await stopTheGateway();
+  world.relay?.close();
   world.telegram.close();
   world.stocks.close();
   for (const server of [controlServer, world.server, outbound, model?.server]) server?.close();
