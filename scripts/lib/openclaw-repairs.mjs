@@ -21,8 +21,8 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const STUCK = "⚠️ The model stopped answering";
-/** The model went silent with nothing done or said in the turn, and nothing under way. The item it always counts is the user's own message. */
-const UNTOUCHED = '(attempt.codexAppServerFailure.replayBlockedReason ?? "active_item") === "active_item" && attempt.itemLifecycle.activeCount === 0';
+/** The model went silent, and it is certain that nothing was done, said or under way. The item it always counts is the user's own message. */
+const UNTOUCHED = 'attempt.codexAppServerFailure && (attempt.codexAppServerFailure.replayBlockedReason ?? "active_item") === "active_item" && attempt.itemLifecycle?.activeCount === 0';
 
 export const REPAIRS = Object.freeze([
   {

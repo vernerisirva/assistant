@@ -46,6 +46,8 @@ const TURNS = {
   changed: { codexAppServerFailure: { replayBlockedReason: "potential_side_effect" }, itemLifecycle: { activeCount: 0 } },
   begun: { codexAppServerFailure: { replayBlockedReason: "assistant_output" }, itemLifecycle: { activeCount: 0 } },
   answered: { codexAppServerFailure: { replayBlockedReason: "potential_side_effect" }, itemLifecycle: { activeCount: 0 }, didSendViaMessagingTool: true },
+  uncounted: { codexAppServerFailure: { replayBlockedReason: "active_item" } },
+  unexplained: { itemLifecycle: { activeCount: 0 } },
 };
 
 /** An OpenClaw of these files, in a folder with a space in its name. */
@@ -120,7 +122,7 @@ describe("the spare model and OpenClaw", () => {
         // Read only when the spare fails as well.
         assert.match(silent[name].said, /^⚠️ The model stopped answering before I had done anything\. Please send your message again\.$/);
       }
-      for (const name of ["underWay", "looked", "changed", "begun"]) {
+      for (const name of ["underWay", "looked", "changed", "begun", "uncounted", "unexplained"]) {
         assert.equal(silent[name].asksTheSpare, false, name);
         assert.match(silent[name].said, /^⚠️ The model stopped answering, so I got stuck halfway\. Something may be done already: /);
       }
