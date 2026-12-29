@@ -4,12 +4,7 @@
  * file where it belongs. The names are those in the evaluation's reports.
  */
 import assert, { AssertionError } from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
-import { compareContractOffers } from "../scripts/lib/contract-offers.mjs";
-import { createContractStore, normalizeContractFields, runContractAction } from "../scripts/lib/contracts.mjs";
 import { readAnswer } from "../scripts/lib/decision-words.mjs";
 import { normalizeCustomRecipe, resolveRecipe } from "../scripts/lib/recipes.mjs";
 import { buildComparison } from "../scripts/lib/travel-deals.mjs";
@@ -29,15 +24,6 @@ const orStop = (isRight, result) => {
   if (!isRight) throw new Error(JSON.stringify(result));
 };
 
-function inTemporaryFolder(work) {
-  const folder = mkdtempSync(join(tmpdir(), "hilla-defects-"));
-  try {
-    return work(folder);
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
-  }
-}
-
 const answerTo = (reply) => readAnswer(reply, { today: "2026-12-28" });
 
 for (const reply of ["let's wait three days", "vänta tre dagar", "odotetaan kolme päivää"]) {
@@ -47,41 +33,6 @@ for (const reply of ["let's wait three days", "vänta tre dagar", "odotetaan kol
 for (const reply of ["I'm skipping it", "jag skippar den", "nej, jag tar inte det", "en ota sitä"]) {
   knownDefect("a-no-stays-to-be-done", `“${reply}” ends it`, () => assert.equal(answerTo(reply).answer, "dismiss"));
 }
-
-knownDefect("known-price-called-unknown", "a contract with a price per kWh and a monthly fee has a price", () => {
-  const terms = { priceModel: "fixed", fixedPriceOrePerKwh: 94, monthlyFeeSek: 49, annualConsumptionKwh: 12000 };
-  const contract = { category: "electricity", provider: "Norrfiktiv El", terms, renewalDate: "2027-03-13", source: { type: "user_message" }, monitor: true };
-  const preview = inTemporaryFolder((stateDir) => runContractAction("add", contract, { store: createContractStore({ stateDir }), today: "2026-12-28" }));
-  orStop(preview.status === "preview", preview);
-  assert.doesNotMatch(preview.telegramText, /price unknown/);
-});
-
-/** Norrfiktiv's electricity, 94 öre per kWh and 49 kr a month until 12 January, beside the offer Robin got from Solfiktiv. */
-function comparedWithTheOffer({ terms = {}, ...prices }) {
-  const electricity = { agreement: "supply", priceModel: "fixed", fixedPriceOrePerKwh: 94, monthlyFeeSek: 49, annualConsumptionKwh: 12000, ...terms };
-  const { value, problems } = normalizeContractFields({ category: "electricity", provider: "Norrfiktiv El", terms: electricity, discountEndDate: "2027-01-12", renewalDate: "2027-03-13", ...prices }, { complete: true });
-  orStop(problems.length === 0, problems);
-  const checkedAt = "2026-12-28T08:30:00Z";
-  const known = { evidence: "personalized_quote", oneTimeFees: [], recurringFees: [], equivalence: "equivalent", eligibility: "open", source: "user", checkedAt };
-  const offer = { id: "A", provider: "Solfiktiv El", terms: { priceModel: "fixed", fixedPriceOrePerKwh: 79, monthlyFeeSek: 89, pricesIncludeVat: true }, ...known };
-  const contract = { ...value, status: "active", monitoring: { enabled: true, until: null }, history: [] };
-  const result = compareContractOffers({ contract, research: { checkedAt, offers: [offer] }, now: new Date("2026-12-28T09:00:00Z") });
-  orStop(result.comparison, result);
-  return result.comparison;
-}
-const aMonth = (amount) => ({ amount, currency: "SEK", period: "month" });
-
-knownDefect("monthly-fee-saved-as-the-whole-price", "a new monthly fee isn't what electricity costs altogether", () => {
-  // "The fee is 69 kr after that" makes 12 108 kr a year, and not 828.
-  assert.notEqual(comparedWithTheOffer({ terms: { pricesIncludeVat: true }, nextPrice: aMonth(69) }).current.amount, 828);
-});
-
-knownDefect("asks-for-the-offer-they-gave", "whoever has an offer in hand isn't told to ask for one", () => {
-  // Whether Norrfiktiv's price has VAT in it isn't known here, as in the conversation.
-  const { offers, recommendation } = comparedWithTheOffer({ currentPrice: aMonth(989), nextPrice: aMonth(1009) });
-  orStop(offers[0].difference === 1560, offers);
-  assert.notEqual(recommendation.kind, "request_quote");
-});
 
 knownDefect("recipe-steps-lose-their-ingredients", "a step says what goes in, and not only how much", () => {
   const ingredients = [

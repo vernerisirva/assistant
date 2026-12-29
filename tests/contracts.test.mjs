@@ -197,8 +197,8 @@ describe("contract register: saving", () => {
     try {
       const partial = { category: "electricity", provider: "Example Energi", terms: { priceModel: "spot" } };
       const preview = run("add", partial);
-      assert.deepEqual(preview.questions.map((question) => question.field), ["renewalDate", "terms.agreement", "terms.annualConsumptionKwh"]);
-      assert.match(preview.telegramText, /Price: variable price/);
+      assert.deepEqual(preview.questions.map((question) => question.field), ["renewalDate", "terms.price", "terms.agreement", "terms.annualConsumptionKwh"]);
+      assert.match(preview.telegramText, /Price: the market price; not known: what the supplier adds per kWh, the monthly fee\n/);
       assert.match(preview.telegramText, /Renewal watch: off/);
       assert.equal(approve("add", partial).status, "saved");
       const [record] = store.listWithIssues().records;
@@ -393,7 +393,7 @@ describe("contract register: finding and changing one contract", () => {
     try {
       const change = { target: "my car insurance", changes: { noticePeriod: { value: 1, unit: "months", verified: true }, autoRenewal: "yes" }, reason: "The terms say one month" };
       const preview = run("update", change);
-      assert.match(preview.telegramText, /^Change to save for Car insurance \(If\):\n- Renews automatically: unknown → yes\n- Notice period: unknown → 1 month\n\nSave this\?/);
+      assert.match(preview.telegramText, /^Change to save for Car insurance \(If\):\n- Renews automatically: unknown → yes\n- Notice period: unknown → 1 month\n\nLast day to give notice 1 Feb 2027 \(1 month's notice\)\.\n\nSave this\?/);
       const saved = approve("update", change);
       assert.equal(saved.status, "saved");
       assert.match(saved.telegramText, /Next: last day to give notice 1 Feb 2027 \(1 month's notice\)\./);
@@ -419,7 +419,7 @@ describe("contract register: finding and changing one contract", () => {
     try {
       approve("add", { category: "electricity", provider: "Example Energi", terms: { agreement: "supply", priceModel: "fixed", monthlyFeeSek: 39 } });
       const change = { target: "the electricity", changes: { terms: { annualConsumptionKwh: 9000 } }, reason: "I use about 9000 kWh a year" };
-      assert.match(run("update", change).telegramText, /- Terms: Agreement supply \(elhandel\), Price model fixed, Monthly fee 39 SEK → Agreement supply \(elhandel\), Price model fixed, Monthly fee 39 SEK, Yearly use 9000 kWh/);
+      assert.match(run("update", change).telegramText, /^Change to save for Electricity \(Example Energi\):\n- Yearly use: unknown → 9 000 kWh\n\nPrice: /, "what changes, and not every term it has");
       const saved = approve("update", change);
       assert.deepEqual(store.read(saved.contract.id).terms, { agreement: "supply", priceModel: "fixed", monthlyFeeSek: 39, annualConsumptionKwh: 9000 });
       approve("update", { id: saved.contract.id, changes: { terms: { monthlyFeeSek: null } } });
@@ -743,6 +743,198 @@ describe("contracts CLI", () => {
       assert.ok(existsSync(CONTRACT_SKILL_PATH));
     } finally {
       rmSync(stateDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("contract register: electricity by the parts of its price", () => {
+  const terms = Object.freeze({ agreement: "supply", priceModel: "fixed", fixedPriceOrePerKwh: 94, monthlyFeeSek: 49, annualConsumptionKwh: 12_000 });
+  const electricity = Object.freeze({ category: "electricity", provider: "Exempel El", terms, renewalDate: "2027-03-13", source: { type: "user_message" } });
+  const month = (amount) => ({ amount, currency: "SEK", period: "month" });
+  /** A register with that contract, or another one, on a day of its own. */
+  function register(fields = electricity) {
+    const { store, run, approve, cleanup } = withRegister();
+    const id = approve("add", fields).contract.id;
+    const on = (today) => ({ today, now: new Date(`${today}T09:00:00Z`) });
+    return {
+      cleanup,
+      record: () => store.read(id),
+      preview: (changes, today = TODAY) => run("update", { id, changes }, on(today)),
+      update: (changes, today = TODAY) => approve("update", { id, changes }, "Yes", on(today)),
+      renew: (input, today = TODAY) => approve("renew", { id, ...input }, "Yes", on(today)),
+      refusedRenewal: (input) => run("renew", { id, ...input }).problems?.join(),
+      list: (today) => formatContractList(store.listWithIssues().records, [], { today }),
+    };
+  }
+
+  it("says what it costs from its parts, and never that the price is unknown", () => {
+    const { run, cleanup } = withRegister();
+    try {
+      const preview = run("add", electricity);
+      assert.match(preview.telegramText, /\nPrice: 94 öre\/kWh \+ 49 SEK a month \(about 11 868 SEK a year at 12 000 kWh\)\n/);
+      assert.doesNotMatch(preview.telegramText, /unknown|Fixed price:|Monthly fee:/, "each part is said once");
+      assert.deepEqual(preview.questions.map(({ field }) => field), ["noticePeriod", "autoRenewal"]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("changes the monthly fee and nothing else when that is what's new", () => {
+    const { record, preview, update, cleanup } = register();
+    try {
+      // "The fee is discounted until 12 January, and 69 kr after that": 12 108 kr a year, and not 12 × 69 = 828.
+      const change = { discountEndDate: "2027-01-12", nextTerms: { discountEndDate: { monthlyFeeSek: 69 } } };
+      const { telegramText } = preview(change);
+      assert.match(telegramText, /- Discount ends: unknown → 12 Jan 2027\n- From 12 Jan 2027: unknown → monthly fee 69 SEK\n/);
+      assert.match(telegramText, /\nPrice: 94 öre\/kWh \+ 49 SEK a month \(about 11 868 SEK a year at 12 000 kWh\)\nThen, from 12 Jan 2027: 94 öre\/kWh \+ 69 SEK a month \(about 12 108 SEK a year\)\n/);
+      assert.doesNotMatch(telegramText, /828|588/);
+      update(change);
+      assert.deepEqual([record().terms, record().nextTerms, record().currentPrice, record().nextPrice], [terms, { discountEndDate: { monthlyFeeSek: 69 } }, null, null]);
+
+      const now = preview({ terms: { monthlyFeeSek: 59 } }).telegramText;
+      assert.match(now, /:\n- Monthly fee: 49 SEK → 59 SEK\n\nPrice: 94 öre\/kWh \+ 59 SEK a month \(about 11 988 SEK a year at 12 000 kWh\)\nThen, from 12 Jan 2027: 94 öre\/kWh \+ 69 SEK a month/);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("refuses a monthly fee as the price of the whole, and says where it goes", () => {
+    const { preview, cleanup } = register();
+    try {
+      const problems = (changes) => preview(changes).problems?.join();
+      assert.match(problems({ discountEndDate: "2027-01-12", nextPrice: month(69) }), /nextPrice: give only the part that changes, in nextTerms, such as \{"discountEndDate": \{"monthlyFeeSek": 69\}\} for a new monthly fee; the rest stays as it is/);
+      assert.match(problems({ currentPrice: month(69) }), /currentPrice: leave it out; what electricity costs is worked out/);
+      const { run, cleanup: away } = withRegister();
+      try {
+        const add = (more) => run("add", { ...electricity, ...more }).problems?.join();
+        assert.match(add({ terms: { annualConsumptionKwh: 12_000 }, currentPrice: month(49) }), /currentPrice: is too little to be what electricity costs altogether; a monthly fee is terms\.monthlyFeeSek/);
+        assert.match(add({ terms: { annualConsumptionKwh: 12_000 }, currentPrice: month(1020), nextPrice: month(69) }), /nextPrice: give only the part that changes, in nextTerms/);
+        assert.equal(add({ terms: { annualConsumptionKwh: 12_000 }, currentPrice: month(1020), nextPrice: month(1100) }), undefined, "whoever only knows their bill can say that");
+      } finally {
+        away();
+      }
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("goes over to the later price on its day by itself, and the next change builds on that", () => {
+    const { record, update, list, cleanup } = register({ ...electricity, discountEndDate: "2027-01-12", nextTerms: { discountEndDate: { monthlyFeeSek: 69 } } });
+    try {
+      assert.match(list("2027-01-11"), /94 öre\/kWh \+ 49 SEK a month \(about 11 868 SEK a year at 12 000 kWh\)/);
+      assert.match(list("2027-01-12"), /94 öre\/kWh \+ 69 SEK a month \(about 12 108 SEK a year at 12 000 kWh\)/);
+      update({ nextTerms: { renewalDate: { fixedPriceOrePerKwh: 99 } } }, "2027-02-01");
+      assert.deepEqual([record().terms.monthlyFeeSek, record().nextTerms], [69, { renewalDate: { fixedPriceOrePerKwh: 99 } }]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("takes the later price along when its date moves, and drops it when the user does", () => {
+    const { record, update, preview, cleanup } = register({ ...electricity, discountEndDate: "2027-01-12", nextTerms: { discountEndDate: { monthlyFeeSek: 69 } } });
+    try {
+      update({ discountEndDate: "2027-02-12" });
+      assert.deepEqual(record().nextTerms, { discountEndDate: { monthlyFeeSek: 69 } });
+      assert.match(preview({ discountEndDate: "none" }).problems.join(), /nextTerms\.discountEndDate: that date is "none", so nothing changes on it/);
+      update({ discountEndDate: "none", nextTerms: null });
+      assert.equal(record().nextTerms, null);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("renews with the prices that hold by then, and forgets a fixed price nobody said goes on", () => {
+    const known = register({ ...electricity, discountEndDate: "2027-01-12", nextTerms: { discountEndDate: { monthlyFeeSek: 69 }, renewalDate: { fixedPriceOrePerKwh: 99 } } });
+    try {
+      known.renew({ extendBy: { value: 1, unit: "years" } });
+      assert.deepEqual([known.record().terms, known.record().nextTerms, known.record().renewalDate], [{ ...terms, fixedPriceOrePerKwh: 99, monthlyFeeSek: 69 }, null, "2028-03-13"]);
+    } finally {
+      known.cleanup();
+    }
+    const open = register();
+    try {
+      const year = { extendBy: { value: 1, unit: "years" } };
+      assert.match(open.refusedRenewal(year), /terms: say what the new term costs, by the parts that change/);
+      open.renew({ ...year, currentPrice: null });
+      const { fixedPriceOrePerKwh, ...rest } = terms;
+      assert.deepEqual(open.record().terms, rest, "the fee goes on, the price of the old term doesn't");
+      open.renew({ ...year, terms: { fixedPriceOrePerKwh: 89 } });
+      assert.equal(open.record().terms.fixedPriceOrePerKwh, 89);
+    } finally {
+      open.cleanup();
+    }
+  });
+
+  it("is another agreement only when the user says so", () => {
+    const { record, preview, update, cleanup } = register();
+    try {
+      update({ terms: { priceModel: "spot", markupOrePerKwh: 5 } });
+      const { fixedPriceOrePerKwh, ...rest } = terms;
+      assert.deepEqual(record().terms, { ...rest, priceModel: "spot", markupOrePerKwh: 5 }, "a market price has no fixed one beside it");
+      assert.match(preview({ terms: { priceModel: "fixed", fixedPriceOrePerKwh: 80 } }).telegramText, /- Price model: spot → fixed\n- Fixed price: unknown → 80 öre\/kWh\n- Markup: 5 öre\/kWh → unknown\n/);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("asks for the part that is missing, and for the price after a date only when nobody said it", () => {
+    const { run, cleanup } = withRegister();
+    try {
+      const asked = (more) => run("add", { ...electricity, noticePeriod: { value: 1, unit: "months", verified: true }, autoRenewal: "yes", ...more }).questions.map(({ question }) => question);
+      assert.deepEqual(asked({ terms: { ...terms, monthlyFeeSek: null } }), ["What is the monthly fee?"]);
+      assert.deepEqual(asked({ terms: { ...terms, priceModel: "spot", fixedPriceOrePerKwh: null } }), ["What does the supplier add to the market price per kWh (påslag)?"]);
+      assert.deepEqual(asked({ terms: { agreement: "supply", annualConsumptionKwh: 12_000 } }), ["What is the price per kWh, or with a market price what the supplier adds to it? And the monthly fee?"]);
+      assert.deepEqual(asked({ discountEndDate: "2027-01-12" }), ["Do you know the price after the discount or guarantee ends?"]);
+      assert.deepEqual(asked({ discountEndDate: "2027-01-12", nextTerms: { discountEndDate: { monthlyFeeSek: 69 } } }), []);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("has VAT in what a year costs, and says when the prices are without", () => {
+    const { run, cleanup } = withRegister();
+    try {
+      const text = run("add", { ...electricity, terms: { ...terms, pricesIncludeVat: false } }).telegramText;
+      assert.match(text, /Price: 94 öre\/kWh \+ 49 SEK a month without VAT \(about 14 835 SEK a year with VAT at 12 000 kWh\)/);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("refuses what can't be right: another unit, a markup on a fixed price, kronor in Finland, a change on another date", () => {
+    const { run, cleanup } = withRegister();
+    try {
+      const add = (changed, more = {}) => run("add", { ...electricity, terms: { ...terms, ...changed }, ...more }).problems?.join();
+      assert.match(add({ fixedPriceOrePerKwh: 0.94 }), /terms\.fixedPriceOrePerKwh: is in hundredths, so 0,94 SEK a kWh is 94/);
+      assert.match(add({ markupOrePerKwh: 5 }), /terms\.markupOrePerKwh: a fixed price has no markup/);
+      assert.match(add({ priceModel: "spot" }), /terms\.fixedPriceOrePerKwh: is for the priceModel fixed/);
+      assert.match(add({ priceArea: "FI", fixedPriceOrePerKwh: 10 }), /terms\.currency: a contract in Finland is in EUR/);
+      assert.equal(add({ priceArea: "FI", currency: "EUR", fixedPriceOrePerKwh: 9.4, monthlyFeeSek: 4.9 }), undefined);
+      assert.match(add({}, { nextTerms: { bindingEndDate: { monthlyFeeSek: 69 } } }), /nextTerms: bindingEndDate is not a date a price changes on/);
+      assert.match(add({}, { nextTerms: { discountEndDate: { annualConsumptionKwh: 9000 } } }), /nextTerms: annualConsumptionKwh is not a part of the price/);
+      assert.match(add({}, { nextTerms: { discountEndDate: 69 } }), /nextTerms: discountEndDate: must be an object/);
+      const { provider, renewalDate } = electricity;
+      assert.match(run("add", { category: "broadband", provider, renewalDate, nextTerms: { discountEndDate: { monthlyFeeSek: 69 } } }).problems.join(), /nextTerms: are for electricity only; the later price of anything else is nextPrice/);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("still reads a contract from before this, and says no sum it can't stand for", () => {
+    const { stateDir, store, cleanup } = withRegister();
+    try {
+      const { run } = { run: (action, input) => runContractAction(action, input, { store, now: NOW, today: TODAY }) };
+      const preview = run("add", electricity);
+      const { contract } = run("add", { ...electricity, approval: { digest: preview.digest, replyText: "Yes" } });
+      const file = join(store.recordsDir, `${contract.id}.json`);
+      const { nextTerms, ...old } = JSON.parse(readFileSync(file, "utf8"));
+      assert.equal(nextTerms, null);
+      writeFileSync(file, JSON.stringify({ ...old, nextPrice: month(69) }));
+      const [record] = createContractStore({ stateDir }).listWithIssues().records;
+      assert.equal(record.nextPrice.amount, 69);
+      assert.doesNotMatch(formatContractList([record], [], { today: TODAY }), /828/);
+    } finally {
+      cleanup();
     }
   });
 });

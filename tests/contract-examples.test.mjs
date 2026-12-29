@@ -87,10 +87,11 @@ describe("electricity in Sweden", () => {
     assert.equal(compare(spot, [{ provider: "Annan El", terms }]).match["Annan El"], "comparable", "the supplier's charges are the same everywhere");
   });
 
-  it("claims no saving when the prices hold VAT on one side only", () => {
+  it("adds VAT to prices that are without it, before it says what they save", () => {
     const { match, advice, offer, text } = compare(spot, [{ provider: "Annan El", terms: { ...terms, pricesIncludeVat: false } }]);
-    assert.deepEqual([match["Annan El"], offer("Annan El").difference, advice[0]], ["incomplete", null, "insufficient_information"]);
-    assert.match(text, /Prices on a different VAT basis\./);
+    // 828 kr and a quarter of it, against 1 548.
+    assert.deepEqual([match["Annan El"], offer("Annan El").cost.amount, offer("Annan El").difference, advice[0]], ["comparable", 1035, 513, "consider_switching"]);
+    assert.match(text, /- Annan El: 1 035 SEK a year on top of the market price with VAT \(markup 3 öre\/kWh, 39 SEK a month, without VAT\)/);
   });
 
   it("counts a free start and an invoice fee, and says what comes after", () => {
@@ -107,7 +108,7 @@ describe("electricity in Sweden", () => {
     const unknown = compare(fixed, [other]);
     assert.equal(unknown.match["Fasta El"], "different");
     assert.match(unknown.text, /For price area SE4, not your SE3/);
-    assert.match(unknown.text, /I can't make a responsible recommendation yet: the price after your price guarantee ends isn't known\./);
+    assert.match(unknown.text, /The comparison is incomplete, so I can't recommend anything yet: the price after your price guarantee ends isn't known\./);
     assert.equal(compare(fixed, [{ ...other, terms: { ...other.terms, priceArea: null } }]).match["Fasta El"], "incomplete");
   });
 });
@@ -124,7 +125,7 @@ describe("electricity in Finland", () => {
   const offered = { priceModel: "fixed", fixedPriceOrePerKwh: 7.9, monthlyFeeSek: 3.9, pricesIncludeVat: true, priceArea: "FI" };
 
   it("is kept and compared in euros and cents, and a contract that ends for good with what it costs now", () => {
-    assert.match(formatContractLines(fixed, { today: TODAY }).join("\n"), /Ends \(doesn't renew\): 28 Feb 2027\n.*Fixed price: 9,9 c\/kWh · Monthly fee: 4,90 EUR/);
+    assert.match(formatContractLines(fixed, { today: TODAY }).join("\n"), /Price: 9,9 c\/kWh \+ 4,90 EUR a month \(about 554 EUR a year at 5 000 kWh\)\nEnds \(doesn't renew\): 28 Feb 2027\n/);
     const { match, advice, offer, text } = compare(fixed, [{ provider: "Toinen Sähkö", terms: offered, binding: { months: 24 } }, { provider: "Pörssi Sähkö", terms: { priceModel: "spot", markupOrePerKwh: 0.49, monthlyFeeSek: 3.9, pricesIncludeVat: true } }]);
     assert.deepEqual(match, { "Toinen Sähkö": "comparable", "Pörssi Sähkö": "different" });
     assert.deepEqual(advice, ["consider_switching", "Toinen Sähkö"]);
@@ -261,7 +262,7 @@ describe("internet", () => {
     const both = contract({ ...pick(fibre), bindingEndDate: "2027-02-15", discountEndDate: "2027-08-15" });
     assert.equal(compare(both, [{ provider: "Annat Bredband", price: kr(329), terms: line }]).comparison.current.amount, 6 * 299 + 6 * 449);
     const unknown = compare(contract({ ...pick(both), nextPrice: null }), [{ provider: "Annat Bredband", price: kr(329), terms: line }]);
-    assert.match(unknown.text, /recommendation yet: the price after the discount ends isn't known/);
+    assert.match(unknown.text, /I can't recommend anything yet: the price after the discount ends isn't known/);
   });
 });
 

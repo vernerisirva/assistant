@@ -23,6 +23,10 @@
  * name the field without echoing its value. Unknown values stay unknown
  * (null), and "none" records that a date does not apply.
  *
+ * Electricity is kept by the parts of its price, and what it costs altogether
+ * is worked out from them (electricity.mjs). A new monthly fee changes the fee
+ * and nothing else, and is refused as the price of the whole.
+ *
  * Nothing in this module cancels, switches, signs, buys or contacts anyone.
  */
 import { createHash, randomBytes } from "node:crypto";
@@ -40,11 +44,12 @@ import {
   nextKeyDate,
   renewalDay,
 } from "./contract-dates.mjs";
+import { LEAST_PER_KWH, PRICE_DAYS, PRICE_PARTS, canBeWholeBill, openPriceDays, priceKind, pricePerKwh, settledOn, termSteps, termsOn, withTerms, yearOf } from "./electricity.mjs";
 import { checkApproval } from "./shown-proposal.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
 import { cleanLine, comparableText, namesAccount, namesCredential, readsLikeInstructions } from "./text-safety.mjs";
 import { isFormOf } from "./word-forms.mjs";
-import { retell, t } from "./wording.mjs";
+import { capital, retell, t } from "./wording.mjs";
 
 export const CONTRACT_SCHEMA_VERSION = 1;
 export const CONTRACT_ID_PATTERN = /^ct-[0-9a-f]{8}$/;
@@ -99,6 +104,7 @@ export const CONTRACT_FIELDS = Object.freeze([
   "currentPrice",
   "nextPrice",
   "terms",
+  "nextTerms",
   "notes",
   "source",
 ]);
@@ -121,6 +127,7 @@ export const FIELD_LABELS = Object.freeze({
   currentPrice: "Price",
   nextPrice: "Price after the change",
   terms: "Terms",
+  nextTerms: "Price after the change",
   notes: "Notes",
   source: "Source",
   status: "Status",
@@ -237,6 +244,7 @@ export function normalizeContractFields(input, { complete = false, category: kno
 
   const category = value.category ?? knownCategory;
   if (has("terms")) set("terms", normalizeTerms(input.terms, category));
+  if (has("nextTerms")) set("nextTerms", normalizeNextTerms(input.nextTerms, category));
 
   if (complete) {
     for (const key of CONTRACT_FIELDS) if (!(key in value)) value[key] = defaultFieldValue(key);
@@ -328,6 +336,24 @@ function normalizeTerms(value, category) {
   return { value: terms };
 }
 
+/** What of an electricity price changes, by the name of the date it changes on. */
+function normalizeNextTerms(value, category) {
+  if (value === null) return { value: null };
+  if (category !== "electricity") return { problem: "are for electricity only; the later price of anything else is nextPrice" };
+  if (typeof value !== "object" || Array.isArray(value)) return { problem: `must be the parts that change, by the date they change on, such as ${NEXT_TERMS_EXAMPLE}, or null` };
+  const next = {};
+  for (const [field, parts] of Object.entries(value)) {
+    if (!PRICE_DAYS.includes(field)) return { problem: `${field} is not a date a price changes on (allowed: ${PRICE_DAYS.join(", ")})` };
+    const other = Object.keys(parts ?? {}).find((part) => !PRICE_PARTS.includes(part));
+    if (other !== undefined) return { problem: `${other} is not a part of the price (allowed: ${PRICE_PARTS.join(", ")}); anything else belongs in terms` };
+    const terms = normalizeTerms(parts, category);
+    if (terms.problem) return { problem: `${field}: ${terms.problem}` };
+    if (Object.keys(terms.value).length > 0) next[field] = terms.value;
+  }
+  return { value: Object.keys(next).length > 0 ? next : null };
+}
+const NEXT_TERMS_EXAMPLE = '{"discountEndDate": {"monthlyFeeSek": 69}}';
+
 function normalizeTerm(raw, spec) {
   switch (spec.kind) {
     case "text":
@@ -375,7 +401,66 @@ export function contractConsistencyProblems(fields) {
     problems.push("nextPrice: must use the same currency as currentPrice");
   }
   if (fields.terms?.currency && fields.terms.currency !== contractCurrency(fields)) problems.push("terms.currency: must be the currency of the prices");
+  for (const field of Object.keys(fields.nextTerms ?? {})) {
+    if (fields[field] === "none") problems.push(`nextTerms.${field}: that date is "none", so nothing changes on it; send nextTerms too (null when no change is left)`);
+  }
   return problems;
+}
+
+/** What is wrong with a price per kWh, of a contract or of an offer: `[{ part, problem }]`. */
+export function perKwhProblems(terms, currency) {
+  const { fixedPriceOrePerKwh, markupOrePerKwh } = terms;
+  const kind = priceKind(terms);
+  return [
+    kind === "fixed" && markupOrePerKwh !== undefined && { part: "markupOrePerKwh", problem: "a fixed price has no markup; give one price per kWh in fixedPriceOrePerKwh" },
+    kind === "market" && fixedPriceOrePerKwh !== undefined && { part: "fixedPriceOrePerKwh", problem: "is for the priceModel fixed; what a supplier adds to a market price is markupOrePerKwh" },
+    fixedPriceOrePerKwh < LEAST_PER_KWH[currency] && { part: "fixedPriceOrePerKwh", problem: "is in hundredths, so 0,94 SEK a kWh is 94 (and 0,094 EUR is 9.4, with terms.currency EUR)" },
+  ].filter(Boolean);
+}
+
+/**
+ * What is wrong with the price of electricity in a change that is about to be saved. `given` is what the change itself says,
+ * and `before` the contract it is made to: nothing saved earlier is held against the user.
+ */
+function electricityPriceProblems(next, given, before = null) {
+  if (next.category !== "electricity") return [];
+  const problems = [];
+  const currency = contractCurrency(next);
+  const isAboutParts = Boolean(given.terms || given.nextTerms);
+  if (isAboutParts && next.terms.priceArea === "FI" && currency !== "EUR") problems.push("terms.currency: a contract in Finland is in EUR, with its prices per kWh in cents");
+  for (const { field, terms } of isAboutParts ? termSteps(next) : []) {
+    for (const { part, problem } of perKwhProblems(terms, currency)) problems.push(`${field === null ? "terms" : `nextTerms.${field}`}.${part}: ${problem}`);
+  }
+  const isTooLittle = (price, other) => {
+    const { amount } = annualPrice(price);
+    return !canBeWholeBill(amount, next.terms, currency) || (other && amount < annualPrice(other).amount / 3);
+  };
+  const [currentPrice, nextPrice] = [given.currentPrice, given.nextPrice].map((price) => (price && typeof price === "object" ? price : null));
+  if (currentPrice && isKnownByParts(next)) {
+    problems.push("currentPrice: leave it out; what electricity costs is worked out from its price per kWh, monthly fee and yearly use in terms");
+  } else if (currentPrice && isTooLittle(currentPrice, before?.currentPrice)) {
+    problems.push("currentPrice: is too little to be what electricity costs altogether; a monthly fee is terms.monthlyFeeSek, and changes nothing else");
+  }
+  if (nextPrice && (pricePerKwh(next.terms) !== undefined || isTooLittle(nextPrice, next.currentPrice))) {
+    problems.push(`nextPrice: give only the part that changes, in nextTerms, such as ${NEXT_TERMS_EXAMPLE} for a new monthly fee; the rest stays as it is`);
+  }
+  return problems;
+}
+
+const hasPriceParts = (terms) => PRICE_PARTS.some((part) => terms?.[part] !== undefined);
+
+/** Whether what a contract costs follows from the parts of its price. */
+function isKnownByParts(fields) {
+  const currency = contractCurrency(fields);
+  return fields.category === "electricity" && TERM_FIELDS.currency.values.includes(currency) && yearOf(fields.terms, { currency }).amount !== null;
+}
+
+/** The price of the whole goes once it follows from the parts, since it would soon be another. They keep its currency. */
+function pricedByParts(next) {
+  if (next.category !== "electricity") return { ...next, nextTerms: null };
+  if (!isKnownByParts(next)) return next;
+  const currency = contractCurrency(next);
+  return { ...next, terms: currency === "SEK" ? next.terms : { ...next.terms, currency }, currentPrice: null, nextPrice: null };
 }
 
 // --- Records ---------------------------------------------------------------------
@@ -713,7 +798,7 @@ function addContract(payload, context) {
   if (monitor !== undefined && typeof monitor !== "boolean") return invalid(["monitor: must be true or false"]);
   const { value, problems } = normalizeContractFields(fields, { complete: true });
   if (problems.length > 0) return invalid(problems);
-  const consistency = contractConsistencyProblems(value);
+  const consistency = [...contractConsistencyProblems(value), ...electricityPriceProblems(value, value)];
   if (consistency.length > 0) return invalid(consistency);
   const draft = { ...value, monitoring: { enabled: monitor === true } };
   const { records } = context.store.listWithIssues();
@@ -776,35 +861,50 @@ function updateContract(payload, context) {
     return invalid(["changes: must be an object with at least one field to change"]);
   }
   return changeRecord("update", payload, context, (record) => {
-    const { value, problems } = normalizeContractFields(withMergedTerms(payload.changes, record), { category: record.category });
+    // A new price changes the one that is in force, which may have come from `nextTerms`.
+    const current = "terms" in payload.changes || "nextTerms" in payload.changes ? settledOn(record, context.today) : record;
+    const { value, problems } = normalizeContractFields(withMergedTerms(payload.changes, current), { category: record.category });
     if (problems.length > 0) return { problems };
     // A new category can make its existing terms invalid; they are checked again below.
-    const next = { ...record, ...value };
+    const next = { ...current, ...value };
     if (value.category && value.category !== record.category && !("terms" in value)) {
       const { problems: termProblems } = normalizeContractFields({ terms: record.terms }, { category: value.category });
       if (termProblems.length > 0) return { problems: [`terms: the existing terms do not fit ${value.category}; send terms with the change`] };
     }
-    return { next, kind: "updated" };
+    const priceProblems = electricityPriceProblems(next, payload.changes, record);
+    if (priceProblems.length > 0) return { problems: priceProblems };
+    return { next: pricedByParts(next), kind: "updated" };
   });
 }
 
 /**
  * Term changes add to the stored terms: `{"terms": {"annualConsumptionKwh": 9000}}`
  * keeps the price model and fees, and a term set to null removes just that
- * term. `"terms": null` clears them all.
+ * term. `"terms": null` clears them all. `nextTerms` go the same way, date by date.
  */
 function withMergedTerms(changes, record) {
-  if (!changes.terms || typeof changes.terms !== "object" || Array.isArray(changes.terms)) return changes;
-  return { ...changes, terms: { ...record.terms, ...changes.terms } };
+  const merged = { ...changes };
+  if (isPlainObject(changes.terms)) merged.terms = withTerms(record.terms, changes.terms);
+  if (isPlainObject(changes.nextTerms)) {
+    const byDate = Object.entries(changes.nextTerms).map(([field, parts]) => [field, isPlainObject(parts) ? { ...record.nextTerms?.[field], ...parts } : parts]);
+    merged.nextTerms = { ...record.nextTerms, ...Object.fromEntries(byDate) };
+  }
+  return merged;
 }
+const isPlainObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 function renewContract(payload, context) {
-  const allowed = ["id", "target", "renewalDate", "extendBy", "currentPrice", "nextPrice", "noticePeriod", "terms", "reason", ...TERM_DATES, "autoRenewal"];
+  const allowed = ["id", "target", "renewalDate", "extendBy", "currentPrice", "nextPrice", "noticePeriod", "terms", "nextTerms", "reason", ...TERM_DATES, "autoRenewal"];
   const extra = Object.keys(payload).filter((key) => !allowed.includes(key));
   if (extra.length > 0) return invalid([`${extra.join(", ")}: unknown keys for renew`]);
-  if (!("currentPrice" in payload)) return invalid(['currentPrice: say what the new term costs ({amount, currency, period}), "unchanged" if the user said so, or null when unknown']);
   if ((payload.renewalDate === undefined) === (payload.extendBy === undefined)) return invalid(["renewalDate or extendBy: give exactly one of them"]);
   return changeRecord("renew", payload, context, (record) => {
+    const isElectricity = record.category === "electricity";
+    const isNewPriceKnown = isElectricity && (Boolean(record.nextTerms?.renewalDate) || PRICE_PARTS.some((part) => part in (payload.terms ?? {})));
+    if (!("currentPrice" in payload) && !isNewPriceKnown) {
+      const known = isElectricity ? 'terms: say what the new term costs, by the parts that change ({"fixedPriceOrePerKwh": 99}), or give currentPrice:' : "currentPrice: say what the new term costs ({amount, currency, period}),";
+      return { problems: [`${known} "unchanged" if the user said so, or null when unknown`] };
+    }
     if (!isIsoDate(record.renewalDate)) return { problems: ["renewalDate: this contract has no renewal date to renew from; use update to set its dates"] };
     let renewalDate = payload.renewalDate;
     if (payload.extendBy !== undefined) {
@@ -821,14 +921,20 @@ function renewContract(payload, context) {
       else if (isIsoDate(record[key]) && record[key] <= record.renewalDate) changes[key] = null;
     }
     changes.nextPrice = "nextPrice" in payload ? payload.nextPrice : null;
-    if (payload.currentPrice !== "unchanged") changes.currentPrice = payload.currentPrice;
-    for (const key of ["noticePeriod", "terms", "autoRenewal"]) if (key in payload) changes[key] = payload[key];
-    const { value, problems } = normalizeContractFields(withMergedTerms(changes, record), { category: record.category });
+    if (payload.currentPrice !== "unchanged") changes.currentPrice = payload.currentPrice ?? null;
+    for (const key of ["noticePeriod", "terms", "nextTerms", "autoRenewal"]) if (key in payload) changes[key] = payload[key];
+    // The new term begins with the prices that hold by then. A fixed price per kWh was for the old one, unless they say it goes on.
+    const renewed = settledOn(record, record.renewalDate);
+    if (isElectricity && payload.currentPrice === null && !isNewPriceKnown) changes.terms = { fixedPriceOrePerKwh: null, ...changes.terms };
+    const { value, problems } = normalizeContractFields(withMergedTerms(changes, renewed), { category: record.category });
     if (problems.length > 0) return { problems };
     if (!isIsoDate(value.renewalDate) || value.renewalDate <= record.renewalDate) {
       return { problems: ["renewalDate: the new renewal date must be a date after the current one"] };
     }
-    return { next: { ...record, ...value }, kind: "renewed" };
+    const next = { ...renewed, ...value };
+    const priceProblems = electricityPriceProblems(next, payload, record);
+    if (priceProblems.length > 0) return { problems: priceProblems };
+    return { next: pricedByParts(next), kind: "renewed" };
   });
 }
 
@@ -956,7 +1062,7 @@ function changeRecord(action, payload, context, build) {
     if (current.revision !== record.revision) return changedSincePreview();
     const next = bumpRevision(built.next, context.now.toISOString(), built.kind, changes, reason);
     context.store.write(next);
-    return { ok: true, status: "saved", action, contract: summarizeContract(next, context), telegramText: formatChangeSaved(action, next, context) };
+    return { ok: true, status: "saved", action, contract: summarizeContract(next, context), telegramText: formatChangeSaved(action, next, changes, context) };
   });
 }
 
@@ -1028,22 +1134,35 @@ function invalid(problems) {
 export function intakeQuestions(fields) {
   const questions = [];
   const renews = fields.autoRenewal !== "no";
-  const variablePrice = fields.category === "electricity" && ["variable", "spot"].includes(fields.terms?.priceModel);
+  const isElectricity = fields.category === "electricity";
   if (fields.renewalDate === null) questions.push({ field: "renewalDate", question: "When does it renew or end?" });
   if (isIsoDate(fields.renewalDate) && renews && fields.noticePeriod === null && !isIsoDate(fields.cancellationDeadline)) {
     questions.push({ field: "noticePeriod", question: "Is there a notice period for cancelling? The terms or renewal notice usually say." });
   }
   if (isIsoDate(fields.renewalDate) && fields.autoRenewal === "unknown") questions.push({ field: "autoRenewal", question: "Does it renew automatically?" });
-  if (fields.currentPrice === null && !variablePrice) questions.push({ field: "currentPrice", question: "What does it cost now?" });
-  if (fields.nextPrice === null && (isIsoDate(fields.discountEndDate) || isIsoDate(fields.priceGuaranteeEndDate))) {
+  if (fields.currentPrice === null) {
+    const question = isElectricity ? askForParts(fields.terms) : "What does it cost now?";
+    if (question) questions.push({ field: isElectricity ? "terms.price" : "currentPrice", question });
+  }
+  const priceEnds = isElectricity ? openPriceDays(fields, "").map(({ field }) => field) : ["discountEndDate", "priceGuaranteeEndDate"].filter((field) => isIsoDate(fields[field]));
+  if (fields.nextPrice === null && priceEnds.some((field) => field !== "renewalDate")) {
     questions.push({ field: "nextPrice", question: "Do you know the price after the discount or guarantee ends?" });
   }
-  if (fields.category === "electricity") {
+  if (isElectricity) {
     if (!fields.terms?.agreement) questions.push({ field: "terms.agreement", question: "Is this your electricity supplier (elhandel) or your grid operator (elnät)?" });
     if (!fields.terms?.annualConsumptionKwh) questions.push({ field: "terms.annualConsumptionKwh", question: "About how many kWh do you use a year? It's on your bill." });
   }
   if (INSURANCE.includes(fields.category) && !fields.terms?.deductible) questions.push({ field: "terms.deductible", question: "What's the deductible (självrisk)?" });
   return questions;
+}
+
+/** What to ask about the price of electricity, or null when its parts are known. */
+function askForParts(terms) {
+  const { kind, missing } = yearOf(terms);
+  const perKwh = { market: "What does the supplier add to the market price per kWh (påslag)?", fixed: "What is the price per kWh?" }[kind] ?? "What is the price per kWh, or with a market price what the supplier adds to it?";
+  const asked = missing.includes("perKwh") ? [perKwh] : [];
+  if (missing.includes("monthlyFee")) asked.push(asked.length > 0 ? "And the monthly fee?" : "What is the monthly fee?");
+  return asked.length > 0 ? asked.join(" ") : null;
 }
 
 // --- Text ------------------------------------------------------------------------
@@ -1114,10 +1233,68 @@ export function describeKeyDate(entry, { record, today, withDate = true }) {
   return `${label}${withDate ? ` ${formatContractDate(entry.date, { today })}` : ""}${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`;
 }
 
-function priceSummary(record) {
-  if (record.currentPrice) return formatPrice(record.currentPrice);
-  if (record.category === "electricity" && ["variable", "spot"].includes(record.terms?.priceModel)) return "variable price";
-  return "price unknown";
+/** What electricity is paid by: "94 öre/kWh + 49 SEK a month". What of it isn't known is named. */
+function partsText(terms, currency) {
+  const isMarket = priceKind(terms) === "market";
+  const { missing } = yearOf(terms);
+  const known = [
+    isMarket ? t`the market price` : priceKind(terms) === "fixed" && missing.includes("perKwh") && t`a fixed price`,
+    !missing.includes("perKwh") && formatPerKwh(pricePerKwh(terms), currency),
+    !missing.includes("monthlyFee") && perPeriod(formatMoney({ amount: terms.monthlyFeeSek, currency }), "month"),
+  ].filter(Boolean).join(" + ");
+  const unknown = [missing.includes("perKwh") && (isMarket ? t`what the supplier adds per kWh` : t`the price per kWh`), missing.includes("monthlyFee") && t`the monthly fee`].filter(Boolean);
+  return [known, unknown.length > 0 && t`not known: ${unknown.join(", ")}`].filter(Boolean).join("; ");
+}
+
+/** "about 11 868 SEK a year", or "1 209 SEK a year on top of the market price"; null when it can't be worked out. */
+function yearText(terms, { currency, kwh }) {
+  const { kind, amount } = yearOf(terms, { currency, kwh });
+  if (amount === null) return null;
+  const money = formatMoney({ amount: Math.round(amount), currency });
+  const text = kind === "market" ? t`${money} a year on top of the market price` : t`about ${money} a year`;
+  return terms.pricesIncludeVat === false ? t`${text} with VAT` : text;
+}
+
+/**
+ * What a contract costs, in words: `now`, null when that isn't known, and `next`, what is known to come:
+ * `[{ field, date, text }]`, where `field` names the date it changes on.
+ * @param kwh a yearly use to count with instead of the contract's own
+ * @param withUse says that use, too
+ */
+export function pricesOf(record, { today, kwh = record.terms?.annualConsumptionKwh, withUse = false }) {
+  const { currentPrice, nextPrice } = record;
+  const currency = contractCurrency(record);
+  const terms = termsOn(record, today);
+  if (record.category !== "electricity" || !hasPriceParts(terms) || (currentPrice && !isKnownByParts({ ...record, terms }))) {
+    const field = ["discountEndDate", "priceGuaranteeEndDate"].find((name) => isIsoDate(record[name])) ?? "renewalDate";
+    const next = nextPrice ? [{ field, date: null, text: `${formatPrice(nextPrice)}${nextPrice.basis ? ` (${nextPrice.basis})` : ""}` }] : [];
+    return { now: currentPrice ? formatPrice(currentPrice) : null, next };
+  }
+  const costs = (at) => {
+    const year = yearText(at, { currency, kwh });
+    return `${partsText(at, currency)}${at.pricesIncludeVat === false ? ` ${t`without VAT`}` : ""}${year ? ` (${withUse ? t`${year} at ${formatInt(kwh)} kWh` : year})` : ""}`;
+  };
+  const ahead = termSteps(record).filter(({ field, date }) => field !== null && (date === null || date > today));
+  return { now: costs(terms), next: ahead.map(({ field, date, terms: then }) => ({ field, date, text: costs(then) })) };
+}
+
+const priceSummary = (record, { today }) => pricesOf(record, { today, withUse: true }).now ?? "price unknown";
+
+const AFTER = Object.freeze({ discountEndDate: "after the discount", priceGuaranteeEndDate: "after the price guarantee", renewalDate: "after the renewal" });
+
+/** "Price: …", and "Then, from 12 Jan 2027: …" for what is known to come. */
+function priceLines(record, { today }) {
+  const { next } = pricesOf(record, { today });
+  const from = ({ field, date }) => (date ? `, from ${formatContractDate(date, { today })}` : record.nextTerms?.[field] ? `, ${AFTER[field]}` : "");
+  return [`Price: ${priceSummary(record, { today })}`, ...next.map((step) => `Then${from(step)}: ${step.text}`)];
+}
+
+/** What a contract costs a year in all, or null when it isn't known, as with a market price. */
+function annualCost(record, { today }) {
+  if (!isKnownByParts({ ...record, terms: termsOn(record, today) })) return annualPrice(record.currentPrice);
+  const currency = contractCurrency(record);
+  const { kind, amount } = yearOf(termsOn(record, today), { currency });
+  return kind === "market" ? null : { amount: Math.round(amount), currency };
 }
 
 const TERM_DATE_LINES = [
@@ -1130,8 +1307,7 @@ const TERM_DATE_LINES = [
 /** The record as the user sees it in a preview or a detail view. Unknowns that matter are said, never filled. */
 export function formatContractLines(fields, { today }) {
   const lines = [`${CONTRACT_CATEGORIES[fields.category].label} · ${fields.provider}${fields.product ? ` — ${fields.product}` : ""}${fields.label ? ` (${fields.label})` : ""}`];
-  lines.push(`Price: ${priceSummary(fields)}`);
-  if (fields.nextPrice) lines.push(`Then: ${formatPrice(fields.nextPrice)}${fields.nextPrice.basis ? ` (${fields.nextPrice.basis})` : ""}`);
+  lines.push(...priceLines(fields, { today }));
   if (isIsoDate(fields.renewalDate)) {
     const renewal = { yes: "Renews automatically", no: "Ends (doesn't renew)", unknown: "Renews or ends" }[fields.autoRenewal];
     lines.push(`${renewal}: ${formatContractDate(fields.renewalDate, { today })}`);
@@ -1143,8 +1319,9 @@ export function formatContractLines(fields, { today }) {
   if (fields.noticePeriod) {
     lines.push(`Notice period: ${describeNoticeLength(fields.noticePeriod)}${fields.noticePeriod.verified ? "" : " (not checked against the terms)"}`);
   }
-  const terms = Object.entries(fields.terms ?? {})
-    .filter(([key]) => key !== "currency")
+  const inPriceLine = fields.currentPrice ? [] : PRICE_PARTS.filter((part) => part !== "priceModel");
+  const terms = Object.entries(termsOn(fields, today))
+    .filter(([key]) => key !== "currency" && !inPriceLine.includes(key))
     .map(([key, value]) => `${TERM_FIELDS[key].label}: ${formatTermValue(key, value, contractCurrency(fields))}`);
   if (terms.length > 0) lines.push(terms.join(" · "));
   if (fields.startDate) lines.push(`Started: ${formatContractDate(fields.startDate, { today })}`);
@@ -1156,6 +1333,7 @@ function formatTermValue(key, value, currency) {
   const spec = TERM_FIELDS[key];
   if (spec.unit === "per_kwh") return formatPerKwh(value, currency);
   if (spec.unit === "currency") return formatMoney({ amount: value, currency });
+  if (spec.unit === "kWh") return `${formatInt(value)} kWh`;
   if (spec.kind === "money") return formatMoney(value);
   if (spec.kind === "list") return value.join(", ");
   if (spec.kind === "boolean") return value ? "yes" : "no";
@@ -1170,11 +1348,13 @@ function unknownsLine(fields) {
     noticePeriod: "notice period",
     autoRenewal: "whether it renews automatically",
     currentPrice: "current price",
+    // As soon as one part is known, the price line names the ones that aren't.
+    "terms.price": hasPriceParts(fields.terms) ? null : "current price",
     nextPrice: isIsoDate(fields.discountEndDate) ? "price after the discount" : "price after the price guarantee",
     "terms.agreement": "supplier or grid agreement",
     "terms.annualConsumptionKwh": "yearly use in kWh",
     "terms.deductible": "deductible",
-  })[field]);
+  })[field]).filter(Boolean);
   return unknown.length > 0 ? `Not known yet: ${unknown.join(", ")}.` : null;
 }
 
@@ -1214,15 +1394,41 @@ function formatChangeValue(field, value, { today, currency }) {
   if (DATE_FIELDS.includes(field) || field === "endedOn") return formatContractDate(value, { today });
   if (field === "currentPrice" || field === "nextPrice") return formatPrice(value);
   if (field === "noticePeriod") return `${describeNoticeLength(value)}${value.verified ? "" : " (not checked)"}`;
-  if (field === "terms") {
-    const entries = Object.entries(value);
-    return entries.length === 0 ? "none" : entries.map(([key, term]) => `${TERM_FIELDS[key].label} ${formatTermValue(key, term, currency)}`).join(", ");
-  }
   if (field === "category") return CONTRACT_CATEGORIES[value].label;
   if (field === "monitoring") return value.enabled ? "on" : "off";
   if (field === "source") return value.document ?? value.type.replace("_", " ");
   return String(value);
 }
+
+/** One line for each term that changes, from what holds today. What comes later has a line for each day it changes on. */
+function termChangeLines(before, after, { today }) {
+  const was = settledOn(before, today);
+  const value = (record, key, terms) => (terms?.[key] === undefined ? "unknown" : formatTermValue(key, terms[key], contractCurrency(record)));
+  const isChanged = (key, from, to) => canonicalJson(from?.[key]) !== canonicalJson(to?.[key]);
+  const now = Object.keys(TERM_FIELDS).filter((key) => key !== "currency" && isChanged(key, was.terms, after.terms)).map((key) => `- ${TERM_FIELDS[key].label}: ${value(was, key, was.terms)} → ${value(after, key, after.terms)}`);
+  const parts = (record, field) => Object.keys(record.nextTerms?.[field] ?? {}).map((key) => `${TERM_FIELDS[key].label.toLowerCase()} ${value(record, key, record.nextTerms[field])}`).join(", ") || "unknown";
+  const later = PRICE_DAYS.filter((field) => isChanged(field, was.nextTerms, after.nextTerms)).map((field) => {
+    const day = isIsoDate(after[field]) ? `From ${formatContractDate(after[field], { today })}` : capital(AFTER[field]);
+    return `- ${day}: ${parts(was, field)} → ${parts(after, field)}`;
+  });
+  return [...now, ...later];
+}
+
+const LEAVE_KINDS = ["cancellation_deadline", "notice_deadline"];
+const LEAVE_FIELDS = ["renewalDate", "noticePeriod", "cancellationDeadline", "autoRenewal"];
+
+/** The last day to leave a contract, or when it renews while no other day is known; null when neither is. */
+export function describeLastDay(record, { today }) {
+  const dates = contractKeyDates(record);
+  const last = dates.find(({ kind }) => LEAVE_KINDS.includes(kind)) ?? dates.find(({ kind, date }) => kind === "renewal" && date >= today);
+  if (!last) return null;
+  const day = capital(describeKeyDate(last, { record, today }));
+  return last.date < today ? t`${day}, which has passed.` : `${day}.`;
+}
+
+/** The last day to leave, after a change that moves it. */
+const movedLastDay = (record, changes, { today }) =>
+  changes.some(({ field }) => LEAVE_FIELDS.includes(field)) && contractKeyDates(record).some(({ kind }) => LEAVE_KINDS.includes(kind)) ? describeLastDay(record, { today }) : null;
 
 function formatChangePreview(action, before, after, changes, { today }) {
   const title = {
@@ -1237,18 +1443,26 @@ function formatChangePreview(action, before, after, changes, { today }) {
       continue;
     }
     if (change.field === "endedOn") continue;
+    if (change.field === "terms" || change.field === "nextTerms") {
+      if (change.field === "terms" || !changes.some(({ field }) => field === "terms")) lines.push(...termChangeLines(before, after, { today }));
+      continue;
+    }
     const value = (side, record) => formatChangeValue(change.field, change[side], { today, currency: contractCurrency(record) });
     lines.push(`- ${FIELD_LABELS[change.field]}: ${value("from", before)} → ${value("to", after)}`);
   }
+  if (after.category === "electricity" && changes.some(({ field }) => ["terms", "nextTerms", ...PRICE_DAYS].includes(field))) lines.push("", ...priceLines(after, { today }));
+  const leaveBy = action === "end" ? null : movedLastDay(after, changes, { today });
+  if (leaveBy) lines.push("", leaveBy);
   if (action === "end") lines.push("This only updates your register; it doesn't cancel anything with the provider.");
   lines.push("", "Save this? Reply yes to save, or tell me what to change.");
   return lines.join("\n");
 }
 
-function formatChangeSaved(action, record, { today }) {
+function formatChangeSaved(action, record, changes, { today }) {
   if (action === "end") return `Marked ${describeContractName(record)} as ended in your register. Its history is kept and it's no longer watched.`;
   const next = nextKeyDate(record, { today });
-  return [`Saved: ${describeContractName(record)} is updated.`, next ? `Next: ${describeKeyDate(next, { record, today })}.` : null].filter(Boolean).join("\n");
+  const leaveBy = LEAVE_KINDS.includes(next?.kind) ? null : movedLastDay(record, changes, { today });
+  return [`Saved: ${describeContractName(record)} is updated.`, next ? `Next: ${describeKeyDate(next, { record, today })}.` : null, leaveBy].filter(Boolean).join("\n");
 }
 
 function formatMonitoring(record, { watchRunning = false } = {}) {
@@ -1269,8 +1483,8 @@ export function summarizeContract(record, { today }) {
     product: record.product,
     label: record.label,
     status: record.status,
-    price: record.currentPrice,
-    annualPrice: annualPrice(record.currentPrice),
+    price: priceSummary(record, { today }),
+    annualPrice: annualCost(record, { today }),
     nextDate: next ? { kind: next.kind, date: next.date, provisional: next.provisional, text: describeKeyDate(next, { record, today }) } : null,
     monitoring: record.monitoring.enabled,
   };
@@ -1285,7 +1499,7 @@ export function formatContractList(records, issues, { today, all = false }) {
     lines.push(`Your contracts (${active.length})`);
     for (const record of sortForList(active, today)) {
       const next = nextKeyDate(record, { today });
-      lines.push(`- ${CONTRACT_CATEGORIES[record.category].label} · ${record.provider}${record.label ? ` (${record.label})` : ""}: ${priceSummary(record)} · ${next ? describeKeyDate(next, { record, today }) : "no upcoming dates"}`);
+      lines.push(`- ${CONTRACT_CATEGORIES[record.category].label} · ${record.provider}${record.label ? ` (${record.label})` : ""}: ${priceSummary(record, { today })} · ${next ? describeKeyDate(next, { record, today }) : "no upcoming dates"}`);
     }
   }
   if (all && ended.length > 0) {
