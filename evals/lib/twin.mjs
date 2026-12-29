@@ -13,6 +13,18 @@ import { BOT_TOKEN, PORTS, TODOIST_TOKEN, USER } from "./places.mjs";
 import { sandboxProfile } from "./sandbox.mjs";
 import { openDatabase } from "./sqlite.mjs";
 
+/**
+ * The names of the models that the Hilla in daily use has.
+ * @param env the text of its .env, @param main stands in for its main model wherever that is named, for example when
+ * OpenAI has withdrawn it. The scheduled jobs keep theirs, also when it is the same.
+ */
+export function modelsFrom(env, main) {
+  const models = Object.fromEntries([...env.matchAll(/^([A-Z]+_MODEL)=(\S+)/gm)].map(([, name, value]) => [name, value]));
+  if (!models.PRIMARY_MODEL) throw new Error("The .env of the Hilla in daily use doesn't name a main model.");
+  if (main !== undefined && !/^[\w-]+\/[\w.-]+$/.test(main)) throw new Error(`${main} isn't the name of a model, such as openai/gpt-5.6-luna.`);
+  return Object.fromEntries(Object.entries(models).map(([name, value]) => [name, main && name !== "ROUTINE_MODEL" && value === models.PRIMARY_MODEL ? main : value]));
+}
+
 /** The twin's .env. Nothing in it is anybody's. */
 export function twinSettings(p, models) {
   return {
@@ -165,6 +177,7 @@ export function endLeftover(p) {
 export const helper = (p, name, args = [], options) => runInTwin(p, join(p.node, "node"), [`scripts/${name}.mjs`, ...args], options);
 
 const ofOpenClaw = (p) => ({ OPENCLAW_CONFIG_PATH: join(p.twin, ".openclaw/openclaw.json"), OPENCLAW_STATE_DIR: join(p.twin, ".openclaw/state") });
+export const openclawVersion = (p) => JSON.parse(readFileSync(join(p.runtime, "node/lib/node_modules/openclaw/package.json"), "utf8")).version;
 export const openclaw = (p, args, options) => runInTwin(p, join(p.home, ".openclaw/bin/openclaw"), args, { env: ofOpenClaw(p), ...options });
 
 /**

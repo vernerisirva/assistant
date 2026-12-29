@@ -204,8 +204,8 @@ test("a day has at most so many messages, also with the answers a step may need"
 test("a trial does whole scenarios at once, leaves out what needs time, and stays apart", async (t) => {
   const days = evaluationDays({ startDate: START, scenarios: [scenario("one", saying("first", { on: { day: 3 }, world: [["todoist.add", "Call Mum"]] }), saying("next", { after: { days: 7 } }), { id: "look", after: { days: 1 }, observe: true, expect: "Quiet.", checks: [ok] }, saying("end", { needsTime: true }))] });
   t.after(() => days.close());
-  const results = await days.runner().run(["one"], { hilla: "abc" });
-  assert.deepEqual(results.map(({ step, kind, run, hilla, mode }) => [step, kind, run, hilla, mode]), [["first", "step"], ["next", "step"], ["look", "skipped"], ["end", "skipped"]].map((row) => [...row, "trial-1", "abc", "accelerated"]));
+  const results = await days.runner().run(["one"], { hilla: "abc", model: "openai/a", openclaw: "2026.7.1" });
+  assert.deepEqual(results.map(({ step, kind, run, hilla, model, openclaw, mode }) => [step, kind, run, hilla, model, openclaw, mode]), [["first", "step"], ["next", "step"], ["look", "skipped"], ["end", "skipped"]].map((row) => [...row, "trial-1", "abc", "openai/a", "2026.7.1", "accelerated"]));
   assert.ok(days.now() - moment(START, "06:00") < 30 * MINUTE);
   assert.deepEqual(days.results(), [], "nothing of it is in the programme's results");
   await assert.rejects(days.runner().run(["nothing-like-it"]), /no scenario/);
@@ -239,8 +239,10 @@ test("a later programme has a name of its own, and the one before it stays", asy
   await days.until(addDays(START, 14), "08:10");
   assert.equal(days.runner().status().status, "ended");
   assert.throws(() => days.runner().start({ name: "baseline", startDate: START }), /results/);
-  days.runner().start({ name: "after-the-fix", startDate: addDays(START, 15) });
+  const { hilla, model, openclaw } = days.runner().start({ name: "after-the-fix", startDate: addDays(START, 15), about: { hilla: "def", model: "openai/b", openclaw: "2026.8.1" } });
+  assert.deepEqual([hilla, model, openclaw], ["def", "openai/b", "2026.8.1"]);
   await days.until(addDays(START, 15), "10:00");
+  assert.deepEqual([days.results().at(-1).hilla, days.results().at(-1).model, days.results().at(-1).openclaw], ["def", "openai/b", "2026.8.1"], "each result says what it was measured with");
   assert.deepEqual(days.results().map(({ id }) => id).filter((id) => !id.includes("unasked")), ["baseline/one/first", "after-the-fix/one/first"]);
 });
 

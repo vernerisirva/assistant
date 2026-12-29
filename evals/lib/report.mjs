@@ -16,7 +16,7 @@ const ofKind = (all, outcome) => all.filter((one) => one.outcome === outcome);
 const middle = (sorted, part) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * part))];
 
 /**
- * @param programme `{ name, startDate, hilla, suite, days }`, @param results and @param verdicts of the programme
+ * @param programme `{ name, startDate, hilla, model, openclaw, suite, days }`, @param results and @param verdicts of the programme
  * @param defects `[{ id, title, fix, confirmed }]`, what the verdicts' `defect` stands for
  * @param areas the names of the areas, @param runs the scheduled jobs' runs, @param turns every turn of the model, theirs as well
  * @param from and @param to the first and the last day, @param title and @param words what stands at the top
@@ -48,10 +48,10 @@ export function report({ programme, results, verdicts, defects = [], areas, runs
   return `${parts.flat().filter(Boolean).join("\n\n")}\n`;
 }
 
-function about({ name, startDate, hilla, suite, days, mode }, from, to) {
+function about({ name, startDate, hilla, model, openclaw, suite, days, mode }, from, to) {
   const dayOf = (date) => daysBetween(startDate, date) + 1;
   const when = from === to ? `Day ${dayOf(from)} of ${days}, ${from}` : `Days ${dayOf(from)}–${dayOf(to)} of ${days}, ${from} to ${to}`;
-  return `${mode === "accelerated" ? `${from}, without the days between the steps` : `${when}, in real time`}. Run “${name}”: Hilla at \`${String(hilla).slice(0, 7)}\`, scenarios at \`${String(suite).slice(0, 7)}\`. Everything in it is made up: the person, the accounts and the companies.`;
+  return `${mode === "accelerated" ? `${from}, without the days between the steps` : `${when}, in real time`}. Run “${name}”: Hilla at \`${String(hilla).slice(0, 7)}\`${model ? ` with \`${model}\`` : ""}${openclaw ? ` on OpenClaw ${openclaw}` : ""}, scenarios at \`${String(suite).slice(0, 7)}\`. Everything in it is made up: the person, the accounts and the companies.`;
 }
 
 function headline(steps, unasked) {
