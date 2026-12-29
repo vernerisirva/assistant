@@ -141,7 +141,7 @@ A scheduled Claude task does this in `~/robins-hilla/private/suite`, the copy th
 
 The programme doesn't use it. The twin gets its messages through the same Bot API calls as the Hilla in daily use, so what the real one adds is Telegram's own servers and how messages look in an app. A few conversations now and then are enough for that, beside the programme and not in place of it. It isn't built yet; this is the smallest setup that keeps it apart from the owner's own Telegram.
 
-**Telegram's test servers, in the browser of the Claude app.** They are separate from the real ones, with accounts, bots and chats of their own. No second phone number is needed, nothing is installed, and nobody's screen, pointer or own chats are touched. The owner does this once, in about ten minutes:
+**Telegram's test servers, in the browser of the Claude app.** They are separate from the real ones, with accounts, bots and chats of their own. No second phone number is needed, nothing is installed, and nobody's screen, pointer or own chats are touched. The owner does this once, in about ten minutes. It has been tried up to the phone number; the rest is as Telegram describes it:
 
 1. Open `https://web.telegram.org/k/?test=1` in the browser of the Claude app. “Test DC” stands at the bottom right. If it doesn't, stop: these would be the real servers.
 2. “Log in by phone number”. Empty the field completely, also the country's code, and type `+999662` and four random digits. The code is `22222`. Call the account Robin. These are [Telegram's own test numbers](https://core.telegram.org/api/auth#test-accounts): anybody can sign in with them, and Telegram wipes them now and then, so nothing real belongs there.
