@@ -11,6 +11,7 @@ import {
   resolveOpenClawStateDir,
 } from "./lib/commands.mjs";
 import { projectPath, safeGeneratedPath } from "./lib/config.mjs";
+import { repairOption } from "./lib/openclaw-repairs.mjs";
 import { reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
@@ -43,6 +44,7 @@ const child = spawn(openclawCommand, buildOpenClawGatewayArgs(), {
     ...env,
     OPENCLAW_CONFIG_PATH: configPath,
     OPENCLAW_STATE_DIR: stateDir,
+    NODE_OPTIONS: [process.env.NODE_OPTIONS, repairOption(projectRoot)].filter(Boolean).join(" "),
   },
 });
 

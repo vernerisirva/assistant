@@ -11,6 +11,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
+import { repairOption } from "./openclaw-repairs.mjs";
 
 export const GATEWAY_LAUNCHD_LABEL = "ai.openclaw.gateway";
 export const GATEWAY_PORT = "18789";
@@ -53,6 +54,11 @@ export function buildGatewayWrapperScript({ projectRoot, openclawCommand }) {
     'export OPENCLAW_CONFIG_PATH="$(absolute_project_path "${OPENCLAW_CONFIG_PATH:-.openclaw/openclaw.json}")"',
     'export OPENCLAW_STATE_DIR="$(absolute_project_path "${OPENCLAW_STATE_DIR:-.openclaw/state}")"',
     `export PATH=${shellQuote(dirname(openclawCommand))}":\${PATH:-}:${SYSTEM_PATH}"`,
+    "",
+    "# Two faults of this OpenClaw, corrected while the Gateway starts.",
+    'if [ "${1:-}" = gateway ] && [ -f "$project_dir/scripts/lib/openclaw-repairs.mjs" ]; then',
+    `  export NODE_OPTIONS="\${NODE_OPTIONS:+$NODE_OPTIONS }"${shellQuote(repairOption(projectRoot))}`,
+    "fi",
     "",
     'cd "$project_dir"',
     `exec ${shellQuote(openclawCommand)} "$@"`,

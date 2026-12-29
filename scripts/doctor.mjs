@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -19,7 +20,9 @@ import { loadCommandPolicy } from "./lib/command-policy.mjs";
 import { projectPath, readJson, safeGeneratedPath } from "./lib/config.mjs";
 import { mergedEnv, requiredEnvReport, REQUIRED_ENV_KEYS } from "./lib/env.mjs";
 import { lookAround, sizeText } from "./lib/housekeeping.mjs";
+import { GATEWAY_WRAPPER_PATH } from "./lib/launchd.mjs";
 import { createGatewayCron } from "./lib/live-cron.mjs";
+import { describeRepairs } from "./lib/openclaw-repairs.mjs";
 import { takesOwnTurns } from "./lib/own-turns.mjs";
 import { leftoverJobs } from "./lib/quiet-ops.mjs";
 import { namedCredentials } from "./lib/redact.mjs";
@@ -42,6 +45,15 @@ try {
   openClawCheck = ["openclaw", true, `${runtime.command} (${runtime.source}, ${runtime.version})`];
 } catch (error) {
   openClawCheck = ["openclaw", false, error.message];
+}
+
+let spareCheck;
+try {
+  const wrapper = join(homedir(), GATEWAY_WRAPPER_PATH);
+  const { ok, detail } = describeRepairs({ command: resolveOpenClawRuntime({ env }).command, wrapper: existsSync(wrapper) ? readFileSync(wrapper, "utf8") : null });
+  spareCheck = ["spare-model", ok, detail];
+} catch (error) {
+  spareCheck = ["spare-model", false, error.message];
 }
 
 let configCheck;
@@ -128,6 +140,7 @@ const checks = [
   ["node", commandExists("node")],
   ["npm", commandExists("npm") || commandExists("/opt/homebrew/bin/npm")],
   openClawCheck,
+  spareCheck,
   [".env", existsSync(envPath)],
   configCheck,
   stateCheck,
