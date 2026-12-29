@@ -14,6 +14,7 @@ import {
   shellQuote,
   wrapperProjectDir,
 } from "../scripts/lib/launchd.mjs";
+import { repairOption } from "../scripts/lib/openclaw-repairs.mjs";
 import {
   formatInstallLaunchdResult,
   parseInstallLaunchdArgs,
@@ -191,6 +192,27 @@ describe("launchd wrapper", () => {
       assert.equal(fields.state, join(project, ".openclaw/state"));
       assert.equal(fields.token, "from-dotenv");
       assert.ok(fields.path.startsWith(`${join(root, "bin dir")}:/usr/bin:/bin:`), fields.path);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("has OpenClaw corrected for the spare model when it starts the Gateway, and only then", () => {
+    const root = mkdtempSync(join(tmpdir(), "launchd wrapper's test-"));
+    try {
+      const project = join(root, "project dir");
+      const repairs = join(project, "scripts/lib/openclaw-repairs.mjs");
+      mkdirSync(dirname(repairs), { recursive: true });
+      const runtime = writeExecutable(join(root, "openclaw"), '#!/bin/sh\nprintf "%s" "${NODE_OPTIONS:-none}"\n');
+      const wrapper = writeExecutable(join(root, "wrapper"), buildGatewayWrapperScript({ projectRoot: project, openclawCommand: runtime }));
+      const optionsOf = (args, env = {}) => execFileSync("/bin/sh", [wrapper, ...args], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: root, ...env } });
+
+      // Another branch may not have the file, and Node wouldn't start with a missing one.
+      assert.equal(optionsOf(["gateway", "--port", "18789"]), "none");
+      writeFileSync(repairs, "");
+      assert.equal(optionsOf(["gateway", "--port", "18789"]), repairOption(project));
+      assert.equal(optionsOf(["gateway"], { NODE_OPTIONS: "--no-warnings" }), `--no-warnings ${repairOption(project)}`);
+      assert.equal(optionsOf(["models", "auth", "list"]), "none");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

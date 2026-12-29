@@ -10,7 +10,9 @@
  * touching launchd.
  */
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { repairOption } from "./openclaw-repairs.mjs";
 
 export const GATEWAY_LAUNCHD_LABEL = "ai.openclaw.gateway";
 export const GATEWAY_PORT = "18789";
@@ -54,10 +56,25 @@ export function buildGatewayWrapperScript({ projectRoot, openclawCommand }) {
     'export OPENCLAW_STATE_DIR="$(absolute_project_path "${OPENCLAW_STATE_DIR:-.openclaw/state}")"',
     `export PATH=${shellQuote(dirname(openclawCommand))}":\${PATH:-}:${SYSTEM_PATH}"`,
     "",
+    ...correctionLines(projectRoot),
+    "",
     'cd "$project_dir"',
     `exec ${shellQuote(openclawCommand)} "$@"`,
     "",
   ].join("\n");
+}
+
+/** Two faults of this OpenClaw, corrected while the Gateway starts (openclaw-repairs.mjs). Another branch may not have the file. */
+const correctionLines = (projectRoot) => [
+  'if [ "${1:-}" = gateway ] && [ -f "$project_dir/scripts/lib/openclaw-repairs.mjs" ]; then',
+  `  export NODE_OPTIONS="\${NODE_OPTIONS:+$NODE_OPTIONS }"${shellQuote(repairOption(projectRoot))}`,
+  "fi",
+];
+
+/** Does the Gateway start with them? Told by the lines that do it, in a script that this one wrote. */
+export function wrapperCorrectsOpenClaw(content) {
+  const projectRoot = wrapperProjectDir(content);
+  return projectRoot !== null && String(content).includes(`\n${correctionLines(projectRoot).join("\n")}\n`) && existsSync(join(projectRoot, "scripts/lib/openclaw-repairs.mjs"));
 }
 
 /** The project directory an installed wrapper starts the Gateway from, or null when it cannot tell. */
