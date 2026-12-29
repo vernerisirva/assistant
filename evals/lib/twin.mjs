@@ -8,10 +8,11 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { promisify } from "node:util";
+import { isPastJuly2026 } from "../../scripts/lib/commands.mjs";
+import { hasTable, openDatabase } from "../../scripts/lib/sqlite.mjs";
 import { TIMEZONE } from "./clock.mjs";
 import { BOT_TOKEN, PORTS, TODOIST_TOKEN, USER } from "./places.mjs";
 import { sandboxProfile } from "./sandbox.mjs";
-import { openDatabase } from "./sqlite.mjs";
 
 /**
  * The names of the models that the Hilla in daily use has.
@@ -205,8 +206,11 @@ export async function runJob(p, name, ask = askOpenClaw(p)) {
 }
 
 /** Until when its sign-ins last without being renewed, the longest of them. 0 without any */
-const signedInUntil = (p) =>
-  Math.max(0, ...JSON.parse(openclaw(p, ["models", "auth", "list", "--json"])).profiles.filter(({ provider, type }) => provider === "openai" && type !== "api_key").map(({ expiresAt }) => Date.parse(expiresAt) || 1));
+const signedInUntil = (p) => {
+  // `models auth list` says it as well, but since August 2026 only while the Gateway is stopped.
+  const { profiles } = JSON.parse(openclaw(p, ["models", "status", "--json"])).auth.oauth;
+  return Math.max(0, ...profiles.filter(({ provider, type }) => provider === "openai" && type !== "api_key").map(({ expiresAt }) => expiresAt ?? 1));
+};
 
 /** @returns true when the twin can ask the real model */
 export const isSignedIn = (p) => signedInUntil(p) > 0;
@@ -214,7 +218,8 @@ export const isSignedIn = (p) => signedInUntil(p) > 0;
 /**
  * Signs the twin in to ChatGPT, as a session of its own that can be ended by itself. The person does it in their browser.
  * OpenClaw wants to open OpenAI's page there, which the sandbox doesn't let it, so this does it, for that page only.
- * Nothing of the sign-in of the Hilla in daily use is read or changed.
+ * Nothing of the sign-in of the Hilla in daily use is read or changed. The twin's Gateway has to be stopped: since August 2026 a
+ * running one would do it instead, and from in there no browser can be opened.
  */
 export async function signIn(p, { open = (address) => execFileSync("/usr/bin/open", [address]) } = {}) {
   const before = signedInUntil(p);
@@ -225,7 +230,7 @@ export async function signIn(p, { open = (address) => execFileSync("/usr/bin/ope
   rmSync(wanted, { force: true });
   writeFileSync(opener, `#!/bin/sh\nprintf %s "$1" > "${wanted}"\n`);
   chmodSync(opener, 0o755);
-  const [program, all] = inside(p, join(p.home, ".openclaw/bin/openclaw"), ["models", "auth", "login", "--provider", "openai"]);
+  const [program, all] = inside(p, join(p.home, ".openclaw/bin/openclaw"), ["models", "auth", "login", "--provider", "openai", "--method", "oauth"]);
   // OpenClaw puts /usr/bin first otherwise, where macOS has the `open` that the sandbox stops.
   const env = { ...twinEnv(p), ...ofOpenClaw(p), OPENCLAW_PATH_BOOTSTRAPPED: "1" };
   const login = spawn(program, all, { cwd: p.twin, env, stdio: "inherit", timeout: 15 * 60_000 });
@@ -251,19 +256,28 @@ export async function signIn(p, { open = (address) => execFileSync("/usr/bin/ope
   if (!(signedInUntil(p) > before)) throw new Error("That didn't sign the twin in. Try it again: npm run eval -- sign-in");
 }
 
-/** Where OpenClaw keeps the sign-in, and nothing else as long as its own memory search is off. */
-const signInFiles = (p) => ["", "-wal", "-shm"].map((end) => join(p.twin, `.openclaw/agents/personal/agent/openclaw-agent.sqlite${end}`));
+/** Where OpenClaw keeps the sign-in. Since August 2026 all conversations are in there as well. */
+const agentDatabase = (p) => join(p.twin, ".openclaw/agents/personal/agent/openclaw-agent.sqlite");
+const SIGN_IN_TABLES = ["auth_profile_store", "auth_profile_state"];
 
-/** Takes the sign-in out of a twin that is about to be deleted. It has to be stopped. @returns a function that puts it into the next one */
-export async function takeSignIn(p) {
-  const files = signInFiles(p).filter((file) => existsSync(file)).map((file) => [file, readFileSync(file)]);
-  if (files.length > 0) {
-    const database = await openDatabase(files[0][0]);
-    try {
-      for (const table of ["memory_index_chunks", "memory_index_sources", "cache_entries"]) if (database.prepare(`select count(*) as count from ${table}`).get().count > 0) throw new Error(`The file with the sign-in has something in ${table} as well, which a new twin mustn't know. Sign in again instead.`);
-    } finally {
-      database.close();
+/**
+ * Takes the sign-in out of a twin that is about to be deleted. It has to be stopped.
+ * @returns a function that puts it into the next one. A later OpenClaw takes only a database that it has made itself, at its first
+ *   start: until then there is nothing to put it into, and the function does nothing
+ */
+export function takeSignIn(p) {
+  const path = agentDatabase(p);
+  if (!existsSync(path)) return () => {};
+  const files = ["", "-wal", "-shm"].map((end) => path + end).filter((file) => existsSync(file)).map((file) => [file, readFileSync(file)]);
+  const database = openDatabase(path, { readOnly: true });
+  try {
+    if (isPastJuly2026(openclawVersion(p))) {
+      const kept = SIGN_IN_TABLES.map((table) => [table, database.prepare(`select * from ${table}`).all()]);
+      return () => (existsSync(path) ? putRows(path, kept) : undefined);
     }
+    for (const table of ["memory_index_chunks", "memory_index_sources", "cache_entries"]) if (database.prepare(`select count(*) as count from ${table}`).get().count > 0) throw new Error(`The file with the sign-in has something in ${table} as well, which a new twin mustn't know. Sign in again instead.`);
+  } finally {
+    database.close();
   }
   return () => {
     for (const [file, content] of files) {
@@ -273,11 +287,26 @@ export async function takeSignIn(p) {
   };
 }
 
-/** The program behind the agents, as the Hilla in daily use has it installed. Only its record is read. */
-export async function installedPlugin(state) {
-  const database = await openDatabase(join(state, "state/openclaw.sqlite"));
+function putRows(path, tables) {
+  const database = openDatabase(path);
   try {
-    const record = JSON.parse(database.prepare("select install_records_json as records from installed_plugin_index").get().records).codex;
+    for (const [table, rows] of tables) for (const row of rows) database.prepare(`insert or replace into ${table} (${Object.keys(row)}) values (${Object.keys(row).map(() => "?")})`).run(...Object.values(row));
+  } finally {
+    database.close();
+  }
+}
+
+/** One of the notes that an OpenClaw past July 2026 has about itself in a table for all of them, where it had one for each before. */
+const noteOf = (database, name) => JSON.parse(database.prepare("select value_json as value from config_machine_state where state_key = ?").get(name)?.value ?? "null");
+
+/** The program behind the agents, as an OpenClaw with this state has it installed. Only its record is read. */
+export function installedPlugin(state) {
+  const database = openDatabase(join(state, "state/openclaw.sqlite"), { readOnly: true });
+  try {
+    const records = hasTable(database, "installed_plugin_index")
+      ? JSON.parse(database.prepare("select install_records_json as records from installed_plugin_index").get().records)
+      : noteOf(database, "plugins.installedIndex")?.index.installRecords;
+    const record = records?.codex;
     if (record?.source !== "npm" || !record.installPath) throw new Error(`The Codex plugin in ${state} isn't installed from npm.`);
     return record;
   } finally {
@@ -288,14 +317,11 @@ export async function installedPlugin(state) {
 /** Copies a folder of programs. On APFS the copy takes no room until one of the two changes. */
 const copyPrograms = (from, to) => execFileSync("/bin/cp", ["-c", "-R", from, to]);
 
-/**
- * OpenClaw and its Codex plugin in the versions of the Hilla in daily use. They are copies, so an update there changes
- * nothing here in the middle of an evaluation.
- */
-function copyRuntime(p, { liveRuntime, plugin }) {
+/** OpenClaw and its Codex plugin. They are copies, so an update of the ones in daily use changes nothing in the middle of an evaluation. */
+function copyRuntime(p, { programs, plugin }) {
   if (!existsSync(p.node)) {
     mkdirSync(p.runtime, { recursive: true });
-    copyPrograms(`${liveRuntime}/.`, join(p.runtime, "node"));
+    copyPrograms(`${programs}/.`, join(p.runtime, "node"));
   }
   const [project, inside] = plugin.installPath.split(`${sep}node_modules${sep}`);
   const projects = join(p.twin, ".openclaw/state/npm/projects");
@@ -315,28 +341,33 @@ function copyRuntime(p, { liveRuntime, plugin }) {
 }
 
 /** What says how the twin is tried and what is expected of it. It reads its own folder. */
-export const UNSEEN = ["evals", "tests/eval-*", "tests/fixtures/eval-*", "docs/operations/evaluation.md"].map((path) => `:(exclude)${path}`);
+export const UNSEEN = ["evals", "tests/eval-*", "tests/fixtures/eval-*", "docs/operations/evaluation.md", "docs/operations/openclaw-update.md"].map((path) => `:(exclude)${path}`);
 /** The files that point to it elsewhere, each in lines of their own. */
 export const MENTIONING = ["README.md", "package.json", "config/command-policy.json", "docs/architecture/project-structure.md"];
-export const withoutMentions = (text) => text.replace(/^.*(?:\bevals\/|operations\/evaluation\.md|"eval",).*\n/gm, "");
+export const MENTION = /evals\/|evaluation\.md|"eval"|npm run eval|HILLA_EVAL|robins-hilla/;
+export const withoutMentions = (text) => text.replace(new RegExp(`^.*(?:${MENTION.source}).*\\n`, "gm"), "");
 
 /**
  * Makes the twin from a commit of this repository. One that is there already stays: its memory is part of the evaluation.
  * @param models the names of the models, as in the .env of the Hilla in daily use
- * @param liveRuntime the folder of its Node.js with OpenClaw, @param plugin from `installedPlugin`
+ * @param programs the folder of a Node.js with OpenClaw, @param plugin from `installedPlugin`
  */
-export function buildTwin(p, { repository, commit, models, liveRuntime, plugin, scriptedModel = false }) {
+export function buildTwin(p, { repository, commit, models, programs, plugin, scriptedModel = false }) {
   if (existsSync(join(p.twin, ".openclaw"))) throw new Error(`There is a twin in ${p.twin} already. Remove it first if you want a new one.`);
   for (const folder of [p.root, p.twin, p.home, p.tmp, p.bin, p.certs, p.private, p.world, p.log]) mkdirSync(folder, { recursive: true, mode: 0o700 });
   const archive = execFileSync("git", ["-C", repository, "archive", "--format=tar", commit, "--", ".", ...UNSEEN], { maxBuffer: 256 * 1024 * 1024 });
   execFileSync("/usr/bin/tar", ["-x", "-C", p.twin], { input: archive });
   for (const file of MENTIONING.map((name) => join(p.twin, name))) writeFileSync(file, withoutMentions(readFileSync(file, "utf8")));
   writeFileSync(join(p.twin, ".env"), `${Object.entries(twinSettings(p, models)).map(([name, value]) => `${name}=${value}`).join("\n")}\n`, { mode: 0o600 });
-  copyRuntime(p, { liveRuntime, plugin });
+  copyRuntime(p, { programs, plugin });
   const access = join(p.twin, "config/agent-access.json");
   writeFileSync(access, `${JSON.stringify(withoutConnectedServices(JSON.parse(readFileSync(access, "utf8"))), null, 2)}\n`);
   prepare(p, { scriptedModel });
-  openclaw(p, ["plugins", "registry", "--refresh"]);
+  if (isPastJuly2026(openclawVersion(p))) {
+    // Only its doctor takes over what is known about the plugin. It takes two minutes, and what it changes in the config goes back.
+    openclaw(p, ["doctor", "--fix", "--non-interactive"], { timeout: 5 * 60_000 });
+    prepare(p, { scriptedModel });
+  } else openclaw(p, ["plugins", "registry", "--refresh"]);
   // Codex wants a key also for a model that asks for none.
   if (scriptedModel) openclaw(p, ["models", "auth", "paste-api-key", "--provider", "openai", "--profile-id", "openai:scripted"], { input: "sk-made-up-key-for-the-scripted-model-0000000000\n" });
 }

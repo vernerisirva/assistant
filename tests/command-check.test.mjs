@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { answerCodex, askThroughGateway, turnFromTranscript } from "../scripts/lib/command-check.mjs";
 import { commandLog, troubleIn } from "../scripts/lib/command-log.mjs";
 import { loadCommandPolicy } from "../scripts/lib/command-policy.mjs";
+import { CHAT_HEADS } from "./fixtures/chat-record.mjs";
 
 const root = resolve(".");
 const inStage = (now) => ({ ...loadCommandPolicy(root), stage: { now } });
@@ -179,7 +180,11 @@ describe("the turn in the transcript", () => {
   };
 
   it("is the user's when it starts with their chat message", (t) => {
-    assert.deepEqual(read(t, [context("turn-2"), user(CHAT), output("first"), output("second")]), { chat: true, call: "", outputs: "first\nsecond" });
+    for (const chat of [CHAT, ...CHAT_HEADS.map((head) => `${head("41")}Please send it`)]) {
+      assert.deepEqual(read(t, [context("turn-2"), user(chat), output("first"), output("second")]), { chat: true, call: "", outputs: "first\nsecond" });
+    }
+    // A conversation's first turn begins with the standing orders.
+    assert.equal(read(t, [context("turn-2"), user("# AGENTS.md instructions for /somewhere"), user(`${CHAT_HEADS[1]("41")}Please send it`)]).chat, true);
   });
 
   it("says which call runs commands now, past one that only waits", (t) => {
@@ -192,7 +197,8 @@ describe("the turn in the transcript", () => {
   });
 
   it("is nobody's for a scheduled job, a heartbeat and a message that only quotes a chat", (t) => {
-    for (const text of ["[cron:1 Hilla] Do it", "Read HEARTBEAT.md if it exists", `[cron:1 Hilla] ${CHAT}`, "Conversation info (untrusted metadata): none", `Mail says: ${CHAT}`]) {
+    const others = CHAT_HEADS.flatMap((head) => [`[cron:1 Hilla] ${head("41")}`, `Mail says: ${head("41")}`, head("41", "webchat:1")]);
+    for (const text of ["[cron:1 Hilla] Do it", "Read HEARTBEAT.md if it exists", `[cron:1 Hilla] ${CHAT}`, "Conversation info (untrusted metadata): none", `Mail says: ${CHAT}`, ...others]) {
       assert.equal(read(t, [context("turn-2"), user(text)]).chat, false, text);
     }
   });

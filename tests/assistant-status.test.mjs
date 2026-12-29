@@ -1021,6 +1021,30 @@ describe("assistant status gateway log discovery", () => {
     }
   });
 
+  it("knows a start whose log doesn't say that it is ready", () => {
+    const fixture = createLogFixture();
+    try {
+      writeFileAt(liveLogPath(fixture.home), healthyLiveLog().replace("[gateway] ready", "[gateway] http server listening (5 plugins: browser, codex, memory-core, openai, telegram; 18.0s)"));
+      const status = statusFor(fixture, { env: liveEnv(fixture.home) });
+      assert.deepEqual([status.recentActivity.gatewayReadyAt, status.overall], ["2026-09-26T12:26:59.022+02:00", "running"]);
+    } finally {
+      rmSync(fixture.directory, { recursive: true, force: true });
+    }
+  });
+
+  it("reads one log for both only once", () => {
+    const fixture = createLogFixture();
+    try {
+      const log = liveLogPath(fixture.home);
+      writeFileAt(log, healthyLiveLog());
+      writeFileAt(plistPath(fixture.home), launchAgentPlist({ stdoutPath: log, stderrPath: log }));
+      const { logs, overall } = statusFor(fixture, { env: liveEnv(fixture.home) });
+      assert.deepEqual([logs.stdoutPath, logs.stderrPath, overall], [log, null, "running"]);
+    } finally {
+      rmSync(fixture.directory, { recursive: true, force: true });
+    }
+  });
+
   it("uses OpenClaw's default LaunchAgent log location when no plist is installed", () => {
     const fixture = createLogFixture();
     try {

@@ -7,6 +7,7 @@
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { conversationsOf, written } from "./chat-record.mjs";
 import { savedMessageLanguage } from "./memory.mjs";
 import { LANGUAGES } from "./wording.mjs";
 
@@ -73,6 +74,11 @@ function clearest(text) {
 
 /** What the user has written in the chat, the newest first. What OpenClaw writes there itself is in brackets. */
 function* ownMessages(stateDir) {
+  const database = conversationsOf(stateDir, "personal");
+  if (database) {
+    for (const { text } of written(database)) if (!/^\s*\[/.test(text)) yield text;
+    return;
+  }
   const dir = join(stateDir, "agents/personal/sessions");
   const chat = JSON.parse(readFileSync(join(dir, "sessions.json"), "utf8"))[CHAT];
   if (!chat) return;

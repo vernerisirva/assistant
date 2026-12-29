@@ -10,6 +10,8 @@
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
+import { conversationsOf, sessionKeys } from "./chat-record.mjs";
+import { openDatabase } from "./sqlite.mjs";
 
 export const HOUSEKEEPING_JOB = "Assistant housekeeping: monthly";
 const ASIDE = "cleanup";
@@ -193,7 +195,8 @@ function oldThreads(home, stateDir) {
 /** The Codex threads of an agent's sessions, by OpenClaw's index of its sessions and the store where it keeps their threads. */
 function threadsInUse(stateDir, agent) {
   try {
-    const sessions = Object.keys(JSON.parse(readFileSync(join(stateDir, "agents", agent, "sessions/sessions.json"), "utf8")));
+    const conversations = conversationsOf(stateDir, agent);
+    const sessions = conversations ? sessionKeys(conversations) : Object.keys(JSON.parse(readFileSync(join(stateDir, "agents", agent, "sessions/sessions.json"), "utf8")));
     const database = openDatabase(join(stateDir, "state/openclaw.sqlite"), { readOnly: true });
     try {
       const entry = database.prepare("SELECT value_json FROM plugin_state_entries WHERE plugin_id = 'codex' AND namespace = 'app-server-thread-bindings' AND entry_key = ?");
@@ -204,18 +207,6 @@ function threadsInUse(stateDir, agent) {
     }
   } catch {
     return [];
-  }
-}
-
-/** Node 22 warns with each use that its SQLite is experimental, which reads like a problem of this project's. */
-function openDatabase(path, options = {}) {
-  const { emitWarning } = process;
-  process.emitWarning = () => {};
-  try {
-    const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
-    return new DatabaseSync(path, options);
-  } finally {
-    process.emitWarning = emitWarning;
   }
 }
 

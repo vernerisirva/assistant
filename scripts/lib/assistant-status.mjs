@@ -178,7 +178,8 @@ function readLaunchAgentLogPaths(plistPath) {
   if (!plist) return null;
   const stdoutPath = plistLogPath(plist, "StandardOutPath");
   const stderrPath = plistLogPath(plist, "StandardErrorPath");
-  return stdoutPath || stderrPath ? { stdoutPath, stderrPath } : null;
+  // Later versions of OpenClaw have one log for both.
+  return stdoutPath || stderrPath ? { stdoutPath, stderrPath: stderrPath === stdoutPath ? null : stderrPath } : null;
 }
 
 /** launchd accepts binary plists too; macOS plutil converts those to XML. */
@@ -230,10 +231,11 @@ export function parseGatewayLogText(text = "", { now = new Date(), recentHours =
     if (!timestamp) continue;
     const timestampMs = timestamp ? Date.parse(timestamp) : NaN;
 
-    // A gateway that is still up logged "ready" at its last start, however long
+    // A gateway that is still up logged this at its last start, however long
     // ago that was; hot reloads do not log it again. Only a later shutdown
-    // means that start is over.
-    if (line.includes("[gateway] ready")) {
+    // means that start is over. From August 2026 on it leaves out "ready" when
+    // it had to check a database first.
+    if (/\[gateway\] (?:ready|http server listening)\b/.test(line)) {
       result.gatewayReadyAt = timestamp;
     } else if (isGatewayShutdownLine(line)) {
       result.gatewayReadyAt = null;

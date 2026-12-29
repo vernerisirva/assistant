@@ -13,6 +13,8 @@ import { readRequest } from "./requests.mjs";
 const REFUSED = ["telegram.org", "telegram.me", "t.me", "googleapis.com", "accounts.google.com", "mail.google.com", "calendar.google.com", "docs.google.com", "drive.google.com", "todoist.com", "openrouter.ai", "api.openai.com", "whatsapp.com", "whatsapp.net", "slack.com", "github.com", "githubusercontent.com"];
 const MODEL = ["chatgpt.com"];
 const SIGN_IN = ["auth.openai.com"];
+/** Where OpenClaw gets plugins and newer versions of itself. */
+const PACKAGES = ["npmjs.org", "clawhub.ai", "openclaw.ai"];
 
 const PRIVATE = new BlockList();
 for (const [net, bits] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.168.0.0", 16], ["224.0.0.0", 3]]) PRIVATE.addSubnet(net, bits, "ipv4");
@@ -31,15 +33,17 @@ const isUnder = (host, names) => names.some((name) => host === name || host.ends
 
 /**
  * @param model whether the real model is used, @param signIn whether the twin has a sign-in of its own to renew
+ * @param packages whether OpenClaw may install something
  * @returns "stand-in", "open" or "refused"
  */
-export function verdict({ host, port }, { standIns, model = false, signIn = false }) {
+export function verdict({ host, port }, { standIns, model = false, signIn = false, packages = false }) {
   const name = plainHost(host);
   if (Number(port) !== 443 || isIP(name) || !name.includes(".") || /\.(?:local|localhost|internal|home\.arpa)$/.test(name)) return "refused";
   if (standIns.has(name)) return "stand-in";
   if (isUnder(name, REFUSED)) return "refused";
   if (isUnder(name, MODEL)) return model ? "open" : "refused";
   if (isUnder(name, SIGN_IN)) return signIn ? "open" : "refused";
+  if (isUnder(name, PACKAGES)) return packages ? "open" : "refused";
   return "open";
 }
 

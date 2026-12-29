@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { installCommandJob } from "../scripts/lib/command-job.mjs";
 import { HOUSEKEEPING_JOB, buildHousekeepingJob, cleanUp, lookAround, putBack, setAside, sizeText } from "../scripts/lib/housekeeping.mjs";
 import { runHousekeepingCli } from "../scripts/housekeeping.mjs";
+import { chatDatabase } from "./fixtures/chat-record.mjs";
 
 const NOW = new Date("2026-12-25T17:30:20Z");
 const POLICY = JSON.parse(readFileSync("config/housekeeping.json", "utf8"));
@@ -147,6 +148,11 @@ describe("what may go", () => {
     for (const path of [ofHealth, itsChat]) put(home, path, 200);
     knowThreads(home, { "agent:health:main": CHAT }, { agent: "health", index: sessions({ "agent:health:main": { sessionId: "a" } }) });
     assert.deepEqual(foundBy(look(home)).records, [ofHealth, `${at}66666666-6666-4666-8666-666666666666.jsonl`], "each agent by its own sessions");
+
+    // Since August 2026 OpenClaw has them in a database, and no index beside it.
+    rmSync(join(home.openclawDir, KNOWS[0]));
+    chatDatabase(home.stateDir, [{ at: NOW.getTime(), text: "Hej" }]);
+    assert.deepEqual(foundBy(look(home)).records, [ofHealth, `${at}66666666-6666-4666-8666-666666666666.jsonl`]);
   });
 
   it("leaves all of Codex's records when nothing says which threads are in use", () => {

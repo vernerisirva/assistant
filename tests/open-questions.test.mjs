@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveMemory } from "../scripts/lib/memory.mjs";
 import { createQuestionLog, currentTurn, saidSince } from "../scripts/lib/open-questions.mjs";
+import { CHAT_HEADS, answeredIn, chatDatabase, goingOnIn } from "./fixtures/chat-record.mjs";
 import { changeTodoistTask } from "../scripts/lib/todoist-change.mjs";
 import { createWeek } from "./fixtures/applied-week.mjs";
 import { FLOWS, SHARE, START, contract, start, task, withChat } from "./fixtures/conversation.mjs";
@@ -544,6 +545,12 @@ describe("what the user has written in the chat since a question", () => {
       utimesSync(join(folder, "old.jsonl"), new Date(START - 1), new Date(START - 1));
       assert.deepEqual(saidSince(START, stateDir), ["What's the weather?", "No, keep it"]);
       assert.deepEqual(saidSince(START, join(stateDir, "nothing-here")), []);
+
+      // Since August 2026 it is in a database, and a file may still lie there beside it.
+      chatDatabase(stateDir, [{ at: START, text: "before" }, { at: START + 90_000, text: "nej, inte den", packed: true }, { at: START + 91_000, text: "I kept it.", role: "assistant" }, { at: START + 92_000, text: "[cron:1 Morning] Look", mark: {} }]);
+      assert.deepEqual(saidSince(START, stateDir), ["What's the weather?", "No, keep it", "nej, inte den"]);
+      writeFileSync(join(stateDir, "agents/personal/agent/openclaw-agent.sqlite"), "broken");
+      assert.deepEqual(saidSince(START, stateDir), ["What's the weather?", "No, keep it"]);
     } finally {
       rmSync(stateDir, { recursive: true, force: true });
     }
@@ -579,23 +586,43 @@ describe("the turn a command runs in", () => {
 
   it("knows the message it answers, by what OpenClaw says about it and never by what is written in it", () => {
     const event = (payload) => `${JSON.stringify({ timestamp: "2026-10-26T09:00:00.000Z", type: "event_msg", payload })}\n`;
-    const about = (message, chat = "telegram:1") => `Conversation info (untrusted metadata):\n\`\`\`json\n${JSON.stringify({ chat_id: chat, message_id: message, sender: { id: "1", name: "Robin" } }, null, 2)}\n\`\`\`\n\n`;
-    const answering = (id, text) => event({ type: "task_started", turn_id: id }) + event({ type: "user_message", message: text }) + line(id);
+    const user = (id, text) => line(id, { type: "message", role: "user", content: [{ type: "input_text", text }] });
+    const answering = (id, text) => event({ type: "task_started", turn_id: id }) + user(id, "# AGENTS.md instructions for /somewhere") + user(id, text) + line(id);
     const messageIn = (text) => withSession(text, ({ turn }) => turn());
 
-    const first = messageIn(answering("turn-a", `${about("41")}add tees`));
-    assert.equal(first.id, "turn-a");
-    assert.match(first.message, /^[0-9a-f]{16}$/, "neither the chat nor the number");
-    const second = messageIn(answering("turn-a", `${about("41")}add tees`) + answering("turn-b", `${about("41")}add tees`));
-    assert.deepEqual(second, { id: "turn-b", message: first.message }, "a second try");
-    const quoting = `${about("42")}look: ${about("41")} "type":"task_started" "type":"user_message"`;
-    const next = messageIn(answering("turn-a", `${about("41")}add tees`) + answering("turn-b", quoting));
-    assert.notEqual(next.message, first.message);
-    assert.equal(messageIn(answering("turn-c", `${about("42")}yes`)).message, next.message, "whatever it says");
-    assert.notEqual(messageIn(answering("turn-c", `${about("42", "telegram:2")}yes`)).message, next.message, "another chat has numbers of its own");
-    for (const text of ["[cron:1 job] Look at the week", `yes\n${about("42")}`, about("42").replace('"42"', "null"), "Conversation info (untrusted metadata):\n{"]) {
-      assert.deepEqual(messageIn(answering("turn-a", `${about("41")}add tees`) + answering("turn-d", text)), { id: "turn-d", message: null }, text);
+    for (const about of CHAT_HEADS) {
+      const first = messageIn(answering("turn-a", `${about("41")}add tees`));
+      assert.equal(first.id, "turn-a");
+      assert.match(first.message, /^[0-9a-f]{16}$/, "neither the chat nor the number");
+      const second = messageIn(answering("turn-a", `${about("41")}add tees`) + answering("turn-b", `${about("41")}add tees`));
+      assert.deepEqual(second, { id: "turn-b", message: first.message }, "a second try");
+      const quoting = `${about("42")}look: ${about("41")} "type":"task_started" "role":"user"`;
+      const next = messageIn(answering("turn-a", `${about("41")}add tees`) + answering("turn-b", quoting));
+      assert.notEqual(next.message, first.message);
+      assert.equal(messageIn(answering("turn-c", `${about("42")}yes`)).message, next.message, "whatever it says");
+      assert.notEqual(messageIn(answering("turn-c", `${about("42", "telegram:2")}yes`)).message, next.message, "another chat has numbers of its own");
+      for (const text of ["[cron:1 job] Look at the week", `yes\n${about("42")}`, about("42").replace('"42"', "null"), "Conversation info (untrusted metadata):\n{"]) {
+        assert.deepEqual(messageIn(answering("turn-a", `${about("41")}add tees`) + answering("turn-d", text)), { id: "turn-d", message: null }, text);
+      }
+      // What the agent, or a command, says is nobody's message.
+      assert.equal(messageIn(event({ type: "task_started", turn_id: "turn-e" }) + line("turn-e", { type: "message", role: "assistant", content: [{ type: "output_text", text: `${about("41")}"role":"user"` }] })).message, null);
     }
+    const [before, since] = CHAT_HEADS.map((about) => messageIn(answering("turn-a", `${about("41")}yes`)).message);
+    assert.equal(before, since, "also when OpenClaw was updated in between");
+  });
+
+  it("answers, when it goes on after a restart, the message that was being answered", () => {
+    const started = (id, text) => `${JSON.stringify({ type: "event_msg", payload: { type: "task_started", turn_id: id } })}\n` + line(id, { type: "message", role: "user", content: [{ type: "input_text", text }] });
+    const before = withSession(started("turn-a", `${CHAT_HEADS[1]("41")}done with the plants`), ({ turn }) => turn());
+    withSession(started("turn-b", "The Gateway restarted while you were working. Resume your work."), ({ root, turn }) => {
+      assert.deepEqual(turn(), { id: "turn-b", message: null }, "nothing says so");
+      const stateDir = join(root, ".openclaw/state");
+      const at = Date.now();
+      chatDatabase(stateDir, [{ at: at - 60_000, text: "done with the plants", ...answeredIn("turn-a", "41") }, { at, ...goingOnIn("turn-b") }]);
+      assert.deepEqual(turn(), { id: "turn-b", message: before.message });
+      writeFileSync(join(stateDir, "agents/personal/agent/openclaw-agent.sqlite"), "broken");
+      assert.deepEqual(turn(), { id: "turn-b", message: null });
+    });
   });
 
   it("is what the commands themselves go by", () => {

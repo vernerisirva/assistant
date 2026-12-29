@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -32,7 +32,7 @@ function writeExecutable(path, text) {
 }
 
 /** A machine with the managed OpenClaw, a stale nvm OpenClaw on PATH, and a rendered project. */
-function fixtureMachine({ managed = true, config = { gateway: { mode: "local", auth: { mode: "token", token: GATEWAY_TOKEN }, remote: { token: GATEWAY_TOKEN } } } } = {}) {
+function fixtureMachine({ managed = true, version = "2026.7.1-2", config = { gateway: { mode: "local", auth: { mode: "token", token: GATEWAY_TOKEN }, remote: { token: GATEWAY_TOKEN } } } } = {}) {
   const root = mkdtempSync(join(tmpdir(), "launchd-test-"));
   const home = join(root, "home");
   const project = join(root, "project");
@@ -43,7 +43,7 @@ function fixtureMachine({ managed = true, config = { gateway: { mode: "local", a
   mkdirSync(join(project, ".openclaw"), { recursive: true });
   writeFileSync(join(project, ".openclaw/openclaw.json"), `${JSON.stringify(config, null, 2)}\n`);
   const env = { HOME: home, PATH: nvmBin, TELEGRAM_USER_ID: "123456789", HILLA_TELEGRAM_BOT_TOKEN: "891055:SECRETBOTTOKEN" };
-  const versions = { [managedCli]: "2026.7.1-2", [join(nvmBin, "openclaw")]: "2026.5.12" };
+  const versions = { [managedCli]: version, [join(nvmBin, "openclaw")]: "2026.5.12" };
   return { root, home, project, managedCli, nvmBin, env, readVersion: (command) => versions[command] ?? null };
 }
 
@@ -253,6 +253,121 @@ describe("launchd token and install environment", () => {
       OPENCLAW_CONFIG_PATH: "/repo/.openclaw/openclaw.json",
       OPENCLAW_STATE_DIR: "/repo/.openclaw/state",
     });
+  });
+});
+
+describe("an OpenClaw that leaves Hilla's service to others", () => {
+  const LATER = "2026.11.35";
+  const machineTest = (name, run) =>
+    it(name, async () => {
+      const machine = fixtureMachine({ version: LATER });
+      const plist = join(machine.home, "Library/LaunchAgents/ai.openclaw.gateway.plist");
+      const install = (launchctl, ...argv) => runInstallLaunchd(argv, { root: machine.project, env: machine.env, readVersion: machine.readVersion, platform: "darwin", launchctl });
+      try {
+        await run({ ...machine, plist, install });
+      } finally {
+        rmSync(machine.root, { recursive: true, force: true });
+      }
+    });
+
+  /** Stands in for launchctl. A Gateway that is told to stop is still there the next time somebody asks. */
+  function fakeLaunchd({ isLoaded = false, refusal = null } = {}) {
+    const calls = [];
+    let isLeaving = false;
+    const launchctl = ([verb, ...rest]) => {
+      calls.push([verb, ...rest].join(" "));
+      const wasLoaded = isLoaded;
+      if (verb === "bootout") isLeaving = true;
+      if (verb === "print" && isLeaving) isLoaded = isLeaving = false;
+      if (verb === "bootstrap" && refusal) return { status: 5, stderr: `${refusal}\n` };
+      if (verb === "bootstrap") isLoaded = true;
+      return { status: verb === "print" && !wasLoaded ? 113 : 0, stderr: "" };
+    };
+    return { calls, launchctl };
+  }
+  const target = `gui/${process.getuid?.()}/ai.openclaw.gateway`;
+
+  machineTest("the repo writes the LaunchAgent, like OpenClaw's own and without a secret", ({ home, project, env, readVersion }) => {
+    const { plan } = prepareLaunchdInstall({ root: project, env, readVersion });
+    const { plist } = plan.service;
+    const valueOf = (key) => plist.match(new RegExp(`<key>${key}</key>\\s*<(?:string|integer)>([^<]*)<`))?.[1];
+
+    assert.equal(plan.install, null);
+    assert.equal(valueOf("Label"), "ai.openclaw.gateway");
+    assert.equal(valueOf("Comment"), "OpenClaw Gateway (v2026.11.35)");
+    assert.match(plist, new RegExp(`<array>\\s*<string>${join(home, GATEWAY_WRAPPER_PATH)}</string>\\s*<string>gateway</string>\\s*<string>--port</string>\\s*<string>18789</string>\\s*</array>`));
+    assert.match(plist, /<key>RunAtLoad<\/key>\s*<true\/>\s*<key>KeepAlive<\/key>\s*<true\/>/);
+    // Shorter, and launchd would end it in the middle of an answer.
+    assert.equal(valueOf("ExitTimeOut"), "330");
+    // Its own files are the user's alone.
+    assert.equal(valueOf("Umask"), "63");
+    assert.equal(valueOf("OPENCLAW_STATE_DIR"), join(project, ".openclaw/state"));
+    assert.equal(valueOf("OPENCLAW_CONFIG_PATH"), join(project, ".openclaw/openclaw.json"));
+    assert.equal(valueOf("StandardErrorPath"), join(home, "Library/Logs/openclaw/gateway.log"));
+    for (const secret of [GATEWAY_TOKEN, "891055:SECRETBOTTOKEN", "123456789"]) assert.equal(JSON.stringify(plan).includes(secret), false);
+    assert.match(formatGatewayLaunchdPlan(plan), /LaunchAgent: the repo writes .*ai\.openclaw\.gateway\.plist and has launchd start it/);
+  });
+
+  it("only then does the wrapper say that somebody else looks after the service", () => {
+    const wrapper = (version) => planGatewayLaunchdInstall({ projectRoot: "/p & q", home: "/h", runtime: { command: "/x/openclaw", source: "managed", version }, configPath: "/p & q/c", stateDir: "/p & q/s", nodeDir: "/n" });
+    assert.match(wrapper(LATER).wrapper.content, /^export OPENCLAW_SUPERVISOR_MODE=external$/m);
+    assert.doesNotMatch(wrapper("2026.7.1-2").wrapper.content, /SUPERVISOR/);
+    assert.match(wrapper(LATER).service.plist, /<string>\/p &amp; q<\/string>/);
+    assert.equal(wrapper("2026.7.1-2").service, null);
+  });
+
+  machineTest("starts it, and leaves it alone the next time", async ({ home, project, plist, install }) => {
+    const { calls, launchctl } = fakeLaunchd();
+    const first = await install(launchctl);
+    assert.deepEqual([first.install, first.restarted], ["installed", false]);
+    assert.deepEqual(calls, [`print ${target}`, `enable ${target}`, `bootstrap gui/${process.getuid()} ${plist}`]);
+    assert.equal(readFileSync(plist, "utf8"), first.plan.service.plist);
+    assert.equal(statSync(plist).mode & 0o777, 0o600);
+    // launchd makes no folders, and starts nothing without them.
+    for (const folder of [join(home, "Library/Logs/openclaw"), join(project, ".openclaw/state/tmp")]) assert.equal(existsSync(folder), true);
+
+    calls.length = 0;
+    const second = await install(launchctl);
+    assert.deepEqual([second.install, second.restarted, calls], ["already-installed", false, [`print ${target}`]]);
+    assert.match(formatInstallLaunchdResult(second), /^LaunchAgent: already-installed\.\n[\s\S]*Restarted: no\./);
+  });
+
+  machineTest("waits until the running one has stopped before it starts the new one", async ({ plist, install }) => {
+    mkdirSync(dirname(plist), { recursive: true });
+    writeFileSync(plist, "the one of the version before");
+    const { calls, launchctl } = fakeLaunchd({ isLoaded: true });
+    const result = await install(launchctl);
+    assert.deepEqual([result.install, result.restarted], ["installed", true]);
+    assert.deepEqual(calls, [
+      `print ${target}`,
+      `bootout ${target}`,
+      `print ${target}`,
+      `print ${target}`,
+      `enable ${target}`,
+      `bootstrap gui/${process.getuid()} ${plist}`,
+    ]);
+    assert.match(formatInstallLaunchdResult(result), /Restarted: yes, to load the new LaunchAgent\./);
+  });
+
+  machineTest("starts it again for a new wrapper, and when it is told to", async ({ home, install }) => {
+    const { calls, launchctl } = fakeLaunchd();
+    await install(launchctl);
+    const starts = () => calls.filter((call) => call.startsWith("bootstrap")).length;
+    writeFileSync(join(home, GATEWAY_WRAPPER_PATH), readFileSync(join(home, GATEWAY_WRAPPER_PATH), "utf8").replace("OPENCLAW_SUPERVISOR_MODE", "SOMETHING_ELSE"));
+    assert.equal((await install(launchctl)).restarted, true);
+    assert.equal(starts(), 2);
+    await install(launchctl, "--force");
+    assert.equal(starts(), 3);
+  });
+
+  machineTest("says so when launchd doesn't take it", async ({ install }) => {
+    await assert.rejects(install(fakeLaunchd({ refusal: "Bootstrap failed: 5: Input/output error" }).launchctl), /launchd didn't start .*ai\.openclaw\.gateway\.plist: Bootstrap failed: 5: Input\/output error$/);
+  });
+
+  machineTest("a dry run asks launchd nothing and writes nothing", async ({ home, plist, install }) => {
+    const { calls, launchctl } = fakeLaunchd();
+    assert.equal((await install(launchctl, "--dry-run")).dryRun, true);
+    assert.deepEqual([calls, existsSync(plist), existsSync(join(home, GATEWAY_WRAPPER_PATH))], [[], false, false]);
   });
 });
 

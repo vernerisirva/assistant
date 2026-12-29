@@ -15,7 +15,7 @@ npm run --silent assistant:status -- --json
 
 Use this before changing schedules or restarting the gateway. The command is read-only and redacts local secrets.
 
-It reads the gateway log the running service actually writes: the installed LaunchAgent's `StandardOutPath`, then OpenClaw's default `~/Library/Logs/openclaw/gateway.log`, then the legacy `.openclaw/state/logs/gateway.log`. It prints which file it used. The gateway counts as up from its last `[gateway] ready` line until a later shutdown line, however long ago that start was, because hot config reloads do not log a new start.
+It reads the gateway log the running service actually writes: the installed LaunchAgent's `StandardOutPath`, then OpenClaw's default `~/Library/Logs/openclaw/gateway.log`, then the legacy `.openclaw/state/logs/gateway.log`. It prints which file it used. The gateway counts as up from the last line that says it started (`[gateway] ready`, or `http server listening`) until a later shutdown line, however long ago that start was, because hot config reloads do not log a new start.
 
 Render config after changing `.env` or `config/agents.json`:
 
@@ -179,7 +179,7 @@ It checks which integrations are configured in `.env` and, only for views that s
 
 When Hilla asks, the chat shows the whole command with *Allow Once* and *Deny*. Nothing has happened yet. A yes runs it once; after a no, or five minutes without an answer, Hilla goes on without it.
 
-- **To change the stage:** change that word, run `npm run render:config`, and restart the Gateway right after it with `~/.openclaw/bin/openclaw gateway restart`. A turn that starts between the two reads only half of the change, and Codex may refuse it plain commands.
+- **To change the stage:** change that word, run `npm run render:config`, and restart the Gateway right after it with `~/.openclaw/bin/ai-assistant-launchd-wrapper gateway restart`. A turn that starts between the two reads only half of the change, and Codex may refuse it plain commands.
 - **To stop refusals at once:** change `enforce` to `watch`. The next command runs, without the other two steps. `off` also removes what the check has put into the agents' folders, once it is rendered and the Gateway restarted.
 - **To let a command run without asking:** add it to the list; it counts from the next command on. A new script in `package.json` belongs in one of the two lists there, and `npm test` fails until it is.
 
@@ -382,17 +382,29 @@ It never guesses an nvm install path, and if nothing qualifies it fails and list
 
 OpenClaw writes the plist, its protected service environment and its log path (`~/Library/Logs/openclaw/gateway.log`). It leaves an installation that already matches alone, and the installer restarts the service only when the wrapper changed. The installer does not pass `.env` values to OpenClaw's installer, so they are not copied into the service environment. `assistant:status` reads the log path from the installed plist, so the two always agree. Use `--dry-run` rather than reinstalling a healthy Gateway just to check the installer.
 
+An OpenClaw from August 2026 or later looks after a service only while its state is in `~/.openclaw`, and Hilla's is in the project. For such a version the installer writes the plist itself, like OpenClaw's own, and has launchd start it. The wrapper then says that somebody else looks after the service (`OPENCLAW_SUPERVISOR_MODE=external`), so OpenClaw refuses to install, start, stop or update itself, also with `/update` in the chat. Restarting works, on the computer and with `/restart` in the chat.
+
+```bash
+~/.openclaw/bin/ai-assistant-launchd-wrapper gateway restart   # restart
+launchctl bootout gui/$(id -u)/ai.openclaw.gateway             # stop, until the next login
+npm run install:launchd                                        # start again
+```
+
+Always go through the wrapper: `~/.openclaw/bin/openclaw` alone looks in `~/.openclaw` and not in the project. A later version lets a running turn end before it stops, for up to five minutes. New versions: [Updating OpenClaw](openclaw-update.md).
+
 ### Giving A Tool Or The Connected Services Back
 
 `config/agent-access.json` says what Hilla's agents can reach besides her own helpers. The services connected to the ChatGPT account are off, and `except` keeps single functions of one by name. The tools of OpenClaw that Hilla has no use for are left out one by one. This is Hilla's setting only: the ChatGPT account, the Codex app and other programs on the Mac keep theirs, and nothing is disconnected there.
 
 The one exception reads mail: `gog` is signed in for the calendar and not for Gmail. The functions listed there search and read, and none sends or changes anything. Once `gog` is signed in for reading Gmail too (`docs/setup/google.md`), the exception can go: `"except": []`.
 
-To go back, set `"connectedServices": "on"`, or take a tool's name off `toolsLeftOut`. Then:
+An OpenClaw from August 2026 or later goes by `toolsGiven` instead of `toolsLeftOut`: it gives what is named there and nothing else, with only the `actions` that are named. So a tool that a later version brings stays out until somebody adds it.
+
+To go back, set `"connectedServices": "on"`, or take a tool's name off `toolsLeftOut` and add it to `toolsGiven`. Then:
 
 ```bash
 npm run render:config
-~/.openclaw/bin/openclaw gateway restart
+~/.openclaw/bin/ai-assistant-launchd-wrapper gateway restart
 npm run doctor
 ```
 
@@ -411,11 +423,11 @@ This changes nothing in the chat by itself: only `personal` answers there, and O
 
 ### When The Main Model Is Overloaded, Withdrawn Or Silent
 
-`PRIMARY_MODEL` in `.env` answers. When it is overloaded, over its limit, doesn't respond or is no longer offered, `ROUTINE_MODEL` steps in, and the chat gets one line about it: `↪️ Model Fallback: … (selected …; …)`. OpenClaw then tries the main model again every five minutes and says when it is back. Where both name the same model there is no spare.
+`PRIMARY_MODEL` in `.env` answers. When it is overloaded, over its limit, doesn't respond or is no longer offered, `ROUTINE_MODEL` steps in, and the chat gets one line about it: `↪️ Model Fallback: … (selected …; …)`. OpenClaw 2026.7.1 then tries the main model again every five minutes and says when it is back. A later version tries it again with every message, gives the line once per conversation and doesn't say when it is back; when the main model is overloaded, its answer takes about a minute longer. Where both name the same model there is no spare.
 
 OpenClaw 2026.7.1 can't do that by itself when both models use the same ChatGPT sign-in: it puts the sign-in on hold together with the model that failed. `scripts/lib/openclaw-repairs.mjs` corrects the two lines that are to blame while the Gateway starts, in memory and in no installed file. OpenClaw 2026.8.1 has both repairs.
 
-A main model can also take a message and then say nothing. OpenClaw gives up after a minute, or after five when a tool was used before, asks no other model and tells nobody. The same file corrects that, also for later versions. While nothing was done or said yet, the spare steps in. Otherwise nothing is tried again, and the chat gets `⚠️ The model stopped answering, so I got stuck halfway. Something may be done already: ask me what, before you ask for it again.` `npm run doctor` says how the corrections stand (`spare-model`), also when the file can go. After an update of OpenClaw, try a silent model in a copy with a scripted model (`npm run eval -- build --scripted`, in [a folder of its own](evaluation.md#the-14-days); its step is `{ fail: "silent" }`).
+A main model can also take a message and then say nothing. OpenClaw gives up after a minute, or after five when a tool was used before, asks no other model and tells nobody. The same file corrects that, also for later versions. While nothing was done or said yet, the spare steps in. Otherwise nothing is tried again, and the chat gets `⚠️ The model stopped answering, so I got stuck halfway. Something may be done already: ask me what, before you ask for it again.` With a later version the spare steps in after five minutes. When something was done already, Codex goes on asking the same model, and the turn continues where it was as soon as that answers. After half an hour the chat gets OpenClaw's own `⚠️ OpenClaw couldn't finish this request. Check the conversation before trying again. …`; nothing is done twice. `npm run doctor` says how the corrections stand (`spare-model`), also when the file can go. After an update of OpenClaw, try a silent model in a copy ([Updating OpenClaw](openclaw-update.md)).
 
 After an overload, a limit or a withdrawal the spare answers the message from the beginning, also when the main model had already done part of it. A yes still counts only for the question it was for, and nothing is done twice in Todoist ([approval model](../security/approval-model.md#which-question-a-yes-answers)). An answer that was already sent can come once more in the spare's words.
 
@@ -423,14 +435,16 @@ A model that is gone for good leaves Hilla on the spare. What the account still 
 
 ### Signing In To The Model Again
 
-When an agent's sign-in to its model has expired, its scheduled turns fail and it doesn't answer in chat. Hilla says so once in Telegram, since that needs no model. The Gateway's wrapper runs any OpenClaw command with this project's settings, so these list the agent's sign-ins and sign in again:
+When an agent's sign-in to its model has expired, its scheduled turns fail and it doesn't answer in chat. Hilla says so once in Telegram, since that needs no model. The Gateway's wrapper runs any OpenClaw command with this project's settings, so these show the agent's sign-ins and sign in again:
 
 ```bash
-~/.openclaw/bin/ai-assistant-launchd-wrapper models auth --agent personal list
-~/.openclaw/bin/ai-assistant-launchd-wrapper models auth --agent personal login --provider openai
+~/.openclaw/bin/ai-assistant-launchd-wrapper models status --agent personal
+~/.openclaw/bin/ai-assistant-launchd-wrapper models auth --agent personal login --provider openai --method oauth
 ```
 
 Without the wrapper OpenClaw looks in its own folder, where it knows none of the agents.
+
+A later version than July 2026 refuses the scheduled turns that were planned before the new sign-in. Nothing has to be done about that: Hilla's check lets them go on within the hour, or from 07:00 after a night ([Scheduled Routines](../setup/routines.md)).
 
 ### Not Announced On The Local Network
 
@@ -458,3 +472,5 @@ echo "- See whether anything needs the user today." >> .openclaw/workspace-perso
 ```
 
 They start within half an hour, without a restart. `render:config` leaves such a line alone, and `npm run doctor` says that the turns are on (`own-turns`). To stop them, take the line out again.
+
+Since August 2026 OpenClaw has a scheduled job for these turns instead, `Proactive check (personal)`, and `HEARTBEAT.md` does nothing any more. It sets the job up once, during the update. `npm run doctor` says when it is on, and how to switch it off (`npm run quiet:disable -- ID`).

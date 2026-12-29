@@ -8,9 +8,13 @@
  * tells nobody, and the assistant can't: it is what failed. So the weekly plan's
  * check, which needs no model, looks at the jobs and tells the user once what
  * didn't come, why, and what helps.
+ *
+ * What helps with a lost sign-in is a new one, and from August 2026 on the
+ * scheduler refuses every turn that was planned before it. So the check lets
+ * them all go on and starts the one that was refused, which had not begun.
  */
 import { GATEWAY_WRAPPER_PATH } from "./launchd.mjs";
-import { RETRY_AFTER_MINUTES, safeReasonCode } from "./live-cron.mjs";
+import { RETRY_AFTER_MINUTES, SIGNED_IN_AGAIN, safeReasonCode } from "./live-cron.mjs";
 import { ROUTINE_JOB_PREFIX } from "./routine-cron.mjs";
 import { localDateInTimeZone } from "./routine-skips.mjs";
 import { WEEKLY_PLAN_PROPOSE_JOB } from "./weekly-plan-cron.mjs";
@@ -33,6 +37,7 @@ const SIGN_IN = { because: t`Hilla's sign-in to its model no longer works`, shor
 const REASONS = {
   auth: SIGN_IN,
   auth_permanent: SIGN_IN,
+  [SIGNED_IN_AGAIN]: { because: t`it still went by the old sign-in to the model`, short: "old sign-in" },
   billing: { because: t`the model's account is out of credit or over its limit`, short: "no credit", fix: () => t`I can't answer here either until that is fixed.` },
   rate_limit: { because: t`the model's usage limit was reached`, short: "usage limit" },
   overloaded: { because: t`the model's service was overloaded`, short: "model overloaded" },
@@ -54,7 +59,7 @@ const ROUTINES = {
 
 /** OpenClaw's own command, with the settings of this project: without them it knows none of the agents. */
 function signIn(job) {
-  return t`I can't answer here either until that is fixed. On the computer, run: ${`\`~/${GATEWAY_WRAPPER_PATH} models auth --agent ${job.agentId ?? "personal"} login --provider openai\``}`;
+  return t`I can't answer here either until that is fixed. On the computer, run: ${`\`~/${GATEWAY_WRAPPER_PATH} models auth --agent ${job.agentId ?? "personal"} login --provider openai --method oauth\``}`;
 }
 
 /** Why a turn failed, to go on with after a sentence's last word. */
@@ -72,7 +77,8 @@ export function describeFailure({ what, reason }) {
 
 /**
  * The turns that came to nothing and that the user doesn't know about, as `{ text, failure }`: the message, and what the
- * log keeps of it. Fails when the scheduler doesn't answer.
+ * log keeps of it. Those that only a new sign-in stopped a short while ago are started again and not among them. Fails when
+ * the scheduler doesn't answer.
  *
  * @param jobs the scheduler's jobs and their runs (`createJobLookup`, live-cron.mjs)
  * @param log what the routines handed in and what the user was told, from routine-log.mjs
@@ -81,11 +87,21 @@ export function describeFailure({ what, reason }) {
  */
 export async function untoldFailures({ jobs, log, hasPlan, now, timezone, language }) {
   const { failures, checks } = log.read();
+  const toldOf = (job) => failures.filter((failure) => failure.job === job.id).at(-1);
+  const all = await jobs.list();
+  // Afterwards the scheduler still has the refusal as the job's last run, until its next one.
+  const refused = all.filter((job) => job.lastStatus === "error" && job.lastErrorReason === SIGNED_IN_AGAIN && toldOf(job)?.ranAt !== job.lastRunAt);
+  const goOn = refused.length > 0 && (await jobs.goOnAfterSignIn().then(() => true, () => false));
   const untold = [];
-  for (const job of await jobs.list()) {
+  for (const job of all) {
     if (!isOver(job, now)) continue;
+    if (refused.includes(job) && now.getTime() - Date.parse(job.lastRunAt) < ONE_TIME_MS) {
+      // What doesn't work now is tried at the next check, and told when it is late for the job.
+      if (goOn) await jobs.start(job.id).catch(() => {});
+      continue;
+    }
     const loss = inLanguage(language, () => lossOf(job, { checks, hasPlan, now, timezone }));
-    const told = failures.filter((failure) => failure.job === job.id).at(-1);
+    const told = toldOf(job);
     if (!loss || told?.ranAt === job.lastRunAt) continue;
 
     const runs = await jobs.runsOf(job.name);

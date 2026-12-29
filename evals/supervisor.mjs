@@ -22,7 +22,7 @@ import { STAND_IN_HOSTS, createWorld } from "./lib/world.mjs";
 import { SCENARIOS } from "./scenarios/index.mjs";
 
 const p = places();
-const { scriptedModel = false, signIn = false } = readState(join(p.private, "settings.json"), {});
+const { scriptedModel = false, signIn = false, openclaw } = readState(join(p.private, "settings.json"), {});
 const day = () => new Date().toISOString().slice(0, 10);
 const note = (event, more = {}) => addLine(join(p.log, `supervisor-${day()}.jsonl`), { at: new Date().toISOString(), event, ...more });
 
@@ -31,7 +31,8 @@ const world = createWorld({ folder: p.world, timezone: TIMEZONE, testBot: testBo
 const outbound = createOutbound({
   standIns: world.standIns,
   certificate: certificates({ keys: p.keys, certs: p.certs, hosts: STAND_IN_HOSTS }),
-  rules: { model: !scriptedModel, signIn },
+  // An OpenClaw from a folder of its own comes with its plugin, and what it is missing it should say, not fetch.
+  rules: { model: !scriptedModel, signIn, packages: !openclaw },
   own: [PORTS.gateway, PORTS.world],
   log: (entry) => addLine(join(p.log, `outbound-${day()}.jsonl`), { at: new Date().toISOString(), ...entry }),
 });

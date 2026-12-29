@@ -75,6 +75,10 @@ export function createWorld() {
     switchedOff: [],
     /** The name of a job that is running just now. */
     running: null,
+    /** How often the jobs were told to go on with a new sign-in, whether the scheduler takes that, and the jobs that were started. */
+    toldToGoOn: 0,
+    takesNewSignIn: true,
+    started: [],
     asked: [],
     todoist: fakeTodoist(),
     outbox: createOutbox({ stateDir }),
@@ -130,6 +134,13 @@ export function createWorld() {
       async cronOf(name) {
         if (!world.schedulerAnswers) throw new Error("The Gateway doesn't answer.");
         return world.times[name] ?? null;
+      },
+      async goOnAfterSignIn() {
+        world.toldToGoOn += 1;
+        if (!world.takesNewSignIn) throw new Error("The account isn't available.");
+      },
+      async start(id) {
+        world.started.push([...ids].find(([, known]) => known === id)[0]);
       },
     },
     weeklyPlan: (argv, extra = {}) =>

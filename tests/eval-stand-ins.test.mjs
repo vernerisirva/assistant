@@ -257,8 +257,8 @@ async function withModel(work) {
   const { server, requests, script } = createScriptedModel();
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   const address = `http://127.0.0.1:${server.address().port}/v1`;
-  const ask = async (model, { headers = {}, pack = (text) => text, signal } = {}) => {
-    const response = await fetch(`${address}/responses`, { method: "POST", signal, headers: { "content-type": "application/json", ...headers }, body: pack(JSON.stringify({ model, input: [] })) });
+  const ask = async (model, { headers = {}, pack = (text) => text, signal, input = [] } = {}) => {
+    const response = await fetch(`${address}/responses`, { method: "POST", signal, headers: { "content-type": "application/json", ...headers }, body: pack(JSON.stringify({ model, input })) });
     return { status: response.status, text: await response.text() };
   };
   try {
@@ -269,14 +269,24 @@ async function withModel(work) {
   }
 }
 
-test("the scripted model runs a command, uses a tool, or says something and ends the turn", async () => {
+test("the scripted model runs a command, uses a tool of OpenClaw's or Codex's, or says something and ends the turn", async () => {
   await withModel(async ({ ask, script }) => {
-    script({ run: "date" }, { tool: "message", with: { action: "send", message: "First" } }, { say: "Then" });
-    const code = async () => JSON.parse(/data: (\{"type":"response\.output_item\.done".*)/.exec((await ask("gpt-x")).text)[1]).item;
-    assert.match((await code()).input, /tools\.exec_command\(\{"cmd":"date"/);
-    assert.match((await code()).input, /tools\.message\(\{"action":"send","message":"First"\}\)/);
-    assert.match((await code()).input, /tools\.message\(\{"action":"send","message":"Then"\}\)/);
-    assert.equal((await code()).content[0].text, "NO_REPLY");
+    script({ run: "date" }, { tool: "message", with: { action: "send", message: "First" } }, { say: "Then" }, { run: "uptime" });
+    const code = async (...input) => JSON.parse(/data: (\{"type":"response\.output_item\.done".*)/.exec((await ask("gpt-x", { input })).text)[1]).item;
+    const question = { type: "message", role: "user" };
+    assert.match((await code(question)).input, /tools\.exec_command\(\{"cmd":"date"/);
+    assert.match((await code(question)).input, /tools\.message\(\{"action":"send","message":"First"\}\)/);
+    const { input, call_id: call } = await code(question);
+    assert.match(input, /tools\.message\(\{"action":"send","message":"Then"\}\)/);
+    // Asked once more in the same turn it has nothing to add. What comes next is for the next question, whether it was asked or not.
+    const said = { type: "custom_tool_call_output", call_id: call };
+    assert.equal((await code(question, said)).content[0].text, "NO_REPLY");
+    assert.match((await code(question, said, question)).input, /"cmd":"uptime"/);
+    assert.equal((await code(question)).content[0].text, "NO_REPLY");
+    script({ direct: "send_message_to_user_async", with: { message: "On it" } }, { direct: "sleep", in: "clock", with: { duration_ms: 5 } });
+    const { type, name, arguments: given } = await code(question);
+    assert.deepEqual([type, name, given], ["function_call", "send_message_to_user_async", '{"message":"On it"}']);
+    assert.equal((await code(question)).namespace, "clock");
   });
 });
 

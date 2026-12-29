@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { nameOf } from "../scripts/lib/memory-names.mjs";
 import { savedMessageLanguage } from "../scripts/lib/memory.mjs";
 import { languageOf, readUserLanguage, userLanguage } from "../scripts/lib/user-language.mjs";
-import { chatRecord } from "./fixtures/chat-record.mjs";
+import { chatDatabase, chatRecord } from "./fixtures/chat-record.mjs";
 
 describe("the language of a message", () => {
   const said = {
@@ -98,6 +98,22 @@ describe("the user's language", () => {
     const parts = JSON.stringify({ type: "message", message: { role: "user", content: [{ type: "text", text: "Mikä tämä on?" }, { type: "image" }] } });
     chatRecord(stateDir, [["What is it?", { raw: parts }, { raw: '{"type":"message","message":{"role":"user","content":"What was th' }]]);
     assert.equal(read().language, "fi");
+  });
+
+  it("is found in OpenClaw's database too, where its files are gone", () => {
+    const at = Date.UTC(2026, 11, 29, 12);
+    chatDatabase(stateDir, [
+      { at, text: "What's on tomorrow?" },
+      { at: at + 1000, text: "Vad händer på lördag?", packed: true },
+      { at: at + 2000, text: "ok" },
+      { at: at + 3000, text: "I will send it to the user now.", role: "assistant" },
+      { at: at + 4000, text: "[cron:1 Morning] What needs the user's attention today?" },
+      { at: at + 5000, text: "What needs the user's attention today?", mark: {} },
+    ]);
+    assert.deepEqual(read(), { language: "sv", from: "chat" });
+    rmSync(join(stateDir, "agents"), { recursive: true });
+    chatDatabase(stateDir, []);
+    assert.deepEqual(read(), { language: "en", from: "default" });
   });
 
   it("is first of all the one they asked for, while that holds", () => {

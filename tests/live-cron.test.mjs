@@ -4,6 +4,7 @@ import {
   LIVE_CRON_RESTART_REQUIRED,
   changedJobs,
   createGatewayCron,
+  createJobLookup,
   createLiveCron,
   createOpenClawCliRunner,
   executeJobChange,
@@ -159,6 +160,66 @@ describe("live cron adapter: reading the Gateway", () => {
     assert.deepEqual(views.find((view) => view.id === "routine-workout").delivery, { mode: "announce", channel: "telegram" });
     assert.equal(views.find((view) => view.id === "routine-workout").payload, "agentTurn");
     assert.equal("sessionKey" in views[0], false);
+  });
+});
+
+describe("live cron adapter: the sign-in to the model", () => {
+  const ACCOUNT = "openai:somebody@example.com";
+  const refusal = `Automation "Morning" (job-1) runs on account ${ACCOUNT}, which was signed in again or replaced since the job recorded it. To keep using it: openclaw automations edit job-1 --model <provider/model>@${ACCOUNT}.`;
+  const turn = (id, { model, error, reason, ...more } = {}) => ({
+    id,
+    name: id,
+    payload: { kind: "agentTurn", message: "…", ...(model ? { model } : {}) },
+    state: error ? { lastRunStatus: "error", lastError: error, ...(reason ? { lastErrorReason: reason } : {}) } : { lastRunStatus: "ok" },
+    ...more,
+  });
+
+  it("knows a lost and a new sign-in by the scheduler's words, and keeps the account to itself", () => {
+    const reasonFor = (error, reason) => normalizeCronJob(turn("job-1", { error, reason })).lastErrorReason;
+    const lost = "OAuth token refresh failed for openai: Your refresh token has expired. Please sign in again.\n\nOpenAI Codex token refresh failed (HTTP 401; code=refresh_token_expired; type=invalid_request_error).. Please try again or re-authenticate.";
+
+    assert.equal(reasonFor(refusal, "unknown"), "signed_in_again");
+    assert.equal(reasonFor(lost), "auth");
+    assert.equal(reasonFor(`Automation "Morning" (job-1) runs on account ${ACCOUNT}, which was removed or signed out. Sign in again, or choose another account.`, "unknown"), "auth");
+    // The network was gone when it was to be renewed.
+    assert.equal(reasonFor("OAuth token refresh failed for openai: fetch failed. Please try again shortly.", "network"), "network");
+    assert.equal(reasonFor("Something else.", "timeout"), "timeout");
+    assert.equal(reasonFor("Something else."), null);
+    assert.equal(JSON.stringify(normalizeCronJob(turn("job-1", { error: refusal }))).includes("somebody@"), false);
+  });
+
+  it("tells every scheduled turn to go on with the new one once one was refused, and leaves their models as they are", async () => {
+    const calls = [];
+    const jobs = [
+      turn("fine"),
+      turn("refused", { error: refusal, enabled: false }),
+      turn("own-model", { model: "openai/other" }),
+      turn("off", { enabled: false }),
+      { id: "command", name: "command", payload: { kind: "command", argv: ["true"] } },
+    ];
+    const cron = createLiveCron({
+      model: "openai/main",
+      run: async (args) => {
+        calls.push(args);
+        return JSON.stringify({ jobs });
+      },
+    });
+    const lookup = createJobLookup(cron);
+    await lookup.goOnAfterSignIn();
+    await lookup.start("refused");
+    assert.deepEqual(calls, [
+      ["cron", "list", "--all", "--json"],
+      ["cron", "edit", "refused", `--model=openai/main@${ACCOUNT}`],
+      ["cron", "edit", "refused", "--clear-model"],
+      ["cron", "edit", "fine", `--model=openai/main@${ACCOUNT}`],
+      ["cron", "edit", "fine", "--clear-model"],
+      ["cron", "edit", "own-model", `--model=openai/other@${ACCOUNT}`],
+      ["cron", "run", "refused"],
+    ]);
+
+    calls.length = 0;
+    await cron.goOnAfterSignIn([turn("fine")].map(normalizeCronJob));
+    assert.deepEqual(calls, []);
   });
 });
 

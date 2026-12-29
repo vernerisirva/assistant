@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { messageOf, textOf } from "./chat-record.mjs";
 import { checkCommand } from "./command-policy.mjs";
 
 export const MINUTES_TO_ANSWER = 5;
@@ -102,7 +103,7 @@ export function turnFromTranscript(path, turnId) {
   const start = lines.findIndex((line) => line.includes(turnId) && parse(line)?.type === "turn_context");
   const items = start < 0 ? [] : lines.slice(start).map(parse).filter((entry) => entry?.type === "response_item").map((entry) => entry.payload);
   return {
-    chat: items.some((item) => item.role === "user" && /^Conversation info \(untrusted metadata\)[^]*?"chat_id": ?"telegram:/.test(textOf(item.content))),
+    chat: items.some((item) => item.role === "user" && messageOf(textOf(item.content))?.chat.startsWith("telegram:")),
     call: items.map((item) => (/_call$/.test(item.type) ? item.input ?? item.arguments : "")).findLast((text) => /\bcmd\b/.test(text)) ?? "",
     outputs: items.filter((item) => /_output$/.test(item.type)).map((item) => textOf(item.output)).join("\n"),
   };
@@ -114,8 +115,4 @@ function parse(line) {
   } catch {
     return null; // the last line may still be on its way
   }
-}
-
-function textOf(content) {
-  return typeof content === "string" ? content : (content ?? []).map((part) => part.text ?? "").join("\n");
 }

@@ -10,6 +10,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { isPastJuly2026 } from "../scripts/lib/commands.mjs";
 import { addDays, localDate } from "./lib/clock.mjs";
 import { control } from "./lib/control.mjs";
 import { addLine, readLines, readState, writeState } from "./lib/files.mjs";
@@ -35,8 +36,9 @@ const git = (...args) => execFileSync("git", ["-C", repository, ...args], { enco
 const HELP = `npm run eval -- COMMAND
 
 The twin (a second Hilla with made-up accounts, in ${p.root}):
-  build [--commit C] [--model M] [--scripted]
-                                    make it from a commit and with a main model (those in daily use), or with a scripted model
+  build [--commit C] [--model M] [--openclaw FOLDER] [--scripted]
+                                    make it from a commit, with a main model and an OpenClaw (those in daily use), or with a
+                                    scripted model
   sign-in                           sign it in to ChatGPT, on OpenAI's page in your browser
   up | down | status                start it, stop it, see whether it runs
   jobs                              set up the scheduled jobs of the Hilla in daily use
@@ -64,10 +66,10 @@ Through a real Telegram app, on Telegram's test servers:
 `;
 
 const commands = {
-  async build({ commit, model, scripted = false }) {
+  async build({ commit, model, openclaw, scripted = false }) {
     const chosen = commitOf(commit);
-    await makeTwin({ commit: chosen, models: modelsInUse(model), scriptedModel: scripted });
-    return `Made a twin of ${chosen.slice(0, 7)} with ${twinSettings().model} in ${p.twin}.${scripted ? "" : " Next: npm run eval -- up, then npm run eval -- sign-in."}`;
+    makeTwin({ commit: chosen, models: modelsInUse(model), scriptedModel: scripted, openclaw: openclaw && resolve(openclaw) });
+    return `Made a twin of ${chosen.slice(0, 7)} with ${twinSettings().model} and OpenClaw ${openclawVersion(p)} in ${p.twin}.${scripted ? "" : " Next: npm run eval -- up, then npm run eval -- sign-in."}`;
   },
   async "sign-in"() {
     const settings = twinSettings();
@@ -76,9 +78,13 @@ const commands = {
     writeState(settingsFile, { ...settings, signIn: true });
     await down();
     await up();
-    console.log("OpenAI's page opens in your browser in a few seconds. When you have signed in there, this goes on by itself and is done within about a minute.\nIt may ask for a code meanwhile. You don't need to paste one.\n");
-    await signIn(p);
-    await control(p, "gateway.restart");
+    console.log("OpenAI's page opens in your browser within a minute. When you have signed in there, this goes on by itself and is done within about a minute.\nIt may ask for a code meanwhile. You don't need to paste one.\n");
+    await control(p, "gateway.stop");
+    try {
+      await signIn(p);
+    } finally {
+      await control(p, "gateway.start");
+    }
     return "Signed in.";
   },
   up,
@@ -116,8 +122,9 @@ const commands = {
     const { leaks, missing } = await check();
     if (leaks.length + missing.length > 0) throw new Error(`The twin isn't sealed off: ${[...leaks, ...missing].map((one) => JSON.stringify(one)).join("; ")}`);
     // OpenClaw installs it again at the first start and after a sign-in, and could find another one by then.
-    const [ours, theirs] = await Promise.all([p.twin, liveCheckout()].map((folder) => installedPlugin(join(folder, ".openclaw/state"))));
-    if (ours.version !== theirs.version) throw new Error(`The twin has version ${ours.version} of the Codex plugin, and the Hilla in daily use has ${theirs.version}.`);
+    const { openclaw } = twinSettings();
+    const [ours, theirs] = [join(p.twin, ".openclaw/state"), installation(openclaw).state].map(installedPlugin);
+    if (ours.version !== theirs.version) throw new Error(`The twin has version ${ours.version} of the Codex plugin, and ${openclaw ?? "the Hilla in daily use"} has ${theirs.version}.`);
     return control(p, "programme.start", { name, startDate: date, about: measured(suite) });
   },
   programme: async () => (await control(p, "programme.status")) ?? "There is no programme.",
@@ -217,11 +224,17 @@ const isGoingOn = () => {
 /** The models of the Hilla in daily use. @param main instead of its main model */
 const modelsInUse = (main) => modelsFrom(readFileSync(join(liveCheckout(), ".env"), "utf8"), main);
 
+/**
+ * Where the OpenClaw is that a twin gets: its programs, and the state that knows of its Codex plugin.
+ * @param folder of one that isn't in daily use (docs/operations/evaluation.md says how to make it)
+ */
+const installation = (folder) => (folder ? { programs: join(folder, "node"), state: join(folder, "state") } : { programs: join(homedir(), ".openclaw/tools/node"), state: join(liveCheckout(), ".openclaw/state") });
+
 /** @param settings the commit, the models, and what else the twin before it had */
-async function makeTwin({ commit, models, scriptedModel, signIn: hasSignIn = false }) {
-  const live = liveCheckout();
-  buildTwin(p, { repository, commit, models, scriptedModel, liveRuntime: realpathSync(join(homedir(), ".openclaw/tools/node")), plugin: await installedPlugin(join(live, ".openclaw/state")) });
-  writeState(settingsFile, { commit, model: models.PRIMARY_MODEL, builtAt: new Date().toISOString(), scriptedModel, signIn: hasSignIn });
+function makeTwin({ commit, models, scriptedModel, openclaw, signIn: hasSignIn = false }) {
+  const { programs, state } = installation(openclaw);
+  buildTwin(p, { repository, commit, models, scriptedModel, programs: realpathSync(programs), plugin: installedPlugin(state) });
+  writeState(settingsFile, { commit, model: models.PRIMARY_MODEL, builtAt: new Date().toISOString(), scriptedModel, signIn: hasSignIn, ...(openclaw ? { openclaw } : {}) });
 }
 
 /** Everything but what is known about it: logs, results and the frozen scenarios. */
@@ -232,15 +245,22 @@ function deleteTwin() {
 async function reset({ commit, models }, { from } = {}) {
   const settings = twinSettings();
   await down();
-  const putSignIn = await takeSignIn(p);
+  const putSignIn = takeSignIn(p);
   deleteTwin();
   try {
-    await makeTwin({ ...settings, commit, models });
+    makeTwin({ ...settings, commit, models });
   } finally {
     // Also when that failed: the next try finds it there, and nobody has to sign in again.
     putSignIn();
   }
   await up({ from });
+  if (isPastJuly2026(openclawVersion(p))) {
+    // Only now is there something to put it into.
+    await control(p, "gateway.stop");
+    putSignIn();
+    await control(p, "gateway.start");
+    await untilHealthy(2);
+  }
   installJobs(p);
   return `The twin is new, from ${commit.slice(0, 7)} with ${twinSettings().model}, and has the scheduled jobs.`;
 }
@@ -254,12 +274,17 @@ async function up({ from = isGoingOn() ? p.suite : repository } = {}) {
   if (!existsSync(join(p.twin, ".openclaw"))) throw new Error("There is no twin yet. Make one with: npm run eval -- build");
   const output = openSync(join(p.log, "supervisor.out"), "a", 0o600);
   spawn(process.execPath, [join(from, "evals/supervisor.mjs")], { cwd: from, detached: true, stdio: ["ignore", output, output] }).unref();
+  return `It runs (process ${(await untilHealthy()).pid}).`;
+}
+
+/** @param starts how often it was started on purpose. Once more means that it doesn't stay up. */
+async function untilHealthy(starts = 1) {
   // A new twin fetches the Codex plugin again when it first starts, which takes a minute or two.
   for (let tries = 0; tries < 240; tries += 1) {
     await wait(1_000);
     const status = await control(p, "status").catch(() => null);
-    if (status?.isHealthy) return `It runs (process ${status.pid}).`;
-    if (status?.starts > 1) break;
+    if (status?.isHealthy) return status;
+    if (status?.starts > starts) break;
   }
   throw new Error(`The twin's Gateway didn't start. Its log is in ${p.log}.`);
 }

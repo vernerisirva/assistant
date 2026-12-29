@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { keepFromOwnTurns, takesOwnTurns } from "../scripts/lib/own-turns.mjs";
+import { keepFromOwnTurns, ownRounds, takesOwnTurns } from "../scripts/lib/own-turns.mjs";
 
 /** What OpenClaw wrote into a new workspace until it was corrected: a page of its manual. The last line counts as a task. */
 const OLD_TEXT = [
@@ -80,6 +80,13 @@ describe("the turns an agent takes by itself", () => {
       keepFromOwnTurns(file);
       assert.equal(readFileSync(file, "utf8"), text);
     }
+  });
+
+  it("are a job in a later OpenClaw, for as long as that is on", () => {
+    const names = (jobs) => ownRounds(jobs).map(({ name }) => name);
+    const jobs = ["Proactive check (personal)", "Proactive check (second)", "Proactive check of the car", "Dentist"].map((name) => ({ name, enabled: true }));
+    assert.deepEqual(names(jobs), ["Proactive check (personal)", "Proactive check (second)"]);
+    assert.deepEqual(names(jobs.map((job) => ({ ...job, enabled: false }))), []);
   });
 
   it("aren't touched where there is nothing to do already", () => {

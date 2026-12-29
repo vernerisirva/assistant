@@ -2,6 +2,7 @@
 // (outbox.mjs), what a scheduled routine found (routine-notice.mjs), and the end of a watch's permission (watch-messages.mjs).
 export default {
   "Hilla's sign-in to its model no longer works": ["Hillas inloggning till sin modell inte längre fungerar", "Hillan kirjautuminen malliinsa ei enää toimi"],
+  "it still went by the old sign-in to the model": ["den fortfarande gick efter den gamla inloggningen till modellen", "se käytti vielä vanhaa kirjautumista malliin"],
   "the model's account is out of credit or over its limit": ["modellens konto saknar pengar eller har nått sin gräns", "mallin tilillä ei ole saldoa tai sen raja on täynnä"],
   "the model's usage limit was reached": ["modellens användningsgräns är nådd", "mallin käyttöraja tuli täyteen"],
   "the model's service was overloaded": ["modellens tjänst var överbelastad", "mallin palvelu oli ylikuormittunut"],
