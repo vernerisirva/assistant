@@ -183,6 +183,7 @@ export default {
   "less cover or service than now": ["sämre skydd eller innehåll än nu", "suppeampi turva tai palvelu kuin nyt"],
   "cover or service not confirmed": ["skydd eller innehåll inte bekräftat", "turvaa tai palvelua ei ole vahvistettu"],
   "conditions apply": ["villkor gäller", "voimassa tietyin ehdoin"],
+  "condition: {0}": ["villkor: {0}", "ehto: {0}"],
   "who qualifies isn't confirmed": ["vem som kan få det är inte bekräftat", "ei vahvistettu, kenelle tarjous on"],
   "only for new customers, and you already are one of theirs": ["bara för nya kunder, och du är redan kund där", "vain uusille asiakkaille, ja olet jo heidän asiakkaansa"],
   "start and other one-time fees not stated": ["startavgift och andra engångsavgifter anges inte", "aloitusmaksua ja muita kertamaksuja ei ilmoiteta"],

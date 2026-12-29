@@ -76,7 +76,7 @@ const INSURANCE = new Set(["car_insurance", "home_insurance", "pet_insurance", "
 const MARKET_MODELS = new Set(["variable", "spot"]);
 // Deadlines at which the price changes or the term renews: from then the price after the change applies.
 const PRICE_CHANGE_KINDS = new Set(["discount_end", "price_guarantee_end", "renewal", "notice_deadline", "cancellation_deadline"]);
-const OFFER_KEYS = ["id", "provider", "product", "evidence", "price", "intro", "oneTimeFees", "recurringFees", "binding", "noticePeriod", "terms", "equivalence", "differences", "eligibility", "source", "checkedAt", "quoteLink", "basis"];
+const OFFER_KEYS = ["id", "provider", "product", "evidence", "price", "intro", "oneTimeFees", "recurringFees", "binding", "noticePeriod", "terms", "equivalence", "differences", "condition", "eligibility", "source", "checkedAt", "quoteLink", "basis"];
 const SUBMISSION_KEYS = ["request", "contractId", "checkedAt", "offers", "consumption", "spotPrice", "currentExitFee", "limitations", "sources"];
 const MAX_AGE_MS = 14 * 86_400_000;
 const CLOCK_SKEW_MS = 5 * 60_000;
@@ -173,8 +173,10 @@ function normalizeOffer(raw, index, { contract, origin, now, problems }) {
   const before = problems.length;
   const fail = (field, message) => problems.push(`${at}.${field}: ${message}`);
   for (const key of Object.keys(raw)) if (!OFFER_KEYS.includes(key)) fail(key, `unknown key (allowed: ${OFFER_KEYS.join(", ")})`);
-  const expectedId = String.fromCharCode(65 + index);
-  if (raw.id !== expectedId) fail("id", `must be "${expectedId}"`);
+  // What the user was offered counts as far as they told it: the reply names what is missing.
+  const fromUser = raw.source === "user";
+  const id = String.fromCharCode(65 + index);
+  if (raw.id !== id && !fromUser) fail("id", `must be "${id}"`);
   const provider = checkContractText(raw.provider, { max: 60 });
   if (provider.problem) fail("provider", provider.problem);
   const product = raw.product === undefined || raw.product === null ? { value: null } : checkContractText(raw.product, { max: 80 });
@@ -184,7 +186,6 @@ function normalizeOffer(raw, index, { contract, origin, now, problems }) {
   const currency = contractCurrency(contract);
 
   // Where the number came from decides what it may be called. Only an insurance premium depends on who asks: any other offer the user sent is theirs to take.
-  const fromUser = raw.source === "user";
   const evidence = fromUser && origin === "chat" && raw.evidence === "indicative" && !INSURANCE.has(contract.category) ? "personalized_quote" : raw.evidence;
   const source = fromUser ? { value: "user" } : checkLink(raw.source);
   if (source.problem) fail("source", `${source.problem} (the provider's own page, or "user" for an offer the user sent)`);
@@ -257,7 +258,7 @@ function normalizeOffer(raw, index, { contract, origin, now, problems }) {
   const offerTerms = terms.value?.terms ?? {};
   if (electricity && evidence !== "unavailable") {
     const model = offerTerms.priceModel;
-    // A page has all of these. What the user was offered counts as far as they told it: the reply names what is missing.
+    // A page has all of these.
     if (!fromUser) {
       if (!model) fail("terms.priceModel", "is required for an electricity offer (fixed, variable or spot)");
       else if (model === "fixed" && offerTerms.fixedPriceOrePerKwh === undefined) fail("terms.fixedPriceOrePerKwh", "is required for a fixed-price offer");
@@ -271,9 +272,14 @@ function normalizeOffer(raw, index, { contract, origin, now, problems }) {
     if (price) fail("price", "electricity offers are priced by their terms (fixed price or markup, and the monthly fee), not a single price");
   }
 
-  if (!EQUIVALENCE.includes(raw.equivalence)) fail("equivalence", `must be ${EQUIVALENCE.join(", ")}: how its cover or service compares with the current contract`);
-  if (!ELIGIBILITY.includes(raw.eligibility)) fail("eligibility", `must be ${ELIGIBILITY.join(", ")}`);
+  const unsaid = fromUser ? "unknown" : undefined;
+  const equivalence = raw.equivalence ?? unsaid;
+  const eligibility = raw.eligibility ?? unsaid;
+  if (!EQUIVALENCE.includes(equivalence)) fail("equivalence", `must be ${EQUIVALENCE.join(", ")}: how its cover or service compares with the current contract`);
+  if (!ELIGIBILITY.includes(eligibility)) fail("eligibility", `must be ${ELIGIBILITY.join(", ")}`);
   const differences = textList(raw.differences, { field: `${at}.differences`, max: 4, itemMax: 120, problems });
+  const condition = raw.condition === undefined || raw.condition === null ? { value: null } : checkContractText(raw.condition, { max: 120 });
+  if (condition.problem) fail("condition", condition.problem);
   let quoteLink = null;
   if (raw.quoteLink !== undefined && raw.quoteLink !== null) {
     const link = checkLink(raw.quoteLink);
@@ -282,7 +288,7 @@ function normalizeOffer(raw, index, { contract, origin, now, problems }) {
   }
   if (problems.length > before) return null;
   return {
-    id: raw.id,
+    id,
     provider: provider.value,
     product: product.value,
     evidence,
@@ -294,9 +300,10 @@ function normalizeOffer(raw, index, { contract, origin, now, problems }) {
     binding,
     noticePeriod,
     terms: offerTerms,
-    equivalence: raw.equivalence,
+    equivalence,
     differences,
-    eligibility: raw.eligibility,
+    condition: condition.value,
+    eligibility,
     source: source.value,
     checkedAt: checkedAt.value,
     quoteLink,
@@ -536,7 +543,9 @@ function offerGaps(offer, contract, current) {
     if (isElectricity && isTheirs) notes.push(t`other fees not stated`);
     else gaps.push(UNSTATED_FEES[offer.unstatedFees.join(" and ")]);
   }
-  if (offer.eligibility === "conditions_apply") gaps.push(t`conditions apply`);
+  // A condition that was named may cost something. One that nobody named is told, and not held against an offer in hand: the advice says to check the terms.
+  if (offer.condition) gaps.push(t`condition: ${offer.condition}`);
+  else if (offer.eligibility === "conditions_apply") (isTheirs ? notes : gaps).push(t`conditions apply`);
   if (offer.eligibility === "unknown" && !isTheirs) gaps.push(t`who qualifies isn't confirmed`);
   if (offer.eligibility === "new_customers_only" && offer.isCurrentProvider) differs(t`only for new customers, and you already are one of theirs`);
   return { gaps, notes, isDifferent };

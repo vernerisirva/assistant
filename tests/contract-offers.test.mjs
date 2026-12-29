@@ -245,6 +245,28 @@ describe("contract offers: electricity the user was offered", () => {
     assert.doesNotMatch(reply, /request a quote|ask .* for/i);
   });
 
+  it("is weighed as the model sends it in: under its own name, without what wasn't said, and with a condition that nobody named", () => {
+    const sent = { ...theirs(), id: "annan-el-12m", equivalence: undefined };
+    for (const eligibility of ["conditions_apply", "unknown", undefined, null]) {
+      const { offer, advice, reply } = inHand({ ...sent, eligibility });
+      assert.deepEqual([offer.id, offer.match, offer.gaps, advice.kind, advice.offer], ["A", "comparable", [], "consider_switching", "A"], eligibility);
+      assert.equal(/\(your quote\)\. About 1 560 SEK less than what you have\. Other fees not stated; conditions apply;/.test(reply), eligibility === "conditions_apply", reply);
+      assert.match(reply, /Check the terms before you sign/);
+    }
+    const other = inHand({ ...sent, eligibility: "conditions_apply", differences: ["bound for 12 months"] });
+    assert.deepEqual([other.offer.gaps, other.advice.kind], [[], "consider_switching"], "another difference isn't a condition");
+  });
+
+  it("isn't recommended on a condition that they told of, since that may cost something: the reply names it", () => {
+    for (const eligibility of ["conditions_apply", undefined]) {
+      const { offer, advice, reply } = inHand(theirs({}, { eligibility, condition: "needs their broadband too" }));
+      assert.deepEqual([offer.match, advice.kind], ["incomplete", "insufficient_information"], eligibility);
+      assert.match(reply, /\(your quote\)\. Condition: needs their broadband too; other fees not stated;/);
+      assert.match(reply, /not everything about the offer from Annan El is known \(condition: needs their broadband too\)/);
+    }
+    assert.match(compare(mine, [theirs({}, { condition: "" })], { origin: "chat" }).problems.join(), /condition: is empty/);
+  });
+
   it("is worth a switch while the price after the renewal isn't known, unless the provider then offers as little", () => {
     const { advice, reply } = inHand(theirs());
     assert.equal(advice.kind, "consider_switching");
