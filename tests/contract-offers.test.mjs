@@ -245,6 +245,19 @@ describe("contract offers: electricity the user was offered", () => {
     assert.doesNotMatch(reply, /request a quote|ask .* for/i);
   });
 
+  it("is weighed as the model sends it in: under its own name, without what wasn't said, and with a condition that nobody named", () => {
+    const sent = { ...theirs(), id: "annan-el-12m", equivalence: undefined };
+    for (const eligibility of ["conditions_apply", "unknown", undefined, null]) {
+      const { offer, advice, reply } = inHand({ ...sent, eligibility });
+      assert.deepEqual([offer.id, offer.match, offer.gaps, advice.kind, advice.offer], ["A", "comparable", [], "consider_switching", "A"], eligibility);
+      assert.equal(/\(your quote\)\. About 1 560 SEK less than what you have\. Other fees not stated; conditions apply;/.test(reply), eligibility === "conditions_apply", reply);
+      assert.match(reply, /Check the terms before you sign/);
+    }
+    const named = inHand({ ...sent, eligibility: "conditions_apply", differences: ["needs their broadband too"] });
+    assert.deepEqual([named.offer.gaps, named.advice.kind], [["conditions apply"], "insufficient_information"], "a condition they told of isn't passed over");
+    assert.match(named.reply, /needs their broadband too/);
+  });
+
   it("is worth a switch while the price after the renewal isn't known, unless the provider then offers as little", () => {
     const { advice, reply } = inHand(theirs());
     assert.equal(advice.kind, "consider_switching");
