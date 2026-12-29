@@ -68,12 +68,12 @@ BACKUP=~/openclaw-backup-$(date +%F); HILLA=~/.openclaw/bin/ai-assistant-launchd
 cp -c -R $NEW/node ~/.openclaw/tools/$NEW_NODE
 ```
 
-**2. Stop, and back up.**
+**2. Stop, and back up.** Go on only when it says “Backed up.” If the folder is there from an earlier try, rename that one first.
 
 ```bash
 launchctl bootout $SERVICE; while launchctl print $SERVICE >/dev/null 2>&1; do sleep 1; done
-mkdir -m 700 $BACKUP && cp -c -R .openclaw $BACKUP/dot-openclaw
-cp -c -R ~/.openclaw/bin ~/Library/LaunchAgents/ai.openclaw.gateway.plist $BACKUP/
+mkdir -m 700 $BACKUP && cp -c -R .openclaw $BACKUP/dot-openclaw && \
+  cp -c -R ~/.openclaw/bin ~/Library/LaunchAgents/ai.openclaw.gateway.plist $BACKUP/ && echo "Backed up."
 ```
 
 **3. Switch, and move the records.** The config is rendered before anything of the new version reads it: a config in the old form makes OpenClaw add dozens of plugins to it. Its doctor takes two minutes. It also installs the Codex plugin, here from the packages that were downloaded for the trial. Without a terminal as its input it asks for nothing, not even the Mac's keychain.
@@ -127,4 +127,5 @@ If the models in `.env` were changed, change them back first. Keep the backup un
 - After a new sign-in Hilla's check lets the scheduled turns go on ([Signing In](daily-operation.md#signing-in-to-the-model-again)).
 - A restart lets a running turn end first. OpenClaw goes on with a request that is cut off in a turn of its own, and Hilla's helpers know which message that one answers: what is done isn't done twice, and a “yes” doesn't count for a question that nobody has seen.
 - Newer models have tools of Codex's own to write to the user (`send_message_to_user_async`, `request_user_input_async`). In the chat that arrives like any message. In a scheduled turn it is lost: only the final answer arrives, as OpenClaw tells each such turn.
+- At each start the Gateway asks OpenClaw's plugin service (`clawhub.ai`) for its public list of plugins and the page of the Codex plugin. There is no setting for that. Nothing about Hilla goes along, and nothing is installed.
 - OpenClaw's own log is in `.openclaw/state/logs/`, no longer in `/tmp/openclaw/`.
