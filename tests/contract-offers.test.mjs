@@ -253,9 +253,18 @@ describe("contract offers: electricity the user was offered", () => {
       assert.equal(/\(your quote\)\. About 1 560 SEK less than what you have\. Other fees not stated; conditions apply;/.test(reply), eligibility === "conditions_apply", reply);
       assert.match(reply, /Check the terms before you sign/);
     }
-    const named = inHand({ ...sent, eligibility: "conditions_apply", differences: ["needs their broadband too"] });
-    assert.deepEqual([named.offer.gaps, named.advice.kind], [["conditions apply"], "insufficient_information"], "a condition they told of isn't passed over");
-    assert.match(named.reply, /needs their broadband too/);
+    const other = inHand({ ...sent, eligibility: "conditions_apply", differences: ["bound for 12 months"] });
+    assert.deepEqual([other.offer.gaps, other.advice.kind], [[], "consider_switching"], "another difference isn't a condition");
+  });
+
+  it("isn't recommended on a condition that they told of, since that may cost something: the reply names it", () => {
+    for (const eligibility of ["conditions_apply", undefined]) {
+      const { offer, advice, reply } = inHand(theirs({}, { eligibility, condition: "needs their broadband too" }));
+      assert.deepEqual([offer.match, advice.kind], ["incomplete", "insufficient_information"], eligibility);
+      assert.match(reply, /\(your quote\)\. Condition: needs their broadband too; other fees not stated;/);
+      assert.match(reply, /not everything about the offer from Annan El is known \(condition: needs their broadband too\)/);
+    }
+    assert.match(compare(mine, [theirs({}, { condition: "" })], { origin: "chat" }).problems.join(), /condition: is empty/);
   });
 
   it("is worth a switch while the price after the renewal isn't known, unless the provider then offers as little", () => {

@@ -102,7 +102,7 @@ describe("contract-renewals SKILL.md", () => {
 
   it("weighs an offer the user already has, and never has them ask for it again", () => {
     assert.match(skill, /An offer the user already has .* needs no search: submit it at once with `"source": "user"` and what they told you/);
-    assert.match(skill, /Leave out what they didn't say, also `equivalence` and `eligibility`; the reply names what is missing\. A condition they told you of goes in `differences`, with `"eligibility": "conditions_apply"`\. Never ask them to request it again\./);
+    assert.match(skill, /Leave out what they didn't say, also `equivalence` and `eligibility`; the reply names what is missing\. A condition they told you of goes in `condition` \("needs their broadband too"\)\. Never ask them to request it again\./);
   });
 
   it("promises renewal alerts only when the daily check is really running, and never watches on its own", () => {

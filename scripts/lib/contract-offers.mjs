@@ -76,7 +76,7 @@ const INSURANCE = new Set(["car_insurance", "home_insurance", "pet_insurance", "
 const MARKET_MODELS = new Set(["variable", "spot"]);
 // Deadlines at which the price changes or the term renews: from then the price after the change applies.
 const PRICE_CHANGE_KINDS = new Set(["discount_end", "price_guarantee_end", "renewal", "notice_deadline", "cancellation_deadline"]);
-const OFFER_KEYS = ["id", "provider", "product", "evidence", "price", "intro", "oneTimeFees", "recurringFees", "binding", "noticePeriod", "terms", "equivalence", "differences", "eligibility", "source", "checkedAt", "quoteLink", "basis"];
+const OFFER_KEYS = ["id", "provider", "product", "evidence", "price", "intro", "oneTimeFees", "recurringFees", "binding", "noticePeriod", "terms", "equivalence", "differences", "condition", "eligibility", "source", "checkedAt", "quoteLink", "basis"];
 const SUBMISSION_KEYS = ["request", "contractId", "checkedAt", "offers", "consumption", "spotPrice", "currentExitFee", "limitations", "sources"];
 const MAX_AGE_MS = 14 * 86_400_000;
 const CLOCK_SKEW_MS = 5 * 60_000;
@@ -278,6 +278,8 @@ function normalizeOffer(raw, index, { contract, origin, now, problems }) {
   if (!EQUIVALENCE.includes(equivalence)) fail("equivalence", `must be ${EQUIVALENCE.join(", ")}: how its cover or service compares with the current contract`);
   if (!ELIGIBILITY.includes(eligibility)) fail("eligibility", `must be ${ELIGIBILITY.join(", ")}`);
   const differences = textList(raw.differences, { field: `${at}.differences`, max: 4, itemMax: 120, problems });
+  const condition = raw.condition === undefined || raw.condition === null ? { value: null } : checkContractText(raw.condition, { max: 120 });
+  if (condition.problem) fail("condition", condition.problem);
   let quoteLink = null;
   if (raw.quoteLink !== undefined && raw.quoteLink !== null) {
     const link = checkLink(raw.quoteLink);
@@ -300,6 +302,7 @@ function normalizeOffer(raw, index, { contract, origin, now, problems }) {
     terms: offerTerms,
     equivalence,
     differences,
+    condition: condition.value,
     eligibility,
     source: source.value,
     checkedAt: checkedAt.value,
@@ -540,8 +543,9 @@ function offerGaps(offer, contract, current) {
     if (isElectricity && isTheirs) notes.push(t`other fees not stated`);
     else gaps.push(UNSTATED_FEES[offer.unstatedFees.join(" and ")]);
   }
-  // Of an offer in hand, a condition that nobody named is no reason to hold back: it is told, and the advice says to check the terms.
-  if (offer.eligibility === "conditions_apply") (isTheirs && offer.differences.length === 0 ? notes : gaps).push(t`conditions apply`);
+  // A condition that was named may cost something. One that nobody named is told, and not held against an offer in hand: the advice says to check the terms.
+  if (offer.condition) gaps.push(t`condition: ${offer.condition}`);
+  else if (offer.eligibility === "conditions_apply") (isTheirs ? notes : gaps).push(t`conditions apply`);
   if (offer.eligibility === "unknown" && !isTheirs) gaps.push(t`who qualifies isn't confirmed`);
   if (offer.eligibility === "new_customers_only" && offer.isCurrentProvider) differs(t`only for new customers, and you already are one of theirs`);
   return { gaps, notes, isDifferent };
