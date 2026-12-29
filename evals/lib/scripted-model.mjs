@@ -4,7 +4,8 @@
  *
  * A step is `{ run: "command" }`, which Codex carries out, or `{ say: "text" }`, which sends a message and ends the turn. As
  * with the real model, only OpenClaw's `message` tool reaches the chat, and what a turn ends with stays unseen. With
- * `{ fail: "busy" }` it fails instead, the way the real service does (`FAILURES`).
+ * `{ fail: "busy" }` it fails instead, the way the real service does (`FAILURES`). `{ model: "gpt-x", fail: "gone" }` holds
+ * for everything that model is asked from now on, until `{ model: "gpt-x" }`.
  */
 import { createServer } from "node:http";
 import { readRequest } from "./requests.mjs";
@@ -23,6 +24,7 @@ const FAILURES = {
 
 export function createScriptedModel() {
   const steps = [];
+  const failing = new Map();
   const requests = [];
   let count = 0;
 
@@ -32,7 +34,8 @@ export function createScriptedModel() {
     if (request.method !== "POST" || !path.endsWith("/responses")) return json(response, { error: { message: `No such address: ${path}` } }, 404);
     const body = await readRequest(request);
     requests.push(body);
-    const step = steps.shift() ?? { end: "NO_REPLY" };
+    const always = failing.get(body.model);
+    const step = always ? { fail: always } : (steps.shift() ?? { end: "NO_REPLY" });
     if (step.fail) return FAILURES[step.fail](response, body);
     const id = `resp_${++count}`;
     const code = step.run ? `text(JSON.stringify(await tools.exec_command(${JSON.stringify({ cmd: step.run, yield_time_ms: 30_000 })})));` : `text(JSON.stringify(await tools.message(${JSON.stringify({ action: "send", message: step.say })})));`;
@@ -50,7 +53,14 @@ export function createScriptedModel() {
     response.end();
   });
 
-  return { server, requests, /** What comes next. */ script: (...more) => steps.push(...more.flatMap((step) => (step.say ? [step, { end: "NO_REPLY" }] : [step]))) };
+  /** What comes next. */
+  const script = (...more) => {
+    for (const step of more) {
+      if (step.model) failing.set(step.model, step.fail);
+      else steps.push(...(step.say ? [step, { end: "NO_REPLY" }] : [step]));
+    }
+  };
+  return { server, requests, script };
 }
 
 function failed(response, error) {
