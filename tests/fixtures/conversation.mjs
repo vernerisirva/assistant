@@ -29,12 +29,13 @@ export async function withChat(run) {
   let isJob = false;
   let at = START;
   const file = join(dir, "approvals/questions.json");
+  const written = [];
   const decisions = createApprovalLog({ file: () => join(dir, "approvals/decisions.jsonl") });
   const chat = {
     dir,
     file,
     cleanups,
-    questions: withDecisions(createQuestionLog({ file: () => file, turn: () => (isJob ? null : { id: `turn-${turn}`, message: `message-${message}` }) }), decisions),
+    questions: withDecisions(createQuestionLog({ file: () => file, turn: () => (isJob ? null : { id: `turn-${turn}`, message: `message-${message}` }), said: (since) => written.filter((one) => one.at > since).map(({ text }) => text) }), decisions),
     decisions: () => decisions.list({ now: at }),
     now: () => new Date(at),
     message(minutes = 1 / 6) {
@@ -42,6 +43,8 @@ export async function withChat(run) {
       message += 1;
       at += minutes * 60_000;
     },
+    /** What the user wrote in this message, as OpenClaw's record of the chat has it. */
+    wrote: (text) => void written.push({ at, text }),
     /** The model failed halfway, and another one answers the same message from the start. */
     secondTry(minutes = 1 / 6) {
       turn += 1;

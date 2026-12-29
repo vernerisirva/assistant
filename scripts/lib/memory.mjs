@@ -68,7 +68,7 @@ export const isOrdinary = (entry) => entry?.sensitivity === "low";
  *   that the writer hasn't seen;
  *   `{ status: "approval_required", proposal, reason, replaces, ended, problem }`: `reason` is what makes it sensitive
  *   (`health`, `money`, `account`, `feelings`, `protected` by an entry already saved, or `asked` for), `problem` why a yes
- *   that came doesn't count; `{ status: "not_approved" }`; or `{ status, undated, unstarted, foodUnsaid, holdsUntil, related }`
+ *   that came doesn't count; `{ status: "not_approved", isNo, problem }`, see `afterRefusal`; or `{ status, undated, unstarted, foodUnsaid, holdsUntil, related }`
  *   when the writer has more to say: how private it is (`unclassified`), until when it holds (`undated`), from when
  *   (`unstarted`), which foods to avoid (`food_unsaid`), and which of the entries in `related` it takes the place of
  *   (`related`); `status` names the first of these
@@ -124,7 +124,7 @@ export function saveMemory(memoryPath, input, { replyText, proposal, questions, 
       const replaces = existing ? { id: stored.id, value: stored.value, sensitivity: stored.sensitivity ?? null, ...(last ? { until: last } : {}), ...foods(stored.avoid) } : null;
       const ends = ended?.length > 0 ? { ends: ended.map(({ stored: { id, value: text } }) => ({ id, value: text })) } : {};
       const consent = checkConsent({ scope: "memory.remember", payload: { category, key, value, ...dates, ...foods(avoid), replaces, ...ends }, does: "save", replyText, proposal, now, questions: dryRun ? undefined : questions });
-      if (consent.status === "refused") return { status: "not_approved" };
+      if (consent.status === "refused") return { ...consent, status: "not_approved" };
       if (consent.status === "ask") return { ...consent, status: "approval_required", reason, replaces: existing ? { value: stored.value, until: last, ...foods(stored.avoid) } : null, ended: (ended ?? []).map(asRead) };
     }
 
@@ -206,7 +206,7 @@ export function unprotectMemory(memoryPath, id, { replyText, proposal, questions
     if (isOrdinary(state.stored)) return { status: "saved", unchanged: true, entry: asRead(state) };
     const { category, key, value } = named(state.stored);
     const consent = checkConsent({ scope: "memory.unprotect", payload: { id, category, key, value }, replyText, proposal, now, questions });
-    if (consent.status === "refused") return { status: "not_approved" };
+    if (consent.status === "refused") return { ...consent, status: "not_approved" };
     if (consent.status === "ask") return { ...consent, status: "approval_required", entry: asRead(state) };
     document.entries[state.index] = { ...named(state.stored), sensitivity: "low", updatedAt: now };
     writeMemoryDocument(memoryPath, document);

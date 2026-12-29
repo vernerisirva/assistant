@@ -30,7 +30,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTodoistClient } from "./lib/todoist.mjs";
 import { resolveTodoistProject, resolveTodoistSection, targetStatuses } from "./lib/todoist-targets.mjs";
-import { YES_TO, isPlainNo, isPlainYes, readYes } from "./lib/approval-language.mjs";
+import { YES_TO, isPlainYes, readYes } from "./lib/approval-language.mjs";
+import { isNo, isPlainNo } from "./lib/refusal-language.mjs";
 import { resolveOpenClawCommand, resolveOpenClawStateDir } from "./lib/commands.mjs";
 import { projectPath, readJson } from "./lib/config.mjs";
 import { ON_GYM_DAYS, changeUsual, nameDaysOff } from "./lib/days-off.mjs";
@@ -140,7 +141,7 @@ import { DEFAULT_RECIPE_LANGUAGE, RecipeInputError, formatRecipeClarification, l
 import { withOutcome } from "./lib/approval-log.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
 import { reportCliError } from "./lib/redact.mjs";
-import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
+import { YES_PROBLEMS, afterRefusal } from "./lib/shown-proposal.mjs";
 import { readTextFromStdin } from "./lib/stdin.mjs";
 import { userLanguage } from "./lib/user-language.mjs";
 import { LANGUAGES, inLanguage, retell, retellIfOurs, t } from "./lib/wording.mjs";
@@ -248,7 +249,7 @@ export async function runWeeklyPlanCli(argv, overrides = {}) {
 }
 
 /** What an OK to a shown plan, or to a shown change of an applied one, is an answer to (open-questions.mjs). */
-const planQuestion = (planId, version, { now }) => ({ key: `plan ${planId} v${version}`, does: "create", now: now(), action: "weekly-plan.create", proposal: `${planId}:v${version}` });
+const planQuestion = (planId, version, { now }) => ({ key: `plan ${planId} v${version}`, does: "create", isOneOfMore: true, now: now(), action: "weekly-plan.create", proposal: `${planId}:v${version}` });
 const changeQuestion = (planId, record, { now }) => ({ key: `change to ${planId}: ${record.digest}`, does: "change", now: now(), action: "weekly-plan.change", proposal: `${planId}:${record.id}` });
 /** What the log of decisions calls the end of a plan or of a change to one (approval-log.mjs). Any other status changed nothing. */
 const OUTCOMES = { applied: "done", applied_with_errors: "partly", failed: "failed" };
@@ -1151,6 +1152,17 @@ async function accept(options, context) {
     };
   }
   if (["failed", "applied", "applied_with_errors"].includes(shown.status)) return createMissing(shown, options, context);
+  if (shown.status === "pending" && !shown.revisionHold && isPlainNo(options.replyText, "create")) {
+    // Turned down and left open, it would still be created when its window ends.
+    const held = await revise({ planId, expectVersion: shown.currentVersion, changesJson: JSON.stringify({ ask: t`What should I change?` }) }, context);
+    context.questions.refused(question);
+    return {
+      ...held,
+      status: "not_accepted",
+      applied: false,
+      message: `The user said no to the plan for ${formatWeekLabel(shown.weekStart)}, so it is on hold: nothing is created until they change it, keep it or skip the week. Reply with telegramText.`,
+    };
+  }
   // "Create the tasks" could be about this week's missing ones as well as the plan that waits. "OK" is about what they saw last.
   const today = localDateInTimeZone(question.now, context.settings().timezone);
   const isAboutEither = !options.planId && yes?.named && recoverablePlans(context.store.listPlans(), today).length > 0;
@@ -1810,6 +1822,7 @@ async function reconcileApply(options, context) {
   const problem = yes && context.questions.problemWith({ ...question, askedAt: record.createdAt, yes });
   if (problem) {
     context.questions.uncounted?.(question, problem);
+    if (problem === "refused") return { status: "not_approved", planId, telegramText: null, message: afterRefusal({ problem }) };
     return {
       status: "proposed",
       planId,
@@ -1820,8 +1833,9 @@ async function reconcileApply(options, context) {
     };
   }
   if (yes) context.questions.agreed(question);
-  if (isPlainNo(options.replyText)) {
-    if (record) context.questions.refused(question);
+  // Any no in it closes the question; only a plain one closes the proposal, since "no, on Sunday" asks for another.
+  if (record && !yes && isNo(options.replyText, "change")) context.questions.refused(question);
+  if (isPlainNo(options.replyText, "change")) {
     return { planId, proposalId: options.proposalId, ...(await declineReconciliation({ store, planId, proposalId: options.proposalId, now: context.now, lockWaitMs: context.lockWaitMs, language: context.language() })) };
   }
   const result = await applyReconciliation({
@@ -1843,7 +1857,7 @@ async function reconcileApply(options, context) {
       status: "not_approved",
       planId,
       telegramText: null,
-      message: "The reply is neither a plain yes nor a plain no to this change, so nothing was changed and it still waits. If they want something else, run reconcile with that: it takes this one's place. Otherwise ask one short question.",
+      message: "The reply is neither a plain yes nor a plain no to this change, so nothing was changed. If they want something else, run reconcile with that: it takes this one's place. Otherwise ask one short question.",
     };
   }
   return { status: result.status, planId, proposalId: options.proposalId, telegramText: result.telegramText };

@@ -11,9 +11,7 @@ import { test } from "node:test";
 import { compareContractOffers } from "../scripts/lib/contract-offers.mjs";
 import { createContractStore, normalizeContractFields, runContractAction } from "../scripts/lib/contracts.mjs";
 import { readAnswer } from "../scripts/lib/decision-words.mjs";
-import { createQuestionLog } from "../scripts/lib/open-questions.mjs";
 import { normalizeCustomRecipe, resolveRecipe } from "../scripts/lib/recipes.mjs";
-import { checkConsent } from "../scripts/lib/shown-proposal.mjs";
 import { buildComparison } from "../scripts/lib/travel-deals.mjs";
 
 const knownDefect = (id, shouldBe, holds) =>
@@ -48,22 +46,6 @@ for (const reply of ["let's wait three days", "vänta tre dagar", "odotetaan kol
 
 for (const reply of ["I'm skipping it", "jag skippar den", "nej, jag tar inte det", "en ota sitä"]) {
   knownDefect("a-no-stays-to-be-done", `“${reply}” ends it`, () => assert.equal(answerTo(reply).answer, "dismiss"));
-}
-
-for (const reply of ["no, keep it", "nej, behåll den", "ei, pidä se"]) {
-  knownDefect("a-no-with-more-words-is-forgotten", `after “${reply}” a later yes deletes nothing`, () => {
-    const answers = inTemporaryFolder((folder) => {
-      let turn = 0;
-      const questions = createQuestionLog({ file: () => join(folder, "questions.json"), turn: () => `turn-${turn}` });
-      const say = (replyText, proposal) => {
-        turn += 1;
-        return checkConsent({ scope: "todoist.delete", payload: { id: "1" }, does: "remove", questions, now: new Date(Date.UTC(2026, 11, 28, 10 + turn)), replyText, proposal });
-      };
-      const { proposal } = say();
-      return [reply, "yes"].map((words) => say(words, proposal).status);
-    });
-    assert.deepEqual(answers, ["refused", "ask"]);
-  });
 }
 
 knownDefect("known-price-called-unknown", "a contract with a price per kWh and a monthly fee has a price", () => {

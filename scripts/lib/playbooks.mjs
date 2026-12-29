@@ -20,12 +20,13 @@
  * agents/personal/guides/playbooks.md for `npm run inbox:debug` and the tests.
  * Nothing executes on its result.
  */
-import { isPlainNo, readYes } from "./approval-language.mjs";
+import { readYes } from "./approval-language.mjs";
 import { asksForRoutine, asksToReplace } from "./consent-words.mjs";
 import { isPersonalStateText } from "./focus.mjs";
 import { isOrdinary, listMemoryEntries, memoryBehindPlaybook, rememberMemoryEntry, withMemoryLock } from "./memory.mjs";
 import { timeNote } from "./memory-time.mjs";
-import { checkConsent } from "./shown-proposal.mjs";
+import { isNo } from "./refusal-language.mjs";
+import { afterRefusal, checkConsent } from "./shown-proposal.mjs";
 import { judgesPerson, namesHealth } from "./text-safety.mjs";
 
 export const PLAYBOOK_DOMAINS = Object.freeze(["golf", "work", "sleep", "general"]);
@@ -64,7 +65,6 @@ export function isExplicitPlaybookConsent(replyText, texts = []) {
 }
 
 const isGiven = (replyText) => String(replyText ?? "").trim() !== "";
-const REFUSED = "The user said no, so nothing was saved. Leave it at that.";
 
 // ---------------------------------------------------------------------------
 // Reading.
@@ -129,7 +129,7 @@ export const savePlaybook = (memoryPath, input, options = {}) => withMemoryLock(
 
 function saveOne(memoryPath, input, { replyText, proposal, questions, replace = false, now, idGenerator }) {
   const texts = [input?.name, input?.trigger, input?.cue, ...(Array.isArray(input?.steps) ? input.steps : [])];
-  if (isGiven(replyText) && !isPlainNo(replyText) && !isExplicitPlaybookConsent(replyText, texts)) {
+  if (isGiven(replyText) && !isNo(replyText, "save") && !isExplicitPlaybookConsent(replyText, texts)) {
     return notSaved("The reply is not an explicit request to save this routine. Offer once and save only after a clear yes.");
   }
 
@@ -139,7 +139,7 @@ function saveOne(memoryPath, input, { replyText, proposal, questions, replace = 
   if (!key) throw new Error("A playbook name needs at least one letter or digit.");
 
   const existing = memoryBehindPlaybook(memoryPath, { category: domain, key, value: renderPlaybookValue(playbook) }, { now });
-  if (existing && !replace && !isPlainNo(replyText)) {
+  if (existing && !replace && !isNo(replyText, "save")) {
     const error = new Error(
       `${domain}/${key} is already saved. Change it with update, or replace it only when the user asked to replace it.`,
     );
@@ -159,7 +159,7 @@ function saveOne(memoryPath, input, { replyText, proposal, questions, replace = 
     questions,
   });
   if (consent.status === "refused") {
-    return notSaved(consent.isNo ? REFUSED : `${domain}/${key} is already saved, and the reply does not ask to replace it. Ask whether to replace it; nothing was changed.`);
+    return notSaved(consent.isNo || isNo(replyText, "save") ? afterRefusal(consent, "nothing was saved") : `${domain}/${key} is already saved, and the reply does not ask to replace it. Ask whether to replace it; nothing was changed.`);
   }
   if (consent.status === "ask") return proposed(consent, { domain, key, ...playbook }, existing ? { replaces: existing.value } : {});
 
@@ -180,7 +180,7 @@ export const updatePlaybook = (memoryPath, target, change, options = {}) => with
 
 function updateOne(memoryPath, target, change, { replyText, proposal, questions, now }) {
   const texts = [target?.name, ...Object.values(change ?? {}).flatMap((value) => (value && typeof value === "object" ? Object.values(value) : [value]))];
-  if (isGiven(replyText) && !isPlainNo(replyText) && !isExplicitPlaybookConsent(replyText, texts)) {
+  if (isGiven(replyText) && !isNo(replyText, "change") && !isExplicitPlaybookConsent(replyText, texts)) {
     return notSaved("The reply is not an explicit request to change this routine. Ask what they want changed.");
   }
 
@@ -240,7 +240,7 @@ function updateOne(memoryPath, target, change, { replyText, proposal, questions,
     now,
     questions,
   });
-  if (consent.status === "refused") return notSaved(REFUSED);
+  if (consent.status === "refused") return notSaved(afterRefusal(consent, "nothing was saved"));
   if (consent.status === "ask") return proposed(consent, { domain: current.domain, key: current.key, ...playbook }, { changed: key });
   const entry = rememberMemoryEntry(
     memoryPath,

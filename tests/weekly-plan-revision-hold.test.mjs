@@ -347,6 +347,28 @@ describe("weekly plan: a change the user asks for holds the shown version", () =
     assert.equal(plan().apply.version, 1);
   });
 
+  it("a bare no to the plan holds it, so it isn't created when its window ends, and asks what to change", async () => {
+    await showSaturdayPlan();
+    at(CHANGE_AT);
+    // Another wish isn't a bare no: that is for `revise`, which holds the plan as well.
+    assert.equal((await run(["accept", "--version", "1", "--reply-text", "No salmon please"])).held, undefined);
+    assert.equal(plan().revisionHold, null);
+
+    const no = await run(["accept", "--version", "1", "--reply-text", "Nej, skapa dem inte"]);
+    assert.deepEqual([no.status, no.applied, no.held], ["not_accepted", false, true]);
+    assert.match(no.telegramText, /^What should I change\?/);
+    assert.match(no.message, /^The user said no to the plan for 26 Oct–1 Nov, so it is on hold/);
+    at(DEADLINE);
+    assert.equal((await run(["apply-due"])).text, "NO_REPLY");
+    at("2026-10-24T20:00:00.000Z");
+    assert.match((await run(["apply-due"])).text, /I still need your answer to “What should I change\?”/);
+    assert.equal(todoist.calls.addTask.length, 0);
+
+    // They want it after all.
+    await run(["keep", "--version", "1"]);
+    assert.equal((await run(["accept", "--version", "1", "--reply-text", "OK"])).status, "applied");
+  });
+
   it("cancelling during an open change ends it, and nothing ever applies", async () => {
     await showSaturdayPlan();
     at(CHANGE_AT);

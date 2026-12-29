@@ -9,7 +9,8 @@
  * that no yes has, and the reply is something to ask about.
  *
  * A yes says nothing about what it is for. That is up to whoever asked: see
- * `checkConsent` in shown-proposal.mjs.
+ * `checkConsent` in shown-proposal.mjs. What a no is stands in
+ * refusal-language.mjs.
  */
 export const approvalLanguagePolicy = {
   mode: "flexible-explicit",
@@ -44,7 +45,7 @@ export const approvalLanguagePolicy = {
 
 /** Phones drop the dots: "lagg till", "nayttaa hyvalta". */
 export const withoutDots = (text) => text.replace(/[äå]/g, "a").replace(/ö/g, "o");
-const setOf = (...phrases) => new Set(phrases.join("|").split("|").map(withoutDots));
+export const setOf = (...phrases) => new Set(phrases.join("|").split("|").map(withoutDots));
 const whole = (...bodies) => new RegExp(`^(?:${bodies.map(withoutDots).join("|")})$`, "u");
 
 const YES_FI = setOf(
@@ -97,15 +98,10 @@ const NO_YES = setOf("just ok|just okay|just fine|just great|just perfect|all go
 // "Yes and" isn't finished. "Ja" is a yes in Swedish, and "and" after a word in Finnish.
 const AND = setOf("and|just|och");
 const FINNISH = new Set([...YES_FI, ...FILLER_FI, ...THANKS_FI]);
+/** Whether a phrase takes note, thanks or praises, and so says neither yes nor no. */
+export const addsNothing = (phrase) => MUTTER.has(phrase) || FILLER.has(phrase);
 // "The plan here looks really good for me."
 const LONGEST = 9;
-
-// Turning something down. Nothing is done after a reply that isn't a yes, so this only settles that the question is closed.
-const NO = setOf(
-  "no|nope|nah|no no|no way|no thanks|no thanks anyway|no thank you|not that|not this|dont|do not|dont do it|dont do that|do not do it|please dont|i dont want it|i dont want that|i dont want to|no need|not needed|cancel|cancel it|cancel that|stop|skip it|skip that|forget it|forget that|forget about it|never mind|nevermind|drop it|scrap it|scrap that|leave it|leave them|leave it be|leave it as is|leave it as it is|leave them as they are|leave everything as it is|leave the tasks|leave the tasks as they are|keep it as it is|keep them as they are|keep the tasks as they are|decline|declined|i decline|reject|reject it|rejected|not approved|do not approve|dont approve|dont change anything|dont change it|dont change them|i changed my mind|ive changed my mind|thanks anyway",
-  "nej|nä|nänä|nej nej|nej tack|nej tack ändå|nej då|nix|absolut inte|gör inte det|gör det inte|gör inget|gör ingenting|ändra inget|ändra ingenting|ändra inte|det behövs inte|behövs inte|avbryt|avbryt det|stopp|stoppa|strunta i det|strunta i den|skit i det|glöm det|hoppa över det|låt det vara|låt dem vara|låt dom vara|låt bli|låt det vara som det är|låt dem vara som de är|behåll det som det är|behåll dem som de är|lämna det|lämna dem|lämna det som det är|lämna dem som de är|jag vill inte|jag vill inte det|jag vill inte ha det|jag ändrade mig|jag har ändrat mig|avböj|godkänner inte|jag godkänner inte|inte godkänt|tack ändå",
-  "ei|ei ei|ei kiitos|ei kiitos kuitenkaan|ei käy|ei missään nimessä|ei todellakaan|ei tarvitse|ei tarvii|ei tartte|ei tartte tehdä|ei tehdä|ei tehdä sitä|älä|älä tee|älä tee sitä|älä tee mitään|älä muuta|älä muuta mitään|peru|peru se|perutaan|peruuta|peruuta se|keskeytä|seis|unohda|unohda se|unohda koko juttu|anna olla|antaa olla|anna niiden olla|jätä|jätä se|jätä ne|jätä se sikseen|jätä ennalleen|jätä se ennalleen|jätä ne ennalleen|jätä väliin|jätetään väliin|pidä ennallaan|en halua|en halua sitä|en hyväksy|muutin mieleni|mä muutin mieleni|hylkää|hylätty|kiitos kuitenkin|kiitti kuitenkin",
-);
 
 /** What is a yes only to a question about just that: "Yes, save it". It never counts for another kind of question. */
 export const YES_TO = Object.freeze({
@@ -230,12 +226,6 @@ export function readYes(reply, own = []) {
   return null;
 }
 
-/** A no and nothing else: "no thanks", "nej, låt det vara", "ei, anna olla". "No, make it Sunday" is a change, and "not now" isn't an answer yet. */
-export function isPlainNo(reply) {
-  const phrases = phrasesIn(String(reply ?? "").replace(/👎|❌|🚫|🛑/gu, " no "), (phrase) => (NO.has(phrase) ? "no" : MUTTER.has(phrase) || FILLER.has(phrase) ? "filler" : null));
-  return phrases.some(({ kind }) => kind === "no");
-}
-
 /**
  * The reply cut into the phrases `kindOf` knows, each as `{ phrase, kind }`;
  * empty when the reply isn't plain or a part of it is unknown. The longest
@@ -243,7 +233,7 @@ export function isPlainNo(reply) {
  * "yes | please | do it", not "yes | please do | it".
  * @param kindOf what a phrase is; "none" settles the reply
  */
-function phrasesIn(reply, kindOf, longest = LONGEST) {
+export function phrasesIn(reply, kindOf, longest = LONGEST) {
   const words = approvalReplyText(reply)?.split(" ") ?? [];
   const deadEnds = new Set();
   const cut = (at) => {

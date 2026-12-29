@@ -15,8 +15,9 @@
  * against a program that wants to forge one.
  */
 import { createHash } from "node:crypto";
-import { YES_TO, isPlainNo, readYes } from "./approval-language.mjs";
+import { YES_TO, readYes } from "./approval-language.mjs";
 import { NO_LOG } from "./open-questions.mjs";
+import { isNo, isPlainNo } from "./refusal-language.mjs";
 
 /**
  * Whether the user agreed to this, and to nothing else.
@@ -26,8 +27,9 @@ import { NO_LOG } from "./open-questions.mjs";
  * @param does what it asks to do, in one word: a key of `YES_TO`, or a word of its own
  * @param own what is a yes to this question besides "yes"
  * @param questions what else the user was asked (open-questions.mjs), and where the decision is noted (approval-log.mjs)
- * @returns `approved`; `refused` when a reply is neither, `isNo` when it is a plain no; or `ask` with the id of the
- *   proposal to show, and with what was wrong with the yes that came, see `YES_PROBLEMS`
+ * @returns `approved`; `refused` when the reply isn't a yes, `isNo` when it is a plain no, and with the `problem` "refused"
+ *   when it is a yes and they have said no to this before (`afterRefusal`); or `ask` with the id of the proposal to show, and
+ *   with what was wrong with the yes that came, see `YES_PROBLEMS`
  */
 export function checkConsent({ scope, payload, replyText, proposal, asked = false, does, own = YES_TO[does], now, questions = NO_LOG }) {
   const at = now ?? new Date();
@@ -39,9 +41,9 @@ export function checkConsent({ scope, payload, replyText, proposal, asked = fals
   if (String(replyText ?? "").trim() === "") return ask();
   const yes = readYes(replyText, own);
   if (!asked && !yes) {
-    const isNo = isPlainNo(replyText);
-    if (isNo) questions.refused(question);
-    return { status: "refused", isNo };
+    // Any no in it closes the question, so a yes to something else can't be taken for this one later.
+    if (isNo(replyText, does)) questions.refused(question);
+    return { status: "refused", isNo: isPlainNo(replyText, does) };
   }
   if (asked && !proposal) {
     questions.requested?.(question);
@@ -50,7 +52,8 @@ export function checkConsent({ scope, payload, replyText, proposal, asked = fals
   const problem = proposalProblem(proposal, scope, payload, at) ?? (asked ? null : questions.problemWith({ ...question, askedAt: shownAt(proposal), yes }));
   if (problem) {
     questions.uncounted?.(question, problem);
-    return ask(problem);
+    // It isn't asked again by itself: that would press them, and by their next yes it would count as asked.
+    return problem === "refused" ? { status: "refused", isNo: true, problem } : ask(problem);
   }
   questions.agreed(question);
   return { status: "approved" };
@@ -62,20 +65,10 @@ export function checkConsent({ scope, payload, replyText, proposal, asked = fals
  * @returns `{ digest }` when there is a preview to show, `{ refusal }` when the answer doesn't count, else nothing in it
  */
 export function checkApproval({ approval, ...change }) {
-  const { status, proposal, problem, isNo } = checkConsent({ ...change, replyText: approval?.replyText, proposal: approval?.digest });
+  const { status, proposal, problem, isNo: saidNo } = checkConsent({ ...change, replyText: approval?.replyText, proposal: approval?.digest });
   if (status === "approved") return {};
   if (!approval) return { digest: proposal };
-  if (!problem) {
-    return {
-      refusal: {
-        ok: false,
-        status: "not_approved",
-        message: isNo
-          ? "The user said no, so nothing was saved. Leave it at that."
-          : "The reply is not a plain yes, so nothing was saved. Ask the user to confirm the shown details, or make the change they asked for and show a new preview.",
-      },
-    };
-  }
+  if (status === "refused" || !problem) return { refusal: { ok: false, status: "not_approved", message: afterRefusal({ isNo: saidNo, problem }, "nothing was saved") } };
   return {
     refusal: {
       ok: false,
@@ -83,6 +76,16 @@ export function checkApproval({ approval, ...change }) {
       message: `${YES_PROBLEMS[problem]}Nothing was saved. Run the command again without approval and show the new preview.`,
     },
   };
+}
+
+/**
+ * What the assistant does about a reply that carried out nothing, by what `checkConsent` says of it (`refused`).
+ * @param nothing what didn't happen, as the end of a sentence
+ */
+export function afterRefusal({ isNo: saidNo, problem }, nothing = "nothing was changed") {
+  if (problem) return `The user has said no to this and hasn't been asked again, so this yes is for something else: ${nothing}. See what they were answering, and don't bring this up again. Only if they did so themselves, ask anew: run the command without their reply and show them what it returns.`;
+  if (saidNo) return `The user said no, so ${nothing}. Leave it at that, and don't ask again.`;
+  return `The reply is not a plain yes to what was shown, so ${nothing}. Do what they said instead, if that is clear. If they may have meant yes, run the command again without their reply and ask once more.`;
 }
 
 /** Why a plain yes did nothing, for the assistant that passed it on; by `problem`. */
