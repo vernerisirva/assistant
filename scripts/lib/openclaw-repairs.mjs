@@ -1,11 +1,17 @@
 /**
- * Two faults of OpenClaw 2026.7.1 that keep the spare model from stepping in, corrected while the Gateway starts.
+ * What in OpenClaw 2026.7.1 keeps the spare model from stepping in, corrected while the Gateway starts.
  *
  * The main model and the spare use the same ChatGPT sign-in. When the main one is overloaded or withdrawn, OpenClaw puts the
  * whole sign-in on hold for a while, and then finds none left for the spare. From 2026.8.1 on it holds back only the model
- * that is gone, and nothing for one that is overloaded. The same two lines are changed here, in memory: no installed file is
- * touched. A version that no longer has a line gets no change for it. Once `npm run doctor` says that nothing is left to
- * correct, this can go, together with `NODE_OPTIONS` in launchd.mjs and start-openclaw.mjs.
+ * that is gone, and nothing for one that is overloaded. The same two lines are changed here.
+ *
+ * When the main model takes a message and then says nothing, OpenClaw gives up after a minute, asks no other model, and keeps
+ * its own word about it to itself, so the user hears nothing at all. It does so in later versions too. Here the spare steps in
+ * as long as nothing was done or said yet. Otherwise the user is told, since a second model could do it all again.
+ *
+ * All this happens in memory: no installed file is touched. A version that no longer has a line gets no change for it, so after
+ * an update see what `npm run doctor` says and try a silent model again. When nothing is left to correct, this can go, together
+ * with `NODE_OPTIONS` in launchd.mjs and start-openclaw.mjs.
  *
  * Node loads this before OpenClaw (`--import`), so it must never stop the Gateway: whatever goes wrong leaves OpenClaw as it is.
  */
@@ -13,6 +19,10 @@ import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+
+const STUCK = "⚠️ The model stopped answering";
+/** The model went silent, and it is certain that nothing was done, said or under way. The item it always counts is the user's own message. */
+const UNTOUCHED = 'attempt.codexAppServerFailure && (attempt.codexAppServerFailure.replayBlockedReason ?? "active_item") === "active_item" && attempt.itemLifecycle?.activeCount === 0';
 
 export const REPAIRS = Object.freeze([
   {
@@ -26,6 +36,24 @@ export const REPAIRS = Object.freeze([
     file: /\/openclaw\/dist\/embedded-agent-[\w-]+\.js$/,
     line: '!params.failoverReason || params.policy === "local_transient" && (params.failoverReason === "overloaded" || ',
     becomes: '!params.failoverReason || params.failoverReason === "overloaded" || params.policy === "local_transient" && (',
+  },
+  {
+    name: "a silent model makes way for the spare while nothing is done yet",
+    file: /\/openclaw\/dist\/embedded-agent-[\w-]+\.js$/,
+    line: "...shouldSurfaceCodexCompletionTimeout ? { error: {",
+    becomes: `...shouldSurfaceCodexCompletionTimeout && ${UNTOUCHED} ? { aborted: false, error: { kind: "incomplete_turn", message: timeoutText, fallbackSafe: true } } : shouldSurfaceCodexCompletionTimeout ? { error: {`,
+  },
+  {
+    name: "what a silent model leaves behind is said in plain words",
+    file: /\/openclaw\/dist\/embedded-agent-[\w-]+\.js$/,
+    line: "text: timeoutText,",
+    becomes: `text: !shouldSurfaceCodexCompletionTimeout || attempt.didSendViaMessagingTool ? timeoutText : ${UNTOUCHED} ? "${STUCK} before I had done anything. Please send your message again." : "${STUCK}, so I got stuck halfway. Something may be done already: ask me what, before you ask for it again.",`,
+  },
+  {
+    name: "and it reaches the user",
+    file: /\/openclaw\/dist\/dispatch-[\w-]+\.js$/,
+    line: "getReplyPayloadMetadata(reply)?.deliverDespiteSourceReplySuppression === true",
+    becomes: `[getReplyPayloadMetadata(reply)?.deliverDespiteSourceReplySuppression, reply.isError === true && reply.text?.startsWith("${STUCK}")].includes(true)`,
   },
 ]);
 

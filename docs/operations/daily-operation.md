@@ -409,13 +409,15 @@ Hilla is one agent, `personal`. `admin`, `health` and `research` were retired in
 
 This changes nothing in the chat by itself: only `personal` answers there, and OpenClaw lets it hand nothing to another agent.
 
-### When The Main Model Is Overloaded Or Withdrawn
+### When The Main Model Is Overloaded, Withdrawn Or Silent
 
 `PRIMARY_MODEL` in `.env` answers. When it is overloaded, over its limit, doesn't respond or is no longer offered, `ROUTINE_MODEL` steps in, and the chat gets one line about it: `↪️ Model Fallback: … (selected …; …)`. OpenClaw then tries the main model again every five minutes and says when it is back. Where both name the same model there is no spare.
 
-OpenClaw 2026.7.1 can't do that by itself when both models use the same ChatGPT sign-in: it puts the sign-in on hold together with the model that failed. `scripts/lib/openclaw-repairs.mjs` corrects the two lines that are to blame while the Gateway starts, in memory and in no installed file. OpenClaw 2026.8.1 has both repairs. `npm run doctor` says how it stands (`spare-model`), also when the file can go after an update.
+OpenClaw 2026.7.1 can't do that by itself when both models use the same ChatGPT sign-in: it puts the sign-in on hold together with the model that failed. `scripts/lib/openclaw-repairs.mjs` corrects the two lines that are to blame while the Gateway starts, in memory and in no installed file. OpenClaw 2026.8.1 has both repairs.
 
-The spare answers the message from the beginning, also when the main model had already done part of it. A yes still counts only for the question it was for, and nothing is done twice in Todoist ([approval model](../security/approval-model.md#which-question-a-yes-answers)). An answer that was already sent can come once more in the spare's words.
+A main model can also take a message and then say nothing. OpenClaw gives up after a minute, or after five when a tool was used before, asks no other model and tells nobody. The same file corrects that, also for later versions. While nothing was done or said yet, the spare steps in. Otherwise nothing is tried again, and the chat gets `⚠️ The model stopped answering, so I got stuck halfway. Something may be done already: ask me what, before you ask for it again.` `npm run doctor` says how the corrections stand (`spare-model`), also when the file can go. After an update of OpenClaw, try a silent model in a copy with a scripted model (`npm run eval -- build --scripted`, in [a folder of its own](evaluation.md#the-14-days); its step is `{ fail: "silent" }`).
+
+After an overload, a limit or a withdrawal the spare answers the message from the beginning, also when the main model had already done part of it. A yes still counts only for the question it was for, and nothing is done twice in Todoist ([approval model](../security/approval-model.md#which-question-a-yes-answers)). An answer that was already sent can come once more in the spare's words.
 
 A model that is gone for good leaves Hilla on the spare. What the account still offers this version of Codex is in `.openclaw/agents/personal/agent/codex-home/models_cache.json` (`slug`). To choose another main model, change `PRIMARY_MODEL` and run `npm run render:config`; the Gateway takes it over without a restart.
 

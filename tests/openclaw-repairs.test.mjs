@@ -1,5 +1,6 @@
-// The spare model has the same sign-in as the main one. OpenClaw 2026.7.1 puts that on hold when the main one is overloaded or
-// withdrawn, so the spare can't step in. Two of its lines are corrected in memory when the Gateway starts.
+// What keeps the spare model from stepping in for the main one is corrected in memory when the Gateway starts. OpenClaw 2026.7.1
+// puts the sign-in that both share on hold when the main one is overloaded or withdrawn. And after one that takes a message and
+// then says nothing, it asks no other and tells nobody.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -9,28 +10,73 @@ import { join } from "node:path";
 import { buildGatewayWrapperScript, wrapperCorrectsOpenClaw } from "../scripts/lib/launchd.mjs";
 import { REPAIRS, describeRepairs, repairOption, repaired } from "../scripts/lib/openclaw-repairs.mjs";
 
-const [WITHDRAWN, OVERLOADED] = REPAIRS;
-/** The two functions as OpenClaw 2026.7.1-2 has them. */
+const [WITHDRAWN, OVERLOADED, SILENT, SAID, REACHES] = REPAIRS;
+/** What is corrected, as OpenClaw 2026.7.1-2 has it. */
 const USAGE = `export function isModelScopedCooldownReason(reason) {\n\t${WITHDRAWN.line}\n}\n`;
-const POLICY = `export function resolveAuthProfileFailureReason(params) {\n\tif (params.policy === "local" || ${OVERLOADED.line}params.failoverReason === "rate_limit" && params.transientRateLimit === true)) return null;\n\treturn params.failoverReason;\n}\n`;
+const EMBEDDED = `
+export function resolveAuthProfileFailureReason(params) {
+	if (params.policy === "local" || ${OVERLOADED.line}params.failoverReason === "rate_limit" && params.transientRateLimit === true)) return null;
+	return params.failoverReason;
+}
+export const endOf = ({ attempt, aborted, timeoutText, shouldSurfaceCodexCompletionTimeout }) => ({
+	payloads: [{
+		${SAID.line}
+		isError: true
+	}],
+	meta: {
+		aborted,
+		${SILENT.line}
+			kind: "incomplete_turn",
+			message: timeoutText,
+			fallbackSafe: false
+		} } : {},
+	}
+});
+`;
+const DISPATCH = `
+const getReplyPayloadMetadata = (reply) => reply.metadata;
+export const isDelivered = (reply) => ${REACHES.line};
+`;
+/** How a turn can stand when the model has said nothing for a minute, as OpenClaw notes it. */
+const TURNS = {
+  nothing: { codexAppServerFailure: { replayBlockedReason: "active_item" }, itemLifecycle: { activeCount: 0 } },
+  notEvenTaken: { codexAppServerFailure: {}, itemLifecycle: { activeCount: 0 } },
+  underWay: { codexAppServerFailure: { replayBlockedReason: "active_item" }, itemLifecycle: { activeCount: 1 } },
+  looked: { codexAppServerFailure: { replayBlockedReason: "tool_activity" }, itemLifecycle: { activeCount: 0 } },
+  changed: { codexAppServerFailure: { replayBlockedReason: "potential_side_effect" }, itemLifecycle: { activeCount: 0 } },
+  begun: { codexAppServerFailure: { replayBlockedReason: "assistant_output" }, itemLifecycle: { activeCount: 0 } },
+  answered: { codexAppServerFailure: { replayBlockedReason: "potential_side_effect" }, itemLifecycle: { activeCount: 0 }, didSendViaMessagingTool: true },
+  uncounted: { codexAppServerFailure: { replayBlockedReason: "active_item" } },
+  unexplained: { itemLifecycle: { activeCount: 0 } },
+};
 
-/** An OpenClaw of these two files, in a folder with a space in its name. */
-function withOpenClaw({ usage = USAGE, policy = POLICY }, run) {
+/** An OpenClaw of these files, in a folder with a space in its name. */
+function withOpenClaw({ usage = USAGE, embedded = EMBEDDED, dispatch = DISPATCH }, run) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "openclaw repairs-")));
   const dist = join(root, "node_modules/openclaw/dist");
   mkdirSync(dist, { recursive: true });
   writeFileSync(join(dist, "usage-state-Ab-1.js"), usage);
-  writeFileSync(join(dist, "embedded-agent-Cd_2.js"), policy);
+  writeFileSync(join(dist, "embedded-agent-Cd_2.js"), embedded);
+  writeFileSync(join(dist, "dispatch-Ef-3.js"), dispatch);
   writeFileSync(join(dist, "package.json"), '{"type":"module"}');
   // What a program sees of it, and what the programs that it starts would get.
   writeFileSync(join(dist, "entry.js"), `
     import { isModelScopedCooldownReason as isForOneModel } from "./usage-state-Ab-1.js";
-    import { resolveAuthProfileFailureReason as heldAgainst } from "./embedded-agent-Cd_2.js";
+    import { endOf, resolveAuthProfileFailureReason as heldAgainst } from "./embedded-agent-Cd_2.js";
+    import { isDelivered } from "./dispatch-Ef-3.js";
     const of = (values, ask) => Object.fromEntries(values.map((value) => [value, ask(value)]));
+    const turns = ${JSON.stringify(TURNS)};
+    const end = (attempt, isSilence) => {
+      const { payloads: [reply], meta } = endOf({ attempt, aborted: true, timeoutText: "It timed out.", shouldSurfaceCodexCompletionTimeout: isSilence });
+      return { asksTheSpare: !meta.aborted && meta.error?.fallbackSafe === true, said: reply.text, isDelivered: isDelivered(reply) };
+    };
     console.log(JSON.stringify({
       forOneModel: of(["rate_limit", "timeout", "model_not_found", "auth", "billing"], isForOneModel),
       held: of(["overloaded", "rate_limit", "model_not_found", "auth"], (failoverReason) => heldAgainst({ failoverReason })),
       scheduled: heldAgainst({ failoverReason: "rate_limit", transientRateLimit: true, policy: "local_transient" }),
+      silent: of(Object.keys(turns), (name) => end(turns[name], true)),
+      otherTimeout: end({ itemLifecycle: { activeCount: 0 } }, false),
+      delivered: [isDelivered({ text: "⚠️ An error", isError: true }), isDelivered({ text: "A notice", metadata: { deliverDespiteSourceReplySuppression: true } }), isDelivered({ isError: true })],
       options: process.env.NODE_OPTIONS ?? null,
     }));`);
   const command = join(root, "openclaw");
@@ -65,6 +111,27 @@ describe("the spare model and OpenClaw", () => {
     });
   });
 
+  it("the spare answers for a model that goes silent, unless something may have been done: then the user hears it, and nothing is tried twice", () => {
+    withOpenClaw({}, ({ dist }) => {
+      const before = inside(dist, "");
+      for (const [name, end] of Object.entries(before.silent)) assert.deepEqual(end, { asksTheSpare: false, said: "It timed out.", isDelivered: false }, name);
+
+      const { silent, otherTimeout, delivered } = inside(dist, repairOption("."));
+      for (const name of ["nothing", "notEvenTaken"]) {
+        assert.equal(silent[name].asksTheSpare, true, name);
+        // Read only when the spare fails as well.
+        assert.match(silent[name].said, /^⚠️ The model stopped answering before I had done anything\. Please send your message again\.$/);
+      }
+      for (const name of ["underWay", "looked", "changed", "begun", "uncounted", "unexplained"]) {
+        assert.equal(silent[name].asksTheSpare, false, name);
+        assert.match(silent[name].said, /^⚠️ The model stopped answering, so I got stuck halfway\. Something may be done already: /);
+      }
+      for (const name of Object.keys(TURNS)) assert.equal(silent[name].isDelivered, name !== "answered", name);
+      assert.deepEqual(silent.answered, before.silent.answered, "the user has their answer");
+      assert.deepEqual([otherTimeout, delivered], [before.otherTimeout, before.delivered], "nothing else is told or tried");
+    });
+  });
+
   it("what the Gateway starts doesn't load it as well, and gets the other options as they were", () => {
     withOpenClaw({}, ({ root, dist }) => {
       assert.equal(inside(dist, repairOption(".")).options, null);
@@ -83,7 +150,7 @@ describe("the spare model and OpenClaw", () => {
       const script = buildGatewayWrapperScript({ projectRoot: project, openclawCommand: command });
       writeFileSync(join(root, "start"), script);
       const gateway = started("/bin/sh", [join(root, "start"), "gateway", "--port", "18789"]);
-      assert.deepEqual([gateway.forOneModel.model_not_found, gateway.held.overloaded, gateway.options, gateway.said.length], [true, null, null, 2]);
+      assert.deepEqual([gateway.forOneModel.model_not_found, gateway.held.overloaded, gateway.options, gateway.said.length], [true, null, null, REPAIRS.length]);
       assert.deepEqual(started("/bin/sh", [join(root, "start"), "models"]).said, []);
 
       // Told by the lines that do it, not by a word in the script.
@@ -97,10 +164,9 @@ describe("the spare model and OpenClaw", () => {
   });
 
   it("a version that has the repair already, or that looks different, is left alone", () => {
-    const [usage, policy] = [repaired("/openclaw/dist/usage-state-Ab-1.js", USAGE), repaired("/openclaw/dist/embedded-agent-Cd_2.js", POLICY)];
-    assert.notEqual(usage, USAGE);
-    assert.notEqual(policy, POLICY);
-    withOpenClaw({ usage, policy }, ({ dist }) => assert.deepEqual(inside(dist, repairOption(".")).said, []));
+    const [usage, embedded, dispatch] = [repaired("/openclaw/dist/usage-state-Ab-1.js", USAGE), repaired("/openclaw/dist/embedded-agent-Cd_2.js", EMBEDDED), repaired("/openclaw/dist/dispatch-Ef-3.js", DISPATCH)];
+    assert.deepEqual([usage === USAGE, embedded === EMBEDDED, dispatch === DISPATCH], [false, false, false]);
+    withOpenClaw({ usage, embedded, dispatch }, ({ dist }) => assert.deepEqual(inside(dist, repairOption(".")).said, []));
     assert.equal(repaired("/openclaw/dist/usage-state-Ab-1.js", `${USAGE}${USAGE}`), `${USAGE}${USAGE}`, "twice: which one is meant isn't clear");
     assert.equal(repaired("/openclaw/dist/other-Ab-1.js", USAGE), USAGE);
     assert.equal(repaired("/elsewhere/usage-state-Ab-1.js", USAGE), USAGE);
@@ -109,17 +175,19 @@ describe("the spare model and OpenClaw", () => {
   it("the health check says when it is missing and when it can go", () => {
     withOpenClaw({}, ({ command }) => {
       assert.deepEqual(describeRepairs({ command, isLoaded: false }), { ok: false, detail: "it can't step in: the Gateway starts without scripts/lib/openclaw-repairs.mjs. Run npm run install:launchd" });
-      assert.deepEqual(describeRepairs({ command, isLoaded: true }), { ok: true, detail: "it steps in, with 2 corrections to this OpenClaw when the Gateway starts" });
+      assert.deepEqual(describeRepairs({ command, isLoaded: true }), { ok: true, detail: `it steps in, with ${REPAIRS.length} corrections to this OpenClaw when the Gateway starts` });
     });
-    withOpenClaw({ usage: "", policy: "" }, ({ command }) => assert.match(describeRepairs({ command, isLoaded: true }).detail, /can go$/));
+    withOpenClaw({ usage: "", embedded: "", dispatch: "" }, ({ command }) => assert.match(describeRepairs({ command, isLoaded: true }).detail, /can go$/));
   });
 
   const managed = join(homedir(), ".openclaw/tools/node/lib/node_modules/openclaw");
-  it("both corrections fit the OpenClaw that is installed here, or it needs neither", { skip: existsSync(managed) ? false : "OpenClaw is not installed here" }, () => {
+  it("the corrections fit the OpenClaw that is installed here, or it needs none", { skip: existsSync(managed) ? false : "OpenClaw is not installed here" }, () => {
     const { version } = JSON.parse(readFileSync(join(managed, "package.json"), "utf8"));
     const fitting = REPAIRS.map(({ file, line }) => readdirSync(join(managed, "dist")).filter((name) => file.test(`/openclaw/dist/${name}`) && readFileSync(join(managed, "dist", name), "utf8").split(line).length === 2).length);
-    // Fixed in 2026.8.1, by OpenClaw's changes #116768 (withdrawn) and #121278 (overloaded).
+    // The first two are fixed in 2026.8.1, by OpenClaw's changes #116768 (withdrawn) and #121278 (overloaded). The others belong together.
     const [year, month] = version.split(".").map(Number);
-    assert.deepEqual(fitting, year > 2026 || month >= 8 ? [0, 0] : [1, 1], `OpenClaw ${version}`);
+    assert.deepEqual(fitting.slice(0, 2), year > 2026 || month >= 8 ? [0, 0] : [1, 1], `OpenClaw ${version}`);
+    assert.equal(new Set(fitting.slice(2)).size, 1, `OpenClaw ${version} has only some of the lines about a silent model: ${fitting}`);
+    if (version.startsWith("2026.7.1")) assert.equal(fitting[2], 1);
   });
 });
