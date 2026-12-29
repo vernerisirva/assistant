@@ -9,7 +9,8 @@
  * yes to exactly that, while the task is still as it was shown, carries it out.
  */
 import { randomUUID } from "node:crypto";
-import { checkConsent } from "./shown-proposal.mjs";
+import { NO_LOG } from "./open-questions.mjs";
+import { checkConsent, hashOf } from "./shown-proposal.mjs";
 
 export const ALWAYS_ASK = new Set(["delete", "reopen"]);
 
@@ -72,11 +73,12 @@ const WRITES = {
  * @param change `command` (add, update, comment, close, reopen or delete), the wire `payload`, and except for add the
  *   `task` as Todoist has it now
  * @param reply `replyText` and `proposal`, when the user has answered
- * @param questions what else the user was asked (open-questions.mjs)
+ * @param questions what else the user was asked, and what an earlier try at their message has done (open-questions.mjs)
  * @returns by `status`: `done` with Todoist's `response`; `allowed` instead, on a dry run; `unneeded` with the `reason`;
- *   `ask` with the `text` to show, its `proposal` id and what was wrong with a yes that came (`problem`); or `refused`
+ *   `ask` with the `text` to show, its `proposal` id and what was wrong with a yes that came (`problem`); `refused`; or
+ *   `done_before` when an earlier try at the same message has made this very change
  */
-export async function changeTodoistTask(client, change, { reply = {}, dryRun = false, now, questions } = {}) {
+export async function changeTodoistTask(client, change, { reply = {}, dryRun = false, now, questions = NO_LOG } = {}) {
   const { command, task, payload } = change;
   const reason = UNNEEDED[command]?.(task);
   if (reason) return { status: "unneeded", reason };
@@ -97,7 +99,19 @@ export async function changeTodoistTask(client, change, { reply = {}, dryRun = f
     });
     if (consent.status !== "approved") return { ...consent, text: describe(change, project, along) };
   }
-  return dryRun ? { status: "allowed" } : { status: "done", response: await WRITES[command](client, change) };
+  if (dryRun) return { status: "allowed" };
+
+  // Noted before it is sent: should the answer never come, a second try knows that it may be there.
+  const act = { key: hashOf({ command, task: task?.id ?? null, payload }), does: command, id: task?.id ?? null, now };
+  if (!questions.begins(act)) return { status: "done_before" };
+  try {
+    const response = await WRITES[command](client, change);
+    questions.did({ ...act, id: act.id ?? response?.id ?? null });
+    return { status: "done", response };
+  } catch (error) {
+    if (REFUSED.test(error.message)) questions.didnt(act);
+    throw error;
+  }
 }
 
 /** Only a clear "not shared" makes it the user's own; in a team's project everyone in the team can be affected. */

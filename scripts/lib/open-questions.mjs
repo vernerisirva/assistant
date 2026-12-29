@@ -34,9 +34,11 @@ const KEPT_MS = 24 * 3_600_000;
 const TOGETHER_MS = 20_000;
 // No turn takes this long. So should two turns ever look like one, a question still can't stay unanswerable.
 const LONGEST_TURN_MS = 10 * 60_000;
+/** What happens to something that is done in another service. */
+const OUTSIDE = new Set(["begins", "did", "didnt"]);
 
 /** For a caller that keeps no log. */
-export const NO_LOG = Object.freeze({ asked() {}, agreed() {}, refused() {}, did() {}, doneBefore: () => [], problemWith: ({ yes }) => (yes.count > 1 ? "which" : null) });
+export const NO_LOG = Object.freeze({ asked() {}, agreed() {}, refused() {}, begins: () => true, did() {}, didnt() {}, doneBefore: () => [], problemWith: ({ yes }) => (yes.count > 1 ? "which" : null) });
 
 /** The log of this checkout, for the commands the agents run, together with what was decided (approval-log.mjs). */
 export function liveQuestions({ root, env = process.env, stateDir }) {
@@ -73,14 +75,32 @@ export function createQuestionLog({ file, turn = () => null }) {
       return [];
     }
   };
-  const note = (event) => ({ key, does, id, now }) => {
+  /** Notes it, unless `isFree` says no to what is in the log. @returns whether it did or, where there is no log, may be taken to have */
+  const write = (event, { key, does, id, now }, isFree = () => true) => {
+    let isNoted = true;
     try {
       const at = time(now);
-      const entry = { event, key, does, id, at, ...here() };
-      withFileLockSync(file(), () => writeFileAtomicSync(file(), `${JSON.stringify({ log: [...read(at), entry] }, null, 2)}\n`));
+      withFileLockSync(file(), () => {
+        const log = read(at);
+        isNoted = isFree(log);
+        if (isNoted) writeFileAtomicSync(file(), `${JSON.stringify({ log: [...log, { event, key, does, id, at, ...here() }] }, null, 2)}\n`);
+      });
     } catch {
       // See above: the id still holds a yes to its question.
     }
+    return isNoted;
+  };
+  const note = (event) => (entry) => void write(event, entry);
+  /** What earlier tries at the message of the running command have done outside, or begun without a word on how it ended. */
+  const byEarlierTries = (log) => {
+    const { turn: own, message } = here();
+    const done = new Map();
+    for (const entry of log) {
+      if (!OUTSIDE.has(entry.event) || message === null || entry.message !== message || entry.turn === own) continue;
+      if (entry.event === "didnt") done.delete(entry.key);
+      else done.set(entry.key, { ...entry, isSure: entry.event === "did" });
+    }
+    return [...done.values()];
   };
 
   return {
@@ -90,13 +110,20 @@ export function createQuestionLog({ file, turn = () => null }) {
     agreed: note("yes"),
     /** The user said no to it. */
     refused: note("no"),
-    /** It was carried out in another service. `key` tells it from anything else, and `id` is what it was done to there. */
+    /**
+     * Something is about to be done in another service. `key` tells it from anything else, and `id` is what it is done to there.
+     * @returns false when an earlier try at this message has done it or begun it, and then it must not be done
+     */
+    begins: (entry) => write("begins", entry, (log) => !byEarlierTries(log).some(({ key }) => key === entry.key)),
+    /** It is done. */
     did: note("did"),
-    /** What an earlier try at the message of the running command carried out, the oldest first; each with `key`, `does`, `id` and `at`. */
-    doneBefore({ now } = {}) {
-      const { turn: own, message } = here();
-      return message === null ? [] : read(time(now)).filter((entry) => entry.event === "did" && entry.message === message && entry.turn !== own);
-    },
+    /** It was refused, and nothing has happened. */
+    didnt: note("didnt"),
+    /**
+     * What earlier tries at the message of the running command have done outside, the oldest first. Each with `key`, `does` and
+     * `id`, and `isSure` where it is known that it got through.
+     */
+    doneBefore: ({ now } = {}) => byEarlierTries(read(time(now))),
     /**
      * Why a yes can't be taken as the answer to this question.
      * @param askedAt when it was asked, should that not be in the log

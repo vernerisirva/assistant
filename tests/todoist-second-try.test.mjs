@@ -116,6 +116,45 @@ describe("a second try at the same message, in Todoist", () => {
     });
   });
 
+  it("knows when it isn't sure that the first one got through, and when nothing happened", async () => {
+    await withTodoist([existing("a1", "Call the club")], async ({ chat, todoist, run }) => {
+      const { addTask, closeTask } = todoist.client;
+      // The network goes: the task is there, but Todoist's answer never comes.
+      todoist.client.addTask = async (payload) => (await addTask(payload), assert.fail("The operation was aborted due to timeout"));
+      await assert.rejects(run(["add", "--content", "Buy tees"]), /may have been created all the same/);
+      todoist.client.closeTask = async () => assert.fail("Todoist API request failed: 503 unavailable");
+      await assert.rejects(run(["close", "--task-id", "a1"]));
+      Object.assign(todoist.client, { addTask, closeTask });
+      chat.secondTry();
+      const told = await run(["add", "--content", "Get some tees"]);
+      assert.match(told.reason, /broke off after it had begun to add a task; begun to complete “Call the club”\. It isn't known whether what was only begun got through: look in Todoist first, /);
+      assert.deepEqual(todoist.tasks.map(({ content }) => content), ["Call the club", "Buy tees"]);
+    });
+    await withTodoist([existing("a1", "Call the club")], async ({ chat, todoist, run }) => {
+      const { closeTask } = todoist.client;
+      todoist.client.closeTask = async () => assert.fail("Todoist API request failed: 403 forbidden");
+      await assert.rejects(run(["close", "--task-id", "a1"]));
+      todoist.client.closeTask = closeTask;
+      chat.secondTry();
+      assert.equal((await run(["close", "--task-id", "a1"])).mode, "execute_then_confirm", "Todoist had refused it");
+    });
+  });
+
+  it("makes a change once, also when the first try is still at it", async () => {
+    await withTodoist([PLANTS], async ({ chat, todoist, run }) => {
+      const { closeTask } = todoist.client;
+      let goOn;
+      todoist.client.closeTask = (id) => new Promise((done) => (goOn = () => done(closeTask(id))));
+      const first = run(["close", "--task-id", "p1"]);
+      while (!goOn) await new Promise((done) => setTimeout(done, 5));
+      chat.secondTry();
+      assert.match((await run(["close", "--task-id", "p1", "--still-missing"])).reason, /begun to complete “Water the plants” \(now due 2026-10-26\)/);
+      goOn();
+      assert.equal((await first).mode, "execute_then_confirm");
+      assert.deepEqual(todoist.calls, ["close"]);
+    });
+  });
+
   it("changes nothing for reading, a dry run, a scheduled job, the next message, or a try that did nothing", async () => {
     await withTodoist([PLANTS], async ({ chat, todoist, run }) => {
       await run(["add", "--content", "Buy tees"]);
