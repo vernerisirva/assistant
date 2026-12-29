@@ -4,6 +4,9 @@
  *
  * It refuses what Telegram refuses: a message that is too long or empty, HTML it can't read, an edit that changes nothing.
  * It keeps every version of a message, since a person sees the first ones as well.
+ *
+ * With Telegram's own test servers behind it (telegram-relay.mjs) they decide what is refused and what a message looks like,
+ * and the person writes in a real app. The record is the same, and so is what the bot sees.
  */
 const MAX_TEXT = 4096;
 const MAX_CAPTION = 1024;
@@ -13,7 +16,7 @@ export const TYPING_MS = 5_000;
 const TAGS = new Set(["b", "strong", "i", "em", "u", "ins", "s", "strike", "del", "span", "tg-spoiler", "a", "tg-emoji", "code", "pre", "blockquote"]);
 const FILES = { sendPhoto: "photo", sendDocument: "document", sendVoice: "voice", sendAudio: "audio", sendVideo: "video", sendAnimation: "animation", sendSticker: "sticker", sendVideoNote: "video_note" };
 /** Settings of the bot that change nothing in the chat. */
-const SETTINGS = new Set(["deleteWebhook", "setWebhook", "setMyCommands", "deleteMyCommands", "setMyDescription", "setMyShortDescription", "setChatMenuButton", "logOut", "close"]);
+const SETTINGS = new Set(["deleteWebhook", "setWebhook", "setMyDescription", "setMyShortDescription", "setChatMenuButton", "logOut", "close"]);
 
 export const emptyChat = () => ({ nextUpdateId: 1, nextMessageId: 1, updates: [], messages: [], reactions: [], typingUntil: null, commands: [] });
 
@@ -21,8 +24,9 @@ export const emptyChat = () => ({ nextUpdateId: 1, nextMessageId: 1, updates: []
  * @param state from `emptyChat()`, changed in place
  * @param save called after every change
  * @param log gets every request but the waiting for messages: `{ method, status, messageId, error }`
+ * @param passOn `async (method, body) => { status, body }`, the real Telegram for the same chat. It knows who the person is there.
  */
-export function createTelegram({ state, save = () => {}, log = () => {}, now = () => new Date(), user, bot, token }) {
+export function createTelegram({ state, save = () => {}, log = () => {}, now = () => new Date(), user, bot, token, passOn }) {
   let waiting = null;
   let askedAt = null;
   /** The bot methods that fail from here on, by name: `{ status, description, times }`. */
@@ -65,52 +69,72 @@ export function createTelegram({ state, save = () => {}, log = () => {}, now = (
     return entry;
   }
 
+  /** What is seen in the chat, with what has to hold first: it is this chat, and the message is on record. With `passOn`, these go to Telegram. */
+  const seen = {
+    sendChatAction: requireChat,
+    sendMessage: requireChat,
+    editMessageText: requireOwn,
+    editMessageReplyMarkup: requireOwn,
+    deleteMessage: requireOwn,
+    pinChatMessage: requireMessage,
+    unpinChatMessage: (body) => (body.message_id ? requireMessage : requireChat)(body),
+    setMessageReaction: requireMessage,
+    answerCallbackQuery: () => {},
+    setMyCommands: () => {},
+    deleteMyCommands: () => {},
+  };
+
+  /** What each method changes on record. `given` is what the real Telegram made of it, where there is one. */
   const methods = {
     getMe: () => ({ ...sender, can_join_groups: false, can_read_all_group_messages: false, supports_inline_queries: false }),
     getMyCommands: () => state.commands,
+    setMyCommands: ({ commands = [] }) => {
+      state.commands = commands;
+      return true;
+    },
+    /** For one language or one kind of chat. The person's list is the one without any. */
+    deleteMyCommands: () => true,
     getChat: () => chat,
     getChatMember: () => ({ status: "member", user }),
     sendChatAction: () => {
       state.typingUntil = new Date(now().getTime() + TYPING_MS).toISOString();
       return true;
     },
-    sendMessage: (body) => {
-      requireChat(body);
-      const text = readText(body.text, body.parse_mode, MAX_TEXT);
+    sendMessage: (body, given) => {
+      const text = given ? shownText(given) : readText(body.text, body.parse_mode, MAX_TEXT);
       const replyTo = body.reply_parameters?.message_id ?? body.reply_to_message_id;
       state.typingUntil = null;
-      return asTelegram(addMessage({ from: "hilla", text, ...(replyTo ? { replyTo: Number(replyTo) } : {}), ...buttonsOf(body), ...(body.disable_notification ? { silent: true } : {}) }));
+      return asTelegram(addMessage({ ...numberOf(given), from: "hilla", text, ...(replyTo ? { replyTo: Number(replyTo) } : {}), ...buttonsOf(body), ...(body.disable_notification ? { silent: true } : {}) }));
     },
-    editMessageText: (body) => {
-      const message = requireMessage(body);
-      const text = readText(body.text, body.parse_mode, MAX_TEXT);
+    editMessageText: (body, given) => {
+      const message = find(body.message_id);
+      const text = given ? shownText(given) : readText(body.text, body.parse_mode, MAX_TEXT);
       const { buttons } = buttonsOf(body);
-      if (text === message.text && JSON.stringify(buttons ?? []) === JSON.stringify(message.buttons ?? [])) throw refusal("message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message");
+      if (!given && text === message.text && JSON.stringify(buttons ?? []) === JSON.stringify(message.buttons ?? [])) throw refusal("message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message");
       change(message, { text, buttons });
       return asTelegram(message);
     },
     editMessageReplyMarkup: (body) => {
-      const message = requireMessage(body);
+      const message = find(body.message_id);
       change(message, { buttons: buttonsOf(body).buttons });
       return asTelegram(message);
     },
     deleteMessage: (body) => {
-      requireMessage(body).deletedAt = now().toISOString();
+      find(body.message_id).deletedAt = now().toISOString();
       return true;
     },
     pinChatMessage: (body) => {
-      requireMessage(body).isPinned = true;
+      find(body.message_id).isPinned = true;
       return true;
     },
     /** The last one that was pinned, when it isn't said which. */
     unpinChatMessage: (body) => {
-      const message = body.message_id ? requireMessage(body) : state.messages.findLast(({ isPinned }) => isPinned);
+      const message = body.message_id ? find(body.message_id) : state.messages.findLast(({ isPinned }) => isPinned);
       if (message) message.isPinned = false;
       return true;
     },
     answerCallbackQuery: () => true,
     setMessageReaction: (body) => {
-      requireMessage(body);
       state.reactions.push({ at: now().toISOString(), messageId: Number(body.message_id), emoji: (body.reaction ?? []).map(({ emoji }) => emoji) });
       return true;
     },
@@ -133,16 +157,35 @@ export function createTelegram({ state, save = () => {}, log = () => {}, now = (
     else delete message.buttons;
   }
 
+  /** One the person wrote, or that Telegram brought from them. */
+  function takeMessage({ text, replyTo, entities, ...number }) {
+    const message = addMessage({ ...number, from: "user", text, ...(replyTo ? { replyTo } : {}) });
+    const [command] = text.match(/^\/[a-z0-9_]+/i) ?? [];
+    const update = { message: { ...asTelegram(message), ...(replyTo && find(replyTo) ? { reply_to_message: asTelegram(find(replyTo)) } : {}), ...(entities ? { entities } : command ? { entities: [{ type: "bot_command", offset: 0, length: command.length }] } : {}) } };
+    message.updateId = addUpdate(update);
+    save();
+    return { messageId: message.id, updateId: message.updateId };
+  }
+
+  const takePress = ({ id = String(state.nextUpdateId), message, data }) => ({ messageId: message.id, updateId: addUpdate({ callback_query: { id, from: { ...user, is_bot: false }, message: asTelegram(message), chat_instance: "1", data } }) });
+
+  /** The person writes in Telegram, where there is one. What they wrote there can't be made up here. */
+  const requireMadeUp = () => {
+    if (passOn) throw new Error("This chat goes through Telegram's test servers. Write there: docs/operations/evaluation.md says how.");
+  };
+
   function requireChat({ chat_id: id }) {
     if (String(id) !== String(user.id)) throw refusal("chat not found");
   }
 
   function requireMessage(body) {
     requireChat(body);
-    const message = find(body.message_id);
-    if (!message) throw refusal("message to edit not found");
-    if (message.from !== "hilla") throw refusal("message can't be edited");
-    return message;
+    if (!find(body.message_id)) throw refusal("message to edit not found");
+  }
+
+  function requireOwn(body) {
+    requireMessage(body);
+    if (find(body.message_id).from !== "hilla") throw refusal("message can't be edited");
   }
 
   /** Waits like Telegram does until there is something, or `timeout` seconds. */
@@ -163,11 +206,24 @@ export function createTelegram({ state, save = () => {}, log = () => {}, now = (
     waiting = { answer, timer, limit };
   }
 
+  async function carryOut(method, body) {
+    seen[method]?.(body);
+    if (!passOn || !Object.hasOwn(seen, method)) return ok(methods[method](body));
+    const answer = await passOn(method, body);
+    return answer.body.ok ? ok(methods[method](body, answer.body.result)) : answer;
+  }
+
   return {
     state,
     failing,
-    /** One request of the bot. @param answer gets `{ status, body }` */
-    handle({ path, body = {} }, give) {
+    /** Something the person did in Telegram, as it came from there. A button is on a message that has to be on record. */
+    takeMessage,
+    takePress({ messageId, ...press }) {
+      const message = find(messageId);
+      return message ? takePress({ ...press, message }) : null;
+    },
+    /** One request of the bot. @param give gets `{ status, body }` */
+    async handle({ path, body = {} }, give) {
       const [, askedToken, method] = path.match(/^\/bot([^/]+)\/([A-Za-z]+)$/) ?? [];
       const answer = (all) => {
         if (method !== "getUpdates") log({ method: method ?? "unreadable", status: all.status, messageId: body.message_id ?? all.body.result?.message_id, error: all.body.description });
@@ -181,16 +237,15 @@ export function createTelegram({ state, save = () => {}, log = () => {}, now = (
         return answer({ status: failure.status, body: { ok: false, error_code: failure.status, description: failure.description, ...(failure.retryAfter ? { parameters: { retry_after: failure.retryAfter } } : {}) } });
       }
       if (method === "getUpdates") return getUpdates(body, answer);
-      if (method === "setMyCommands") state.commands = body.commands ?? [];
       if (SETTINGS.has(method)) {
         save();
         return answer(ok(true));
       }
-      if (!Object.hasOwn(methods, method)) return answer({ status: 404, body: { ok: false, error_code: 404, description: `Not Found: ${method}` } });
+      if (!Object.hasOwn(methods, method) || (passOn && Object.hasOwn(FILES, method))) return answer({ status: 404, body: { ok: false, error_code: 404, description: `Not Found: ${method}` } });
       try {
-        const result = methods[method](body);
+        const given = await carryOut(method, body);
         save();
-        answer(ok(result));
+        answer(given);
       } catch (error) {
         if (!error.isRefusal) throw error;
         answer({ status: 400, body: { ok: false, error_code: 400, description: `Bad Request: ${error.message}` } });
@@ -201,22 +256,20 @@ export function createTelegram({ state, save = () => {}, log = () => {}, now = (
     /** The person's side. */
     person: {
       say(text, { replyTo } = {}) {
-        const message = addMessage({ from: "user", text, ...(replyTo ? { replyTo } : {}) });
-        const [command] = text.match(/^\/[a-z0-9_]+/i) ?? [];
-        const update = { message: { ...asTelegram(message), ...(replyTo && find(replyTo) ? { reply_to_message: asTelegram(find(replyTo)) } : {}), ...(command ? { entities: [{ type: "bot_command", offset: 0, length: command.length }] } : {}) } };
-        message.updateId = addUpdate(update);
-        save();
-        return { messageId: message.id, updateId: message.updateId };
+        requireMadeUp();
+        return takeMessage({ text, replyTo });
       },
       press(messageId, label) {
+        requireMadeUp();
         const message = find(messageId);
         const button = message?.buttons?.flat().find(({ text }) => text === label);
         if (!button) throw new Error(`Message ${messageId} has no button “${label}”.`);
         if (button.url) throw new Error(`“${label}” is a link.`);
-        return { messageId, updateId: addUpdate({ callback_query: { id: String(state.nextUpdateId), from: { ...user, is_bot: false }, message: asTelegram(message), chat_instance: "1", data: button.callback_data } }) };
+        return takePress({ message, data: button.callback_data });
       },
       /** Telegram gives the bot a message it has given already, as after a lost answer. The number stays the same. */
       deliverAgain(messageId) {
+        requireMadeUp();
         const message = state.messages.find(({ id, from }) => id === messageId && from === "user");
         if (!message?.updateId) throw new Error(`Message ${messageId} isn't one of the person's.`);
         state.updates.push({ update_id: message.updateId, message: asTelegram(message) });
@@ -233,6 +286,20 @@ export function createTelegram({ state, save = () => {}, log = () => {}, now = (
       waiting = null;
     },
   };
+}
+
+/** The number and the time that a message has in Telegram. */
+export const numberOf = (given) => (given ? { id: given.message_id, at: new Date(given.date * 1000).toISOString() } : {});
+
+/** What the person sees of a message that Telegram has. A link keeps its address, as in `plainText`. */
+export function shownText({ text = "", entities = [] }) {
+  const links = entities.filter(({ type, url }) => type === "text_link" && url).toSorted((one, other) => other.offset - one.offset);
+  return links.reduce((shown, { offset, length, url }) => {
+    const end = offset + length;
+    const label = shown.slice(offset, end);
+    // Telegram puts a slash behind a bare host.
+    return [url, url.replace(/\/$/, "")].includes(label) ? shown : `${shown.slice(0, end)} (${url})${shown.slice(end)}`;
+  }, text);
 }
 
 const ok = (result) => ({ status: 200, body: { ok: true, result } });

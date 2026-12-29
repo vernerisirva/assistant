@@ -7,6 +7,8 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { addDays, localDate } from "./lib/clock.mjs";
 import { control } from "./lib/control.mjs";
@@ -17,6 +19,7 @@ import { inWords } from "./lib/reading.mjs";
 import { readRuns } from "./lib/records.mjs";
 import { report } from "./lib/report.mjs";
 import { programmeFiles } from "./lib/runner.mjs";
+import { meetBot } from "./lib/telegram-relay.mjs";
 import { followTurns } from "./lib/turns.mjs";
 import { buildTwin, installJobs, installedPlugin, isSignedIn, modelsFrom, openclawVersion, signIn, takeSignIn } from "./lib/twin.mjs";
 import { problemsWith, unjudged } from "./lib/verdicts.mjs";
@@ -54,6 +57,10 @@ The evaluation:
 Writing to it by hand:
   say TEXT                          write a message
   chat [--last N]                   read the chat
+
+Through a real Telegram app, on Telegram's test servers:
+  telegram-bot [--off]              give the twin a bot there; it asks for the token
+  telegram-check                    whether a message may be written now, and what has to be on the page before it is
 `;
 
 const commands = {
@@ -157,7 +164,41 @@ const commands = {
     const lines = messages.slice(-Number(last)).map(({ at, from, text, buttons }) => `${at.slice(11, 19)} ${from}: ${text}${buttons ? `\n  [${buttons.flat().map((button) => button.text).join("] [")}]` : ""}`);
     return `${lines.join("\n")}${isTyping ? "\n… typing" : ""}`;
   },
+
+  async "telegram-bot"({ off = false }) {
+    twinSettings();
+    if (isGoingOn()) throw new Error(`The programme ${isGoingOn().name} isn't over. This would change its chat.`);
+    if (off) rmSync(p.testBot, { force: true });
+    else {
+      // Telegram wouldn't know the messages that are there already, nor their buttons.
+      if (!readState(p.testBot) && readState(join(p.world, "telegram.json"))?.messages.length > 0) throw new Error("There is a conversation in this twin's chat already. Empty it first: npm run eval -- reset");
+      writeState(p.testBot, await meetBot(await askHidden("The token that @BotFather gave you on Telegram's test servers (it isn't shown while you paste it): ")));
+    }
+    if (await isRunning()) {
+      await down();
+      await up();
+    }
+    if (off) return "The twin's chat is made up again. Empty it before you go on: npm run eval -- reset";
+    const { name, username } = readState(p.testBot).bot;
+    return `The twin answers for “${name}” (@${username}) now. Next: npm run eval -- telegram-check`;
+  },
+  async "telegram-check"() {
+    const { mayWrite, why, mustShow, address } = await control(p, "telegram.check");
+    return `${mayWrite ? "A message may be written now." : `No message may be written now. ${why}`}\nThe page has to show all of this first: ${mustShow.join(", ")}\n${address}`;
+  },
 };
+
+/** Asks in the terminal, and shows nothing of the answer. */
+async function askHidden(question) {
+  const lines = createInterface({ input: process.stdin, output: new Writable({ write: (chunk, encoding, done) => done() }), terminal: process.stdin.isTTY === true });
+  process.stdout.write(question);
+  try {
+    return (await lines.question("")).trim();
+  } finally {
+    lines.close();
+    process.stdout.write("\n");
+  }
+}
 
 const twinSettings = () => {
   const settings = readState(settingsFile);

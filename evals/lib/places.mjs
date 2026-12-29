@@ -50,5 +50,7 @@ export function places(env = process.env) {
     control: join(priv, "control.sock"),
     sandboxProfile: join(priv, "twin.sb"),
     supervisor: join(priv, "supervisor.json"),
+    /** The bot on Telegram's test servers, with its token, when the chat goes through them. */
+    testBot: join(priv, "telegram-test-bot.json"),
   });
 }
