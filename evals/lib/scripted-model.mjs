@@ -3,10 +3,23 @@
  * and their state. It speaks the part of OpenAI's Responses API that Codex uses. No conversation is judged with it.
  *
  * A step is `{ run: "command" }`, which Codex carries out, or `{ say: "text" }`, which sends a message and ends the turn. As
- * with the real model, only OpenClaw's `message` tool reaches the chat, and what a turn ends with stays unseen.
+ * with the real model, only OpenClaw's `message` tool reaches the chat, and what a turn ends with stays unseen. With
+ * `{ fail: "busy" }` it fails instead, the way the real service does (`FAILURES`).
  */
 import { createServer } from "node:http";
 import { readRequest } from "./requests.mjs";
+
+/** In the service's own words, because Codex and OpenClaw go by them. */
+const FAILURES = {
+  /** Overloaded. */
+  busy: (response) => failed(response, { code: "server_is_overloaded", message: "Our servers are currently overloaded. Please try again later." }),
+  /** Withdrawn, as gpt-5.6-sol was on 29 December 2026. */
+  gone: (response, { model }) => json(response, { error: { type: "invalid_request_error", message: `The '${model}' model is not supported when using Codex with a ChatGPT account.`, code: "model_not_found", subreason: "model_not_in_accessible_catalog" } }, 400),
+  /** An error of the service itself. */
+  broken: (response) => json(response, { error: { type: "server_error", message: "The server had an error while processing your request." } }, 500),
+  /** Takes the question and says nothing more. */
+  silent: (response) => response.writeHead(200, { "content-type": "text/event-stream" }).flushHeaders(),
+};
 
 export function createScriptedModel() {
   const steps = [];
@@ -20,6 +33,7 @@ export function createScriptedModel() {
     const body = await readRequest(request);
     requests.push(body);
     const step = steps.shift() ?? { end: "NO_REPLY" };
+    if (step.fail) return FAILURES[step.fail](response, body);
     const id = `resp_${++count}`;
     const code = step.run ? `text(JSON.stringify(await tools.exec_command(${JSON.stringify({ cmd: step.run, yield_time_ms: 30_000 })})));` : `text(JSON.stringify(await tools.message(${JSON.stringify({ action: "send", message: step.say })})));`;
     const item = step.end
@@ -37,6 +51,12 @@ export function createScriptedModel() {
   });
 
   return { server, requests, /** What comes next. */ script: (...more) => steps.push(...more.flatMap((step) => (step.say ? [step, { end: "NO_REPLY" }] : [step]))) };
+}
+
+function failed(response, error) {
+  const type = "response.failed";
+  response.writeHead(200, { "content-type": "text/event-stream" });
+  response.end(`event: ${type}\ndata: ${JSON.stringify({ type, response: { id: "resp_failed", object: "response", status: "failed", error } })}\n\n`);
 }
 
 function json(response, value, status = 200) {

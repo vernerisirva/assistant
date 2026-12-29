@@ -110,6 +110,9 @@ export function buildOpenClawConfig(env, root = projectRoot) {
   const modelCatalog = Object.fromEntries(
     modelRefs.filter(Boolean).map((modelRef) => [modelRef, { alias: modelRef }]),
   );
+  // The spare is named for the agent as well: OpenClaw takes an agent's own model without one as the only one allowed, and
+  // answers "Selected model is at capacity" instead of using the spare of the defaults.
+  const withSpare = (primary) => ({ primary, fallbacks: [env.ROUTINE_MODEL].filter((modelRef) => modelRef && modelRef !== primary) });
 
   return {
     gateway: {
@@ -158,10 +161,7 @@ export function buildOpenClawConfig(env, root = projectRoot) {
     },
     agents: {
       defaults: {
-        model: {
-          primary: env.PRIMARY_MODEL,
-          fallbacks: [env.ROUTINE_MODEL].filter((modelRef) => modelRef && modelRef !== env.PRIMARY_MODEL),
-        },
+        model: withSpare(env.PRIMARY_MODEL),
         models: modelCatalog,
         sandbox: {
           mode: "off",
@@ -182,7 +182,7 @@ export function buildOpenClawConfig(env, root = projectRoot) {
         default: Boolean(agent.default),
         workspace: projectPath(root, agent.workspace),
         agentDir: projectPath(root, agent.agentDir),
-        model: env[agent.modelEnv],
+        model: withSpare(env[agent.modelEnv]),
         ...agentThinkingDefault(agent),
         skills: agentSkills(projectPath(root, agent.promptDir)),
       })),

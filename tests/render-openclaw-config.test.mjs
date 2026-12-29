@@ -81,7 +81,7 @@ describe("buildOpenClawConfig", () => {
     assert.equal(config.gateway.mode, "local");
     assert.deepEqual(
       config.agents.list.map((agent) => [agent.id, agent.default, agent.model, agent.thinkingDefault]),
-      [["personal", true, "provider/best-general-model", "medium"]],
+      [["personal", true, { primary: "provider/best-general-model", fallbacks: ["provider/fast-routine-model"] }, "medium"]],
     );
     assert.deepEqual(config.bindings.map(({ agentId }) => agentId), ["personal"]);
     assert.equal(config.stateDir, undefined);
@@ -101,9 +101,23 @@ describe("buildOpenClawConfig", () => {
 
     assert.deepEqual(
       agents.list.map((agent) => [agent.id, agent.default, agent.model, agent.thinkingDefault]),
-      [["personal", true, "provider/best-general-model", undefined], ["second", false, "provider/second-model", "low"]],
+      [
+        ["personal", true, { primary: "provider/best-general-model", fallbacks: ["provider/fast-routine-model"] }, undefined],
+        ["second", false, { primary: "provider/second-model", fallbacks: ["provider/fast-routine-model"] }, "low"],
+      ],
     );
     assert.deepEqual(Object.keys(agents.defaults.models), ["provider/best-general-model", "provider/second-model", "provider/fast-routine-model"]);
+  });
+
+  it("names the spare model for the agent itself, or none where it is the same", () => {
+    // OpenClaw takes an agent's model without a spare of its own as the only one allowed, whatever the defaults say.
+    const modelsWith = (more) => {
+      const { agents } = buildOpenClawConfig({ ...env, ...more }, projectRoot);
+      return [agents.defaults.model, ...agents.list.map(({ model }) => model)];
+    };
+
+    for (const model of modelsWith({ PRIMARY_MODEL: "openai/a", ROUTINE_MODEL: "openai/b" })) assert.deepEqual(model, { primary: "openai/a", fallbacks: ["openai/b"] });
+    for (const model of modelsWith({ PRIMARY_MODEL: "openai/b", ROUTINE_MODEL: "openai/b" })) assert.deepEqual(model, { primary: "openai/b", fallbacks: [] });
   });
 
   it("refuses to write a config with an unknown agent thinking level", () => {
