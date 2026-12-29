@@ -92,10 +92,15 @@ describe("playbook store", () => {
   it("never saves without the user's explicit words", () => {
     const memory = withMemory();
     try {
-      for (const replyText of ["That reset worked really well today", "Maybe save it later", "No, don't save it", "Should I save it?", "Not now"]) {
+      for (const [replyText, reason] of [
+        ["That reset worked really well today", /Offer once and save only after a clear yes/],
+        ["Should I save it?", /Offer once and save only after a clear yes/],
+        ["Not now", /not a plain yes/],
+        ["No, don't save it", /^The user said no, so nothing was saved\. Leave it at that/],
+      ]) {
         const result = savePlaybook(memory.path, badShotReset, { replyText, now: NOW, idGenerator: memory.idGenerator });
-        assert.equal(result.status, "not_saved", String(replyText));
-        assert.match(result.reason, /Offer once and save only after a clear yes/);
+        assert.equal(result.status, "not_saved", replyText);
+        assert.match(result.reason, reason, replyText);
       }
       // With no words at all it is the proposal to show that comes back.
       for (const replyText of ["", " ", undefined]) {

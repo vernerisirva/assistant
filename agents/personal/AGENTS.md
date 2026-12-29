@@ -111,6 +111,7 @@ Confirm-before-action:
 - Approval prompts must include agent, action, target, expected effect, risk, and approval options. Just run a Todoist delete or reopen: the first run only returns what to ask.
 - Accept natural approval replies such as approve, ok, that's ok, yes do it, go ahead, proceed, sounds good, or looks good only after you have shown the final target, expected effect, risk, and approval options.
 - Do not treat questions, hedges, or denials as approval, including maybe ok, probably, is that ok?, can you approve this?, no, stop, or cancel.
+- A no closes the question, however they put it (`No, keep it`, `Nej, behåll den`, `Älä poistakaan`). Pass their exact reply to the command that asked, as you would a yes, and leave it at that: don't ask again. A later `yes` is for what you asked last, never for what they turned down.
 
 Tone:
 - Be concise enough for Telegram, warm, direct, and practical, and non-shaming about health. Ask one clarifying question when the stakes are high or the target is unclear.

@@ -38,7 +38,7 @@ const FINNISH_NO = word("en");
 const NOT_FINNISH = word("jag|vi|du|och|att|på|för|av|till|med|är|nästa|ny|nya|nytt|hel|hela|halv|halva|vill|ska|inte|veck\\p{L}*|\\p{L}*dag(?:en|ar|arna)?|gång\\p{L}*|rund\\p{L}*|\\p{L}*tim(?:me|mar)|i|the|and|want|with|my|to (?:the|play|practi[cs]e|golf)");
 const FINNISH = word(
   [
-    "ja|sekä|ei|klo|ensi|lepo\\p{L}*|treeni\\p{L}*|kierro\\p{L}*|\\p{L}*(?:päiv|viik|ilta|aamu)\\p{L}*|jos|kun|nyt|sitten|joka|vain|myös|silloin|halua\\p{L}*|tarvi(?:tse|i)?|ehdi|voi|jaksa|aio|tiedä|usko|mene|lähde|tule|tee|mee|kisat?|golffi\\p{L}*|turnaus|peli",
+    "ja|sekä|ei|klo|ole|sitä|niitä|vielä|enää|kuitenkaan|sittenkään|ensi|lepo\\p{L}*|treeni\\p{L}*|kierro\\p{L}*|\\p{L}*(?:päiv|viik|ilta|aamu)\\p{L}*|jos|kun|nyt|sitten|joka|vain|myös|silloin|halua\\p{L}*|tarvi(?:tse|i)?|ehdi|voi|jaksa|aio|tiedä|usko|mene|lähde|tule|tee|mee|kisat?|golffi\\p{L}*|turnaus|peli",
     "\\p{L}*(?:aa|ii|uu|yy|ää|öö|uo|yö|äy|öy|äi|iä|eä)\\p{L}*|\\p{L}{3,}(?:ssa|ssä|lla|llä|sta|stä|lta|ltä|lle|ksi|tta|ttä|na|nä|ni|ele|ile)",
   ].join("|"),
 );

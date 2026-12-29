@@ -209,6 +209,7 @@ export default {
   "cooking on any day": ["matlagning vilken dag som helst", "ruoanlaitto minä päivänä tahansa"],
 
   // A question, and a plan that waits for its answer or an OK.
+  "What should I change?": ["Vad ska jag ändra?", "Mitä muutan?"],
   "Got it: {0}.": ["Uppfattat: {0}.", "Selvä: {0}."],
   "Until you answer, your plan is on hold and nothing is created. Say Keep the plan to leave it as it was, or Skip this week.": [
     "Tills du svarar är planen pausad och inget skapas. Säg ”Behåll planen” om den ska vara som den var, eller ”Hoppa över veckan”.",

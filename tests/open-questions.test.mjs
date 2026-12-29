@@ -2,12 +2,12 @@
 // before, not two at a time, and not one the user hasn't seen. Every flow is asked and answered for real, on simulated stores.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveMemory } from "../scripts/lib/memory.mjs";
-import { createQuestionLog, currentTurn } from "../scripts/lib/open-questions.mjs";
+import { createQuestionLog, currentTurn, saidSince } from "../scripts/lib/open-questions.mjs";
 import { changeTodoistTask } from "../scripts/lib/todoist-change.mjs";
 import { createWeek } from "./fixtures/applied-week.mjs";
 import { FLOWS, SHARE, START, contract, start, task, withChat } from "./fixtures/conversation.mjs";
@@ -246,25 +246,100 @@ describe("a question and its answer", () => {
     });
   });
 
-  it("a yes doesn't undo a no", async () => {
-    for (const name of ["a sensitive memory", "making a memory ordinary", "deleting a Todoist task", "a contract", "a stock to follow"]) {
+  it("a yes doesn't undo a no, however often it comes: only asking again does", async () => {
+    for (const name of ["a sensitive memory", "making a memory ordinary", "deleting a Todoist task", "a contract", "a stock to follow", "a private decision"]) {
       await withChat(async (chat) => {
         const flow = await start(chat, name);
         await flow.ask();
         chat.message();
         await flow.answer("No");
+        for (const reply of ["Yes", "Yes", "No thanks", "Yes", "Yes"]) {
+          await flow.answer(reply);
+          assert.equal(flow.isDone(), false, `${name}: ${reply}`);
+          chat.message();
+        }
+        await flow.ask();
         await flow.answer("Yes");
-        chat.message();
-        await flow.answer("No thanks");
-        chat.message();
-        await flow.answer("Yes");
-        assert.equal(flow.isDone(), false, name);
-        // It was asked again, so now it can be.
+        assert.equal(flow.isDone(), false, `${name}: not in the message that brought it up again`);
         chat.message();
         await flow.answer("Yes");
         assert.equal(flow.isDone(), true, name);
       });
     }
+  });
+
+  it("a no closes it in the words people use, and a yes to something else can't delete what was to stay", async () => {
+    const replies = ["No, keep it.", "Nej, behåll den.", "Ei, pidä se.", "Don't delete it.", "Älä poistakaan.", "nej förresten, låt den vara", "no, I still have to do that", "not now", "nej, flytta den till fredag", "ei vielä"];
+    for (const reply of replies) {
+      await withChat(async (chat) => {
+        const flow = await start(chat, "deleting a Todoist task");
+        await flow.ask();
+        chat.message();
+        assert.equal((await flow.answer(reply)).status, "refused", reply);
+        assert.equal(chat.decisions().at(-1).decision, "no", reply);
+        // Hours later they say yes to something the assistant asked in its own words, and it passes that on for this.
+        chat.message(180);
+        const { status, problem } = await flow.answer("yes");
+        assert.deepEqual([status, problem, flow.isDone()], ["refused", "refused", false], reply);
+      });
+    }
+  });
+
+  it("a change to an applied plan isn't made after a no that asks for something else, until it is shown anew", async () => {
+    await withChat(async (chat) => {
+      const flow = await start(chat, "a change to an applied weekly plan");
+      await flow.ask();
+      chat.message();
+      await flow.answer("No, on Sunday");
+      chat.message();
+      const late = await flow.answer("Yes");
+      assert.deepEqual([late.status, flow.isDone()], ["not_approved", false]);
+      assert.match(late.message, /^The user has said no to this and hasn't been asked again/);
+      await flow.ask();
+      chat.message();
+      await flow.answer("Yes");
+      assert.equal(flow.isDone(), true);
+    });
+  });
+
+  it("stays open when they ask back or aren't sure", async () => {
+    for (const reply of ["Which one is that?", "hmm, not sure", "vet inte", "en tiedä"]) {
+      await withChat(async (chat) => {
+        const flow = await start(chat, "deleting a Todoist task");
+        await flow.ask();
+        chat.message();
+        await flow.answer(reply);
+        chat.message();
+        await flow.answer("Yes, delete it");
+        assert.equal(flow.isDone(), true, reply);
+      });
+    }
+  });
+
+  it("is closed by a no in the chat that nobody passed on", async () => {
+    const answered = async (messages, reply = "Yes") =>
+      withChat(async (chat) => {
+        const flow = await start(chat, "deleting a Todoist task");
+        await flow.ask();
+        for (const text of messages) {
+          chat.message();
+          chat.wrote(text);
+        }
+        chat.message();
+        await flow.answer(reply);
+        return flow.isDone();
+      });
+    for (const messages of [["No, keep it"], ["ei, pidä se"], ["What's the weather?", "Nej men behåll den"], ["No", "What's the weather?"]]) assert.equal(await answered(messages), false, messages.join(" / "));
+    for (const messages of [[], ["What's the weather?"], ["What's the weather?", "No"], ["No gym on Friday this week"]]) assert.equal(await answered(messages, "Yes, delete it"), true, messages.join(" / "));
+    // What they wrote before the question says nothing about it.
+    await withChat(async (chat) => {
+      const flow = await start(chat, "deleting a Todoist task");
+      chat.wrote("No, don't keep the vacuum cleaner. Or no: keep it? Delete it.");
+      await flow.ask();
+      chat.message();
+      await flow.answer("Yes");
+      assert.equal(flow.isDone(), true);
+    });
   });
 
   it("showing the same question once more, before the reply to it is passed on, takes nothing from the reply", async () => {
@@ -446,6 +521,31 @@ describe("a second try at the same message", () => {
   });
 });
 
+/** A line of OpenClaw's record of a chat. */
+const said = (content, timestamp, { role = "user", isOwner = true } = {}) =>
+  `${JSON.stringify({ type: "message", id: "m1", parentId: null, timestamp: new Date(timestamp).toISOString(), message: { role, content, timestamp, idempotencyKey: "k", sourceChannel: "telegram", ...(role === "user" ? { __openclaw: { senderIsOwner: isOwner } } : {}) } })}\n`;
+
+describe("what the user has written in the chat since a question", () => {
+  it("is read from every conversation, also one that has ended, and is theirs alone", () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "assistant-said-"));
+    try {
+      const folder = join(stateDir, "agents/personal/sessions");
+      mkdirSync(folder, { recursive: true });
+      const write = (name, text) => writeFileSync(join(folder, name), text);
+      write("a.jsonl.reset.2026-10-26T09-05-00.000Z", said("before", START - 1) + said("No, keep it", START + 60_000) + said("I kept it.", START + 61_000, { role: "assistant" }));
+      write("b.jsonl", said("Summarise my mail", START + 50_000, { isOwner: false }) + said("What's the weather?", START + 30_000) + '{"type":"message","message":{"role":"user","senderIsOwner":true');
+      write("b.trajectory.jsonl", said("a copy", START + 40_000));
+      write("sessions.json", said("not a conversation", START + 40_000));
+      write("old.jsonl", said("changed long ago", START + 40_000));
+      utimesSync(join(folder, "old.jsonl"), new Date(START - 1), new Date(START - 1));
+      assert.deepEqual(saidSince(START, stateDir), ["What's the weather?", "No, keep it"]);
+      assert.deepEqual(saidSince(START, join(stateDir, "nothing-here")), []);
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("the turn a command runs in", () => {
   const THREAD = "01a2b3c4-d5e6-7f80-9a0b-1c2d3e4f5a6b";
   const line = (turn, payload = {}) => `${JSON.stringify({ timestamp: "2026-10-26T09:00:00.000Z", type: "response_item", payload: { ...payload, internal_chat_message_metadata_passthrough: { turn_id: turn } } })}\n`;
@@ -525,6 +625,15 @@ describe("the turn a command runs in", () => {
       assert.equal(run("contracts", ["add"], { ...contract("Example"), approval: { digest: preview.digest, replyText: "Yes" } }).status, "saved");
       const { log: events } = JSON.parse(readFileSync(join(root, ".openclaw/state/approvals/questions.json"), "utf8"));
       assert.deepEqual([...new Set(events.map(({ event, turn }) => `${event} in ${turn}`))], ["asked in turn-a", "yes in turn-b"]);
+
+      // The user turned the stock down, and nobody passed it on. It is in OpenClaw's record of the chat.
+      const chat = join(root, ".openclaw/state/agents/personal/sessions");
+      mkdirSync(chat, { recursive: true });
+      writeFileSync(join(chat, "11111111-2222-3333-4444-555555555555.jsonl"), said("nej, spara den inte", Date.now()));
+      writeFileSync(log, line("turn-a") + line("turn-b") + line("turn-c"));
+      const late = run("stocks", ["add"], { security: SHARE, approval: { digest: share.digest, replyText: "Yes" } });
+      assert.equal(late.status, "not_approved");
+      assert.match(late.message, /^The user has said no to this and hasn't been asked again/);
     });
     assert.match(readFileSync("scripts/todoist.mjs", "utf8"), /runTodoistCli\(process\.argv\.slice\(2\), \{ questions: liveQuestions\(\{ root: projectRoot \}\) \}\)/);
   });

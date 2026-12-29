@@ -118,6 +118,8 @@ describe("a yes that doesn't count", () => {
       chat.message();
       await flow.answer("Yes");
       chat.message();
+      await flow.ask();
+      chat.message();
       const other = await start(chat, "a sensitive memory");
       await other.ask();
       chat.message();

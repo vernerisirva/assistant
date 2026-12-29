@@ -35,7 +35,7 @@ import { longDay, memoryDay, savedOn, WHICH_COUNTS } from "./lib/memory-time.mjs
 import { withOutcome } from "./lib/approval-log.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
 import { isAboutRecipeLanguage } from "./lib/recipes.mjs";
-import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
+import { YES_PROBLEMS, afterRefusal } from "./lib/shown-proposal.mjs";
 import { reportCliError } from "./lib/redact.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
@@ -348,7 +348,7 @@ function askFor(result, prompt, command, given) {
     return {
       status: "not_approved",
       text: "Nothing was changed.",
-      guidance: "The reply isn't a plain yes to what was shown. Leave it as it is, or ask once if the reply was unclear. Store it nowhere else.",
+      guidance: `${afterRefusal(result)} Store it nowhere else.`,
     };
   }
   const { target, stores, from, until, avoid, takesPlaceOf = [], replaces, replacesUntil, replacesAvoid } = prompt;

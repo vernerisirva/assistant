@@ -16,6 +16,9 @@
  * asked is no more seen by the reply, and the same yes answers nothing else.
  * What was done outside is noted as well, so the second try can be told.
  *
+ * The assistant may answer a "no" and pass it on to nobody. So before a yes
+ * counts, what the user wrote in the chat since the question is read as well.
+ *
  * Kept for a day: a hash of each question, whether it is about saving,
  * removing or something else, and when it was asked and answered, never what
  * it says; the same for what was done, with the id it has there. A question
@@ -23,10 +26,11 @@
  * read or written stops nothing: a yes is then held to its id alone.
  */
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createApprovalLog, withDecisions } from "./approval-log.mjs";
 import { resolveOpenClawStateDir } from "./commands.mjs";
+import { turnsDown } from "./refusal-language.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
 
 const KEPT_MS = 24 * 3_600_000;
@@ -43,7 +47,11 @@ export const NO_LOG = Object.freeze({ asked() {}, agreed() {}, refused() {}, beg
 /** The log of this checkout, for the commands the agents run, together with what was decided (approval-log.mjs). */
 export function liveQuestions({ root, env = process.env, stateDir }) {
   let turn;
-  const questions = createQuestionLog({ file: () => fileOf("questions.json", { root, env, stateDir }), turn: () => (turn ??= { is: currentTurn({ root, env }) }).is });
+  const questions = createQuestionLog({
+    file: () => fileOf("questions.json", { root, env, stateDir }),
+    turn: () => (turn ??= { is: currentTurn({ root, env }) }).is,
+    said: (since) => saidSince(since, stateDir ?? resolveOpenClawStateDir(env, root)),
+  });
   return withDecisions(questions, liveDecisions({ root, env, stateDir }));
 }
 
@@ -60,8 +68,9 @@ function fileOf(name, { root, env = process.env, stateDir }) {
  * and by what it asks to do in one word, `does` (`YES_TO`).
  * @param file where the log is, as a function
  * @param turn the turn a command runs in (`currentTurn`), as a function
+ * @param said what the user has written in the chat since a time (`saidSince`), as a function
  */
-export function createQuestionLog({ file, turn = () => null }) {
+export function createQuestionLog({ file, turn = () => null, said = () => [] }) {
   const here = () => {
     const { id = null, message = null } = turn() ?? {};
     return { turn: id, message };
@@ -127,13 +136,14 @@ export function createQuestionLog({ file, turn = () => null }) {
     /**
      * Why a yes can't be taken as the answer to this question.
      * @param askedAt when it was asked, should that not be in the log
+     * @param isOneOfMore whether the message that asks it asks other things too, so that a "no" in the chat may be for those
      * @param yes what the reply says it is for (`readYes`); one that says what to do, such as "delete it", answers only
      *   questions about that
      * @returns `"unseen"`: it was first asked in answer to this very message, so the reply is older; `"refused"`: the user has said no
      *   to it; `"other"`: they were asked something else since, which the reply could be for; `"which"`: "both" or "all of
      *   them", and it isn't clear that this is one of those; or null
      */
-    problemWith({ key, does, askedAt, yes, now }) {
+    problemWith({ key, does, askedAt, isOneOfMore = false, yes, now }) {
       const at = time(now);
       const reply = { at, ...here() };
       const log = read(at);
@@ -144,6 +154,7 @@ export function createQuestionLog({ file, turn = () => null }) {
       if (seen === -1 && own.some(isAsk)) return "unseen";
       if (own.slice(seen + 1).some(({ event }) => event === "no")) return "refused";
       const it = own[seen] ?? { at: time(askedAt), turn: null, message: null };
+      if (!isOneOfMore && said(it.at).some((message, index) => turnsDown(message, does, { isNext: index === 0 }))) return "refused";
 
       // What else waited for an answer when they wrote this one.
       const waiting = new Map();
@@ -195,6 +206,30 @@ export function currentTurn({ root, env = process.env }) {
     }
   }
   return null;
+}
+
+/**
+ * What the user has written in the chat since a time, the oldest first, from OpenClaw's record of it. That goes on when another
+ * model answers, and in a new conversation. Nothing of it is kept here, and without it a question is held to its log.
+ */
+export function saidSince(since, stateDir) {
+  const found = [];
+  for (const agent of listOf(join(stateDir, "agents"))) {
+    const sessions = join(stateDir, "agents", agent, "sessions");
+    for (const name of listOf(sessions).filter((entry) => /\.jsonl(?:\.reset\.|$)/.test(entry) && !entry.includes(".trajectory."))) {
+      try {
+        if (statSync(join(sessions, name)).mtimeMs < since) continue;
+        for (const line of readFileSync(join(sessions, name), "utf8").split("\n")) {
+          if (!line.includes('"senderIsOwner":true')) continue;
+          const { role, content, timestamp } = JSON.parse(line).message;
+          if (role === "user" && typeof content === "string" && timestamp > since) found.push({ at: timestamp, text: content });
+        }
+      } catch {
+        // A file that is just being written, or of another kind.
+      }
+    }
+  }
+  return found.sort((a, b) => a.at - b.at).map(({ text }) => text);
 }
 
 /**

@@ -106,7 +106,7 @@ describe("weekly plan: a change after the plan was applied", () => {
     assert.match(proposal.telegramText, /\nAgent: Personal\nAction: Add 1 task, change \d+ in Todoist for the weekly plan of 26 Oct–1 Nov\nExpected effect: those tasks match your change; nothing else in Todoist changes\.\nRisk: changed tasks get the new title, details or date\.\nReply Approve to make exactly these changes, or No to leave the tasks as they are\.$/);
 
     // A question or a doubt is not approval. A no closes the proposal: see waiting-approvals.test.mjs.
-    for (const reply of ["Is that everything?", "maybe", "No gym on Friday"]) {
+    for (const reply of ["Is that everything?", "maybe", "What about Friday?"]) {
       const unanswered = await approve("r1", reply);
       assert.equal(unanswered.status, "not_approved", reply);
     }

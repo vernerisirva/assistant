@@ -30,7 +30,7 @@ import { listProjects, listTasks, printList } from "./lib/todoist-list.mjs";
 import { withOutcome } from "./lib/approval-log.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
 import { answerToSecondTry } from "./lib/todoist-second-try.mjs";
-import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
+import { YES_PROBLEMS, afterRefusal } from "./lib/shown-proposal.mjs";
 import { hasTransportEscapes, normalizeLineEndings } from "./lib/todoist-format.mjs";
 import { getTasksWithOwner } from "./lib/todoist-own.mjs";
 import { mergedEnv } from "./lib/env.mjs";
@@ -679,7 +679,7 @@ async function carryOut(client, parsed, plan, { task, fields, now, questions }) 
     case "unneeded":
       return { ...nothing, mode: "no_change_needed", confirmation: result.reason };
     case "refused":
-      return { ...nothing, mode: "not_approved", reason: "The reply isn't a plain yes to what was shown, so nothing was changed. Leave it as it is, or ask once if the reply was unclear." };
+      return { ...nothing, mode: "not_approved", reason: afterRefusal(result) };
     case "ask":
       return { ...nothing, mode: "approval_required", text: result.text, proposal: result.proposal, guidance: howToAnswer(parsed, result, { task, fields }) };
     case "done_before":
