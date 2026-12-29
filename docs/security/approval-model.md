@@ -20,7 +20,7 @@ The assistant then asks again, and the next yes counts. The questions of one mes
 
 One message can be answered twice: when a model fails halfway, OpenClaw gives the message to the spare model, which starts from the beginning and is told nothing of the first try. The log therefore goes by the message as well as by the turn. What the first try asked is no more seen by that message, and a yes that one question got answers no other. In Todoist the second try can't do again what the first one did: before it changes anything, the helper tells it what is done already (`earlier_try`), and a change that was made isn't made once more (`scripts/lib/todoist-second-try.mjs`).
 
-This holds for sensitive memories, routines, Todoist, contracts, stocks, the weekly plan and changes to it. The log is one owner-only file, `.openclaw/state/approvals/questions.json`. It keeps a day of hashes and times and the ids of the tasks that were changed, never what was asked. A question the assistant asks only in its own words isn't in it, and nothing in it shows who wrote a reply. When it can't be read, a yes is still held to its id.
+This holds for sensitive memories, routines, Todoist, contracts, stocks, the weekly plan and changes to it. The log is one owner-only file, `.openclaw/state/approvals/questions.json`. It keeps one day: hashes, times, ids of turns and tasks, and in one word what was asked or done, such as `remove`; never the question or the reply. A question the assistant asks only in its own words isn't in it, and nothing in it shows who wrote a reply. When it can't be read, a yes is still held to its id.
 
 ## The Log Of Decisions
 
