@@ -12,7 +12,7 @@ import { addLine, readLines, readState, writeState } from "../evals/lib/files.mj
 import { createOutbound, isPrivate, verdict } from "../evals/lib/outbound.mjs";
 import { LIVE_PORT, PORTS, places, portsFrom } from "../evals/lib/places.mjs";
 import { sandboxProfile } from "../evals/lib/sandbox.mjs";
-import { MENTIONING, UNSEEN, endWithFamily, familyOf, forTwin, runJob, twinEnv, twinSettings, withoutConnectedServices, withoutMentions } from "../evals/lib/twin.mjs";
+import { MENTIONING, UNSEEN, endWithFamily, familyOf, forTwin, modelsFrom, runJob, twinEnv, twinSettings, withoutConnectedServices, withoutMentions } from "../evals/lib/twin.mjs";
 import { loadAgentAccess, serviceArgs } from "../scripts/lib/agent-access.mjs";
 import { REQUIRED_ENV_KEYS } from "../scripts/lib/env.mjs";
 import { buildOpenClawConfig } from "../scripts/render-openclaw-config.mjs";
@@ -26,6 +26,15 @@ test("the twin's settings are complete, and nobody's", () => {
   for (const name of ["HILLA_TELEGRAM_BOT_TOKEN", "TODOIST_API_TOKEN", "GOOGLE_CLOUD_PROJECT"]) assert.match(settings[name], /made-up/);
   assert.match(settings.GMAIL_ACCOUNT, /@example\.com$/);
   assert.equal(settings.OPENROUTER_API_KEY, undefined);
+});
+
+test("the twin has the models in daily use, or another main one", () => {
+  const env = "TODOIST_API_TOKEN=secret\nPRIMARY_MODEL=openai/gpt-5.6-sol\n# ADMIN_MODEL=openai/old\nHEALTH_MODEL=openai/gpt-5.6-sol\nROUTINE_MODEL=openai/gpt-5.6-luna\n";
+  assert.deepEqual(modelsFrom(env), { PRIMARY_MODEL: "openai/gpt-5.6-sol", HEALTH_MODEL: "openai/gpt-5.6-sol", ROUTINE_MODEL: "openai/gpt-5.6-luna" });
+  assert.deepEqual(modelsFrom(env, "openai/gpt-6.1"), { PRIMARY_MODEL: "openai/gpt-6.1", HEALTH_MODEL: "openai/gpt-6.1", ROUTINE_MODEL: "openai/gpt-5.6-luna" });
+  assert.deepEqual(modelsFrom("PRIMARY_MODEL=openai/a\nADMIN_MODEL=openai/a\nROUTINE_MODEL=openai/a\n", "openai/b"), { PRIMARY_MODEL: "openai/b", ADMIN_MODEL: "openai/b", ROUTINE_MODEL: "openai/a" }, "the jobs keep theirs");
+  for (const name of [true, "", "gpt-6.1", "openai/gpt 6", "openai/a\nTODOIST_API_TOKEN=b", "openrouter/meta-llama/llama:free"]) assert.throws(() => modelsFrom(env, name), /isn't the name of a model that a ChatGPT sign-in gives/, String(name));
+  assert.throws(() => modelsFrom("ROUTINE_MODEL=openai/b\n"), /doesn't name a main model/);
 });
 
 test("the twin differs from the Hilla in daily use only in what keeps it apart", () => {

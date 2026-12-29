@@ -43,7 +43,7 @@ npm run eval -- run instruct-dentist
 npm run eval -- start
 ```
 
-This keeps a copy of the scenarios as they are committed now, makes the twin again from the commit in daily use with nothing in it but the sign-in, checks that it is sealed off, and begins tomorrow. From then on:
+This keeps a copy of the scenarios as they are committed now, makes the twin again from the commit and with the models in daily use and with nothing in it but the sign-in, checks that it is sealed off, and begins tomorrow. The commit, the main model and the version of OpenClaw stand with each result and at the top of each report. From then on:
 
 - The twin's supervisor does one step at a time, at the times a person would: between 07:40 and 21:50, with 6 to 16 minutes between two conversations and at most 28 messages a day. No Claude session has to be open.
 - In the morning the person ticks off, in Todoist itself, what the weekly plan had for the days before. About one session in seven stays undone.
@@ -53,6 +53,15 @@ This keeps a copy of the scenarios as they are committed now, makes the twin aga
 - The Mac has to be awake for it. After a restart of the Mac: `npm run eval -- up`. It goes on where it was.
 - When the Gateway crashes three times within five minutes, OpenClaw starts it without Telegram. `status` then says `"isHealthy": false`, and nothing is written. Stop it with `down`, wait five minutes, and start it with `up`.
 - `npm run eval -- programme` says where it stands, what comes next, why nothing happens just now, and what went wrong with the evaluation itself in the last day and a half (`troubles`). `pause WHY`, `resume` and `end WHY` do what they say; a step that is going on is finished first.
+
+A model can go away in the middle of it. Then every answer is an error, and nothing is measured. `pause` it. What the account still has is in `~/robins-hilla/AI-assistant/.openclaw/agents/personal/agent/codex-home/models_cache.json` (`visibility: "list"`). With another model it isn't the same measurement any more, so it starts again as a programme of its own:
+
+```bash
+npm run eval -- end "the main model is gone"
+npm run eval -- start --name baseline-2 --commit COMMIT --model openai/MODEL
+```
+
+`--model` stands in for the main model wherever that is named; the scheduled jobs keep theirs. What the first programme found stays under its own name.
 
 Don't write to the twin by hand while the programme runs, and don't change anything in it. To try something out meanwhile, for example to see a failure again, make a second twin with a folder and ports of its own. It needs a sign-in of its own as well:
 
@@ -75,7 +84,7 @@ npm run eval -- judge VERDICTS.json
 npm run eval -- report --day 3
 ```
 
-`unjudged` gives the next results without a verdict: what was expected, the talk, the commands and what they gave, what changed, and what is on record. It is short on purpose. The whole of a result is in `~/robins-hilla/private/programme/results.jsonl`. What you think of them goes into a file that you write for `judge`:
+`unjudged` gives the next results without a verdict: what was expected, the talk, the commands and what they gave, what changed, and what is on record. It is short on purpose. The whole of a result is in `~/robins-hilla/private/programme/results.jsonl`, that of a trial in `trials.jsonl` beside it. What you think of them goes into a file that you write for `judge`:
 
 ```json
 {
@@ -128,9 +137,26 @@ A scheduled Claude task does this in `~/robins-hilla/private/suite`, the copy th
 2. Merge the fix. Then `npm run eval -- reset --commit main` and `npm run eval -- run SCENARIO`, for the scenarios that the report names.
 3. For an honest comparison, run a whole programme again: `npm run eval -- start --name after-fixes`. The baseline's results stay.
 
-## Telegram Desktop
+## Through the real Telegram
 
-The evaluation doesn't use the Telegram app. The twin gets its messages through the same Bot API calls as the Hilla in daily use, so what the app would add is Telegram's own servers and how messages look in it. Driving the app needs Computer use in the Claude app, macOS's permissions for Accessibility and Screen Recording, and a second bot, and it would take the screen from whoever uses the Mac.
+The programme doesn't use it. The twin gets its messages through the same Bot API calls as the Hilla in daily use, so what the real one adds is Telegram's own servers and how messages look in an app. A few conversations now and then are enough for that, beside the programme and not in place of it. It isn't built yet; this is the smallest setup that keeps it apart from the owner's own Telegram.
+
+**Telegram's test servers, in the browser of the Claude app.** They are separate from the real ones, with accounts, bots and chats of their own. No second phone number is needed, nothing is installed, and nobody's screen, pointer or own chats are touched. The owner does this once, in about ten minutes. It has been tried up to the phone number; the rest is as Telegram describes it:
+
+1. Open `https://web.telegram.org/k/?test=1` in the browser of the Claude app. “Test DC” stands at the bottom right. If it doesn't, stop: these would be the real servers.
+2. “Log in by phone number”. Empty the field completely, also the country's code, and type `+999662` and four random digits. The code is `22222`. Call the account Robin. These are [Telegram's own test numbers](https://core.telegram.org/api/auth#test-accounts): anybody can sign in with them, and Telegram wipes them now and then, so nothing real belongs there.
+3. Write `/newbot` to @BotFather there and follow it. The token goes into a file of the second twin that neither Hilla nor the repository sees, never into a chat with Claude.
+
+What has to be built for it: the stand-in for Telegram passes the twin's calls on to `https://api.telegram.org/bot<token>/test/…` and keeps the same record as now. OpenClaw has no setting for the test servers, and this way it needs none, and the token stays outside the twin. A message that nobody of the evaluation wrote isn't passed on. Before each message whoever writes checks three things: “Test DC”, the name of the bot, and that it is the bot this twin answers for. If one of them is missing, nothing is written.
+
+**Telegram Desktop** shows the same, in the app itself. It takes more, and somebody has to be there each time:
+
+- [Computer use](https://code.claude.com/docs/en/desktop#let-claude-use-your-computer) switched on in the settings of the Claude app.
+- macOS's permissions Accessibility, for clicking and typing, and Screen Recording, for seeing. macOS 27.0 to 27.2 may call the first one “Device Control and Data Access”. Both are for the Claude app as a whole, not for one app only.
+- A yes to the one app, asked for in each session. It ends after two hours without use and after a day at the latest, so nothing of this runs unattended.
+- A Telegram app that has only the test account. A yes to the owner's own Telegram would show all their chats to Claude. Telegram's other app for the Mac, from the App Store, is a program of its own and can be that one.
+
+With that, Claude works in the app's window in the background and leaves the pointer and the keyboard alone. It asks before it takes over the screen; for this the answer is no. While the Mac is locked it can look and not write.
 
 ## Removing it
 

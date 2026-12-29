@@ -18,7 +18,7 @@ import { readRuns } from "./lib/records.mjs";
 import { report } from "./lib/report.mjs";
 import { programmeFiles } from "./lib/runner.mjs";
 import { followTurns } from "./lib/turns.mjs";
-import { buildTwin, installJobs, installedPlugin, isSignedIn, signIn, takeSignIn } from "./lib/twin.mjs";
+import { buildTwin, installJobs, installedPlugin, isSignedIn, modelsFrom, openclawVersion, signIn, takeSignIn } from "./lib/twin.mjs";
 import { problemsWith, unjudged } from "./lib/verdicts.mjs";
 import { AREAS } from "./scenarios/index.mjs";
 
@@ -32,16 +32,18 @@ const git = (...args) => execFileSync("git", ["-C", repository, ...args], { enco
 const HELP = `npm run eval -- COMMAND
 
 The twin (a second Hilla with made-up accounts, in ${p.root}):
-  build [--commit C] [--scripted]   make it from a commit (the one in daily use), or with a scripted model instead of the real one
+  build [--commit C] [--model M] [--scripted]
+                                    make it from a commit and with a main model (those in daily use), or with a scripted model
   sign-in                           sign it in to ChatGPT, on OpenAI's page in your browser
   up | down | status                start it, stop it, see whether it runs
   jobs                              set up the scheduled jobs of the Hilla in daily use
   check                             try to get out of it, and say what went through
-  reset [--commit C]                make it again with nothing in it but the sign-in
+  reset [--commit C] [--model M]    make it again with nothing in it but the sign-in
   remove [--results]                stop it and delete it; results stay unless --results is given
 
 The evaluation:
-  start [--name N] [--date D] [--commit C]   reset the twin to the commit in daily use and begin the 14 days (tomorrow), as "baseline"
+  start [--name N] [--date D] [--commit C] [--model M]
+                                             reset the twin to what is in daily use and begin the 14 days (tomorrow), as "baseline"
   programme                                  where it stands and what comes next
   pause WHY | resume | end WHY
   run SCENARIO…                              whole scenarios now, without the days between their steps
@@ -55,10 +57,10 @@ Writing to it by hand:
 `;
 
 const commands = {
-  async build({ commit, scripted = false }) {
+  async build({ commit, model, scripted = false }) {
     const chosen = commitOf(commit);
-    await makeTwin({ commit: chosen, scriptedModel: scripted });
-    return `Made a twin of ${chosen.slice(0, 7)} in ${p.twin}.${scripted ? "" : " Next: npm run eval -- up, then npm run eval -- sign-in."}`;
+    await makeTwin({ commit: chosen, models: modelsInUse(model), scriptedModel: scripted });
+    return `Made a twin of ${chosen.slice(0, 7)} with ${twinSettings().model} in ${p.twin}.${scripted ? "" : " Next: npm run eval -- up, then npm run eval -- sign-in."}`;
   },
   async "sign-in"() {
     const settings = twinSettings();
@@ -80,9 +82,10 @@ const commands = {
     return "The twin has the scheduled jobs.";
   },
   check,
-  async reset({ commit }) {
+  async reset({ commit, model }) {
     if (isGoingOn()) throw new Error(`The programme ${isGoingOn().name} isn't over. End it first: npm run eval -- end WHY`);
-    return reset(commit ? commitOf(commit) : twinSettings().commit);
+    const before = twinSettings();
+    return reset({ commit: commit ? commitOf(commit) : before.commit, models: modelsInUse(model ?? before.model) });
   },
   async remove({ results = false }) {
     await down();
@@ -91,23 +94,24 @@ const commands = {
     return results ? "Deleted the twin and all results." : `Deleted the twin. Logs and results are still in ${p.private}.`;
   },
 
-  async start({ name = "baseline", date = addDays(localDate(Date.now()), 1), commit }) {
+  async start({ name = "baseline", date = addDays(localDate(Date.now()), 1), commit, model }) {
     if (isGoingOn()) throw new Error(`The programme ${isGoingOn().name} isn't over.`);
     if (twinSettings().scriptedModel) throw new Error("This twin has a scripted model, which says nothing about Hilla.");
     if (git("status", "--porcelain", "--", "evals", "tests/fixtures")) throw new Error("The scenarios have changes that aren't committed, so nobody could say later what was asked.");
     if (!isSignedIn(p)) throw new Error("The twin isn't signed in. First: npm run eval -- sign-in");
+    const models = modelsInUse(model);
     // From here on the evaluation doesn't change with this checkout, or go with it.
     const suite = git("rev-parse", "HEAD");
     rmSync(p.suite, { recursive: true, force: true });
     mkdirSync(p.suite, { recursive: true, mode: 0o700 });
     execFileSync("/usr/bin/tar", ["-x", "-C", p.suite], { input: execFileSync("git", ["-C", repository, "archive", suite], { maxBuffer: 256 * 1024 * 1024 }) });
-    await reset(commitOf(commit), { from: p.suite });
+    await reset({ commit: commitOf(commit), models }, { from: p.suite });
     const { leaks, missing } = await check();
     if (leaks.length + missing.length > 0) throw new Error(`The twin isn't sealed off: ${[...leaks, ...missing].map((one) => JSON.stringify(one)).join("; ")}`);
     // OpenClaw installs it again at the first start and after a sign-in, and could find another one by then.
     const [ours, theirs] = await Promise.all([p.twin, liveCheckout()].map((folder) => installedPlugin(join(folder, ".openclaw/state"))));
     if (ours.version !== theirs.version) throw new Error(`The twin has version ${ours.version} of the Codex plugin, and the Hilla in daily use has ${theirs.version}.`);
-    return control(p, "programme.start", { name, startDate: date, about: { hilla: twinSettings().commit, suite } });
+    return control(p, "programme.start", { name, startDate: date, about: measured(suite) });
   },
   programme: async () => (await control(p, "programme.status")) ?? "There is no programme.",
   pause: async ({ _: words }) => {
@@ -123,7 +127,7 @@ const commands = {
   },
   async run({ _: ids }) {
     if (ids.length === 0) throw new Error("Which scenarios? npm run eval -- run SCENARIO…");
-    const results = await control(p, "programme.run", ids, { hilla: twinSettings().commit, suite: git("rev-parse", "HEAD") });
+    const results = await control(p, "programme.run", ids, measured(git("rev-parse", "HEAD")));
     return results.map(({ id, kind, problem, messages = [], checks = [] }) => [`## ${id}${kind === "skipped" ? ` (left out: ${problem})` : ""}`, ...messages.map(({ from, text }) => `${from === "user" ? "Robin" : "Hilla"}: ${text}`), ...checks.map(({ what, pass }) => `  ${pass === null ? "?" : pass ? "✓" : "✗"} ${what}`)].join("\n")).join("\n\n");
   },
   unjudged({ limit = 6 }) {
@@ -160,6 +164,8 @@ const twinSettings = () => {
   if (!settings) throw new Error("There is no twin yet. Make one with: npm run eval -- build");
   return settings;
 };
+/** What a run measures. It stands with each of its results. */
+const measured = (suite) => ({ hilla: twinSettings().commit, model: twinSettings().model, openclaw: openclawVersion(p), suite });
 const allResults = () => [...readLines(files.results), ...readLines(files.trials)];
 /** The programme that isn't over yet, if there is one. */
 const isGoingOn = () => {
@@ -167,13 +173,14 @@ const isGoingOn = () => {
   return programme && programme.status !== "ended" ? programme : null;
 };
 
-/** @param settings the commit, and what else the twin before it had */
-async function makeTwin({ commit, scriptedModel, signIn: hasSignIn = false }) {
+/** The models of the Hilla in daily use. @param main instead of its main model */
+const modelsInUse = (main) => modelsFrom(readFileSync(join(liveCheckout(), ".env"), "utf8"), main);
+
+/** @param settings the commit, the models, and what else the twin before it had */
+async function makeTwin({ commit, models, scriptedModel, signIn: hasSignIn = false }) {
   const live = liveCheckout();
-  const models = Object.fromEntries([...readFileSync(join(live, ".env"), "utf8").matchAll(/^([A-Z]+_MODEL)=(\S+)/gm)].map(([, name, value]) => [name, value]));
-  if (!models.PRIMARY_MODEL) throw new Error(`${join(live, ".env")} doesn't name a model.`);
   buildTwin(p, { repository, commit, models, scriptedModel, liveRuntime: realpathSync(join(homedir(), ".openclaw/tools/node")), plugin: await installedPlugin(join(live, ".openclaw/state")) });
-  writeState(settingsFile, { commit, builtAt: new Date().toISOString(), scriptedModel, signIn: hasSignIn });
+  writeState(settingsFile, { commit, model: models.PRIMARY_MODEL, builtAt: new Date().toISOString(), scriptedModel, signIn: hasSignIn });
 }
 
 /** Everything but what is known about it: logs, results and the frozen scenarios. */
@@ -181,20 +188,20 @@ function deleteTwin() {
   for (const folder of [p.twin, p.home, p.tmp, p.bin, p.certs, p.runtime, p.keys, p.world]) rmSync(folder, { recursive: true, force: true });
 }
 
-async function reset(commit, { from } = {}) {
+async function reset({ commit, models }, { from } = {}) {
   const settings = twinSettings();
   await down();
   const putSignIn = await takeSignIn(p);
   deleteTwin();
   try {
-    await makeTwin({ ...settings, commit });
+    await makeTwin({ ...settings, commit, models });
   } finally {
     // Also when that failed: the next try finds it there, and nobody has to sign in again.
     putSignIn();
   }
   await up({ from });
   installJobs(p);
-  return `The twin is new, from ${commit.slice(0, 7)}, with the scheduled jobs.`;
+  return `The twin is new, from ${commit.slice(0, 7)} with ${twinSettings().model}, and has the scheduled jobs.`;
 }
 
 /** @param name of a commit. Without one it is what the Hilla in daily use runs. */

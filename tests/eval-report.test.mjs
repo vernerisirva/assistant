@@ -126,6 +126,8 @@ test("a report shows failures with their evidence, and what the evaluation itsel
   const options = { programme: PROGRAMME, results, verdicts, defects: [{ id: "old-wish", title: "Follows an old wish", confirmed: true, fix: "Read the newest note." }], areas: { memory: "Long-term memory" }, runs: [{ job: "Watch", at: "2026-12-29T08:30:00Z", status: "ok" }], turns: [{ id: "t", model: "gpt-x", startedAt: "2026-12-29T10:00:01Z", tokens: { input: 40_000 } }, { id: "job", model: "gpt-x", startedAt: "2026-12-29T08:30:00Z", tokens: { input: 9_000, cached: 0, output: 600 } }] };
   const day = report({ ...options, from: "2026-12-29", to: "2026-12-29", title: "Day 1" });
   assert.match(day, /\*\*2 of 3 steps went as expected \(67 %\)\.\*\* 1 didn't; 1 not judged yet; 1 not counted/);
+  assert.match(day, /Hilla at `d0bf350`, scenarios at `abcdef0`\./, "older results don't say with which model");
+  assert.match(report({ ...options, programme: { ...PROGRAMME, model: "openai/a", openclaw: "2026.7.1" }, from: "2026-12-29", to: "2026-12-29", title: "Day 1" }), /Hilla at `d0bf350` with `openai\/a` on OpenClaw 2026\.7\.1, scenarios at/);
   assert.match(day, /### Follows an old wish \(major, Model reasoning, confirmed\)/);
   assert.match(day, /Hilla: “In the evening\.”/);
   assert.match(day, /✗ Uses what is current, not what was: it says morning/);

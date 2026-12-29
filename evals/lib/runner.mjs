@@ -45,7 +45,7 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
   const load = () => (current ??= readState(files.state));
   const isTrial = ({ mode }) => mode === ACCELERATED;
   const save = (programme) => writeState(isTrial(programme) ? files.trialState : files.state, programme);
-  const record = (programme, result) => addLine(isTrial(programme) ? files.trials : files.results, { run: programme.name, mode: programme.mode, hilla: programme.hilla, suite: programme.suite, day: dayNumber(programme), ...result });
+  const record = (programme, result) => addLine(isTrial(programme) ? files.trials : files.results, { run: programme.name, mode: programme.mode, hilla: programme.hilla, model: programme.model, openclaw: programme.openclaw, suite: programme.suite, day: dayNumber(programme), ...result });
   const note = (event, more = {}) => addLine(files.log, { at: new Date(now()).toISOString(), event, ...more });
 
   /** Everything the checks may look at. */
@@ -314,7 +314,7 @@ export function createRunner({ folder, scenarios, act, person, hilla, now = Date
       const states = Object.values(programme.scenarios);
       const lately = new Date(now() - TROUBLES_MS).toISOString();
       const troubles = readLines(files.log).filter(({ at, event }) => at > lately && !["step", "started"].includes(event));
-      return { name: programme.name, hilla: programme.hilla, suite: programme.suite, startDate: programme.startDate, status: programme.status, day: dayNumber(programme), scenarios: { done: states.filter(({ status }) => status === "done").length, waiting: states.filter(({ status }) => status === "waiting").length, stopped: states.filter(({ status }) => status === "stopped").length }, sent: programme.sent, now: isBusy ? BUSY : saidLast, quietUntil: programme.quietUntil, limits: programme.limits, next: upcoming(programme, scenarios).slice(0, 8), troubles };
+      return { name: programme.name, hilla: programme.hilla, model: programme.model, openclaw: programme.openclaw, suite: programme.suite, startDate: programme.startDate, status: programme.status, day: dayNumber(programme), scenarios: { done: states.filter(({ status }) => status === "done").length, waiting: states.filter(({ status }) => status === "waiting").length, stopped: states.filter(({ status }) => status === "stopped").length }, sent: programme.sent, now: isBusy ? BUSY : saidLast, quietUntil: programme.quietUntil, limits: programme.limits, next: upcoming(programme, scenarios).slice(0, 8), troubles };
     },
   };
 }
