@@ -2,9 +2,9 @@
  * A model that says what it is told to, for trying everything around the model: Telegram, the Gateway, Codex, the helpers
  * and their state. It speaks the part of OpenAI's Responses API that Codex uses. No conversation is judged with it.
  *
- * A step is `{ run: "command" }`, which Codex carries out, or `{ say: "text" }`, which sends a message and ends the turn. As
- * with the real model, only OpenClaw's `message` tool reaches the chat, and what a turn ends with stays unseen. With
- * `{ fail: "busy" }` it fails instead, the way the real service does (`FAILURES`). `{ model: "gpt-x", fail: "gone" }` holds
+ * A step is `{ run: "command" }`, which Codex carries out, `{ tool: "cron", with: {…} }`, which uses one of OpenClaw's own
+ * tools, or `{ say: "text" }`, which sends a message and ends the turn. As with the real model, only OpenClaw's `message`
+ * tool reaches the chat, and what a turn ends with stays unseen. With `{ fail: "busy" }` it fails instead, the way the real service does (`FAILURES`). `{ model: "gpt-x", fail: "gone" }` holds
  * for everything that model is asked from now on, until `{ model: "gpt-x" }`.
  */
 import { createServer } from "node:http";
@@ -30,6 +30,8 @@ export function createScriptedModel() {
 
   const server = createServer(async (request, response) => {
     const path = request.url.split("?")[0];
+    // Signed in with ChatGPT, Codex asks for a socket first. This answer makes it go on without one.
+    if (request.headers.upgrade) return response.writeHead(426).end();
     if (request.method === "GET" && path.endsWith("/models")) return json(response, { object: "list", data: [], models: [] });
     if (request.method !== "POST" || !path.endsWith("/responses")) return json(response, { error: { message: `No such address: ${path}` } }, 404);
     const body = await readRequest(request);
@@ -38,7 +40,7 @@ export function createScriptedModel() {
     const step = always ? { fail: always } : (steps.shift() ?? { end: "NO_REPLY" });
     if (step.fail) return FAILURES[step.fail](response, body);
     const id = `resp_${++count}`;
-    const code = step.run ? `text(JSON.stringify(await tools.exec_command(${JSON.stringify({ cmd: step.run, yield_time_ms: 30_000 })})));` : `text(JSON.stringify(await tools.message(${JSON.stringify({ action: "send", message: step.say })})));`;
+    const code = codeOf(step);
     const item = step.end
       ? { type: "message", id: `msg_${count}`, role: "assistant", status: "completed", content: [{ type: "output_text", text: step.end, annotations: [] }] }
       : { type: "custom_tool_call", id: `ctc_${count}`, call_id: `call_${count}`, name: "exec", input: code, status: "completed" };
@@ -61,6 +63,12 @@ export function createScriptedModel() {
     }
   };
   return { server, requests, script };
+}
+
+/** How Codex has the model use a tool: a line of code. */
+function codeOf({ run, tool, with: input, say }) {
+  const [name, value] = run ? ["exec_command", { cmd: run, yield_time_ms: 30_000 }] : tool ? [tool, input] : ["message", { action: "send", message: say }];
+  return `text(JSON.stringify(await tools.${name}(${JSON.stringify(value)})));`;
 }
 
 function failed(response, error) {

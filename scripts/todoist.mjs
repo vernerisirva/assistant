@@ -29,6 +29,7 @@ import { assertOption, commandNamed, FILTER_HELP, helpAskedFor, todoistHelp } fr
 import { listProjects, listTasks, printList } from "./lib/todoist-list.mjs";
 import { withOutcome } from "./lib/approval-log.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
+import { answerToSecondTry, changeKey } from "./lib/todoist-second-try.mjs";
 import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
 import { hasTransportEscapes, normalizeLineEndings } from "./lib/todoist-format.mjs";
 import { getTasksWithOwner } from "./lib/todoist-own.mjs";
@@ -60,6 +61,7 @@ export function parseTodoistArgs(argv) {
   let detailStdin = false;
   let matchContentStdin = false;
   let approvalJsonStdin = false;
+  let stillMissing = false;
   let dryRun = false;
   let text = false;
   /**
@@ -106,6 +108,10 @@ export function parseTodoistArgs(argv) {
     }
     if (arg === "--approval-json-stdin") {
       approvalJsonStdin = true;
+      continue;
+    }
+    if (arg === "--still-missing") {
+      stillMissing = true;
       continue;
     }
 
@@ -195,6 +201,7 @@ export function parseTodoistArgs(argv) {
   if (detailStdin) parsed.detailStdin = true;
   if (matchContentStdin) parsed.matchContentStdin = true;
   if (approvalJsonStdin) parsed.approvalJsonStdin = true;
+  if (stillMissing) parsed.stillMissing = true;
 
   if (approvalJsonStdin && (matchContentStdin || detailStdin || taskJsonStdin)) {
     throw new Error("Only one of --approval-json-stdin, --match-content-stdin, --detail-stdin and --task-json-stdin can read stdin. The text can go in the approval's JSON.");
@@ -265,6 +272,10 @@ async function runCommand(argv, {
   }
 
   const todoist = client ?? createTodoistClient({ token: env.TODOIST_API_TOKEN });
+  if (CHANGES.has(parsed.command)) {
+    const done = doneBefore(questions, { parsed, now });
+    if (done.length > 0 && !parsed.stillMissing) return answerToSecondTry(todoist, done);
+  }
   switch (parsed.command) {
     case "projects":
       return listProjects(await todoist.getProjects());
@@ -659,9 +670,15 @@ function withoutPlace(input) {
   return Object.fromEntries(Object.entries(input).filter(([field]) => !(field in PLACE_FIELDS)));
 }
 
+/** What an earlier try at the same message has done, for a command that changes something (todoist-second-try.mjs). */
+const doneBefore = (questions, { parsed, now }) => (parsed.dryRun ? [] : (questions?.doneBefore?.({ now }) ?? []));
+
 /** Makes the planned change, or returns what to ask the user first and how to pass on their answer. */
 async function carryOut(client, parsed, plan, { task, fields, now, questions }) {
   const { command, payload } = plan;
+  const key = changeKey({ command, task, payload });
+  const done = doneBefore(questions, { parsed, now });
+  if (done.some((entry) => entry.key === key)) return answerToSecondTry(client, done);
   const result = await changeTodoistTask(client, { command, task, payload }, { reply: parsed.reply, dryRun: parsed.dryRun, now, questions });
   const nothing = { dryRun: parsed.dryRun, command: null, taskId: task?.id ?? null, payload: null, confirmation: null };
   switch (result.status) {
@@ -674,6 +691,7 @@ async function carryOut(client, parsed, plan, { task, fields, now, questions }) 
     case "allowed":
       return { ...plan, mode: "execute_then_confirm", dryRun: true, confirmation: `Dry run only. Todoist task ${task?.id} was not changed.` };
     default:
+      questions?.did?.({ key, does: command, id: task?.id ?? result.response?.id, now });
       return { dryRun: false, ...plan, mode: "execute_then_confirm", ...(["add", "update"].includes(parsed.command) ? { task: result.response } : {}) };
   }
 }

@@ -415,6 +415,8 @@ This changes nothing in the chat by itself: only `personal` answers there, and O
 
 OpenClaw 2026.7.1 can't do that by itself when both models use the same ChatGPT sign-in: it puts the sign-in on hold together with the model that failed. `scripts/lib/openclaw-repairs.mjs` corrects the two lines that are to blame while the Gateway starts, in memory and in no installed file. OpenClaw 2026.8.1 has both repairs. `npm run doctor` says how it stands (`spare-model`), also when the file can go after an update.
 
+The spare answers the message from the beginning, also when the main model had already done part of it. A yes still counts only for the question it was for, and nothing is done twice in Todoist ([approval model](../security/approval-model.md#which-question-a-yes-answers)). An answer that was already sent can come once more in the spare's words.
+
 A model that is gone for good leaves Hilla on the spare. What the account still offers this version of Codex is in `.openclaw/agents/personal/agent/codex-home/models_cache.json` (`slug`). To choose another main model, change `PRIMARY_MODEL` and run `npm run render:config`; the Gateway takes it over without a restart.
 
 ### Signing In To The Model Again
