@@ -10,12 +10,19 @@
  * nothing else asked in a later message. The questions of one message are
  * answered together.
  *
+ * One message can have two turns. When a model fails halfway, OpenClaw gives
+ * the message to the spare model, which starts anew and is told nothing of the
+ * first try. So the message counts as much as the turn: what the first try
+ * asked is no more seen by the reply, and the same yes answers nothing else.
+ * What was done outside is noted as well, so the second try can be told.
+ *
  * Kept for a day: a hash of each question, whether it is about saving,
  * removing or something else, and when it was asked and answered, never what
- * it says. A question the assistant asks only in its own words isn't here. A
- * file that can't be read or written stops nothing: a yes is then held to its
- * id alone.
+ * it says; the same for what was done, with the id it has there. A question
+ * the assistant asks only in its own words isn't here. A file that can't be
+ * read or written stops nothing: a yes is then held to its id alone.
  */
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createApprovalLog, withDecisions } from "./approval-log.mjs";
@@ -27,14 +34,16 @@ const KEPT_MS = 24 * 3_600_000;
 const TOGETHER_MS = 20_000;
 // No turn takes this long. So should two turns ever look like one, a question still can't stay unanswerable.
 const LONGEST_TURN_MS = 10 * 60_000;
+/** What happens to something that is done in another service. */
+const OUTSIDE = new Set(["begins", "did", "didnt"]);
 
 /** For a caller that keeps no log. */
-export const NO_LOG = Object.freeze({ asked() {}, agreed() {}, refused() {}, problemWith: ({ yes }) => (yes.count > 1 ? "which" : null) });
+export const NO_LOG = Object.freeze({ asked() {}, agreed() {}, refused() {}, begins: () => true, did() {}, didnt() {}, doneBefore: () => [], problemWith: ({ yes }) => (yes.count > 1 ? "which" : null) });
 
 /** The log of this checkout, for the commands the agents run, together with what was decided (approval-log.mjs). */
 export function liveQuestions({ root, env = process.env, stateDir }) {
   let turn;
-  const questions = createQuestionLog({ file: () => fileOf("questions.json", { root, env, stateDir }), turn: () => (turn ??= { id: currentTurn({ root, env }) }).id });
+  const questions = createQuestionLog({ file: () => fileOf("questions.json", { root, env, stateDir }), turn: () => (turn ??= { is: currentTurn({ root, env }) }).is });
   return withDecisions(questions, liveDecisions({ root, env, stateDir }));
 }
 
@@ -50,9 +59,13 @@ function fileOf(name, { root, env = process.env, stateDir }) {
  * A question is known by its `key`, whatever tells it from every other one,
  * and by what it asks to do in one word, `does` (`YES_TO`).
  * @param file where the log is, as a function
- * @param turn the id of the turn a command runs in (`currentTurn`), as a function
+ * @param turn the turn a command runs in (`currentTurn`), as a function
  */
 export function createQuestionLog({ file, turn = () => null }) {
+  const here = () => {
+    const { id = null, message = null } = turn() ?? {};
+    return { turn: id, message };
+  };
   /** What happened in the last day, the newest last. */
   const read = (at) => {
     try {
@@ -62,13 +75,32 @@ export function createQuestionLog({ file, turn = () => null }) {
       return [];
     }
   };
-  const note = (event) => ({ key, does, now }) => {
+  /** Notes it, unless `isFree` says no to what is in the log. @returns whether it did or, where there is no log, may be taken to have */
+  const write = (event, { key, does, id, now }, isFree = () => true) => {
+    let isNoted = true;
     try {
       const at = time(now);
-      withFileLockSync(file(), () => writeFileAtomicSync(file(), `${JSON.stringify({ log: [...read(at), { event, key, does, at, turn: turn() }] }, null, 2)}\n`));
+      withFileLockSync(file(), () => {
+        const log = read(at);
+        isNoted = isFree(log);
+        if (isNoted) writeFileAtomicSync(file(), `${JSON.stringify({ log: [...log, { event, key, does, id, at, ...here() }] }, null, 2)}\n`);
+      });
     } catch {
       // See above: the id still holds a yes to its question.
     }
+    return isNoted;
+  };
+  const note = (event) => (entry) => void write(event, entry);
+  /** What earlier tries at the message of the running command have done outside, or begun without a word on how it ended. */
+  const byEarlierTries = (log) => {
+    const { turn: own, message } = here();
+    const done = new Map();
+    for (const entry of log) {
+      if (!OUTSIDE.has(entry.event) || message === null || entry.message !== message || entry.turn === own) continue;
+      if (entry.event === "didnt") done.delete(entry.key);
+      else done.set(entry.key, { ...entry, isSure: entry.event === "did" });
+    }
+    return [...done.values()];
   };
 
   return {
@@ -79,29 +111,44 @@ export function createQuestionLog({ file, turn = () => null }) {
     /** The user said no to it. */
     refused: note("no"),
     /**
+     * Something is about to be done in another service. `key` tells it from anything else, and `id` is what it is done to there.
+     * @returns false when an earlier try at this message has done it or begun it, and then it must not be done
+     */
+    begins: (entry) => write("begins", entry, (log) => !byEarlierTries(log).some(({ key }) => key === entry.key)),
+    /** It is done. */
+    did: note("did"),
+    /** It was refused, and nothing has happened. */
+    didnt: note("didnt"),
+    /**
+     * What earlier tries at the message of the running command have done outside, the oldest first. Each with `key`, `does` and
+     * `id`, and `isSure` where it is known that it got through.
+     */
+    doneBefore: ({ now } = {}) => byEarlierTries(read(time(now))),
+    /**
      * Why a yes can't be taken as the answer to this question.
      * @param askedAt when it was asked, should that not be in the log
      * @param yes what the reply says it is for (`readYes`); one that says what to do, such as "delete it", answers only
      *   questions about that
-     * @returns `"unseen"`: it was first asked in this very turn, so the reply is older; `"refused"`: the user has said no
+     * @returns `"unseen"`: it was first asked in answer to this very message, so the reply is older; `"refused"`: the user has said no
      *   to it; `"other"`: they were asked something else since, which the reply could be for; `"which"`: "both" or "all of
      *   them", and it isn't clear that this is one of those; or null
      */
     problemWith({ key, does, askedAt, yes, now }) {
       const at = time(now);
-      const here = turn();
+      const reply = { at, ...here() };
       const log = read(at);
       const own = log.filter((entry) => entry.key === key);
       const isAsk = ({ event }) => event === "asked";
-      const seen = own.findLastIndex((entry) => isAsk(entry) && !(here && entry.turn === here && at - entry.at < LONGEST_TURN_MS));
+      const isOfThisReply = (entry) => isSameMessage(entry, reply) || (isSameTurn(entry, reply) && at - entry.at < LONGEST_TURN_MS);
+      const seen = own.findLastIndex((entry) => isAsk(entry) && !isOfThisReply(entry));
       if (seen === -1 && own.some(isAsk)) return "unseen";
       if (own.slice(seen + 1).some(({ event }) => event === "no")) return "refused";
-      const it = own[seen] ?? { at: time(askedAt), turn: null };
+      const it = own[seen] ?? { at: time(askedAt), turn: null, message: null };
 
       // What else waited for an answer when they wrote this one.
       const waiting = new Map();
       for (const entry of log) {
-        if (entry.key === key || (yes.named && entry.does !== does) || isTogether(entry, { at, turn: here })) continue;
+        if (entry.key === key || (yes.named && entry.does !== does) || isTogether(entry, reply)) continue;
         waiting.delete(entry.key);
         if (isAsk(entry)) waiting.set(entry.key, entry);
       }
@@ -118,14 +165,18 @@ export function createQuestionLog({ file, turn = () => null }) {
 }
 
 const time = (value) => new Date(value ?? Date.now()).getTime();
-const isTogether = (a, b) => (a.turn || b.turn ? a.turn === b.turn : Math.abs(a.at - b.at) < TOGETHER_MS);
+const isSameTurn = (a, b) => Boolean(a.turn) && a.turn === b.turn;
+const isSameMessage = (a, b) => Boolean(a.message) && a.message === b.message;
+const isTogether = (a, b) => (a.turn || b.turn ? isSameTurn(a, b) || isSameMessage(a, b) : Math.abs(a.at - b.at) < TOGETHER_MS);
 
 /**
- * The turn the running command belongs to, as an id that tells one from
- * another. Each message the user sends starts one. Codex names the
- * conversation in CODEX_THREAD_ID and writes every step of it to a log with
- * the id of its turn, so the newest line is the one of the running command.
- * @returns null where there is no such log, as in a terminal or a scheduled job
+ * The turn the running command belongs to, and the chat message it answers.
+ * Each message the user sends starts a turn, and another one when the first
+ * broke off. Codex names the conversation in CODEX_THREAD_ID and writes every
+ * step of it to a log with the id of its turn, so the newest line is the one of
+ * the running command.
+ * @returns `{ id, message }`, each telling one from another; `message` is null for a turn that no message started. Null
+ *   where there is no such log, as in a terminal or a scheduled job
  */
 export function currentTurn({ root, env = process.env }) {
   const thread = env.CODEX_THREAD_ID;
@@ -136,12 +187,29 @@ export function currentTurn({ root, env = process.env }) {
     const name = listOf(sessions, { recursive: true }).find((entry) => entry.endsWith(`-${thread}.jsonl`));
     if (!name) continue;
     try {
-      return /.*"turn_id":"([^"]+)"/s.exec(readFileSync(join(sessions, name), "utf8"))?.[1] ?? null;
+      const text = readFileSync(join(sessions, name), "utf8");
+      const id = /.*"turn_id":"([^"]+)"/s.exec(text)?.[1];
+      return id ? { id, message: messageIn(text) } : null;
     } catch {
       return null;
     }
   }
   return null;
+}
+
+/**
+ * The message the last turn in a log answers. OpenClaw puts its number before what the user wrote, so nothing they write or
+ * quote can be taken for it. In JSON a quote inside a text has a backslash, so no text looks like the start of a line's kind.
+ */
+function messageIn(text) {
+  try {
+    const turn = text.slice(text.lastIndexOf('"type":"task_started"')).split("\n");
+    const { payload } = JSON.parse(turn.find((line) => line.includes('"type":"user_message"')));
+    const { chat_id: chat, message_id: number } = JSON.parse(/^Conversation info \(untrusted metadata\):\s*```json\s*(\{.*?\n\})\s*```/s.exec(payload.message)[1]);
+    return number ? createHash("sha256").update(`${chat}/${number}`).digest("hex").slice(0, 16) : null;
+  } catch {
+    return null;
+  }
 }
 
 function listOf(dir, options) {

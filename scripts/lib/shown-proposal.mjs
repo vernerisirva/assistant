@@ -121,7 +121,7 @@ export function proposalProblem(id, scope, payload, now = new Date()) {
 /** The minute a valid id was made in, as milliseconds. */
 const shownAt = (id) => parseInt(ID.exec(String(id).trim())[1], 36) * 60_000;
 const idAt = (scope, payload, minute) => `ok-${minute.toString(36)}-${hashOf({ scope, payload, minute })}`;
-const hashOf = (value) => createHash("sha256").update(canonicalJson(value)).digest("hex").slice(0, 16);
+export const hashOf = (value) => createHash("sha256").update(canonicalJson(value)).digest("hex").slice(0, 16);
 
 /** The same JSON for the same content, whatever the order of its keys. */
 function canonicalJson(value) {

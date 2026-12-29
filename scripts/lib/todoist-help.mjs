@@ -9,6 +9,8 @@ export const FILTER_HELP = `A filter is written in Todoist's own language, for e
 
 const FIELDS = ["--content", "--description", "--due", "--due-lang", "--priority", "--label", "--project", "--project-id", "--section", "--section-id", "--task-json", "--task-json-stdin"];
 const ANSWER = "--approval-json-stdin";
+/** Only the answer to a second try names it (todoist-second-try.mjs), so the help doesn't. */
+const STILL_MISSING = "--still-missing";
 /** Harmless with every command. The output is JSON with or without `--json`. */
 const ANYWHERE = ["--dry-run", "--text", "--json"];
 
@@ -24,27 +26,27 @@ const COMMANDS = {
   },
   completed: { options: ["--since", "--until"], usage: "What was completed from --since to --until, or to today without it. Both are YYYY-MM-DD, at most 12 weeks apart." },
   add: {
-    options: [...FIELDS, ANSWER],
+    options: [...FIELDS, ANSWER, STILL_MISSING],
     usage:
       "One new task: --content (the title), --description, --due ('tomorrow', 'friday 15:00', 'every monday'), --due-lang, --priority (4 is the most urgent, 1 is none), --label (once for each), --project or --section (names), --project-id or --section-id. " +
       "Text with quotes or line breaks goes as JSON through --task-json-stdin (or --task-json): content, description, dueString, dueLang, priority, labels, projectId, sectionId, parentId, deadlineDate. " +
       "A task that is on the list already isn't created again.",
   },
   update: {
-    options: ["--task-id", "--match-content", "--match-content-stdin", ...FIELDS, ANSWER],
+    options: ["--task-id", "--match-content", "--match-content-stdin", ...FIELDS, ANSWER, STILL_MISSING],
     usage:
       "Changes what is given of one task, found by --task-id or by its exact title with --match-content or --match-content-stdin: --content, --description, --due, --due-lang, --priority, --label, or the same JSON as for add with --task-json-stdin (or --task-json). " +
       "A task can't be moved here: a place (--project, --project-id, --section, --section-id) is answered with that.",
   },
   "exact-update": {
-    options: ["--task-id", "--match-content", "--match-content-stdin", "--action", "--detail", "--detail-stdin", "--replacement-description", ANSWER],
+    options: ["--task-id", "--match-content", "--match-content-stdin", "--action", "--detail", "--detail-stdin", "--replacement-description", ANSWER, STILL_MISSING],
     usage:
       "One exact change to one task, found by --task-id or by its exact title with --match-content or --match-content-stdin. --action is complete, reopen, delete, format-description, " +
       "append-detail or comment (the text in --detail or --detail-stdin), or wording-description (the new text in --replacement-description).",
   },
-  close: { options: ["--task-id", ANSWER], usage: "Completes one task. --task-id is required; by its title, exact-update does it." },
-  reopen: { options: ["--task-id", ANSWER], usage: "Opens a completed task again. --task-id is required." },
-  delete: { options: ["--task-id", ANSWER], usage: "Deletes one task for good. --task-id is required; by its title, exact-update does it." },
+  close: { options: ["--task-id", ANSWER, STILL_MISSING], usage: "Completes one task. --task-id is required; by its title, exact-update does it." },
+  reopen: { options: ["--task-id", ANSWER, STILL_MISSING], usage: "Opens a completed task again. --task-id is required." },
+  delete: { options: ["--task-id", ANSWER, STILL_MISSING], usage: "Deletes one task for good. --task-id is required; by its title, exact-update does it." },
 };
 const ALIASES = { list: "tasks" };
 

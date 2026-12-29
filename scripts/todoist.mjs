@@ -29,6 +29,7 @@ import { assertOption, commandNamed, FILTER_HELP, helpAskedFor, todoistHelp } fr
 import { listProjects, listTasks, printList } from "./lib/todoist-list.mjs";
 import { withOutcome } from "./lib/approval-log.mjs";
 import { liveQuestions } from "./lib/open-questions.mjs";
+import { answerToSecondTry } from "./lib/todoist-second-try.mjs";
 import { YES_PROBLEMS } from "./lib/shown-proposal.mjs";
 import { hasTransportEscapes, normalizeLineEndings } from "./lib/todoist-format.mjs";
 import { getTasksWithOwner } from "./lib/todoist-own.mjs";
@@ -60,6 +61,7 @@ export function parseTodoistArgs(argv) {
   let detailStdin = false;
   let matchContentStdin = false;
   let approvalJsonStdin = false;
+  let stillMissing = false;
   let dryRun = false;
   let text = false;
   /**
@@ -106,6 +108,10 @@ export function parseTodoistArgs(argv) {
     }
     if (arg === "--approval-json-stdin") {
       approvalJsonStdin = true;
+      continue;
+    }
+    if (arg === "--still-missing") {
+      stillMissing = true;
       continue;
     }
 
@@ -195,6 +201,7 @@ export function parseTodoistArgs(argv) {
   if (detailStdin) parsed.detailStdin = true;
   if (matchContentStdin) parsed.matchContentStdin = true;
   if (approvalJsonStdin) parsed.approvalJsonStdin = true;
+  if (stillMissing) parsed.stillMissing = true;
 
   if (approvalJsonStdin && (matchContentStdin || detailStdin || taskJsonStdin)) {
     throw new Error("Only one of --approval-json-stdin, --match-content-stdin, --detail-stdin and --task-json-stdin can read stdin. The text can go in the approval's JSON.");
@@ -265,6 +272,10 @@ async function runCommand(argv, {
   }
 
   const todoist = client ?? createTodoistClient({ token: env.TODOIST_API_TOKEN });
+  if (CHANGES.has(parsed.command) && !parsed.dryRun && !parsed.stillMissing) {
+    const done = questions?.doneBefore({ now }) ?? [];
+    if (done.length > 0) return answerToSecondTry(todoist, done);
+  }
   switch (parsed.command) {
     case "projects":
       return listProjects(await todoist.getProjects());
@@ -671,6 +682,8 @@ async function carryOut(client, parsed, plan, { task, fields, now, questions }) 
       return { ...nothing, mode: "not_approved", reason: "The reply isn't a plain yes to what was shown, so nothing was changed. Leave it as it is, or ask once if the reply was unclear." };
     case "ask":
       return { ...nothing, mode: "approval_required", text: result.text, proposal: result.proposal, guidance: howToAnswer(parsed, result, { task, fields }) };
+    case "done_before":
+      return answerToSecondTry(client, questions.doneBefore({ now }));
     case "allowed":
       return { ...plan, mode: "execute_then_confirm", dryRun: true, confirmation: `Dry run only. Todoist task ${task?.id} was not changed.` };
     default:

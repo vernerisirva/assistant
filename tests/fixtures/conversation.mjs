@@ -18,13 +18,14 @@ import { createWeek } from "./applied-week.mjs";
 export const START = Date.parse("2026-10-26T09:00:00.000Z");
 
 /**
- * One chat with one log of what was asked. Each message of the user's starts a turn, ten seconds after the last.
- * A scheduled job runs in none, and a minute passes.
+ * One chat with one log of what was asked. Each message of the user's starts a turn, ten seconds after the last. A second
+ * try at the same message starts one too. A scheduled job runs in none, and a minute passes.
  */
 export async function withChat(run) {
   const dir = mkdtempSync(join(tmpdir(), "assistant-open-questions-"));
   const cleanups = [() => rmSync(dir, { recursive: true, force: true })];
   let turn = 1;
+  let message = 1;
   let isJob = false;
   let at = START;
   const file = join(dir, "approvals/questions.json");
@@ -33,10 +34,16 @@ export async function withChat(run) {
     dir,
     file,
     cleanups,
-    questions: withDecisions(createQuestionLog({ file: () => file, turn: () => (isJob ? null : `turn-${turn}`) }), decisions),
+    questions: withDecisions(createQuestionLog({ file: () => file, turn: () => (isJob ? null : { id: `turn-${turn}`, message: `message-${message}` }) }), decisions),
     decisions: () => decisions.list({ now: at }),
     now: () => new Date(at),
     message(minutes = 1 / 6) {
+      turn += 1;
+      message += 1;
+      at += minutes * 60_000;
+    },
+    /** The model failed halfway, and another one answers the same message from the start. */
+    secondTry(minutes = 1 / 6) {
       turn += 1;
       at += minutes * 60_000;
     },

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { get } from "node:http";
 import { test } from "node:test";
+import { zstdCompressSync } from "node:zlib";
 import { createCalendar, emptyCalendar } from "../evals/lib/calendar.mjs";
 import { BOT, BOT_TOKEN, USER } from "../evals/lib/places.mjs";
+import { createScriptedModel } from "../evals/lib/scripted-model.mjs";
 import { TYPING_MS, createTelegram, emptyChat, plainText } from "../evals/lib/telegram.mjs";
 import { createTodoist, emptyTodoist } from "../evals/lib/todoist.mjs";
 import { readDue, readFilter } from "../evals/lib/todoist-words.mjs";
@@ -247,4 +250,62 @@ test("the calendar is read by days, by words and by pages, as with the real prog
   assert.deepEqual(standIn.state.changes, []);
   standIn.run(["calendar", "rm", "primary", dinner.id]);
   assert.equal(standIn.state.changes.length, 1);
+});
+
+/** Asks the scripted model as Codex does. */
+async function withModel(work) {
+  const { server, requests, script } = createScriptedModel();
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const address = `http://127.0.0.1:${server.address().port}/v1`;
+  const ask = async (model, { headers = {}, pack = (text) => text, signal } = {}) => {
+    const response = await fetch(`${address}/responses`, { method: "POST", signal, headers: { "content-type": "application/json", ...headers }, body: pack(JSON.stringify({ model, input: [] })) });
+    return { status: response.status, text: await response.text() };
+  };
+  try {
+    await work({ ask, script, requests, address });
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
+test("the scripted model runs a command, uses a tool, or says something and ends the turn", async () => {
+  await withModel(async ({ ask, script }) => {
+    script({ run: "date" }, { tool: "message", with: { action: "send", message: "First" } }, { say: "Then" });
+    const code = async () => JSON.parse(/data: (\{"type":"response\.output_item\.done".*)/.exec((await ask("gpt-x")).text)[1]).item;
+    assert.match((await code()).input, /tools\.exec_command\(\{"cmd":"date"/);
+    assert.match((await code()).input, /tools\.message\(\{"action":"send","message":"First"\}\)/);
+    assert.match((await code()).input, /tools\.message\(\{"action":"send","message":"Then"\}\)/);
+    assert.equal((await code()).content[0].text, "NO_REPLY");
+  });
+});
+
+test("the scripted model fails as the real service does, once or for good", async () => {
+  await withModel(async ({ ask, script }) => {
+    script({ fail: "busy" }, { fail: "broken" }, { fail: "silent" });
+    assert.match((await ask("gpt-x")).text, /^event: response\.failed\n.*"code":"server_is_overloaded"/);
+    assert.equal((await ask("gpt-x")).status, 500);
+    await assert.rejects(ask("gpt-x", { signal: AbortSignal.timeout(100) }), { name: "TimeoutError" });
+    script({ model: "gpt-x", fail: "gone" });
+    for (const again of [1, 2]) {
+      const { status, text } = await ask("gpt-x");
+      assert.deepEqual([status, JSON.parse(text).error.code], [400, "model_not_found"], `asked ${again} times`);
+    }
+    assert.match((await ask("gpt-spare")).text, /response\.completed/);
+    script({ model: "gpt-x" });
+    assert.match((await ask("gpt-x")).text, /response\.completed/);
+  });
+});
+
+test("the scripted model understands Codex when it is signed in with ChatGPT", async () => {
+  await withModel(async ({ ask, requests, address }) => {
+    await ask("gpt-x", { headers: { "content-encoding": "zstd" }, pack: (text) => zstdCompressSync(Buffer.from(text)) });
+    assert.equal(requests.at(-1).model, "gpt-x");
+    // Codex then asks for a socket first, and goes on without one after this answer.
+    const { hostname, port, pathname } = new URL(address);
+    const status = await new Promise((done, fail) => {
+      get({ hostname, port, path: `${pathname}/responses`, headers: { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "AAAAAAAAAAAAAAAAAAAAAA==" } }, (response) => done(response.statusCode)).on("error", fail);
+    });
+    assert.equal(status, 426);
+  });
 });

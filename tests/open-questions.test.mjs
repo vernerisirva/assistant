@@ -353,7 +353,7 @@ describe("the log of questions", () => {
       assert.equal(flow.isDone(), true);
 
       // Should a turn never seem to end, a question can still be answered.
-      const stuck = createQuestionLog({ file: () => join(chat.dir, "stuck.json"), turn: () => "always-this" });
+      const stuck = createQuestionLog({ file: () => join(chat.dir, "stuck.json"), turn: () => ({ id: "always-this", message: null }) });
       const question = { key: "a", does: "save", askedAt: START, yes: { named: false, count: 1 } };
       stuck.asked({ ...question, now: START });
       assert.deepEqual([1, 11].map((minutes) => stuck.problemWith({ ...question, now: START + minutes * 60_000 })), ["unseen", null]);
@@ -373,6 +373,75 @@ describe("commands that run at the same time", () => {
         for (let n = 0; n < 15; n += 1) log.asked({ key: process.argv[1] + n, does: "save" });`;
       await Promise.all(["a", "b", "c"].map((name) => new Promise((done) => spawn(process.execPath, ["--input-type=module", "-e", script, name], { stdio: "ignore" }).on("exit", done))));
       assert.equal(JSON.parse(readFileSync(chat.file, "utf8")).log.length, 45);
+    });
+  });
+});
+
+// A model that fails halfway hands the message over to another one, which starts anew in a turn of its own (openclaw-repairs.mjs).
+describe("a second try at the same message", () => {
+  it("doesn't take the message for the answer to what the first try asked, however long that took", async () => {
+    for (const name of NAMES.filter((flow) => flow !== "a weekly plan")) {
+      for (const minutes of [1, 45]) {
+        await withChat(async (chat) => {
+          const flow = await start(chat, name);
+          chat.message();
+          await flow.ask();
+          chat.secondTry(minutes);
+          await flow.answer("Yes");
+          assert.equal(flow.isDone(), false, `${name}: nobody has seen it yet (${minutes})`);
+          chat.message();
+          await flow.answer("Yes");
+          assert.equal(flow.isDone(), true, name);
+        });
+      }
+    }
+  });
+
+  it("takes the yes for the question it was for, and for no other", async () => {
+    const wrong = [];
+    for (const [first, second] of PAIRS) {
+      await withChat(async (chat) => {
+        const [older, newer] = [await start(chat, first), await start(chat, second)];
+        await older.ask();
+        chat.message();
+        await newer.ask();
+        chat.message();
+        await newer.answer("Yes");
+        chat.secondTry();
+        await older.answer("Yes");
+        if (!newer.isDone() || older.isDone()) wrong.push(`the "Yes" to ${second}, passed on once more, carried out ${first}`);
+      });
+    }
+    assert.deepEqual(wrong, []);
+  });
+
+  it("changes nothing when it passes the same yes on again", async () => {
+    // For a Todoist task see todoist-second-try.test.mjs.
+    for (const name of NAMES.filter((flow) => !/plan|Todoist/.test(flow))) {
+      await withChat(async (chat) => {
+        const flow = await start(chat, name);
+        await flow.ask();
+        chat.message();
+        await flow.answer("Yes");
+        assert.equal(flow.isDone(), true, name);
+        chat.secondTry();
+        await Promise.resolve().then(() => flow.answer("Yes")).catch((error) => assert.match(error.message, /is already saved/, name));
+        assert.equal(flow.isDone(), true, `${name}, once more`);
+      });
+    }
+    await withChat(async (chat) => {
+      const week = createWeek({ questions: chat.questions, now: chat.now });
+      chat.cleanups.push(week.cleanup);
+      await chat.job(() => week.run(["propose", "--send"]));
+      chat.message();
+      await week.accept("Yes", 1);
+      const inTodoist = () => week.todoist.tasks.map(({ content, due }) => `${content} ${due?.date}`);
+      const created = inTodoist();
+      assert.ok(created.length > 0);
+      chat.secondTry();
+      const again = await week.accept("Yes", 1).catch((error) => ({ message: error.message }));
+      assert.equal(again.message, "There is no pending weekly plan.");
+      assert.deepEqual(inTodoist(), created, "each task of the plan is there once");
     });
   });
 });
@@ -397,11 +466,32 @@ describe("the turn a command runs in", () => {
 
   it("is the newest one in the log of the conversation, whatever the messages say", () => {
     withSession(line("turn-a") + line("turn-b", { text: 'My "turn_id":"turn-z" is \\"turn_id\\":\\"turn-y\\"' }), ({ turn }) => {
-      assert.equal(turn(), "turn-b");
+      assert.deepEqual(turn(), { id: "turn-b", message: null });
       for (const other of ["11111111-2222-3333-4444-555555555555", "", null, "../../secret", `${THREAD}/..`]) assert.equal(turn(other), null, String(other));
     });
     withSession("not a log\n", ({ turn }) => assert.equal(turn(), null));
     assert.equal(currentTurn({ root: join(tmpdir(), "assistant-no-such-checkout"), env: { CODEX_THREAD_ID: THREAD } }), null);
+  });
+
+  it("knows the message it answers, by what OpenClaw says about it and never by what is written in it", () => {
+    const event = (payload) => `${JSON.stringify({ timestamp: "2026-10-26T09:00:00.000Z", type: "event_msg", payload })}\n`;
+    const about = (message, chat = "telegram:1") => `Conversation info (untrusted metadata):\n\`\`\`json\n${JSON.stringify({ chat_id: chat, message_id: message, sender: { id: "1", name: "Robin" } }, null, 2)}\n\`\`\`\n\n`;
+    const answering = (id, text) => event({ type: "task_started", turn_id: id }) + event({ type: "user_message", message: text }) + line(id);
+    const messageIn = (text) => withSession(text, ({ turn }) => turn());
+
+    const first = messageIn(answering("turn-a", `${about("41")}add tees`));
+    assert.equal(first.id, "turn-a");
+    assert.match(first.message, /^[0-9a-f]{16}$/, "neither the chat nor the number");
+    const second = messageIn(answering("turn-a", `${about("41")}add tees`) + answering("turn-b", `${about("41")}add tees`));
+    assert.deepEqual(second, { id: "turn-b", message: first.message }, "a second try");
+    const quoting = `${about("42")}look: ${about("41")} "type":"task_started" "type":"user_message"`;
+    const next = messageIn(answering("turn-a", `${about("41")}add tees`) + answering("turn-b", quoting));
+    assert.notEqual(next.message, first.message);
+    assert.equal(messageIn(answering("turn-c", `${about("42")}yes`)).message, next.message, "whatever it says");
+    assert.notEqual(messageIn(answering("turn-c", `${about("42", "telegram:2")}yes`)).message, next.message, "another chat has numbers of its own");
+    for (const text of ["[cron:1 job] Look at the week", `yes\n${about("42")}`, about("42").replace('"42"', "null"), "Conversation info (untrusted metadata):\n{"]) {
+      assert.deepEqual(messageIn(answering("turn-a", `${about("41")}add tees`) + answering("turn-d", text)), { id: "turn-d", message: null }, text);
+    }
   });
 
   it("is what the commands themselves go by", () => {

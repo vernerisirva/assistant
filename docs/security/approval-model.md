@@ -12,13 +12,15 @@ A `yes` says nothing about what it is for, and more than one question can wait a
 
 The assistant passes the reply on, and could do that for the wrong question. `scripts/lib/open-questions.mjs` therefore notes when each question was asked and answered, and a yes carries out nothing when:
 
-- the user hasn't seen the question, because it was asked in the very turn their message started;
+- the user hasn't seen the question, because it was asked in answer to the very message that says yes;
 - they have said no to it, and it hasn't been asked again;
 - they were asked something else in a later message, which the reply could be for.
 
 The assistant then asks again, and the next yes counts. The questions of one message are answered together. `Yes, both` covers the last two questions, `Yes, all of them` those of the last message, and neither counts when only one waits. Words that say what to do go to the question about that: `Yes, save it` saves the memory, though a Todoist question came after it.
 
-This holds for sensitive memories, routines, Todoist, contracts, stocks, the weekly plan and changes to it. The log is one owner-only file, `.openclaw/state/approvals/questions.json`. It keeps a day of hashes and times, never what was asked. A question the assistant asks only in its own words isn't in it, and nothing in it shows who wrote a reply. When it can't be read, a yes is still held to its id.
+One message can be answered twice: when a model fails halfway, OpenClaw gives the message to the spare model, which starts from the beginning and is told nothing of the first try. The log therefore goes by the message as well as by the turn. What the first try asked is no more seen by that message, and a yes that one question got answers no other. In Todoist the second try can't do again what the first one did: before it changes anything, the helper tells it what is done already (`earlier_try`), and a change that was made isn't made once more (`scripts/lib/todoist-second-try.mjs`).
+
+This holds for sensitive memories, routines, Todoist, contracts, stocks, the weekly plan and changes to it. The log is one owner-only file, `.openclaw/state/approvals/questions.json`. It keeps one day: hashes, times, ids of turns and tasks, and in one word what was asked or done, such as `remove`; never the question or the reply. A question the assistant asks only in its own words isn't in it, and nothing in it shows who wrote a reply. When it can't be read, a yes is still held to its id.
 
 ## The Log Of Decisions
 
