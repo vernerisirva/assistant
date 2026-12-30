@@ -33,7 +33,7 @@ describe("a change to an applied weekly plan that nobody has answered", () => {
     assert.equal(
       waiting(wednesday),
       [
-        "You're waiting on 1 thing:",
+        "1 thing is waiting on you:",
         "",
         "1. A change to the weekly plan for 26 Oct–1 Nov: Gym Thu → Sat",
         "   It has waited for your approval since 10:00 on Monday 26 Oct.",
@@ -125,7 +125,7 @@ describe("an approval that was cut off before everything was made", () => {
     assert.equal(
       waiting(monday),
       [
-        "You're waiting on 1 thing:",
+        "1 thing is waiting on you:",
         "",
         "1. A change to the weekly plan for 26 Oct–1 Nov: Meal prep 2 → 0",
         "   You approved it at 10:05 on Monday 26 Oct, and it was cut off with 1 of 3 tasks done.",

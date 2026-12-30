@@ -283,7 +283,7 @@ export function formatPendingActions({ items, notes, checked, unavailable }) {
   const partial = unavailable.filter((entry) => entry.partial);
 
   if (items.length > 0) {
-    lines.push(`You're waiting on ${items.length === 1 ? "1 thing" : `${items.length} things`}:`, "");
+    lines.push(`${items.length === 1 ? "1 thing is" : `${items.length} things are`} waiting on you:`, "");
     items.forEach((item, index) => {
       lines.push(`${index + 1}. ${item.summary}`);
       if (item.detail) lines.push(`   ${item.detail}`);
