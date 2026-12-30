@@ -345,6 +345,20 @@ describe("weekly plan golf week", () => {
     );
   });
 
+  it("goes by the latest week for that, not an earlier one", async () => {
+    await run(["propose", "--send"]);
+    await revise(1, { golf: { replyText: "18 holes on Wednesday", rounds: [{ day: "wednesday", holes: 18 }] } });
+    await run(["accept", "--version", "2", "--reply-text", "OK"]);
+    at("2026-10-17T07:00:00.000Z");
+    await run(["propose", "--send"], { random: () => "def456" });
+    await revise(1, { golf: { replyText: "9 holes on Friday", rounds: [{ day: "friday", holes: 9 }] } });
+    await run(["accept", "--version", "2", "--reply-text", "OK"]);
+    at("2026-10-24T07:00:00.000Z");
+    await run(["propose", "--send"], { random: () => "abc789" });
+    await revise(1, { golf: { replyText: "Same playing days as last week", rounds: "same-as-last-week" } });
+    assert.deepEqual(versionEntry(plan("wp-2026-W44-abc789"), 2).plan.golf.days.filter((day) => day.role === "round").map((day) => day.date), ["2026-10-30"]);
+  });
+
   it("cancels a shown plan, and closes a legacy week whose questions were never answered", async () => {
     await run(["propose", "--send"]);
     const cancelled = await run(["cancel", "--reason", "Skip this week"]);

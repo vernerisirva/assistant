@@ -170,12 +170,15 @@ export function formatLocalDateTime(iso, timezone = WEEKLY_PLAN_TIMEZONE) {
  *   own cooking sessions; the foods in its `limits.avoided`, from the user's
  *   memories, are left out as if they had said so for this week
  * @param usual the user's usual week, `{ targets, daysOff?, stretchOnGymDays?, since }` (usualCounts)
+ * @param lastPlanned the day each dish was last planned in the weeks before,
+ *   `{ mealId: date }`. The catalog takes turns by it (planMenu), and it is
+ *   kept here so that a later change to the plan goes by the same
  * @param language the recipe language when the input names none: a saved
  *   preference, else the food config's default
  * @param asked the user asked for this plan in chat, so the counts and dishes
  *   in the input are their request and beat the preferences beside them
  */
-export function buildInitialPlanInputs(rawInput = {}, { config, food: foodConfig, weekStart, usual, language, asked = false } = {}) {
+export function buildInitialPlanInputs(rawInput = {}, { config, food: foodConfig, weekStart, usual, lastPlanned = {}, language, asked = false } = {}) {
   const input = requireObject(rawInput ?? {}, "Weekly plan input");
   rejectUnknownKeys(input, [
     "weekStart",
@@ -244,6 +247,8 @@ export function buildInitialPlanInputs(rawInput = {}, { config, food: foodConfig
     };
     inputs.food.addedMeals = inputs.food.addedMeals.map((ref) => (typeof ref === "string" ? resolve(ref) : ref));
     inputs.food.portions = Object.fromEntries(Object.entries(inputs.food.portions).map(([ref, count]) => [resolve(ref), count]));
+    const hadBefore = foodConfig.weeklyMealPlan.meals.filter(({ id }) => lastPlanned[id]);
+    if (hadBefore.length > 0) inputs.food.lastPlanned = Object.fromEntries(hadBefore.map(({ id }) => [id, lastPlanned[id]]));
     if (asked) for (const ref of inputs.food.addedMeals) wantByName(inputs.food, typeof ref === "string" ? known.find((meal) => meal.id === ref) : ref);
     if (input.targets?.mealPrep === undefined) makeRoomForAddedMeals(inputs, foodConfig, { config, summary: [] });
   }
@@ -842,8 +847,9 @@ export function shoppingDay({ dates, inputs, golf, cooking, today }) {
  * Which dishes this week can be cooked: every recipe that is complete in the
  * week's language and not removed or excluded. The queue fills free sessions
  * in order: dishes the user added, then their preferred meals, then the
- * catalog. Dishes the user added that cannot be cooked are reported, never
- * planned without a recipe.
+ * catalog, which takes turns: a dish never planned, then the one planned
+ * longest ago (`food.lastPlanned`). Dishes the user added that cannot be
+ * cooked are reported, never planned without a recipe.
  *
  * A dish with a food the user's sensitive memories rule out (`unfit`) is left
  * out too, unless they want it anyway. The plan never says which food it is.
@@ -896,7 +902,9 @@ function planMenu(inputs, foodConfig, { newFrom = null, keepDishes = false } = {
       issues.push(t`${recipeIssues(meal, language)[0]} Send me the whole recipe to cook it.`);
     }
   }
-  const queue = [...new Set([...added, ...preferred, ...catalog.map((meal) => meal.id)])].filter((id) => isWanted(id) && !unfit.has(id));
+  const { lastPlanned = {} } = inputs.food;
+  const inTurn = catalog.map((meal) => meal.id).sort((a, b) => (lastPlanned[a] ?? "").localeCompare(lastPlanned[b] ?? ""));
+  const queue = [...new Set([...added, ...preferred, ...inTurn])].filter((id) => isWanted(id) && !unfit.has(id));
   const eligible = new Set(queue);
   // What has been cooked was cooked, whatever the menu is now, and what a memory says since changes no task by itself.
   const keeps = ({ date, mealId }) => eligible.has(mealId) || Boolean(newFrom && byId.has(mealId) && (keepDishes || date < newFrom || isWanted(mealId)));
