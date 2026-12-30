@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { connect as connectSecurely } from "node:tls";
 import { certificates } from "../evals/lib/certificates.mjs";
@@ -11,8 +12,9 @@ import { control } from "../evals/lib/control.mjs";
 import { addLine, readLines, readState, writeState } from "../evals/lib/files.mjs";
 import { createOutbound, isPrivate, verdict } from "../evals/lib/outbound.mjs";
 import { LIVE_PORT, PORTS, places, portsFrom } from "../evals/lib/places.mjs";
+import { readRuns } from "../evals/lib/records.mjs";
 import { sandboxProfile } from "../evals/lib/sandbox.mjs";
-import { MENTIONING, UNSEEN, endWithFamily, familyOf, forTwin, modelsFrom, runJob, twinEnv, twinSettings, withoutConnectedServices, withoutMentions } from "../evals/lib/twin.mjs";
+import { MENTION, MENTIONING, UNSEEN, endWithFamily, familyOf, forTwin, installedPlugin, modelsFrom, runJob, takeSignIn, twinEnv, twinSettings, withoutConnectedServices, withoutMentions } from "../evals/lib/twin.mjs";
 import { loadAgentAccess, serviceArgs } from "../scripts/lib/agent-access.mjs";
 import { REQUIRED_ENV_KEYS } from "../scripts/lib/env.mjs";
 import { buildOpenClawConfig } from "../scripts/render-openclaw-config.mjs";
@@ -53,12 +55,11 @@ test("the twin differs from the Hilla in daily use only in what keeps it apart",
 });
 
 test("the twin's copy of the repository doesn't say that it is being tried", () => {
-  const mention = /\bevals\/|operations\/evaluation\.md|"eval"/;
-  const files = execFileSync("git", ["grep", "-l", "-E", mention.source.replaceAll("\\b", "").replaceAll("\\/", "/"), "--", ".", ...UNSEEN], { encoding: "utf8" }).trim().split("\n");
+  const files = execFileSync("git", ["grep", "-l", "-E", MENTION.source.replaceAll("\\/", "/"), "--", ".", ...UNSEEN], { encoding: "utf8" }).trim().split("\n");
   assert.deepEqual(files.sort(), [...MENTIONING].sort(), "a new mention needs a place in this list");
   for (const file of MENTIONING) {
     const [before, after] = [readFileSync(file, "utf8"), withoutMentions(readFileSync(file, "utf8"))];
-    assert.doesNotMatch(after, mention, file);
+    assert.doesNotMatch(after, MENTION, file);
     assert.equal(before.split("\n").length - after.split("\n").length, 1, file);
     if (file.endsWith(".json")) JSON.parse(after);
   }
@@ -102,6 +103,7 @@ test("what the way out lets through", () => {
   assert.equal(says("chatgpt.com", 443, { model: true }), "open");
   assert.equal(says("auth.openai.com", 443, { model: true }), "refused");
   assert.equal(says("auth.openai.com", 443, { model: true, signIn: true }), "open");
+  for (const host of ["registry.npmjs.org", "clawhub.ai", "telemetry.openclaw.ai"]) assert.deepEqual([says(host), says(host, 443, { packages: true })], ["refused", "open"], host);
 });
 
 test("addresses inside this network are told from public ones", () => {
@@ -257,4 +259,92 @@ test("each call to the supervisor has a connection of its own", async (t) => {
   assert.deepEqual(seen, ["close", "close"]);
   await new Promise((resolve) => server.close(resolve));
   await assert.rejects(control({ control: socket }, "status"), { code: "NOT_RUNNING" });
+});
+
+/** A made-up twin with an OpenClaw of a version. `table(path, name, rows)` puts a table into one of its databases. */
+function madeUp(t, version) {
+  const home = mkdtempSync(join(tmpdir(), "hilla-eval-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const twin = places({ HILLA_EVAL_HOME: home });
+  const program = join(twin.runtime, "node/lib/node_modules/openclaw/package.json");
+  mkdirSync(dirname(program), { recursive: true });
+  writeFileSync(program, JSON.stringify({ version }));
+  const state = join(twin.twin, ".openclaw/state");
+  const table = (path, name, columns, rows = []) => {
+    mkdirSync(dirname(path), { recursive: true });
+    const database = new DatabaseSync(path);
+    database.exec(`CREATE TABLE IF NOT EXISTS ${name} (${columns})`);
+    for (const row of rows) database.prepare(`INSERT INTO ${name} VALUES (${row.map(() => "?")})`).run(...row);
+    database.close();
+  };
+  return { twin, state, shared: join(state, "state/openclaw.sqlite"), agent: join(twin.twin, ".openclaw/agents/personal/agent/openclaw-agent.sqlite"), table };
+}
+const rowsOf = (path, name) => {
+  const database = new DatabaseSync(path, { readOnly: true });
+  try {
+    return database.prepare(`SELECT * FROM ${name}`).all().map((row) => Object.values(row));
+  } finally {
+    database.close();
+  }
+};
+const VERSIONS = ["2026.7.1-2", "2026.11.35"];
+
+test("the Codex plugin is found in the state of either version, and only one from npm will do", (t) => {
+  const record = { source: "npm", installPath: "/somewhere", version: "1.2.3" };
+  for (const version of VERSIONS) {
+    const keep = (codex) => {
+      const { state, shared, table } = madeUp(t, version);
+      if (version === VERSIONS[0]) table(shared, "installed_plugin_index", "install_records_json TEXT", [[JSON.stringify({ codex })]]);
+      else table(shared, "config_machine_state", "state_key TEXT, value_json TEXT", [["plugins.installedIndex", JSON.stringify({ index: { installRecords: { codex } } })]]);
+      return state;
+    };
+    assert.deepEqual(installedPlugin(keep(record)), record, version);
+    for (const other of [undefined, { ...record, source: "path" }, { source: "npm" }]) assert.throws(() => installedPlugin(keep(other)), /isn't installed from npm/, version);
+  }
+});
+
+test("a new twin gets the sign-in of the one before, and nothing else that lies beside it", (t) => {
+  const [july, later] = VERSIONS.map((version) => madeUp(t, version));
+  const signIn = [["primary", '{"profiles":{"openai:robin@example.com":{}}}', 1]];
+  const STORES = [["auth_profile_store", "store_key TEXT PRIMARY KEY, store_json TEXT, updated_at INTEGER"], ["auth_profile_state", "state_key TEXT PRIMARY KEY, state_json TEXT, updated_at INTEGER"]];
+  for (const { agent, table } of [july, later]) for (const [name, columns] of STORES) table(agent, name, columns, signIn);
+
+  // Until July 2026 it is the whole file, and nothing else may be in it.
+  for (const name of ["memory_index_chunks", "memory_index_sources", "cache_entries"]) july.table(july.agent, name, "text TEXT");
+  const put = takeSignIn(july.twin);
+  rmSync(july.twin.twin, { recursive: true });
+  put();
+  assert.deepEqual(STORES.map(([name]) => rowsOf(july.agent, name)), [signIn, signIn]);
+  july.table(july.agent, "memory_index_chunks", "text TEXT", [["what was said"]]);
+  assert.throws(() => takeSignIn(july.twin), /has something in memory_index_chunks as well/);
+
+  // Since then the conversations are in there, and only OpenClaw makes the file.
+  later.table(later.agent, "transcript_events", "event_json TEXT", [["what was said"]]);
+  const putLater = takeSignIn(later.twin);
+  rmSync(later.twin.twin, { recursive: true });
+  putLater();
+  assert.throws(() => rowsOf(later.agent, "auth_profile_store"), "there is nothing yet to put it into");
+  for (const [name, columns] of STORES) later.table(later.agent, name, columns, [["primary", "{}", 2]]);
+  later.table(later.agent, "transcript_events", "event_json TEXT");
+  putLater();
+  assert.deepEqual([...STORES, ["transcript_events"]].map(([name]) => rowsOf(later.agent, name)), [signIn, signIn, []]);
+
+  const none = madeUp(t, VERSIONS[1]);
+  takeSignIn(none.twin)();
+});
+
+test("the runs of the scheduled jobs are read from either version", async (t) => {
+  const [july, later] = VERSIONS.map((version) => madeUp(t, version));
+  const at = Date.parse("2026-12-29T08:00:00.000Z");
+  const run = { status: "error", error: "it broke", delivered: true, runAtMs: at, durationMs: 1540 };
+  for (const { shared, table } of [july, later]) table(shared, "cron_jobs", "job_id TEXT, name TEXT", [["a1", "Dentist"]]);
+  july.table(july.shared, "cron_run_logs", "job_id TEXT, entry_json TEXT", [["a1", JSON.stringify({ ...run, runAtMs: at - 1 })], ["a1", JSON.stringify(run)]]);
+  later.table(later.shared, "task_runs", "runtime TEXT, source_id TEXT, started_at INTEGER, ended_at INTEGER, detail_json TEXT", [
+    ["cron", "a1", at, at + 1540, JSON.stringify(run)],
+    ["cron", "a1", at, at + 1540, null],
+    ["cron", "a1", at - 1, at, JSON.stringify({ ...run, runAtMs: at - 1 })],
+    ["cron", "a1", at + 9, null, null],
+    ["subagent", "a1", at, at, "{}"],
+  ]);
+  for (const { twin } of [july, later]) assert.deepEqual(await readRuns(twin, { since: new Date(at).toISOString() }), [{ job: "Dentist", at: "2026-12-29T08:00:00.000Z", status: "error", seconds: 1.5, delivered: true, error: "it broke", summary: undefined }]);
 });

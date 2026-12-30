@@ -31,16 +31,24 @@ export const LIVE_CRON_RESTART_REQUIRED = false;
 
 /**
  * A scheduled turn that fails for a reason that may pass is tried again after these pauses, a good hour in all: `cron.retry`
- * in the rendered config. By itself the scheduler gives up after three times, which are six minutes. What it gives up is told
- * (failed-turns.mjs).
+ * in the rendered config. By itself the scheduler gives up after three times, which are six minutes, and since August 2026 that
+ * can't be set any more. What it gives up is told (failed-turns.mjs).
  */
 export const RETRY_AFTER_MINUTES = Object.freeze([0.5, 1, 5, 15, 60]);
+
+/** The reason here for a turn that was refused because the user has signed in to the model again since the job was made. */
+export const SIGNED_IN_AGAIN = "signed_in_again";
+// Since August 2026 a scheduled turn belongs to the sign-in it was made with. What is wrong with that sign-in, the scheduler
+// says only in words. The account it names has the user's e-mail address in it.
+const OLD_SIGN_IN = /\bruns on account (\S+), which was signed in again or replaced\b/;
+const NO_SIGN_IN = /^OAuth token refresh failed\b.*\bre-authenticate\b|\bwhich was removed or signed out\b/s;
 
 const JOB_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const KNOWN_SCHEDULE_KINDS = new Set(["cron", "at", "every"]);
 // Read-view fields that change on every run; they are not part of what a job is.
 const RUNTIME_FIELDS = new Set(["state", "status", "updatedAtMs", "nextRunAtMs", "runningAtMs"]);
 const rawDefinitions = new WeakMap();
+const refusedAccounts = new WeakMap();
 
 export class LiveCronError extends Error {
   constructor(message) {
@@ -69,8 +77,12 @@ export function createProjectOpenClawRunner({ root, env = {}, stateDir }) {
 /** The adapter the CLIs use. */
 export function createGatewayCron({ root, env = {}, runOpenClaw } = {}) {
   if (!root && !runOpenClaw) throw new LiveCronError("createGatewayCron needs the project root.");
-  const redact = root ? createProjectRedactor({ root, env }) : createSecretRedactor({ env });
-  return createLiveCron({ run: runOpenClaw ?? createProjectOpenClawRunner({ root, env }), redact });
+  const config = root ? readJsonQuietly(resolveOpenClawConfigPath(env, root)) : undefined;
+  return createLiveCron({
+    run: runOpenClaw ?? createProjectOpenClawRunner({ root, env }),
+    redact: createSecretRedactor({ env, config }),
+    model: config?.agents?.defaults?.model?.primary,
+  });
 }
 
 /** Masks the credentials of this environment and of the config the Gateway reads. A missing or damaged config fails at the first call with the CLI's own message. */
@@ -78,8 +90,8 @@ function createProjectRedactor({ root, env }) {
   return createSecretRedactor({ env, config: readJsonQuietly(resolveOpenClawConfigPath(env, root)) });
 }
 
-/** `redact` masks secrets and the Telegram id; views printed for people should pass through it. */
-export function createLiveCron({ run, redact = (text) => text }) {
+/** `redact` masks secrets and the Telegram id; views printed for people should pass through it. `model` is the configured one. */
+export function createLiveCron({ run, redact = (text) => text, model }) {
   const runJson = async (args, label) => parseCliJson(await run(args), label);
 
   const mutate = async (id, args, label) => {
@@ -131,12 +143,36 @@ export function createLiveCron({ run, redact = (text) => text }) {
     };
   }
 
+  /**
+   * After a new sign-in to the model the scheduler refuses each turn that was planned before it, until it is told that the job
+   * keeps its account. That takes a model named together with the account, and the job goes by the configured model again right
+   * after. Once one was refused, all of them are told.
+   */
+  async function goOnAfterSignIn(jobs) {
+    const refused = jobs.filter((job) => refusedAccounts.has(job));
+    if (refused.length === 0) return;
+    const account = refusedAccounts.get(refused[0]);
+    const waiting = jobs.filter((job) => job.enabled && job.payload.kind === "agentTurn" && !refused.includes(job));
+    for (const job of [...refused, ...waiting]) {
+      assertJobId(job.id);
+      const own = rawDefinitions.get(job)?.payload?.model?.split("@")[0];
+      await run(["cron", "edit", job.id, `--model=${own ?? model}@${account}`]);
+      if (!own) await run(["cron", "edit", job.id, "--clear-model"]);
+    }
+  }
+
   return {
     redact,
     list,
     get,
     runs,
     schedulerStatus,
+    goOnAfterSignIn,
+    /** Starts a job's turn, and doesn't wait for its end. */
+    start: async (id) => {
+      assertJobId(id);
+      await run(["cron", "run", id]);
+    },
     enable: (id) => mutate(id, ["cron", "enable", id], "cron enable"),
     disable: (id) => mutate(id, ["cron", "disable", id], "cron disable"),
     // Without --stagger/--exact the Gateway keeps the job's stagger; the
@@ -152,7 +188,7 @@ export function createLiveCron({ run, redact = (text) => text }) {
   };
 }
 
-/** What a command that runs in a job may ask about the jobs: all of them, and by name their recent runs, newest first, and their own time. */
+/** What a command that runs in a job may ask about the jobs: all of them, and by name their recent runs, newest first, and their own time. And how it gets those going again that a new sign-in stopped. */
 export function createJobLookup(cron) {
   let listed;
   const list = () => (listed ??= cron.list());
@@ -161,6 +197,8 @@ export function createJobLookup(cron) {
     list,
     runsOf: async (name) => (await Promise.all((await named(name)).map(({ id }) => cron.runs(id, { limit: 200 })))).flat(),
     cronOf: async (name) => (await named(name))[0]?.schedule.expr ?? null,
+    goOnAfterSignIn: async () => cron.goOnAfterSignIn(await list()),
+    start: (id) => cron.start(id),
   };
 }
 
@@ -319,12 +357,19 @@ export function normalizeCronJob(raw) {
     nextRunAt: timestamp("nextRunAtMs"),
     lastRunAt: timestamp("lastRunAtMs"),
     lastStatus: stringOrNull(state.lastStatus) ?? stringOrNull(state.lastRunStatus) ?? stringOrNull(source.lastRunStatus),
-    lastErrorReason: stringOrNull(state.lastErrorReason),
+    lastErrorReason: reasonOf(state),
     failuresInARow: Number.isInteger(state.consecutiveErrors) ? state.consecutiveErrors : 0,
     warnings,
   };
   rawDefinitions.set(job, rawJobDefinition(source));
+  if (job.lastErrorReason === SIGNED_IN_AGAIN) refusedAccounts.set(job, OLD_SIGN_IN.exec(state.lastError)?.[1]);
   return job;
+}
+
+/** Why a job's last run failed, as a code. The scheduler's own words stay out of it, since they may name the user's account. */
+function reasonOf({ lastErrorReason, lastError }) {
+  if (OLD_SIGN_IN.test(lastError)) return SIGNED_IN_AGAIN;
+  return NO_SIGN_IN.test(lastError) ? "auth" : stringOrNull(lastErrorReason);
 }
 
 /** One run from `openclaw cron runs`: timing, outcome and delivery only, never its output or diagnostics. */

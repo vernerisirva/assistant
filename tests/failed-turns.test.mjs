@@ -6,6 +6,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runRoutineCli } from "../scripts/routine.mjs";
 import { buildOpenClawConfig } from "../scripts/render-openclaw-config.mjs";
+import { SIGNED_IN_AGAIN } from "../scripts/lib/live-cron.mjs";
 import { createRoutineLog } from "../scripts/lib/routine-log.mjs";
 import { WEEKLY_PLAN_APPLY_JOB, WEEKLY_PLAN_PROPOSE_JOB } from "../scripts/lib/weekly-plan-cron.mjs";
 import { chatRecord } from "./fixtures/chat-record.mjs";
@@ -36,7 +37,7 @@ describe("Saturday's plan didn't come", () => {
     assert.deepEqual(world.chat, [
       [
         "Your weekly plan for 28 Dec–3 Jan didn't come: the turn that makes it failed at 09:00 on Saturday 26 Dec, because Hilla's sign-in to its model no longer works. Nothing was planned or created.",
-        "I can't answer here either until that is fixed. On the computer, run: `~/.openclaw/bin/ai-assistant-launchd-wrapper models auth --agent personal login --provider openai`",
+        "I can't answer here either until that is fixed. On the computer, run: `~/.openclaw/bin/ai-assistant-launchd-wrapper models auth --agent personal login --provider openai --method oauth`",
         "After that, say “plan my next week” and I'll make it.",
       ].join("\n"),
     ]);
@@ -297,6 +298,49 @@ describe("another scheduled turn failed", () => {
   });
 });
 
+describe("the user has signed in to the model again since", () => {
+  worldTest("what was refused is done at the next look, and nothing is said about it", async (world) => {
+    world.at(SATURDAY_9);
+    await world.turnFails(WEEKLY_PLAN_PROPOSE_JOB, SIGNED_IN_AGAIN);
+    await world.checksUntil("2026-12-26T09:00:00.000Z");
+    assert.deepEqual([world.toldToGoOn, world.started, world.chat], [1, [WEEKLY_PLAN_PROPOSE_JOB], []]);
+    await world.run(WEEKLY_PLAN_PROPOSE_JOB, propose(world));
+    await world.checksUntil("2026-12-26T12:00:00.000Z");
+    assert.equal(world.toldToGoOn, 1);
+    assert.equal(world.chat.length, 1);
+    assert.match(world.chat[0], /^Next week's plan/);
+  });
+
+  worldTest("a reminder that the scheduler has given up comes after all", async (world) => {
+    world.oneTime.push("Renew the parking permit");
+    world.at("2026-12-29T07:20:00.000Z");
+    await world.turnFails("Renew the parking permit", SIGNED_IN_AGAIN);
+    await world.checksUntil("2026-12-29T08:00:00.000Z");
+    assert.deepEqual([world.started, world.chat], [["Renew the parking permit"], []]);
+  });
+
+  worldTest("what is too late to do now is told in the morning, and the others can go on", async (world) => {
+    world.at("2026-12-27T21:40:00.000Z");
+    await world.turnFails(REVIEW_JOB, SIGNED_IN_AGAIN);
+    await world.checksUntil("2026-12-28T12:00:00.000Z");
+    assert.deepEqual([world.toldToGoOn, world.started], [1, []]);
+    assert.deepEqual(world.chat, [
+      "The weekly review didn't happen: it failed at 22:40 on Sunday 27 Dec, because it still went by the old sign-in to the model.\nAsk for the weekly review and I'll do it now.",
+    ]);
+  });
+
+  worldTest("while the scheduler doesn't take it, it is tried every hour, and then told", async (world) => {
+    world.at("2026-12-29T07:00:00.000Z");
+    await world.turnFails(REVIEW_JOB, SIGNED_IN_AGAIN);
+    world.takesNewSignIn = false;
+    await world.checksUntil("2026-12-29T09:45:00.000Z");
+    assert.deepEqual([world.toldToGoOn, world.started, world.chat], [2, [], []]);
+    await world.checksUntil("2026-12-29T14:00:00.000Z");
+    assert.deepEqual([world.toldToGoOn, world.started, world.chat.length], [3, [], 1]);
+    assert.match(world.chat[0], /because it still went by the old sign-in to the model\./);
+  });
+});
+
 describe("what is no news", () => {
   worldTest("a job that was switched off, and a command, which says itself what is wrong", async (world) => {
     world.at("2026-12-29T08:00:00.000Z");
@@ -344,7 +388,7 @@ describe("telling it", () => {
     assert.deepEqual(world.chat, [
       [
         "Din veckoplan för 28 december–3 januari kom inte: körningen som gör den misslyckades lördag 26 december kl. 09.00, eftersom Hillas inloggning till sin modell inte längre fungerar. Inget planerades eller skapades.",
-        "Jag kan inte svara här heller förrän det är åtgärdat. Kör detta på datorn: `~/.openclaw/bin/ai-assistant-launchd-wrapper models auth --agent personal login --provider openai`",
+        "Jag kan inte svara här heller förrän det är åtgärdat. Kör detta på datorn: `~/.openclaw/bin/ai-assistant-launchd-wrapper models auth --agent personal login --provider openai --method oauth`",
         "Säg sedan ”planera min nästa vecka” så gör jag den.",
       ].join("\n"),
       "Veckogenomgången blev inte av: den misslyckades söndag 27 december kl. 19.00, av en teknisk orsak (context_overflow).\nBe om veckogenomgången så gör jag den nu.",

@@ -4,6 +4,8 @@
  * OpenClaw gives the agent of the chat one every half hour, day and night, unless HEARTBEAT.md in its workspace is there with nothing
  * but comments in it. What has a reason wakes the agent all the same: a reminder, a job that failed, a command that has finished, a
  * restart. OpenClaw's own setting, an interval of 0, would silence those too, so this goes by the file.
+ *
+ * Past July 2026 it is a scheduled job instead, which OpenClaw sets up once and never again (`ownRounds`), and the file does nothing.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -28,6 +30,9 @@ const NO_TASK = /^(?:#+(?:\s.*)?|```[\w-]*|[-*+]\s*(?:\[[\sXx]?\])?)?$/;
 
 /** Whether an agent whose workspace has this HEARTBEAT.md takes turns by itself. */
 export const takesOwnTurns = (file) => !existsSync(file) || readFileSync(file, "utf8").replace(COMMENTS, "").split("\n").some((line) => !NO_TASK.test(line.trim()));
+
+/** The jobs with which a later OpenClaw does the same, those that are on. */
+export const ownRounds = (jobs) => jobs.filter(({ name, enabled }) => enabled && /^Proactive check \(.*\)$/.test(name));
 
 /** Writes a HEARTBEAT.md without tasks where there is none or OpenClaw's faulty one. A task that someone wrote stays. */
 export function keepFromOwnTurns(file, write = writeFileSync) {

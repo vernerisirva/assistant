@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /**
  * Installs or refreshes the Gateway LaunchAgent through OpenClaw's own
- * installer, run with the same OpenClaw CLI that normal Gateway operations use
- * (see scripts/lib/launchd.mjs).
+ * installer, run with the same OpenClaw CLI that normal Gateway operations use.
+ * For an OpenClaw from August 2026 or later the repo writes it itself (why: see
+ * scripts/lib/launchd.mjs).
  *
  *   npm run install:launchd                 converge; restarts only when needed
  *   npm run install:launchd -- --dry-run    print the plan; write and start nothing
- *   npm run install:launchd -- --force      ask OpenClaw to reinstall even when it matches
+ *   npm run install:launchd -- --force      install again even when it matches
  *
  * Add --json for machine-readable output. Tokens are never printed.
  */
@@ -14,11 +15,13 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { resolveOpenClawConfigPath, resolveOpenClawRuntime, resolveOpenClawStateDir } from "./lib/commands.mjs";
 import { parseJsonText, projectPath } from "./lib/config.mjs";
 import { mergedEnv, readEnvFile } from "./lib/env.mjs";
 import {
+  GATEWAY_STOPS_WITHIN_S,
   GATEWAY_WRAPPER_PATH,
   buildInstallEnvironment,
   ensureGatewayToken,
@@ -58,10 +61,15 @@ export function prepareLaunchdInstall({
   }
   const config = parseJsonText(configText, configPath);
   const runtime = resolveOpenClawRuntime({ env, verify: true, ...(readVersion ? { readVersion } : {}) });
+  // The managed OpenClaw brings its own Node, behind a link that stays when it is updated.
+  const managedNode = join(home, ".openclaw/tools/node/bin");
   const plan = planGatewayLaunchdInstall({
     projectRoot: root,
     home,
     runtime,
+    configPath,
+    stateDir,
+    nodeDir: existsSync(join(managedNode, "node")) ? managedNode : dirname(process.execPath),
     existingWrapper: readText(join(home, GATEWAY_WRAPPER_PATH)),
     config,
     force: options.force === true,
@@ -71,7 +79,7 @@ export function prepareLaunchdInstall({
 
 export async function runInstallLaunchd(
   argv,
-  { root = projectRoot, env = mergedEnv(projectPath(root, ".env")), platform = process.platform, readVersion } = {},
+  { root = projectRoot, env = mergedEnv(projectPath(root, ".env")), platform = process.platform, readVersion, launchctl = runLaunchctl } = {},
 ) {
   const options = parseInstallLaunchdArgs(argv);
   const { plan, config, configPath, stateDir } = prepareLaunchdInstall({ root, env, options, readVersion });
@@ -105,15 +113,47 @@ export async function runInstallLaunchd(
     configPath,
     stateDir,
   });
-  const run = (args) => runOpenClawOrThrow(plan.install.command, args, { env: installEnv, cwd: root, redact });
+  const installed = plan.service
+    ? await installLaunchAgent(plan, { force: options.force, launchctl })
+    : installThroughOpenClaw(plan, (args) => runOpenClawOrThrow(plan.install.command, args, { env: installEnv, cwd: root, redact }));
 
-  const installed = parseJsonQuietly(run(plan.install.args).stdout);
-  const installResult = typeof installed?.result === "string" ? installed.result : "unknown";
-  const restarted = installResult === "already-installed" && plan.restartIfAlreadyInstalled;
-  if (restarted) run(["gateway", "restart", "--json"]);
-
-  return { dryRun: false, plan, token: token.token, install: installResult, restarted };
+  return { dryRun: false, plan, token: token.token, ...installed };
 }
+
+function installThroughOpenClaw(plan, run) {
+  const installed = parseJsonQuietly(run(plan.install.args).stdout);
+  const install = typeof installed?.result === "string" ? installed.result : "unknown";
+  const restarted = install === "already-installed" && plan.restartIfAlreadyInstalled;
+  if (restarted) run(["gateway", "restart", "--json"]);
+  return { install, restarted };
+}
+
+/** Has launchd run the LaunchAgent as the plan has it. One that is running like that already is left alone. */
+async function installLaunchAgent({ label, plistPath, service, restartIfAlreadyInstalled }, { force, launchctl }) {
+  const domain = `gui/${process.getuid()}`;
+  const target = `${domain}/${label}`;
+  const isLoaded = () => launchctl(["print", target]).status === 0;
+  const wasLoaded = isLoaded();
+  if (wasLoaded && !force && !restartIfAlreadyInstalled && readTextIfExists(plistPath) === service.plist) return { install: "already-installed", restarted: false };
+
+  for (const folder of [...service.folders, dirname(plistPath)]) mkdirSync(folder, { recursive: true, mode: 0o700 });
+  if (wasLoaded) {
+    // launchd answers before the Gateway has stopped, and starts no other one meanwhile.
+    launchctl(["bootout", target]);
+    for (const givesUpAt = Date.now() + (GATEWAY_STOPS_WITHIN_S + 10) * 1000; isLoaded(); await setTimeout(500)) {
+      if (Date.now() > givesUpAt) throw new Error(`The Gateway hasn't stopped after ${GATEWAY_STOPS_WITHIN_S} seconds, so the new one wasn't started. Run npm run install:launchd again.`);
+    }
+  }
+  writeFileSync(plistPath, service.plist, { mode: 0o600 });
+  chmodSync(plistPath, 0o600);
+  // It may have been switched off by hand.
+  launchctl(["enable", target]);
+  const { status, stderr } = launchctl(["bootstrap", domain, plistPath]);
+  if (status !== 0) throw new Error(`launchd didn't start ${plistPath}: ${String(stderr ?? "").trim() || `exit code ${status}`}`);
+  return { install: "installed", restarted: wasLoaded };
+}
+
+const runLaunchctl = (args) => spawnSync("/bin/launchctl", args, { encoding: "utf8", timeout: 60_000 });
 
 export function formatInstallLaunchdResult(result) {
   const { content, ...wrapper } = result.plan.wrapper;
@@ -130,11 +170,11 @@ export function formatInstallLaunchdResult(result) {
     ].join("\n");
   }
   return [
-    `OpenClaw install result: ${result.install}.`,
+    `${result.plan.service ? "LaunchAgent" : "OpenClaw install result"}: ${result.install}.`,
     `Runtime: ${result.plan.runtime.command} (OpenClaw ${result.plan.runtime.version}).`,
     `Wrapper: ${wrapper.path} (${wrapper.action === "unchanged" ? "unchanged" : `${wrapper.action}d`}).`,
     `Gateway token: ${result.token} (not shown).`,
-    `Restarted: ${result.restarted ? "yes, to load the new wrapper" : "no"}.`,
+    `Restarted: ${result.restarted ? `yes, to load the new ${result.plan.service ? "LaunchAgent" : "wrapper"}` : "no"}.`,
     `Logs: ${result.plan.logs.stdout}`,
   ].join("\n");
 }

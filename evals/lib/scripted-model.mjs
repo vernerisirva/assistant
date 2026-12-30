@@ -3,8 +3,9 @@
  * and their state. It speaks the part of OpenAI's Responses API that Codex uses. No conversation is judged with it.
  *
  * A step is `{ run: "command" }`, which Codex carries out, `{ tool: "cron", with: {…} }`, which uses one of OpenClaw's own
- * tools, or `{ say: "text" }`, which sends a message and ends the turn. As with the real model, only OpenClaw's `message`
- * tool reaches the chat, and what a turn ends with stays unseen. With `{ fail: "busy" }` it fails instead, the way the real service does (`FAILURES`). `{ model: "gpt-x", fail: "gone" }` holds
+ * tools, `{ direct: "sleep", in: "clock", with: {…} }`, which uses one that Codex gives newer models beside its `exec`, or
+ * `{ say: "text" }`, which sends a message and ends the turn. As with the real model, only a tool reaches the chat, mostly
+ * OpenClaw's `message`, and what a turn ends with (`{ end: "text" }`) stays unseen there. With `{ fail: "busy" }` it fails instead, the way the real service does (`FAILURES`). `{ model: "gpt-x", fail: "gone" }` holds
  * for everything that model is asked from now on, until `{ model: "gpt-x" }`.
  */
 import { createServer } from "node:http";
@@ -27,6 +28,7 @@ export function createScriptedModel() {
   const failing = new Map();
   const requests = [];
   let count = 0;
+  let said;
 
   const server = createServer(async (request, response) => {
     const path = request.url.split("?")[0];
@@ -37,13 +39,17 @@ export function createScriptedModel() {
     const body = await readRequest(request);
     requests.push(body);
     const always = failing.get(body.model);
-    const step = always ? { fail: always } : (steps.shift() ?? { end: "NO_REPLY" });
+    // After what it had to say, OpenClaw 2026.7.1 asks it once more in the same turn, and a later one mostly doesn't.
+    const isSaid = said && body.input.findLast(({ role, call_id: call }) => role === "user" || call === said)?.call_id === said;
+    const step = always ? { fail: always } : ((!isSaid && steps.shift()) || { end: "NO_REPLY" });
     if (step.fail) return FAILURES[step.fail](response, body);
     const id = `resp_${++count}`;
-    const code = codeOf(step);
-    const item = step.end
+    if (step.say) said = `call_${count}`;
+    const item = step.direct
+      ? { type: "function_call", id: `fc_${count}`, call_id: `call_${count}`, name: step.direct, ...(step.in ? { namespace: step.in } : {}), arguments: JSON.stringify(step.with ?? {}), status: "completed" }
+      : step.end
       ? { type: "message", id: `msg_${count}`, role: "assistant", status: "completed", content: [{ type: "output_text", text: step.end, annotations: [] }] }
-      : { type: "custom_tool_call", id: `ctc_${count}`, call_id: `call_${count}`, name: "exec", input: code, status: "completed" };
+      : { type: "custom_tool_call", id: `ctc_${count}`, call_id: `call_${count}`, name: "exec", input: codeOf(step), status: "completed" };
     response.writeHead(200, { "content-type": "text/event-stream" });
     const send = (type, data) => response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
     send("response.created", { response: { id, object: "response", status: "in_progress", output: [] } });
@@ -59,7 +65,7 @@ export function createScriptedModel() {
   const script = (...more) => {
     for (const step of more) {
       if (step.model) failing.set(step.model, step.fail);
-      else steps.push(...(step.say ? [step, { end: "NO_REPLY" }] : [step]));
+      else steps.push(step);
     }
   };
   return { server, requests, script };

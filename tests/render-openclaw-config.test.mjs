@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseEnvText } from "../scripts/lib/env.mjs";
 import { namedCredentials } from "../scripts/lib/redact.mjs";
-import { serviceArgs } from "../scripts/lib/agent-access.mjs";
+import { isInUse, loadAgentAccess, serviceArgs } from "../scripts/lib/agent-access.mjs";
 import { buildOpenClawConfig, writeOpenClawConfig } from "../scripts/render-openclaw-config.mjs";
 
 const env = {
@@ -468,5 +468,128 @@ describe("buildOpenClawConfig", () => {
 
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), resolve(root, ".openclaw/openclaw.json"));
+  });
+});
+
+describe("the settings for an OpenClaw past July 2026", () => {
+  const version = "2026.11.35";
+  const render = (root = projectRoot, more = {}) => buildOpenClawConfig({ ...env, ...more }, root, { version });
+  /** The names of all settings. A list counts as one. */
+  const names = (value, before = []) => (value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length > 0 ? Object.entries(value).flatMap(([name, more]) => names(more, [...before, name])) : [before.join(".")]);
+
+  it("begin with August, and every one before keeps its own", () => {
+    const today = buildOpenClawConfig(env, projectRoot);
+    for (const older of ["2026.7.1", "2026.7.1-2", "2026.7.31", undefined]) assert.deepEqual(buildOpenClawConfig(env, projectRoot, { version: older }), today, older);
+    const { meta: _, ...same } = render();
+    for (const later of ["2026.8.0", "2026.8.1", "2026.12.23", "2027.1.2"]) {
+      const { meta, ...config } = buildOpenClawConfig(env, projectRoot, { version: later });
+      assert.deepEqual([config, meta.lastTouchedVersion], [same, later]);
+    }
+    assert.notDeepEqual(render(), today);
+  });
+
+  // Its doctor takes a config that doesn't say this for one from before, adds a plugin to the list and switches on thirty that aren't on it.
+  it("say which version they are for, and that nothing is left to be taken over", () => {
+    assert.deepEqual(render().meta, {
+      lastTouchedVersion: version,
+      migrations: { modelPolicyAllowlist: true, utilityModelSeparation: true, skillWorkshopPlugin: true, skillLibraryToolSplit: true, webhookListeners: true },
+    });
+  });
+
+  it("say the same as before, in the names that it takes now", () => {
+    const root = createTempProjectRoot();
+    const file = join(root, "config/agents.json");
+    const [personal] = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify([{ ...personal, id: "second", default: false, modelEnv: "SECOND_MODEL", thinkingDefault: "low" }, personal]));
+    const values = { SECOND_MODEL: "provider/second-model" };
+    const [today, later] = [buildOpenClawConfig({ ...env, ...values }, root), render(root, values)];
+
+    for (const part of ["bindings", "channels", "discovery"]) assert.deepEqual(later[part], today[part], part);
+    // The agents have their ids for names, and the one that answers is named apart.
+    assert.deepEqual(Object.entries(later.agents.entries), today.agents.list.map(({ id, default: _isDefault, ...agent }) => [id, agent]));
+    assert.deepEqual(later.agents.defaults.systemAgent, { agentId: "personal" });
+    for (const [name, value] of Object.entries(today.agents.defaults)) assert.deepEqual(later.agents.defaults[name], value, name);
+    // Only these may be used, and the spare is one of them.
+    assert.deepEqual(later.agents.defaults.modelPolicy, { allow: ["provider/best-general-model", "provider/second-model", "provider/fast-routine-model"] });
+
+    // It refuses these.
+    const gone = names(today).filter((name) => !names(later).includes(name));
+    assert.deepEqual(gone, ["cron.retry.maxAttempts", "cron.retry.backoffMs", "tools.deny", "plugins.entries.codex.config.appServer.approvalPolicy", "plugins.entries.codex.config.appServer.approvalsReviewer", "plugins.entries.codex.config.appServer.sandbox", "plugins.entries.duckduckgo.enabled", "agents.list"]);
+  });
+
+  it("put back what it would do by itself", () => {
+    const { plugins, gateway, telemetry, update, models, browser, session, memory, transcripts, cron, tools, agents } = render();
+    assert.deepEqual({ gateway, telemetry, update, models, browser, session, memory, transcripts, cron }, {
+      gateway: { mode: "local", terminal: { enabled: false }, nodes: { pairing: { sshVerify: false } } },
+      telemetry: { enabled: false },
+      update: { checkOnStart: false },
+      models: { catalogRefresh: { enabled: false } },
+      browser: { headless: false, allowSystemProfileImport: false },
+      session: { reset: { mode: "daily", atHour: 4 } },
+      memory: { search: { rememberAcrossConversations: false } },
+      transcripts: { enabled: false },
+      cron: { failureAlert: { enabled: false } },
+    });
+    const { allow, entries } = plugins;
+    assert.deepEqual([entries["memory-core"].config.dreaming, entries.codex.config.sessionCatalog], [{ enabled: false }, { enabled: false }]);
+    assert.deepEqual([tools.sessions, tools.swarm, agents.defaults.utilityModel, agents.defaults.subagents], [{ visibility: "tree" }, false, "", { delegationMode: "suggest", maxSpawnDepth: 1 }]);
+    // A plugin that a later version brings stays off, and each with a setting is among those that are on.
+    assert.deepEqual(allow, ["codex", "openai", "telegram", "browser", "memory-core", "web-readability", "document-extract"]);
+    for (const name of Object.keys(entries)) assert.ok(allow.includes(name), name);
+  });
+
+  it("give the agents the tools of the list and no others, and never by leaving one out", () => {
+    const { tools } = render();
+    // With one of most others left out, Codex would lose its own commands, and Hilla the check of them.
+    assert.deepEqual([tools.deny, tools.allow], [undefined, undefined]);
+    const { allow, actions } = tools.gatewayPolicy;
+    for (const needed of ["message", "automations", "browser", "web_search", "web_fetch", "pdf", "view_image", "memory_search", "memory_get", "sessions_send", "sessions_spawn", "session_status"]) assert.ok(allow.includes(needed), needed);
+    for (const tool of [...loadAgentAccess(projectRoot).toolsLeftOut, "exec", "process", "computer", "secrets"]) assert.ok(!allow.includes(tool), tool);
+    assert.equal(new Set(allow).size, allow.length);
+    assert.deepEqual(Object.keys(actions), ["message", "automations", "browser", "subagents"]);
+    assert.deepEqual(actions.subagents, ["list"]);
+  });
+
+  it("take no list of tools that isn't one", () => {
+    const root = createTempProjectRoot();
+    const file = join(root, "config/agent-access.json");
+    const access = JSON.parse(readFileSync(file, "utf8"));
+    for (const toolsGiven of [undefined, "message", ["message"], [{ tools: "message" }], [{ tools: [] }], [{ tools: ["Message!"] }], [{ tools: ["message"], actions: "send" }], [{ tools: ["message"], actions: ["send it"] }]]) {
+      writeFileSync(file, JSON.stringify({ ...access, toolsGiven }));
+      assert.throws(() => render(root), /"toolsGiven" has to be a list/, JSON.stringify(toolsGiven));
+    }
+  });
+
+  it("are in use only when they were rendered for the OpenClaw that runs", () => {
+    const access = loadAgentAccess(projectRoot);
+    const today = buildOpenClawConfig(env, projectRoot);
+    assert.deepEqual([isInUse(today, access, "2026.7.1-2"), isInUse(today, access, version), isInUse(render(), access, version), isInUse(render(), access, "2026.7.1-2")], [true, false, true, false]);
+    assert.equal(isInUse(render(), { ...access, toolsGiven: access.toolsGiven.slice(1) }, version), false);
+  });
+
+  it("let Codex ask about each command while the check of them is on, and only then", () => {
+    const root = createTempProjectRoot();
+    const file = join(root, "config/command-policy.json");
+    const policy = JSON.parse(readFileSync(file, "utf8"));
+    const at = (now) => {
+      writeFileSync(file, JSON.stringify({ ...policy, stage: { now } }));
+      return render(root);
+    };
+    for (const stage of ["watch", "enforce"]) assert.deepEqual(at(stage).tools.exec, { security: "full", ask: "always" }, stage);
+    assert.equal(at("off").tools.exec, undefined);
+    assert.ok(at("watch").plugins.entries.codex.config.appServer.args.includes("include_permissions_instructions=false"));
+  });
+
+  it("make the one who may write in the chat its owner", () => {
+    assert.deepEqual(render().commands, { ownerAllowFrom: ["telegram:987654321"] });
+  });
+
+  it("are written without the file that keeps an earlier one from turns of its own", () => {
+    const root = createTempProjectRoot();
+    const heartbeat = join(root, ".openclaw/workspace-personal/HEARTBEAT.md");
+    assert.ok(JSON.parse(readFileSync(writeOpenClawConfig(completeEnv, root, { version }), "utf8")).agents.entries.personal);
+    assert.equal(existsSync(heartbeat), false);
+    writeOpenClawConfig(completeEnv, root);
+    assert.equal(existsSync(heartbeat), true);
   });
 });

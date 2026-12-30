@@ -154,13 +154,15 @@ test("a turn is followed from its beginning to its end, with what it ran", (t) =
       line("event_msg", { type: "token_count", info: { last_token_usage: { input_tokens: 100, cached_input_tokens: 80, output_tokens: 7, reasoning_output_tokens: 2 } }, rate_limits: { primary: { used_percent: 12 } } }, 3),
       line("event_msg", { type: "task_complete", last_agent_message: "Done" }, 4),
       line("event_msg", { type: "task_started", turn_id: "two" }, 5),
+      // As a later OpenClaw's Codex has it.
+      line("event_msg", { type: "item_completed", turn_id: "two", item: { type: "UserMessage", content: [{ type: "text", text: "and bread" }] } }, 5),
     ],
   });
   const follow = followTurns(p, { from: "start" });
   const [one, two] = follow.read();
   assert.deepEqual([one.agent, one.model, one.asked, one.ended, one.tokens.input, one.privateText], ["personal", "gpt-x", ["add milk"], "complete", 100, "Done"]);
   assert.deepEqual([one.calls[0].commands, one.calls[0].output], [['npm run --silent todoist -- add --title "milk"'], "added"]);
-  assert.equal(two.endedAt, null);
+  assert.deepEqual([two.asked, two.endedAt], [["and bread"], null]);
   assert.equal(follow.limits().primary.used_percent, 12);
   assert.equal(followTurns(p).read().length, 0, "from now on");
   const now = Date.parse("2026-12-29T09:10:00Z");

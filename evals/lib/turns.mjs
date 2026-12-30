@@ -53,6 +53,8 @@ export const isAnyOpen = (turns, { since, now }) => turns.some(({ startedAt, end
 
 function takeEvent(turn, payload, at) {
   if (payload.type === "user_message") turn.asked.push(String(payload.message ?? ""));
+  // So in the Codex of a later OpenClaw.
+  else if (payload.type === "item_completed" && payload.item?.type === "UserMessage") turn.asked.push(textOf(payload.item.content));
   else if (payload.type === "task_complete" || payload.type === "turn_aborted") Object.assign(turn, { endedAt: at, ended: payload.type === "task_complete" ? "complete" : (payload.reason ?? "aborted"), privateText: payload.last_agent_message ?? undefined });
   else if (payload.type === "error" || payload.type === "stream_error") (turn.errors ??= []).push(cut(payload.message));
   else if (payload.type === "token_count") {

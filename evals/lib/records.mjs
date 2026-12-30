@@ -5,8 +5,8 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { hasTable, openDatabase } from "../../scripts/lib/sqlite.mjs";
 import { readLines, readState } from "./files.mjs";
-import { openDatabase } from "./sqlite.mjs";
 
 /** The lists whose entries have an id. */
 const LISTS = ["memory", "decisions", "contracts", "plans", "stocks", "tasks", "events"];
@@ -43,13 +43,14 @@ export function readRecords(p, { world }) {
 
 /** @returns the scheduled jobs' runs since a moment, the oldest first */
 export async function readRuns(p, { since }) {
-  const database = await openDatabase(join(p.twin, ".openclaw/state/state/openclaw.sqlite"));
+  const database = openDatabase(join(p.twin, ".openclaw/state/state/openclaw.sqlite"), { readOnly: true });
   try {
     const names = new Map(database.prepare("select job_id as id, name from cron_jobs").all().map(({ id, name }) => [id, name]));
-    return database
-      .prepare("select * from cron_run_logs order by rowid")
-      .all()
-      .map((row) => ({ ...parsed(row.entry_json), ...row }))
+    const rows = hasTable(database, "cron_run_logs")
+      ? database.prepare("select * from cron_run_logs order by rowid").all().map((row) => ({ ...parsed(row.entry_json), ...row }))
+      // Since August 2026 they are among everything else that runs. From before an update there is a second, short row of each.
+      : database.prepare("select source_id as job_id, detail_json from task_runs where runtime = 'cron' and ended_at is not null and detail_json is not null order by started_at").all().map(({ job_id, detail_json }) => ({ ...parsed(detail_json), job_id }));
+    return rows
       .map((row) => ({ job: names.get(row.job_id) ?? row.job_id, at: new Date(row.run_at_ms ?? row.runAtMs ?? row.ts).toISOString(), status: row.status, seconds: Math.round((row.duration_ms ?? row.durationMs ?? 0) / 100) / 10, delivered: Boolean(row.delivered), error: row.error ?? undefined, summary: row.summary ?? undefined }))
       .filter(({ at }) => at >= since);
   } finally {

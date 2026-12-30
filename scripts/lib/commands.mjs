@@ -102,6 +102,12 @@ export function parseOpenClawVersion(text) {
   return /\b(\d{4}\.\d{1,2}\.\d{1,3}(?:-\d+)?)\b/.exec(String(text ?? ""))?.[1] ?? null;
 }
 
+/**
+ * OpenClaw's settings and its own rounds have another form since August 2026, and each of the two refuses the settings of the
+ * other. Tried with 2026.7.1-2 and with 2026.11.35.
+ */
+export const isPastJuly2026 = (version) => compareOpenClawVersions(version, "2026.8.0") >= 0;
+
 /** Orders `YYYY.M.P` with an optional `-N` build suffix; a missing suffix counts as 0. */
 export function compareOpenClawVersions(left, right) {
   const parts = (version) => {

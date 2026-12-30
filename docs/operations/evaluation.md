@@ -25,7 +25,7 @@ npm run eval -- sign-in
 npm run eval -- check
 ```
 
-`sign-in` opens a page of OpenAI in your browser. Sign in there; the terminal goes on by itself and says “Signed in.” It is a session of its own, so the sign-in of the Hilla in daily use isn't read or changed. Both use the same plan. The programme waits when half of the week's allowance or three quarters of the short window is used, by whoever.
+`sign-in` opens a page of OpenAI in your browser within a minute. Sign in there; the terminal goes on by itself and says “Signed in.” The twin stands still meanwhile. It is a session of its own, so the sign-in of the Hilla in daily use isn't read or changed. Both use the same plan. The programme waits when half of the week's allowance or three quarters of the short window is used, by whoever.
 
 A first look at whether it works:
 
@@ -69,6 +69,20 @@ Don't write to the twin by hand while the programme runs, and don't change anyth
 export HILLA_EVAL_HOME=~/robins-hilla-2 HILLA_EVAL_PORT=19889
 npm run eval -- build
 ```
+
+## With a scripted model
+
+`build --scripted` makes a twin whose model does what it is told, step by step. It needs no sign-in, and is for trying everything around the model: what the chat gets, commands and their questions, scheduled jobs, a model that fails, a restart. No conversation is judged with it. `evals/lib/scripted-model.mjs` has the steps it knows, each for one question to the model:
+
+```js
+import { control } from "./evals/lib/control.mjs";
+import { places } from "./evals/lib/places.mjs";
+await control(places(), "model.script", { run: "npm run --silent todoist -- list" });
+await control(places(), "model.script", { say: "Nothing today." });
+await control(places(), "chat.say", "What's on today?");
+```
+
+`build --openclaw FOLDER` takes OpenClaw and its Codex plugin from a folder of their own, not from the installation in daily use. That is how to try a version first ([Updating OpenClaw](openclaw-update.md)). Such a twin fetches no packages: what is missing, it says.
 
 ## Scenarios
 

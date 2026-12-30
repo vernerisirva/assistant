@@ -8,6 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { codexHomeFiles } from "../scripts/lib/codex-home.mjs";
 import { commandLog } from "../scripts/lib/command-log.mjs";
 import { codexAppServer, writeOpenClawConfig } from "../scripts/render-openclaw-config.mjs";
+import { CHAT_HEADS } from "./fixtures/chat-record.mjs";
 
 const repoRoot = resolve(".");
 const codex = process.env.HILLA_TEST_CODEX ?? installedCodex();
@@ -39,6 +40,7 @@ describe("npm run render:config and npm run doctor", () => {
   const home = (agent) => join(root, `.openclaw/agents/${agent}/agent/codex-home`);
   // An OpenClaw of its own, so that no test asks the Gateway on this computer.
   const openclaw = () => join(root, "openclaw");
+  const install = (version) => writeFileSync(openclaw(), `#!/bin/sh\nif [ "$1" = --version ]; then echo "OpenClaw ${version} (0790d9f)"; else cat "${root}/jobs.json"; fi\n`, { mode: 0o755 });
   const setJobs = (jobs) => writeFileSync(join(root, "jobs.json"), JSON.stringify({ jobs: jobs.map((job, index) => ({ id: `job-${index}`, enabled: true, schedule: { kind: "cron", expr: "0 9 * * *" }, ...job })) }));
   const doctor = (check = "command-check") => {
     const { stdout } = spawnSync(process.execPath, ["scripts/doctor.mjs"], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH, HOME: join(root, "home"), OPENCLAW_CLI: openclaw() } });
@@ -51,7 +53,7 @@ describe("npm run render:config and npm run doctor", () => {
     setStage(root, "enforce");
     mkdirSync(home("personal"), { recursive: true });
     writeFileSync(join(home("personal"), "config.toml"), OWN);
-    writeFileSync(openclaw(), `#!/bin/sh\nif [ "$1" = --version ]; then echo "OpenClaw 2026.7.1-2 (0790d9f)"; else cat "${root}/jobs.json"; fi\n`, { mode: 0o755 });
+    install("2026.7.1-2");
     setJobs([]);
   });
   after(() => rmSync(root, { recursive: true, force: true }));
@@ -90,6 +92,35 @@ describe("npm run render:config and npm run doctor", () => {
     assert.equal(doctor("own-turns"), "WARN own-turns: the agent takes a turn every half hour, day and night, because .openclaw/workspace-personal/HEARTBEAT.md has a task in it. Take it out if nobody needs it");
     rmSync(file);
     rmSync(join(root, ".openclaw/openclaw.json"));
+  });
+
+  it("go by what a later OpenClaw has instead: other settings, a list of tools, and a job for the turns of its own", () => {
+    const version = "2026.11.35";
+    const file = join(root, ".openclaw/openclaw.json");
+    install(version);
+    writeOpenClawConfig(ENV, root);
+    assert.match(doctor("agent-access"), /^WARN agent-access: .* Run npm run render:config and restart the Gateway$/, "written for the one before");
+    assert.match(doctor(), /^WARN command-check: .* Run npm run render:config$/, "written for the one before");
+
+    writeOpenClawConfig(ENV, root, { version });
+    assert.equal(doctor(), ON);
+    assert.equal(doctor("agent-access"), "PASS agent-access: services connected to the ChatGPT account are off, except 8 functions of gmail, 22 of OpenClaw's tools are given");
+    // Without this Codex runs a command that isn't on the list, and nobody is asked.
+    const config = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...config, tools: { ...config.tools, exec: { ...config.tools.exec, ask: "off" } } }));
+    assert.match(doctor(), /^WARN command-check: the rules for commands are missing or changed\. Run npm run render:config$/);
+
+    assert.equal(doctor("own-turns"), "PASS own-turns: none without a reason");
+    setJobs([{ name: "Dentist" }, { name: "Proactive check (personal)" }]);
+    assert.equal(doctor("own-turns"), "WARN own-turns: the agent takes a turn every half hour, day and night, because of a job that OpenClaw set up. Switch it off: npm run quiet:disable -- job-1");
+    setJobs([{ name: "Proactive check (personal)", enabled: false }]);
+    assert.equal(doctor("own-turns"), "PASS own-turns: none without a reason");
+    writeFileSync(join(root, "jobs.json"), "gateway closed");
+    assert.equal(doctor("own-turns"), "WARN own-turns: the jobs can't be read, and one of them would be it");
+
+    install("2026.7.1-2");
+    setJobs([]);
+    rmSync(file);
   });
 
   it("say what the agents can reach besides the helpers, and when a change of it isn't in use yet", () => {
@@ -298,13 +329,14 @@ describe("the installed Codex", { skip: codex ? false : "OpenClaw's Codex is not
     assert.deepEqual(readdirSync(join(home, "work")), ["other", "x"]);
     assert.equal(existsSync(join(home, "asked")), false);
 
-    // Codex has noted the folder it works in, and what we wrote is still as we would write it.
+    // Codex may have written to config.toml meanwhile, and what we wrote is still as we would write it.
     for (const { path, text } of files()) assert.equal(readFileSync(path, "utf8"), text);
-    assert.match(readFileSync(join(home, "agent/codex-home/config.toml"), "utf8"), /^\[projects\./m);
 
-    const chat = await talk('Conversation info (untrusted metadata):\n{"chat_id": "telegram:1000000001"}\n\nSend it', ["gog gmail send --to a@example.com", "gog gmail send --to a@example.com"]);
-    assert.match(chat.outputs[0], /run it once more unchanged/);
-    assert.match(chat.outputs[1], /ran gog/);
+    for (const head of CHAT_HEADS) {
+      const chat = await talk(`${head("41")}Send it`, ["gog gmail send --to a@example.com", "gog gmail send --to a@example.com"]);
+      assert.match(chat.outputs[0], /run it once more unchanged/);
+      assert.match(chat.outputs[1], /ran gog/);
+    }
     assert.match(readFileSync(join(home, "asked"), "utf8"), /^gateway call exec\.approval\.request .*gog gmail send --to a@example\.com/);
 
     // When the check can't even start, everything is refused.
@@ -361,9 +393,12 @@ describe("the installed Codex", { skip: codex ? false : "OpenClaw's Codex is not
 
 function installedCodex() {
   const projects = join(repoRoot, ".openclaw/state/npm/projects");
-  const vendor = (project) => join(projects, project, `node_modules/@openclaw/codex/node_modules/@openai/codex-${process.platform}-${process.arch}/vendor`);
-  return (existsSync(projects) ? readdirSync(projects) : [])
-    .flatMap((project) => (existsSync(vendor(project)) ? readdirSync(vendor(project)).map((target) => join(vendor(project), target, "bin/codex")) : []))
+  // npm has put it inside OpenClaw's plugin until July 2026, and beside it since.
+  const vendors = (existsSync(projects) ? readdirSync(projects) : []).flatMap((project) =>
+    ["", "@openclaw/codex/node_modules/"].map((place) => join(projects, project, `node_modules/${place}@openai/codex-${process.platform}-${process.arch}/vendor`)),
+  );
+  return vendors
+    .flatMap((vendor) => (existsSync(vendor) ? readdirSync(vendor).map((target) => join(vendor, target, "bin/codex")) : []))
     .filter((path) => existsSync(path))
     .sort((left, right) => statSync(right).mtimeMs - statSync(left).mtimeMs)[0];
 }

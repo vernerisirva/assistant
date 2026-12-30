@@ -14,5 +14,16 @@
     { "tools": ["nodes", "canvas", "node_inference", "file_fetch", "file_write", "dir_fetch", "dir_list"], "because": "works on other paired devices" },
     { "tools": ["skill_workshop"], "because": "writes new skills for the agents themselves" },
     { "tools": ["image_generate", "music_generate", "video_generate", "tts"], "because": "makes pictures, music, video or speech" }
+  ],
+  "toolsGiven": [
+    { "tools": ["message"], "actions": ["send", "poll", "react", "delete", "edit", "topic-create", "topic-edit"], "because": "answers in the chat" },
+    { "tools": ["automations"], "actions": ["status", "list", "get", "add", "update", "remove", "run", "runs", "wake"], "because": "reminders" },
+    { "tools": ["heartbeat_respond", "session_status", "get_goal", "create_goal", "update_goal"], "because": "the turn itself" },
+    { "tools": ["skills_read"], "because": "reads the agent's own skills" },
+    { "tools": ["memory_search", "memory_get"], "because": "looks up what the workspace has in its files" },
+    { "tools": ["web_search", "web_fetch", "pdf", "view_image"], "because": "reads pages, files and pictures" },
+    { "tools": ["browser"], "actions": ["doctor", "status", "start", "stop", "profiles", "tabs", "open", "focus", "close", "snapshot", "screenshot", "navigate", "console", "pdf", "download", "waitfordownload", "upload", "dialog", "act"], "because": "Min Golf" },
+    { "tools": ["sessions_list", "sessions_history", "sessions_send", "sessions_spawn", "sessions_yield", "agents_list"], "because": "other conversations of the agent's own" },
+    { "tools": ["subagents"], "actions": ["list"], "because": "other conversations of the agent's own" }
   ]
 }

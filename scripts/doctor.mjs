@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import {
   commandExists,
+  isPastJuly2026,
   requestedOpenClawConfigPath,
   requestedOpenClawStateDir,
   resolveOpenClawConfigPath,
@@ -23,13 +24,13 @@ import { lookAround, sizeText } from "./lib/housekeeping.mjs";
 import { GATEWAY_WRAPPER_PATH, wrapperCorrectsOpenClaw } from "./lib/launchd.mjs";
 import { createGatewayCron } from "./lib/live-cron.mjs";
 import { describeRepairs } from "./lib/openclaw-repairs.mjs";
-import { takesOwnTurns } from "./lib/own-turns.mjs";
+import { ownRounds, takesOwnTurns } from "./lib/own-turns.mjs";
 import { leftoverJobs } from "./lib/quiet-ops.mjs";
 import { namedCredentials } from "./lib/redact.mjs";
 import { todoistTokenStatus } from "./lib/todoist.mjs";
 import { readUserLanguage } from "./lib/user-language.mjs";
 import { LANGUAGES } from "./lib/wording.mjs";
-import { codexAppServer } from "./render-openclaw-config.mjs";
+import { buildOpenClawConfig } from "./render-openclaw-config.mjs";
 
 const currentFile = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(currentFile), "..");
@@ -40,8 +41,10 @@ const requestedConfigPath = requestedOpenClawConfigPath(env);
 const requestedStateDir = requestedOpenClawStateDir(env);
 
 let openClawCheck;
+let version;
 try {
   const runtime = resolveOpenClawRuntime({ env, verify: true });
+  version = runtime.version;
   openClawCheck = ["openclaw", true, `${runtime.command} (${runtime.source}, ${runtime.version})`];
 } catch (error) {
   openClawCheck = ["openclaw", false, error.message];
@@ -93,8 +96,8 @@ try {
 let accessCheck;
 try {
   const access = loadAgentAccess(projectRoot);
-  const isCurrent = isInUse(readJson(resolveOpenClawConfigPath(env, projectRoot)), access);
-  accessCheck = ["agent-access", isCurrent, isCurrent ? describeAgentAccess(access) : "config/agent-access.json has changed. Run npm run render:config and restart the Gateway"];
+  const isCurrent = isInUse(readJson(resolveOpenClawConfigPath(env, projectRoot)), access, version);
+  accessCheck = ["agent-access", isCurrent, isCurrent ? describeAgentAccess(access, version) : "config/agent-access.json has changed. Run npm run render:config and restart the Gateway"];
 } catch (error) {
   accessCheck = ["agent-access", false, error.message];
 }
@@ -108,9 +111,10 @@ try {
 }
 
 let jobsCheck;
+let jobs;
 try {
   const cron = createGatewayCron({ root: projectRoot, env });
-  const jobs = await cron.list();
+  jobs = await cron.list();
   const left = leftoverJobs(jobs, readJson(projectPath(projectRoot, "config/schedules.json"))).map(({ name, enabled }) => `"${cron.redact(name)}" (${enabled ? "on" : "off"})`);
   jobsCheck = ["scheduled-jobs", left.length === 0, left.length === 0 ? `${jobs.length}, none left over` : `left over from something the repository doesn't have: ${left.join(", ")}. npm run quiet:audit gives the ids`];
 } catch (error) {
@@ -119,12 +123,8 @@ try {
 
 let ownTurnsCheck;
 try {
-  // OpenClaw gives them to the agent of the chat only.
-  const file = join(readJson(projectPath(projectRoot, "config/agents.json")).find((agent) => agent.default).workspace, "HEARTBEAT.md");
-  const isThere = existsSync(projectPath(projectRoot, file));
-  ownTurnsCheck = takesOwnTurns(projectPath(projectRoot, file))
-    ? ["own-turns", false, `the agent takes a turn every half hour, day and night, because ${file} ${isThere ? "has a task in it. Take it out if nobody needs it" : "is missing. Run npm run render:config"}`]
-    : ["own-turns", true, "none without a reason"];
+  const because = version && isPastJuly2026(version) ? becauseOfAJob() : becauseOfTheFile();
+  ownTurnsCheck = ["own-turns", !because, because ? `the agent takes a turn every half hour, day and night, because ${because}` : "none without a reason"];
 } catch (error) {
   ownTurnsCheck = ["own-turns", false, error.message];
 }
@@ -167,6 +167,19 @@ if (report.missing.length > 0) {
   console.log(`Missing environment keys: ${report.missing.join(", ")}`);
 }
 
+function becauseOfTheFile() {
+  // OpenClaw gives them to the agent of the chat only.
+  const file = join(readJson(projectPath(projectRoot, "config/agents.json")).find((agent) => agent.default).workspace, "HEARTBEAT.md");
+  if (!takesOwnTurns(projectPath(projectRoot, file))) return null;
+  return `${file} ${existsSync(projectPath(projectRoot, file)) ? "has a task in it. Take it out if nobody needs it" : "is missing. Run npm run render:config"}`;
+}
+
+function becauseOfAJob() {
+  if (!jobs) throw new Error("the jobs can't be read, and one of them would be it");
+  const [round] = ownRounds(jobs);
+  return round && `of a job that OpenClaw set up. Switch it off: npm run quiet:disable -- ${round.id}`;
+}
+
 /** Is everything in place that makes an agent's commands follow config/command-policy.json, and does it work? */
 function commandCheckProblem() {
   if (loadCommandPolicy(projectRoot).stage.now === "off") return setupProblem();
@@ -177,10 +190,11 @@ function commandCheckProblem() {
 }
 
 function setupProblem() {
-  const appServer = readJson(resolveOpenClawConfigPath(env, projectRoot)).plugins?.entries?.codex?.config?.appServer;
+  const settings = ({ plugins, tools }) => [plugins?.entries?.codex?.config?.appServer, tools?.exec];
+  const inUse = settings(readJson(resolveOpenClawConfigPath(env, projectRoot)));
   const agents = readJson(projectPath(projectRoot, "config/agents.json"));
   const missing = agents.filter((agent) => codexHomeFiles({ root: projectRoot, stateDir: resolveOpenClawStateDir(env, projectRoot), agent }).some(({ path, text }) => (existsSync(path) ? readFileSync(path, "utf8") : null) !== text));
-  if (!isDeepStrictEqual(appServer, codexAppServer(projectRoot)) || missing.length > 0) {
+  if (!isDeepStrictEqual(inUse, settings(buildOpenClawConfig(env, projectRoot, { version }))) || missing.length > 0) {
     return `the rules for commands are missing or changed${missing.length > 0 ? ` (${missing.map((agent) => agent.id).join(", ")})` : ""}. Run npm run render:config`;
   }
   const always = agents.map((agent) => projectPath(projectRoot, join(agent.agentDir, "codex-home/rules/default.rules"))).filter((path) => existsSync(path) && /"allow"/.test(readFileSync(path, "utf8")));

@@ -12,9 +12,10 @@
  *
  * One message can have two turns. When a model fails halfway, OpenClaw gives
  * the message to the spare model, which starts anew and is told nothing of the
- * first try. So the message counts as much as the turn: what the first try
- * asked is no more seen by the reply, and the same yes answers nothing else.
- * What was done outside is noted as well, so the second try can be told.
+ * first try, and a restart in the middle has the like. So the message counts
+ * as much as the turn: what the first try asked is no more seen by the reply,
+ * and the same yes answers nothing else. What was done outside is noted as
+ * well, so the second try can be told.
  *
  * The assistant may answer a "no" and pass it on to nobody. So before a yes
  * counts, what the user wrote in the chat since the question is read as well.
@@ -29,6 +30,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createApprovalLog, withDecisions } from "./approval-log.mjs";
+import { conversationsOf, goesOnWith, messageOf, textOf, written } from "./chat-record.mjs";
 import { resolveOpenClawStateDir } from "./commands.mjs";
 import { turnsDown } from "./refusal-language.mjs";
 import { withFileLockSync, writeFileAtomicSync } from "./state-file.mjs";
@@ -49,7 +51,7 @@ export function liveQuestions({ root, env = process.env, stateDir }) {
   let turn;
   const questions = createQuestionLog({
     file: () => fileOf("questions.json", { root, env, stateDir }),
-    turn: () => (turn ??= { is: currentTurn({ root, env }) }).is,
+    turn: () => (turn ??= { is: currentTurn({ root, env, stateDir }) }).is,
     said: (since) => saidSince(since, stateDir ?? resolveOpenClawStateDir(env, root)),
   });
   return withDecisions(questions, liveDecisions({ root, env, stateDir }));
@@ -189,7 +191,7 @@ const isTogether = (a, b) => (a.turn || b.turn ? isSameTurn(a, b) || isSameMessa
  * @returns `{ id, message }`, each telling one from another; `message` is null for a turn that no message started. Null
  *   where there is no such log, as in a terminal or a scheduled job
  */
-export function currentTurn({ root, env = process.env }) {
+export function currentTurn({ root, env = process.env, stateDir }) {
   const thread = env.CODEX_THREAD_ID;
   if (!/^[\w-]{8,64}$/.test(thread ?? "")) return null;
   const agents = join(root, ".openclaw/agents");
@@ -200,7 +202,7 @@ export function currentTurn({ root, env = process.env }) {
     try {
       const text = readFileSync(join(sessions, name), "utf8");
       const id = /.*"turn_id":"([^"]+)"/s.exec(text)?.[1];
-      return id ? { id, message: messageIn(text) } : null;
+      return id ? { id, message: markOf(messageIn(text) ?? messageBefore(id, { root, env, stateDir, agent })) } : null;
     } catch {
       return null;
     }
@@ -217,6 +219,12 @@ export function currentTurn({ root, env = process.env }) {
 export function saidSince(since, stateDir) {
   const found = [];
   for (const agent of listOf(join(stateDir, "agents"))) {
+    try {
+      const database = conversationsOf(stateDir, agent);
+      if (database) found.push(...written(database, since));
+    } catch {
+      // See above. npm run doctor says so (message-language).
+    }
     const sessions = join(stateDir, "agents", agent, "sessions");
     for (const name of listOf(sessions).filter((entry) => /\.jsonl(?:\.reset\.|$)/.test(entry) && !entry.includes(".trajectory."))) {
       try {
@@ -234,20 +242,33 @@ export function saidSince(since, stateDir) {
   return found.sort((a, b) => a.at - b.at).map(({ text }) => text);
 }
 
-/**
- * The message the last turn in a log answers. OpenClaw puts its number before what the user wrote, so nothing they write or
- * quote can be taken for it. In JSON a quote inside a text has a backslash, so no text looks like the start of a line's kind.
- */
+/** The message the last turn in a log answers. In JSON a quote inside a text has a backslash, so no text looks like the start of a line's kind. */
 function messageIn(text) {
+  const turn = text.slice(text.lastIndexOf('"type":"task_started"')).split("\n");
+  for (const line of turn.filter((entry) => entry.includes('"role":"user"'))) {
+    try {
+      const { type, payload } = JSON.parse(line);
+      const message = type === "response_item" && payload.role === "user" && messageOf(textOf(payload.content));
+      if (message?.number) return message;
+    } catch {
+      // The last line may still be on its way.
+    }
+  }
+  return null;
+}
+
+/** The one a turn goes on with after a restart. From August 2026 on OpenClaw doesn't bring the message again. */
+function messageBefore(turn, { root, env, stateDir, agent }) {
   try {
-    const turn = text.slice(text.lastIndexOf('"type":"task_started"')).split("\n");
-    const { payload } = JSON.parse(turn.find((line) => line.includes('"type":"user_message"')));
-    const { chat_id: chat, message_id: number } = JSON.parse(/^Conversation info \(untrusted metadata\):\s*```json\s*(\{.*?\n\})\s*```/s.exec(payload.message)[1]);
-    return number ? createHash("sha256").update(`${chat}/${number}`).digest("hex").slice(0, 16) : null;
+    const database = conversationsOf(stateDir ?? resolveOpenClawStateDir(env, root), agent);
+    return database && goesOnWith(database, turn, Date.now() - KEPT_MS);
   } catch {
     return null;
   }
 }
+
+/** Tells one message from another, and nobody which it is. */
+const markOf = (message) => message && createHash("sha256").update(`${message.chat}/${message.number}`).digest("hex").slice(0, 16);
 
 function listOf(dir, options) {
   try {

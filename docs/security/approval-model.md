@@ -173,7 +173,7 @@ Passwords, keys and tokens stay in `.env` and `.openclaw/openclaw.json`. Each he
 - Agents never look a credential up, not even to see whether it is set. `npm run doctor` says which settings are missing, without their values.
 - `npm run review` sends nothing when the change, one of its commits or its description holds a credential, the Telegram id or the mail address of this computer.
 
-If one got out anyway, replace it; deleting the text is not enough. Todoist: Settings, Integrations, Developer, issue a new API token. Telegram: `/revoke` with @BotFather. OpenRouter: delete the key and create a new one. Put the new value in `.env`, run `npm run render:config` and restart the Gateway with `~/.openclaw/bin/openclaw gateway restart`. For the Gateway's own token, remove `gateway.auth.token` from `.openclaw/openclaw.json`, run `npm run install:launchd`, which generates a new one, and restart the Gateway.
+If one got out anyway, replace it; deleting the text is not enough. Todoist: Settings, Integrations, Developer, issue a new API token. Telegram: `/revoke` with @BotFather. OpenRouter: delete the key and create a new one. Put the new value in `.env`, run `npm run render:config` and restart the Gateway with `~/.openclaw/bin/ai-assistant-launchd-wrapper gateway restart`. For the Gateway's own token, remove `gateway.auth.token` from `.openclaw/openclaw.json`, run `npm run install:launchd`, which generates a new one, and restart the Gateway.
 
 ## Text Checks
 
