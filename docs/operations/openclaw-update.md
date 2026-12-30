@@ -54,7 +54,7 @@ Try there: an answer, a command, a question with a yes and with a no, a reminder
 
 ## Carry it out
 
-At a quiet moment, from the main checkout, with `git status` clean and `npm run doctor` without a warning. Hilla is away for three to four minutes. The backup shares its blocks with the original, so it takes no room at first, but leave some gigabytes free.
+At a quiet moment, from the main checkout, with `git status` clean and no warning in `npm run doctor` that you don't know already. Jobs that are switched off stay as they are. Hilla is away for three to four minutes. The backup shares its blocks with the original, so it takes no room at first, but leave some gigabytes free.
 
 ```bash
 cd ~/AI-assistant
