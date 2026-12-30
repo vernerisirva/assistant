@@ -433,7 +433,8 @@ function priceLine(record, { today }) {
 
 /**
  * The next deadline as something the user has to decide, for the overview of their open decisions (decision-sources.mjs).
- * @returns `{ date, daysLeft, restsUntil, text }`, or null when there is none or they have answered for this one
+ * @returns `{ date, daysLeft, restsUntil, text, facts }`, or null when there is none or they have answered for this one.
+ *   `facts` is without what Hilla recommends
  */
 export function openDeadline(record, state, { today }) {
   const deadline = record.status === "active" ? earliestActionDeadline(record, { today }) : null;
@@ -441,11 +442,13 @@ export function openDeadline(record, state, { today }) {
   const cycle = state?.cycle?.key === `${deadline.kind}:${deadline.date}` ? state.cycle : null;
   if (cycle?.resolution) return null;
   const daysLeft = daysBetween(today, deadline.date);
+  const [when, price] = [deadlineSentence(record, deadline, daysLeft, { today }), priceLine(record, { today })];
   return {
     date: deadline.date,
     daysLeft,
     restsUntil: cycle?.snoozedUntil > today ? cycle.snoozedUntil : null,
-    text: sentences(deadlineSentence(record, deadline, daysLeft, { today }), recommendationReminder(record, state?.research, { today }) ?? priceLine(record, { today })),
+    text: sentences(when, recommendationReminder(record, state?.research, { today }) ?? price),
+    facts: sentences(when, price),
   };
 }
 

@@ -16,7 +16,7 @@ beforeEach(() => {
 });
 afterEach(() => week.cleanup());
 
-const waiting = (iso) => formatPendingActions(collectPendingActions({ stateDir: week.stateDir, now: new Date(iso) }));
+const waiting = (iso) => formatPendingActions(collectPendingActions({ stateDir: week.stateDir, now: new Date(iso), decisions: { open: [], unread: [] } }));
 const overview = (iso) => formatAssistantStatus(buildAssistantStatus({ weeklyPlans: week.store.listPlans(), isPlanBusy: week.store.isBusy, now: new Date(iso) })).match(/^Weekly plan: .*$/m)[0];
 const states = () => week.plan().reconciliations.map((record) => record.status);
 const answer = (reply, proposalId = "r1") => week.approve({ proposalId }, reply);

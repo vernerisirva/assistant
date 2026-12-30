@@ -148,7 +148,7 @@ export const CAPABILITIES = Object.freeze(
       title: "What's waiting on you",
       summary: "a weekly plan awaiting review, an open decision, or a running focus session.",
       brief: "a plan, a decision or a focus session.",
-      limit: "Read-only, built from what's stored.",
+      limit: "Read-only, built from what's stored and your calendar.",
       examples: ["Anything waiting on me?", "What do I need to approve?"],
       tags: ["planning"],
       effect: "none",
@@ -206,6 +206,7 @@ export const CAPABILITIES = Object.freeze(
       category: "memory",
       title: "Remember things",
       summary: "remember, show or forget preferences you ask me to keep.",
+      brief: "keep, show or forget what you ask me to.",
       limit: "Only when you ask. If I notice something worth keeping, I ask first.",
       examples: ["Remember that I prefer short messages", "What do you remember about me?", "Forget that"],
       effect: "local",
@@ -319,6 +320,7 @@ export const CAPABILITIES = Object.freeze(
       category: "email",
       title: "Email summaries and drafts",
       summary: "what's important, and replies drafted for you to send.",
+      brief: "what's important, and replies for you to send.",
       limit: "I don't send, archive, label or delete email.",
       examples: ["Anything important in my email?", "Draft a reply to Anna saying I'll be late"],
       requires: "google",
@@ -347,7 +349,7 @@ export const CAPABILITIES = Object.freeze(
       category: "golf",
       title: "Book a tee time",
       summary: "I draft the exact booking for your OK, then try it if no payment is needed.",
-      brief: "drafted for your OK; tried only without payment.",
+      brief: "tried only when no payment is needed.",
       limit: "You log in yourself. I stop before any payment, BankID, redirect or changed terms.",
       examples: ["Book the 09:40 at Stockholms GK for two"],
       tags: ["golf"],
@@ -391,6 +393,7 @@ export const CAPABILITIES = Object.freeze(
       category: "health",
       title: "Workouts and movement",
       summary: "workout and movement ideas that fit your day.",
+      brief: "ideas that fit your day.",
       limit: "Suggestions only; nothing goes in Todoist or your calendar unless you ask.",
       examples: ["Give me a 30-minute workout"],
       tags: ["fitness", "health"],
@@ -402,6 +405,7 @@ export const CAPABILITIES = Object.freeze(
       category: "research",
       title: "Research and comparisons",
       summary: "current facts and side-by-side comparisons, with sources.",
+      brief: "current facts, with sources.",
       limit: "I don't book, buy or sign in anywhere.",
       examples: ["Compare these two running shoes", "Is the outdoor pool open this weekend?"],
       effect: "none",
@@ -591,6 +595,7 @@ export const CAPABILITIES = Object.freeze(
       category: "routines",
       title: "Briefings",
       summary: "any check-in whenever you ask, such as a morning brief or weekly review.",
+      brief: "a morning brief or weekly review whenever you ask.",
       limit: "They suggest changes but make none.",
       examples: ["Give me my morning brief", "Evening review"],
       tags: ["planning", "health", "fitness"],
@@ -617,6 +622,7 @@ export const CAPABILITIES = Object.freeze(
       category: "routines",
       title: "Change a check-in",
       summary: "turn a scheduled check-in on or off, or change its time.",
+      brief: "turn one on or off, or change its time.",
       examples: ["Turn off the workout window", "Move the midday check-in to 13:15"],
       effect: "local",
       approval: "on_request",
@@ -626,6 +632,7 @@ export const CAPABILITIES = Object.freeze(
       category: "routines",
       title: "Skip a check-in for a day",
       summary: "skip one check-in on one date, or undo the skip.",
+      brief: "one date at a time.",
       examples: ["Skip the workout window tomorrow"],
       effect: "local",
       approval: "required",
@@ -650,6 +657,7 @@ export const CAPABILITIES = Object.freeze(
       category: "system",
       title: "Scheduled messages",
       summary: "every automatic message and reminder, and whether I'm too noisy.",
+      brief: "all I send by myself, and whether it's too much.",
       examples: ["What automatic messages do you send?", "Are you too noisy?"],
       effect: "none",
       approval: "none",
@@ -659,7 +667,7 @@ export const CAPABILITIES = Object.freeze(
       category: "system",
       title: "Pause or move a scheduled message",
       summary: "turn one off or on, change its time, or move a reminder.",
-      brief: "turn one off or on, or move it.",
+      brief: "one message at a time.",
       examples: ["Move the gym card reminder to Friday at 09:00"],
       effect: "local",
       approval: "required",
@@ -909,8 +917,8 @@ function entryLines(entry, { detailed, filters }) {
 
 /** What the live scheduler has switched on, in one sentence. `brief` names only what is on. */
 export function describeSchedule(schedule, { brief = false } = {}) {
-  if (schedule.state === "unchecked") return "I couldn't check what's switched on right now.";
-  if (schedule.schedulerOff) return "The scheduler is switched off, so none of this runs right now.";
+  if (schedule.state === "unchecked") return brief ? "I couldn't check what's on." : "I couldn't check what's switched on right now.";
+  if (schedule.schedulerOff) return brief ? "Off, like the whole scheduler." : "The scheduler is switched off, so none of this runs right now.";
 
   const labelsWith = (state) => schedule.jobs.filter((job) => job.state === state).map((job) => job.label);
   const on = labelsWith("on");

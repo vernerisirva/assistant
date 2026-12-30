@@ -21,6 +21,7 @@ import {
 } from "../scripts/lib/golf-week.mjs";
 import { applyWeeklyPlanChanges, buildInitialPlanInputs, buildWeeklyPlan, formatPlanMessage } from "../scripts/lib/weekly-plan.mjs";
 import { COMPETITION_ANSWER, GOLF_ANSWER } from "./fixtures/golf-answers.mjs";
+import { ONE_MESSAGE, lengthAsSent } from "./fixtures/one-message.mjs";
 
 const config = JSON.parse(readFileSync("config/weekly-plan.json", "utf8"));
 const food = JSON.parse(readFileSync("config/food-planning.json", "utf8"));
@@ -657,7 +658,7 @@ describe("golf week planning", () => {
     assert.match(text, /\nSun — Rest\n/);
     assert.match(text, /\n\nGym, stretching and meal prep\nGym 2 · Stretch 3 · Meal prep 2\n/);
     assert.match(text, /\n\nFood\n/);
-    assert.ok(text.length < 4096, `${text.length} characters`);
+    assert.ok(lengthAsSent(text) <= ONE_MESSAGE, `${lengthAsSent(text)} characters`);
   });
 });
 

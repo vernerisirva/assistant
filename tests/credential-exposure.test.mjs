@@ -55,6 +55,15 @@ function writeLeakingGateway(root, { lists = true } = {}) {
   return path;
 }
 
+/** A folder for the front of PATH: its `gog` never reads this computer's calendar, and repeats every credential it was given. */
+function writeLeakingCalendar(root) {
+  const folder = join(root, "programs");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "gog"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${join(root, "calendar-calls.txt")}"\necho "invalid_grant: $(env)" >&2\nexit 1\n`);
+  chmodSync(join(folder, "gog"), 0o755);
+  return folder;
+}
+
 function temporaryRoot(t) {
   const root = mkdtempSync(join(tmpdir(), "credential-exposure-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -365,6 +374,7 @@ describe("every command, in a checkout where everything fails and leaks", () => 
   let root;
   let gateway;
   let gatewayDown;
+  let programs;
 
   before(() => {
     root = mkdtempSync(join(tmpdir(), "credential-sweep-"));
@@ -397,6 +407,7 @@ describe("every command, in a checkout where everything fails and leaks", () => 
     );
     gateway = writeLeakingGateway(root);
     gatewayDown = writeLeakingGateway(root, { lists: false });
+    programs = writeLeakingCalendar(root);
   });
   after(() => rmSync(root, { recursive: true, force: true }));
 
@@ -405,7 +416,7 @@ describe("every command, in a checkout where everything fails and leaks", () => 
       const child = spawn(process.execPath, ["--import", pathToFileURL(join(root, "leaking-network.mjs")).href, `scripts/${script}.mjs`, ...args], {
         cwd: root,
         // Nothing of this computer's own environment, so no real credential or runtime can be reached.
-        env: { PATH: process.env.PATH, HOME: join(root, "home"), OPENCLAW_CLI: down ? gatewayDown : gateway, ...(todoistAnswers ? { TODOIST_ANSWERS: "1" } : {}) },
+        env: { PATH: `${programs}:${process.env.PATH}`, HOME: join(root, "home"), OPENCLAW_CLI: down ? gatewayDown : gateway, ...(todoistAnswers ? { TODOIST_ANSWERS: "1" } : {}) },
         stdio: ["ignore", "pipe", "pipe"],
       });
       let output = "";
@@ -458,6 +469,7 @@ describe("every command, in a checkout where everything fails and leaks", () => 
       ["contracts", "status"],
       ["contracts", "watch-install"],
       ["contracts", "watch-install", "--dry-run"],
+      ["decisions", "list"],
       ["doctor"],
       ["install-launchd", "--dry-run"],
       ["pending"],
@@ -506,6 +518,7 @@ describe("every command, in a checkout where everything fails and leaks", () => 
     assert.ok(stored.some((path) => path.includes("weekly-plan")), "the unsent plan was stored");
     assert.deepEqual(stored.filter((path) => leaked(readFileSync(path, "utf8")).length > 0), []);
     assert.equal(readFileSync(join(root, "gateway-calls.txt"), "utf8").includes(GATEWAY_TOKEN), false, "no command line held the Gateway token");
+    assert.equal(readFileSync(join(root, "calendar-calls.txt"), "utf8").match(/^calendar events .*--readonly/gm).length, 2, "both that look into the calendar asked the one that leaks");
     assert.equal(existsSync(join(root, "home")), false, "nothing was written to the home folder");
   });
 });

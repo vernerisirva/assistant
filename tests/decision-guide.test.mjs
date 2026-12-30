@@ -13,15 +13,19 @@ const from = prompt.indexOf("\nOpen decisions:\n");
 const pointer = prompt.slice(from, prompt.indexOf("\n\n", from + 1));
 
 describe("the guide for open decisions", () => {
-  it("begins with what is open and the ids, and then says how to go about it", () =>
+  it("begins with the user's own text, then has the ids, and then says how to go about it", () =>
     withGuide(async (chat) => {
       const nothing = await chat.run("guide");
-      assert.equal(formatDecisionsResult("guide", nothing), `What is open, as the user reads it:\n\nNo decisions are open.\n\n${guide.trim()}`);
+      assert.equal(formatDecisionsResult("guide", nothing), `No decisions are open.\n\n${guide.trim()}`);
       const id = await chat.track(CHAMPIONSHIP);
       chat.events = [calendarEvent("Golf", "2027-01-05", "09:00", "14:00"), calendarEvent("Lunch", "2027-01-05", "12:00", "13:00")];
       const { text } = await chat.run("guide");
-      assert.match(text, /^What is open, as the user reads it:\n\n• Club championship: Sign up\? .+\n• “Golf” and “Lunch” are at the same time/);
-      assert.match(text, new RegExp(`Its ids, which aren't for the user:\\n- ${id}: Club championship \\(waiting_for_response\\)\\n- clash:[0-9a-f]{12}: “Golf” and “Lunch” \\(ready\\)\\n\\n# Open Decisions\\n`));
+      const { telegramText } = await chat.run("list");
+      assert.match(telegramText, /^• Club championship: Sign up\? .+\n• “Golf” and “Lunch” are at the same time/);
+      // A heading of ours in front of it was sent to the user as well.
+      assert.ok(text.startsWith(`${telegramText}\n\nThe ids of these, which aren't for the user:\n- ${id}: Club championship (waiting_for_response)\n- clash:`), text.slice(0, 600));
+      assert.match(text, /\n- clash:[0-9a-f]{12}: “Golf” and “Lunch” \(ready\)\n\n# Open Decisions\n/);
+      assert.match(guide, /`What decisions do I have open\?`: reply with the text at the very top of this, before the ids, and nothing else\./);
     }));
 
   it("is there also when the register can't be read, and says so", () =>

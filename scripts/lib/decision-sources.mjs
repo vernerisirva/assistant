@@ -17,7 +17,8 @@ import { createWatchStore, isWatched, openDeadline } from "./contract-watch.mjs"
 import { createContractStore, describeContractName, resolveContract, tokens } from "./contracts.mjs";
 import { deadlineText, onClock, spanText } from "./date-words.mjs";
 import { isNamedIn } from "./decision-match.mjs";
-import { ASKED_DAYS, LIMITS, backOn, holdsFor, isAnswerOnly, isFinding, lastDayOf, likeness, readDecision, statusOf, usualReview } from "./decision-record.mjs";
+import { ASKED_DAYS, LIMITS, backOn, holdsFor, isAnswerOnly, isFinding, isOpen, lastDayOf, likeness, readDecision, statusOf, usualReview } from "./decision-record.mjs";
+import { viewOf } from "./decision-register.mjs";
 import { sentence } from "./decision-view.mjs";
 import { collectPendingActions, weeklyPlanPendingProvider } from "./pending.mjs";
 import { createRoutineLog } from "./routine-log.mjs";
@@ -43,7 +44,8 @@ const OFFERS_TO_HOLDERS = ["takeover_offer", "rights_issue"];
  * @param place `{ stateDir, now, today, timezone, secrets, approvals, calendar }`: the log of what the user agreed to
  *   (approval-log.mjs) and their calendar (calendar-conflicts.mjs) are given, as each has a place of its own
  * @returns `views`, each with an `id` that stays the same while the matter does, a `line` for the user in the language of
- *   now, and either `keptBy` or `asRecord`; and `unread`, the names of the sources something may be missing from
+ *   now (and the same as `facts` where that has advice in it), and either `keptBy` or `asRecord`; and `unread`, the names of
+ *   the sources something may be missing from
  */
 export async function readSources(place) {
   const views = [];
@@ -98,7 +100,7 @@ function readContracts({ stateDir, today }) {
     if (!open || open.daysLeft > CONTRACT_DAYS) return [];
     const subject = describeContractName(record);
     const goesBy = { names: [subject.split(" (")[0], record.provider], days: [open.date, record.renewalDate] };
-    return [matter({ id: `contract:${record.id}`, keptBy: "contract-renewals", subject, goesBy, deadline: open.date, line: `${subject}: ${open.text}`, ...(open.restsUntil ? { status: "monitoring", backOn: open.restsUntil } : {}) })];
+    return [matter({ id: `contract:${record.id}`, keptBy: "contract-renewals", subject, goesBy, deadline: open.date, line: `${subject}: ${open.text}`, facts: `${subject}: ${open.facts}`, ...(open.restsUntil ? { status: "monitoring", backOn: open.restsUntil } : {}) })];
   });
   return { found, isComplete: issues.length === 0 };
 }
@@ -208,14 +210,17 @@ function readFindings({ stateDir, now, today, timezone }) {
 }
 
 /**
- * The register's open matters and those from elsewhere as one list, each only once. What the user has said about a clash
+ * The register's open matters and those from elsewhere as one list, each only once. The overview of open decisions and the
+ * view of what waits for the user (pending.mjs) both go by it, so they say the same. What the user has said about a clash
  * or a failure holds: it rests, is decided, or is settled and left out. An answer to one that is no longer there is over
  * with it, and for a clash that comes back each week it holds for that week, unless it was not to be brought up again. What
  * the user keeps as a matter of its own already, in other words, isn't there a second time, also once it is settled. What a
  * review asked gives way to every other record of the same matter.
- * @param own what `viewOf` gives of the register's open records
+ * @param records what the register holds, also what is settled
+ * @param all the `views` of `readSources`
  */
-export function together(own, all, records, { today }) {
+export function together(records, all, { today }) {
+  const own = records.filter((record) => isOpen(record, { today })).map((record) => viewOf(record, { today }));
   const hasARecord = (view) => records.some(({ links }) => links.includes(view.id)) || all.some((other) => !isFinding(other) && isAbout(other, view));
   const views = all.filter((view) => !(isFinding(view) && hasARecord(view)));
   const answered = (view) => view.asRecord && records.find((record) => record.links.includes(view.id) && holdsFor(record, view));

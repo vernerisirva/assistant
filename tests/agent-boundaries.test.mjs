@@ -1000,7 +1000,7 @@ describe("capability help prompt", () => {
     assert.match(guide, /For anything it marks as not supported, or does not list at all, say you can't do that directly and offer what it does list/);
     assert.match(guide, /This matters most for Calendar changes, sending email, bookings and payments, purchases, weather alerts, and anything scheduled/);
     // Paraphrasing once dropped the weekly plan's automatic add; lists go out as printed.
-    assert.match(guide, /Send every list exactly as printed\. It is written for Telegram and fits one message: do not regroup, merge, reword, or shorten it/);
+    assert.match(guide, /Send every list exactly as printed\. It is written for Telegram, and the full list fits one message: do not regroup, merge, reword, or shorten it/);
     assert.match(guide, /Each line's label and limit is part of the answer, such as `\(needs your OK\)`, `\(automatic\)`, `Creating it isn't currently supported`, and the weekly plan's rule that its Todoist tasks are added after 12 hours unless the user cancels/);
   });
 

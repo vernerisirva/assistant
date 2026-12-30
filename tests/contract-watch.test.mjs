@@ -29,6 +29,8 @@ import { reconcileOutbox } from "../scripts/lib/watch-messages.mjs";
 import { classifyQuietJob } from "../scripts/lib/quiet-ops.mjs";
 import { createLiveCron, normalizeCronRun } from "../scripts/lib/live-cron.mjs";
 import { parseContractsArgs, runContractsCli } from "../scripts/contracts.mjs";
+import { runDecisionsCli } from "../scripts/decisions.mjs";
+import { runPendingCli } from "../scripts/pending.mjs";
 import { chatRecord } from "./fixtures/chat-record.mjs";
 import { englishIn } from "./fixtures/english-left.mjs";
 
@@ -190,6 +192,20 @@ describe("renewal watch: milestones", () => {
       quiet(await h.watchAt("2026-11-01"), "verified notice, known next price and deductible: nothing to ask");
       assert.equal(h.research.calls.length, 0, "no model call when nothing needs one");
       assert.match((await h.watchAt("2026-12-01")).text, /notice deadline coming up/);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it("what's waiting has the deadline and the price, and the list of open decisions what I recommend as well", async () => {
+    const h = harness();
+    try {
+      h.add({ ...carInsurance, noticePeriod: { value: 30, unit: "days", verified: false } }, morning("2026-10-01"));
+      await h.watchAt("2026-12-01");
+      const at = { stateDir: h.stateDir, env: {}, now: morning("2026-12-02"), calendar: { events: async () => [] } };
+      const facts = "Car insurance (Example Försäkring): The last day to give notice is 30 Jan 2027, in 59 days (30 days' notice, not checked against the terms).";
+      assert.equal((await runDecisionsCli(["list"], at)).telegramText, `• ${facts} My recommendation from 1 Dec: request a quote from Provider A, then ask Example Försäkring whether it can match it.`);
+      assert.equal((await runPendingCli([], at)).telegramText, `You're waiting on 1 thing:\n\n1. ${facts} You pay 5 400 SEK a year, then 6 300 SEK a year (renewal notice).`);
     } finally {
       h.cleanup();
     }

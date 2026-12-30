@@ -137,7 +137,7 @@ npm run --silent pending             # the same as JSON: items, notes, checked a
 npm run --silent pending -- --answered --text   # what you agreed to and declined in the last 90 days
 ```
 
-It covers a weekly plan awaiting review, a change to an applied plan that waits for approval, the open decisions Hilla keeps track of, and a running focus session. An unreadable source shows up under `unavailable`, not as an empty list.
+It covers a weekly plan awaiting review, a change to an applied plan that waits for approval, whatever needs you in the list of open decisions below, and a running focus session. An unreadable source shows up under `unavailable`, not as an empty list.
 
 ### Open Decisions
 
@@ -376,7 +376,7 @@ The installer uses the OpenClaw that normal Gateway operations use, checked in t
 
 It never guesses an nvm install path, and if nothing qualifies it fails and lists what it checked. Then it:
 
-- writes `~/.openclaw/bin/ai-assistant-launchd-wrapper`, which loads the project `.env`, points OpenClaw at `.openclaw/openclaw.json` and `.openclaw/state`, and runs the chosen OpenClaw from the project directory;
+- writes `~/.openclaw/bin/ai-assistant-launchd-wrapper`, which loads the project `.env` except for the key of `npm run review`, points OpenClaw at `.openclaw/openclaw.json` and `.openclaw/state`, and runs the chosen OpenClaw from the project directory;
 - keeps or creates the Gateway token in the rendered config, without printing it;
 - runs `openclaw gateway install --wrapper <wrapper> --port 18789`.
 

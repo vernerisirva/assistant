@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { DECISIONS_GUIDE_PATH, runDecisionsCli } from "../../scripts/decisions.mjs";
+import { runPendingCli } from "../../scripts/pending.mjs";
 import { runRoutineCli, settledIn } from "../../scripts/routine.mjs";
 import { createOutbox } from "../../scripts/lib/outbox.mjs";
 import { createRoutineLog } from "../../scripts/lib/routine-log.mjs";
@@ -28,6 +29,7 @@ const SCHEDULES = JSON.parse(readFileSync("config/schedules.json", "utf8"));
 export async function withDecisions(run, { day = "2026-12-26", env = {} } = {}) {
   const stateDir = mkdtempSync(join(tmpdir(), "assistant-decisions-"));
   let now = Date.parse(`${day}T09:00:00.000Z`);
+  const envOf = ({ tasks }) => ({ ASSISTANT_MEMORY_PATH: join(stateDir, "memory/preferences.json"), ...(tasks === undefined ? {} : { TODOIST_API_TOKEN: "a-test-token" }), ...env });
   const chat = {
     stateDir,
     events: [],
@@ -61,9 +63,10 @@ export async function withDecisions(run, { day = "2026-12-26", env = {} } = {}) 
       now += 60_000;
       const [name, ...options] = command.split(" ");
       const argv = input === undefined ? [name, ...options] : [name, "--json-stdin", ...options];
-      const resolvedEnv = { ASSISTANT_MEMORY_PATH: join(stateDir, "memory/preferences.json"), ...(chat.tasks === undefined ? {} : { TODOIST_API_TOKEN: "a-test-token" }), ...env };
-      return runDecisionsCli(argv, { root: stateDir, env: resolvedEnv, stateDir, now: new Date(now), stdin: Readable.from([JSON.stringify(input ?? {})]), calendar: chat.calendar, fetchImpl: (url) => answerFrom(chat, String(url)), policy: chat.policy, schedules: SCHEDULES, cron: chat.cron, runAgent: (turn) => takeTurn(chat, turn) });
+      return runDecisionsCli(argv, { root: stateDir, env: envOf(chat), stateDir, now: new Date(now), stdin: Readable.from([JSON.stringify(input ?? {})]), calendar: chat.calendar, fetchImpl: (url) => answerFrom(chat, String(url)), policy: chat.policy, schedules: SCHEDULES, cron: chat.cron, runAgent: (turn) => takeTurn(chat, turn) });
     },
+    /** "What's waiting on me?", which reads the same files. */
+    pending: () => runPendingCli([], { root: stateDir, env: envOf(chat), stateDir, now: new Date((now += 60_000)), calendar: chat.calendar }),
     /**
      * The morning's check on a day.
      * @returns `printed`, what the job printed; and of what it noted, if anything, `text`, `reasons` (id and reason) and `held`

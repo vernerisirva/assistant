@@ -33,7 +33,7 @@ export OPENCLAW_STATE_DIR=$NEW/state OPENCLAW_CONFIG_PATH=$NEW/state/openclaw.js
 bin/openclaw plugins install npm:@openclaw/codex@2026.11.35 --pin
 ```
 
-Give OpenClaw's own `doctor --fix` no way to the internet there, or it downloads what it misses.
+Run OpenClaw's own `doctor --fix` with `npm_config_offline=true` there, or it downloads what it misses. A key it finds is enough for that: with one for OpenRouter it wants the plugin of a search service. Hilla's start script keeps that key from it.
 
 **2. The tests that take an installed version.** `HILLA_TEST_OPENCLAW` is the folder, `HILLA_TEST_CODEX` the `codex` program below its `state/npm/`.
 
@@ -76,13 +76,13 @@ mkdir -m 700 $BACKUP && cp -c -R .openclaw $BACKUP/dot-openclaw && \
   cp -c -R ~/.openclaw/bin ~/Library/LaunchAgents/ai.openclaw.gateway.plist $BACKUP/ && echo "Backed up."
 ```
 
-**3. Switch, and move the records.** The config is rendered before anything of the new version reads it: a config in the old form makes OpenClaw add dozens of plugins to it. Its doctor takes two minutes. It also installs the Codex plugin, here from the packages that were downloaded for the trial. Without a terminal as its input it asks for nothing, not even the Mac's keychain.
+**3. Switch, and move the records.** The config is rendered before anything of the new version reads it: a config in the old form makes OpenClaw add dozens of plugins to it. Its doctor takes two minutes. It also installs the Codex plugin, from the packages that were downloaded for the trial; `npm_config_offline` keeps npm from fetching any other. If it names one that it couldn't get, find out first what wants it. Without a terminal as its input it asks for nothing, not even the Mac's keychain.
 
 ```bash
 ln -sfn ~/.openclaw/tools/$NEW_NODE ~/.openclaw/tools/node
 sed -i '' "s/$OLD_NODE/$NEW_NODE/" ~/.openclaw/bin/openclaw
 npm run render:config
-OPENCLAW_SERVICE_REPAIR_POLICY=external npm_config_cache=$NEW/home/.npm npm_config_prefer_offline=true \
+OPENCLAW_SERVICE_REPAIR_POLICY=external npm_config_cache=$NEW/home/.npm npm_config_offline=true \
   $HILLA doctor --fix --non-interactive < /dev/null
 npm run render:config
 ```

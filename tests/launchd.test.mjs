@@ -197,6 +197,24 @@ describe("launchd wrapper", () => {
     }
   });
 
+  it("keeps the review's key from OpenClaw, which would take it for one of a search service and fetch a plugin", () => {
+    const root = mkdtempSync(join(tmpdir(), "launchd wrapper's test-"));
+    try {
+      const project = join(root, "project dir");
+      mkdirSync(project, { recursive: true });
+      const runtime = writeExecutable(join(root, "openclaw"), '#!/bin/sh\nprintf "%s, %s" "${OPENROUTER_API_KEY-no key}" "${TODOIST_API_TOKEN-no token}"\n');
+      const wrapper = writeExecutable(join(root, "wrapper"), buildGatewayWrapperScript({ projectRoot: project, openclawCommand: runtime }));
+      const keysOf = (args, env = {}) => execFileSync("/bin/sh", [wrapper, ...args], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: root, ...env } });
+
+      assert.equal(keysOf(["gateway"]), "no key, no token");
+      writeFileSync(join(project, ".env"), "OPENROUTER_API_KEY=for-the-review\nTODOIST_API_TOKEN=for-hilla\n");
+      for (const args of [["gateway", "--port", "18789"], ["doctor", "--fix"]]) assert.equal(keysOf(args), "no key, for-hilla");
+      assert.equal(keysOf(["doctor"], { OPENROUTER_API_KEY: "from the shell" }), "no key, for-hilla");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("has OpenClaw corrected for the spare model when it starts the Gateway, and only then", () => {
     const root = mkdtempSync(join(tmpdir(), "launchd wrapper's test-"));
     try {
