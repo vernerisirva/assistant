@@ -78,6 +78,7 @@ JSON
 ## Food And Recipes
 
 - Every meal-prep session cooks one dish with a complete recipe, and each dish gets its own task, `Matlagning – <dish>`, with portions, every ingredient amount and numbered steps. The one grocery task, `Matinköp för veckan`, lists exactly what those dishes need plus what the user explicitly added. It is one list a week, on the day before the first cooking (or an earlier day when that one is off or full), so never make a second one beside it. Never add a dish, snack, backup meal or grocery the user did not ask for: there are no top-ups.
+- The planner takes its own dishes in turn, the one planned longest ago first, after any the user asked for. Don't choose any for variety yourself. A dish the user sent as a recipe is only in the plan they sent it for.
 - Recipes are in Swedish unless the user asked for Finnish. Shopping items the user adds are named in that language too (an English name is refused: translate it and run the change again), and their section is one of `produce`, `bread`, `meat-fish`, `dairy`, `dry-goods`, `canned`, `frozen`, `other`.
 - A recipe the user gives you (`Cook this on Thursday: …`) goes in `addMeals` as a complete recipe, in a quoted heredoc:
 

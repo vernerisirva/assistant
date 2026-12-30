@@ -496,6 +496,7 @@ async function propose(options, context) {
         food,
         weekStart,
         usual: usualCounts(plans),
+        lastPlanned: dishesPlannedBefore(plans, weekStart),
         language: recipeLanguageOf(context.memoryPath, weekStart),
         asked: Boolean(options.reply),
       },
@@ -706,16 +707,32 @@ function clarification(planId, problems, { forUser }) {
   };
 }
 
+/** The plans of earlier weeks that the user has seen and not cancelled, oldest first, each with the version that counts. */
+function shownBefore(plans, weekStart) {
+  const shown = new Set(["pending", "applying", "applied", "applied_with_errors", "failed"]);
+  return plans
+    .filter((plan) => plan.weekStart < weekStart && shown.has(plan.status))
+    .map((plan) => {
+      const version = plan.apply?.version ?? plan.displayedVersion ?? plan.currentVersion;
+      return { plan, entry: plan.versions.find((entry) => entry.version === version) };
+    });
+}
+
 /** The most recent earlier week whose golf answers were shown in a plan: "same as last week". */
 function previousGolfWeek(plans, weekStart) {
-  const shown = new Set(["pending", "applying", "applied", "applied_with_errors", "failed"]);
-  for (const plan of [...plans].reverse()) {
-    if (plan.weekStart >= weekStart || !shown.has(plan.status)) continue;
-    const version = plan.apply?.version ?? plan.displayedVersion ?? plan.currentVersion;
-    const golf = plan.versions.find((entry) => entry.version === version)?.inputs?.golf;
-    if (golf) return { weekStart: plan.weekStart, golf };
+  const last = shownBefore(plans, weekStart).findLast(({ entry }) => entry?.inputs?.golf);
+  return last ? { weekStart: last.plan.weekStart, golf: last.entry.inputs.golf } : null;
+}
+
+/** The day each dish was last planned before this week, `{ mealId: date }`, with the changes made after a plan's tasks were created. */
+function dishesPlannedBefore(plans, weekStart) {
+  const last = {};
+  for (const { plan, entry } of shownBefore(plans, weekStart)) {
+    // A change stored before plans were kept with it can't tell.
+    const { food } = (isReconcilable(plan) && reconciliationBase(plan).plan) || entry?.plan || {};
+    for (const { mealId, date } of food?.prep ?? []) last[mealId] = date;
   }
-  return null;
+  return last;
 }
 
 /**
