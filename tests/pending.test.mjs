@@ -8,7 +8,7 @@ import { resolveFocusSessionPath, startFocusSession } from "../scripts/lib/focus
 import {
   PENDING_GUIDANCE,
   PENDING_PROVIDERS,
-  collectPendingActions,
+  collectPendingActions as collectFrom,
   comparePendingItems,
   formatPendingActions,
   owedApprovals,
@@ -19,6 +19,7 @@ import { createAwaitingDocument, createWeeklyPlanStore, recordApplyHold, recordG
 import { buildInitialPlanInputs } from "../scripts/lib/weekly-plan.mjs";
 import { emptyGolfInputs } from "../scripts/lib/golf-week.mjs";
 import { PENDING_COVERAGE, parsePendingArgs, runPendingCli } from "../scripts/pending.mjs";
+import { CHAMPIONSHIP, ERIK, INSURANCE, REGISTRATION, approved, calendarEvent, contract, offer, proposePlan as proposeWeek, review, withDecisions } from "./fixtures/decision-chat.mjs";
 import { GOLF_ANSWER } from "./fixtures/golf-answers.mjs";
 import { runWeeklyPlanCli } from "../scripts/weekly-plan.mjs";
 
@@ -27,6 +28,10 @@ const policy = JSON.parse(readFileSync("config/approval-policy.json", "utf8"));
 // Saturday 26 Sep 2026, 09:00 in Stockholm.
 const SATURDAY_0900 = new Date("2026-09-26T07:00:00.000Z");
 const minutesAfter = (date, minutes) => new Date(date.getTime() + minutes * 60_000);
+const NOTHING = "Nothing is waiting on you right now.";
+/** With no open decision; the command reads those beforehand. */
+const collectPendingActions = (options) => collectFrom({ decisions: { open: [], unread: [] }, ...options });
+const EMPTY_CALENDAR = { events: async () => [] };
 
 const fakeTodoist = () => ({
   getTasks: async () => [],
@@ -250,7 +255,7 @@ describe("pending actions", () => {
       track({ kind: "commitment", subject: "Málaga trip", waitingFor: { who: "Erik", what: "which dates suit" } });
       track({ kind: "decision", subject: "Calendar clash on Tue 29 Sep", question: "Which one gives way?", links: ["clash:0123456789ab"] });
 
-      const read = () => runPendingCli([], { env: {}, stateDir: state.stateDir, now: minutesAfter(SATURDAY_0900, 60) });
+      const read = () => runPendingCli([], { env: {}, stateDir: state.stateDir, now: minutesAfter(SATURDAY_0900, 60), calendar: EMPTY_CALENDAR });
       const { items, telegramText } = await read();
       assert.deepEqual(items.map(({ source }) => source), ["weekly-plan", "decisions"]);
       assert.match(telegramText, /\n\n2\. Autumn tournament: Sign up\? Decide by Fri 2 Oct\.$/);
@@ -434,7 +439,8 @@ describe("pending actions", () => {
     for (const path of ["scripts/lib/pending.mjs", "scripts/pending.mjs"]) {
       const source = readFileSync(path, "utf8");
       assert.doesNotMatch(source, /\b(writeFileSync|writePlan|mutatePlan|withPlanLock|rmSync|renameSync|mkdirSync|appendFileSync|startFocusSession|endFocusSession|updateFocusSession|rememberMemoryEntry)\b/, path);
-      assert.doesNotMatch(source, /from "\.\/(lib\/)?(todoist|calendar|openrouter|live-cron|weekly-plan-apply)[^"]*"/, path);
+      // The calendar only as the list of open decisions reads it, with a command that can change nothing (calendar-conflicts.mjs).
+      assert.doesNotMatch(source, /from "\.\/(lib\/)?(todoist|calendar(?!-conflicts\.mjs")|openrouter|live-cron|weekly-plan-apply)[^"]*"/, path);
       assert.doesNotMatch(source, /child_process|\bfetch\(/, path);
     }
   });
@@ -451,7 +457,7 @@ describe("pending actions", () => {
         writeFileSync(join(state.stateDir, dir, file), content);
       }
 
-      const result = await runPendingCli([], { env: {}, stateDir: state.stateDir, now: SATURDAY_0900 });
+      const result = await runPendingCli([], { env: {}, stateDir: state.stateDir, now: SATURDAY_0900, calendar: EMPTY_CALENDAR });
       assert.deepEqual(result.items, []);
       assert.equal(result.telegramText, "Nothing is waiting on you right now.");
       assert.doesNotMatch(result.telegramText, /mom|stretch|workout/i);
@@ -489,4 +495,78 @@ describe("pending actions", () => {
       assert.ok(policy.pendingActions.neverIncludes.includes(never), never);
     }
   });
+});
+
+describe("what's waiting, beside the list of open decisions", () => {
+  const BALCONY = { kind: "decision", whatChanged: "The landlord wants to repair the balcony in January.", whyItMatters: "They need a key for that.", decision: "Can they come in?", source: "email from the landlord" };
+  const summaries = ({ items }) => items.map(({ summary }) => summary);
+
+  it("has what a scheduled review asked, until they have answered it", () =>
+    withDecisions(async (chat) => {
+      assert.match(await review(chat, BALCONY, REGISTRATION), /Can they come in\?/);
+      const asked = ["You're waiting on 2 things:", "", "1. Registration for the club championship closes on Wednesday. Sign up? Decide by Wed 30 Dec.", "", "2. The landlord wants to repair the balcony in January. Can they come in?"].join("\n");
+      assert.equal((await chat.on("2026-12-30").pending()).telegramText, asked);
+
+      const { decisions } = await chat.run("list");
+      const idOf = (word) => decisions.find(({ subject }) => subject.includes(word)).id;
+      assert.equal((await chat.say(idOf("balcony"), "Yes, I've handled it", { subject: "Balcony repair" })).ok, true);
+      assert.deepEqual(summaries(await chat.pending()), ["Registration for the club championship closes on Wednesday. Sign up? Decide by Wed 30 Dec."]);
+      await chat.say(idOf("championship"), "Don't bring this up again", { subject: "Club championship" });
+      assert.equal((await chat.pending()).telegramText, NOTHING);
+    }, { day: "2026-12-27" }));
+
+  it("names everything there that needs them, wherever it is kept, once each and the soonest first", () =>
+    withDecisions(async (chat) => {
+      contract(chat);
+      offer(chat);
+      approved(chat, "todoist.delete", "failed", "2026-12-24T10:00:00Z");
+      chat.events = [calendarEvent("Dentist", "2027-01-05", "10:00", "11:00"), calendarEvent("Golf with Erik", "2027-01-05", "09:00", "14:00")];
+      await review(chat, BALCONY);
+      await chat.track(INSURANCE);
+      await proposeWeek(chat);
+      // Nothing of these is theirs to answer now.
+      await chat.track(ERIK);
+      await chat.say(await chat.track(CHAMPIONSHIP), "Remind me tomorrow");
+
+      const [mine] = (await chat.run("list")).telegramText.split("\n\n");
+      const inTheList = mine.split("\n").map((line) => line.replace("• ", ""));
+      assert.equal(inTheList.length, 7);
+      const waiting = await chat.pending();
+      const [plan, ...others] = summaries(waiting);
+      assert.match(plan, /^Weekly plan for 28 Dec–3 Jan \(v1\)$/);
+      assert.equal(waiting.telegramText.match(/Weekly plan for/g).length, 1);
+      // In the same words, but for what Hilla would choose.
+      assert.deepEqual(others.toSorted(), inTheList.filter((line) => !line.startsWith("Weekly plan")).map((line) => line.replace(" I recommend: switch to Example.", "")).toSorted());
+      const days = waiting.items.map(({ deadline }) => deadline?.slice(0, 10) ?? "9999");
+      assert.deepEqual(days, days.toSorted());
+      assert.deepEqual(waiting.unavailable, []);
+    }));
+
+  it("says what it couldn't check, and never that nothing waits then", () =>
+    withDecisions(async (chat) => {
+      chat.events = null;
+      assert.equal((await chat.pending()).telegramText, "I found nothing waiting on you in the weekly plan, your open decisions and the focus session, but your calendar couldn't be checked.");
+      contract(chat);
+      writeFileSync(join(chat.stateDir, "routines"), "not a folder");
+      const { telegramText, unavailable } = await chat.pending();
+      assert.match(telegramText, /^You're waiting on 1 thing:\n\n1\. Electricity .+\n\nI couldn't check your calendar and what the weekly review asked, so something there may be missing\.$/s);
+      assert.deepEqual(unavailable.map(({ source, label }) => [source, label]), [["decisions", "your calendar"], ["decisions", "what the weekly review asked"]]);
+    }));
+
+  it("names a weekly plan that can't be read once", () =>
+    withDecisions(async (chat) => {
+      mkdirSync(join(chat.stateDir, "weekly-plan/plans"), { recursive: true });
+      writeFileSync(join(chat.stateDir, "weekly-plan/plans/wp-2026-W53-bad000.json"), "garbage");
+      assert.equal((await chat.pending()).telegramText, "I found nothing waiting on you in the weekly plan, your open decisions and the focus session.\n\n1 weekly plan file(s) could not be read, so a plan may be missing.");
+    }));
+
+  it("hides none of the rest when the register can't be read", () =>
+    withDecisions(async (chat) => {
+      await proposeWeek(chat);
+      mkdirSync(join(chat.stateDir, "decisions"), { recursive: true });
+      writeFileSync(chat.file, "{");
+      const { items, telegramText } = await chat.pending();
+      assert.deepEqual(items.map(({ source }) => source), ["weekly-plan"]);
+      assert.match(telegramText, /I couldn't check your open decisions, so something there may be missing\.$/);
+    }));
 });

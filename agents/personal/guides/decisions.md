@@ -13,7 +13,7 @@ It is for what needs the user's judgement, or an answer from somebody else, and 
 
 ## What Is Open
 
-- `What decisions do I have open?`: reply with the text above, nothing before or after it. For this week run `npm run --silent decisions -- list --week`, for what they wait for from others `list --waiting`, and with what was settled lately `list --all`, and reply with its `telegramText`.
+- `What decisions do I have open?`: reply with the text at the very top of this, before the ids, and nothing else. For this week run `npm run --silent decisions -- list --week`, for what they wait for from others `list --waiting`, and with what was settled lately `list --all`, and reply with its `telegramText`.
 - It already holds what has a record elsewhere: contracts with a deadline, the weekly plan, offers to the holders of a stock, something they approved that failed, clashes in the calendar, and what a scheduled review asked them. What couldn't be read is named in it: never take that for nothing.
 - More about one: `npm run --silent decisions -- show --id dc-1a2b3c4d`. A contract or a stock is told more about by its own skill.
 - `Why didn't you remind me?`, `What would you have brought up?`: reply with the `telegramText` of `npm run --silent decisions -- check-log`.

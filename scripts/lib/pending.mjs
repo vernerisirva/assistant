@@ -7,8 +7,8 @@
  * deadline, one waiting for an explicit OK, one held for a change the user
  * asked for (with the plan's question, if any), one whose tasks couldn't be
  * created, an older one waiting for golf answers, or a change to an applied
- * plan that waits for approval, the register of open decisions gives those that
- * need the user, and the focus record gives a running session.
+ * plan that waits for approval, the list of open decisions gives those that need
+ * the user, wherever they are kept, and the focus record gives a running session.
  * Other approval prompts and clarifying questions asked in chat are not stored
  * anywhere, so this view cannot list them and says so. Recommendations,
  * Todoist tasks, and memory are not pending actions and are never read here.
@@ -19,8 +19,7 @@
  *
  * Read-only: no provider writes, locks, renames, or creates anything.
  */
-import { isAnswerOnly, lastDayOf } from "./decision-record.mjs";
-import { createDecisionStore, viewOf } from "./decision-register.mjs";
+import { lastDayOf } from "./decision-record.mjs";
 import { needsTheUser, openLine } from "./decision-view.mjs";
 import { formatFocusStatus, isFocusSessionCurrent, readFocusSession, resolveFocusSessionPath } from "./focus.mjs";
 import { redactSensitiveText } from "./redact.mjs";
@@ -154,17 +153,21 @@ export const weeklyPlanPendingProvider = Object.freeze({
   },
 });
 
-/** What the user has to choose, of what is kept track of; what Hilla would choose is in the list of open decisions, as is what has a record elsewhere. */
+/**
+ * What the user has to choose, of everything in the list of open decisions, so that both say the same. The weekly plan has
+ * more to say above, and what Hilla would choose is told in the list.
+ */
 export const decisionsPendingProvider = Object.freeze({
   id: "decisions",
   label: "your open decisions",
-  read({ stateDir, now, timezone }) {
-    const today = localDateInTimeZone(now, timezone);
-    const open = createDecisionStore({ stateDir }).read({ today }).map((record) => viewOf(record, { today })).filter((view) => needsTheUser(view) && !isAnswerOnly(view));
+  read({ decisions }) {
+    if (decisions instanceof Error) throw decisions;
+    const open = decisions.open.filter((view) => needsTheUser(view) && view.keptBy !== weeklyPlanPendingProvider.label);
     return {
-      items: open.map((view) => ({ type: "decision", source: "decisions", summary: openLine({ ...view, recommendation: null }), detail: null, since: view.identifiedOn, deadline: lastDayOf(view), requiredAction: null })),
+      items: open.map((view) => ({ type: "decision", source: "decisions", summary: view.facts ?? openLine({ ...view, recommendation: null }), detail: null, since: view.identifiedOn ?? null, deadline: lastDayOf(view), requiredAction: null })),
       notes: [],
       issues: [],
+      unread: decisions.unread.filter((name) => name !== weeklyPlanPendingProvider.label),
     };
   },
 });
@@ -206,10 +209,12 @@ export const PENDING_PROVIDERS = Object.freeze([weeklyPlanPendingProvider, decis
 /**
  * Runs every provider on its own. One broken source never hides the others,
  * and it is reported as unchecked instead of as empty.
+ * @param decisions the list of open decisions, `{ open, unread }` (decision-sources.mjs), or the error when it couldn't be
+ *   read. It is read beforehand, as the calendar takes a moment
  */
-export function collectPendingActions({ stateDir, now = new Date(), timezone = "Europe/Stockholm", secrets = [], providers = PENDING_PROVIDERS } = {}) {
+export function collectPendingActions({ stateDir, now = new Date(), timezone = "Europe/Stockholm", secrets = [], decisions, providers = PENDING_PROVIDERS } = {}) {
   if (!stateDir) throw new Error("A state directory is required for the pending view.");
-  const context = { stateDir, now: now instanceof Date ? now : new Date(now), timezone };
+  const context = { stateDir, now: now instanceof Date ? now : new Date(now), timezone, decisions };
   const redact = (text) => (text === null || text === undefined ? null : redactPendingText(text, secrets));
 
   const items = [];
@@ -227,6 +232,7 @@ export function collectPendingActions({ stateDir, now = new Date(), timezone = "
     checked.push({ source: provider.id, label: provider.label });
     items.push(...result.items.map((item) => ({ ...item, summary: redact(item.summary), detail: redact(item.detail), requiredAction: redact(item.requiredAction) })));
     notes.push(...result.notes.map(redact));
+    for (const label of result.unread ?? []) unavailable.push({ source: provider.id, label, reason: `${label} couldn't be read.` });
     if (result.issues.length > 0) {
       unavailable.push({ source: provider.id, label: provider.label, reason: redact(result.issues.join(" ")), partial: true });
     }

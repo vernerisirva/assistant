@@ -36,6 +36,9 @@ const WHEREABOUTS = word(
   ["\\p{L}*tyo(?:t|paiva|vuoro)?", "eta(?:paiva|na)", "\\p{L}*toimisto\\p{L}*", "\\p{L}*paivystys", "\\p{L}*konferenssi", "\\p{L}*messut", "\\p{L}*loma", "\\p{L}*matka", "poissa"],
 );
 
+/** For a caller that has none, such as a test. */
+export const NO_CALENDAR = Object.freeze({ events: () => Promise.reject(new Error("There is no calendar here.")) });
+
 /** The user's main calendar, as `gog` is signed in to it on this computer. @param run starts a program, as execFile does */
 export function createCalendar({ env = process.env, run = promisify(execFile) } = {}) {
   return {

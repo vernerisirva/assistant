@@ -30,7 +30,7 @@ import { join, resolve, dirname } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { withOutcome } from "./lib/approval-log.mjs";
-import { createCalendar } from "./lib/calendar-conflicts.mjs";
+import { NO_CALENDAR, createCalendar } from "./lib/calendar-conflicts.mjs";
 import { installCommandJob } from "./lib/command-job.mjs";
 import { resolveOpenClawStateDir } from "./lib/commands.mjs";
 import { projectPath, readJson } from "./lib/config.mjs";
@@ -64,8 +64,6 @@ const FLAGS = { "--json-stdin": "jsonStdin", "--all": "all", "--week": "week", "
 const VALUES = { "--id": "id", "--request": "request" };
 const FLAG_OF = Object.fromEntries(Object.entries(FLAGS).map(([flag, key]) => [key, flag]));
 const ALLOWED = { list: ["all", "week", "waiting"], show: ["id"], forget: ["id"], status: [], guide: [], check: ["scheduled"], "check-log": [], "check-install": ["dryRun"], "check-selftest": [], "prepare-brief": ["request", "selftest"], "prepare-submit": ["request", "jsonStdin", "selftest"], help: [], ...Object.fromEntries(DECISION_ACTIONS.map((action) => [action, ["jsonStdin"]])) };
-
-const NO_CALENDAR = Object.freeze({ events: () => Promise.reject(new Error("There is no calendar here.")) });
 
 export function parseDecisionsArgs(argv) {
   const [first = "help", ...rest] = argv;
@@ -151,10 +149,9 @@ export async function runDecisionsCli(argv, { root = projectRoot, env, stateDir,
   /** What is open, from here and elsewhere, in the language of now. */
   const listed = (decisions, only, settled = []) =>
     inLanguage(language(), async () => {
-      const own = decisions.filter((record) => isOpen(record, { today })).map((record) => viewOf(record, { today }));
       // Nothing kept elsewhere waits for somebody else.
       const { views, unread } = only === "waiting" ? { views: [], unread: [] } : await sources();
-      const open = together(own, views, decisions, { today });
+      const open = together(decisions, views, { today });
       return { open, unread, telegramText: formatDecisions(open, { today, only, settled, unread }) };
     });
   if (command === "guide") return { text: await guide({ root, open: () => listed(store.read({ today }), null), sent: isLive ? lastMessage(memory.read(), { today }) : null }) };
@@ -199,7 +196,7 @@ export async function runDecisionsCli(argv, { root = projectRoot, env, stateDir,
   const shown = { week: () => thisWeek(open, { today }), waiting: () => open.filter(({ status }) => status === "waiting_for_information") }[only]?.() ?? open;
   return { decisions: shown.map(withoutRecord), ...(options.all ? { settled } : {}), unread, telegramText };
 }
-const withoutRecord = ({ asRecord, ...view }) => view;
+const withoutRecord = ({ asRecord, facts, ...view }) => view;
 
 const readSchedules = (root) => readJson(projectPath(root, "config/schedules.json"));
 /** The language of what they read about a decision: the one they have asked for goes before the one it was written down in. */
@@ -335,13 +332,16 @@ async function selftest({ stateDir, root, policy, schedules, runAgent, now, env 
 
 const readGuide = (root) => readFileSync(projectPath(root, DECISIONS_GUIDE_PATH), "utf8").trim();
 
-/** The guide always prints; a register that can't be read is reported, never hidden. */
+/**
+ * The guide always prints; a register that can't be read is reported, never hidden. The text for the user comes first and
+ * without a heading, as a heading is taken for a part of it.
+ */
 async function guide({ root, open, sent }) {
   const text = [sent && `What the daily check sent them last, on ${sent.on}. A short answer may be about this:\n\n${sent.text}`, readGuide(root)].filter(Boolean).join("\n\n");
   try {
     const { open: views, telegramText } = await open();
     const ids = views.map(({ id, subject, status, keptBy }) => `- ${id}: ${subject} (${status}${keptBy ? `; answered with ${keptBy}` : ""})`);
-    return `What is open, as the user reads it:\n\n${telegramText}\n\n${ids.length > 0 ? `Its ids, which aren't for the user:\n${ids.join("\n")}\n\n` : ""}${text}`;
+    return `${telegramText}\n\n${ids.length > 0 ? `The ids of these, which aren't for the user:\n${ids.join("\n")}\n\n` : ""}${text}`;
   } catch (error) {
     return `${error.message}\n\n${text}`;
   }

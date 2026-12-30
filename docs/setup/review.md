@@ -12,6 +12,9 @@ Create a key at https://openrouter.ai/keys and add it to your local `.env`:
 OPENROUTER_API_KEY=sk-or-your-key-here
 ```
 
+Only this command uses the key. Hilla's start script keeps it from OpenClaw,
+which would take it for the key of a search service and fetch a plugin for that.
+
 Do not commit or paste the key into chats, issues, logs, or docs. Every failure
 path, including a rejected request and a non-JSON body, is redacted, and
 key-shaped text is stripped even when the key itself is unknown. The reviewer's

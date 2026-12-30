@@ -26,6 +26,7 @@ import { routineJobName } from "../scripts/lib/routine-cron.mjs";
 import { WEEKLY_PLAN_APPLY_JOB, WEEKLY_PLAN_PROPOSE_JOB } from "../scripts/lib/weekly-plan-cron.mjs";
 import { CONTRACT_WATCH_JOB } from "../scripts/lib/contract-watch.mjs";
 import { CAPABILITIES_GUIDE_PATH, parseCapabilitiesArgs, runCapabilitiesCli } from "../scripts/capabilities.mjs";
+import { ONE_MESSAGE, lengthAsSent } from "./fixtures/one-message.mjs";
 
 const policy = JSON.parse(readFileSync("config/approval-policy.json", "utf8"));
 const schedules = JSON.parse(readFileSync("config/schedules.json", "utf8"));
@@ -402,7 +403,6 @@ describe("capability boundaries", () => {
 describe("capability views", () => {
   it("shows the full list in one Telegram message, one line per capability", () => {
     const text = formatCapabilityView(viewFor({}));
-    assert.ok(text.length < 4096, `the full list is ${text.length} characters`);
     assert.match(text, /^Here's what I can do\n\n/);
     for (const category of CAPABILITY_CATEGORIES) assert.ok(text.includes(`\n${category.title}\n`), category.id);
     for (const entry of availableEntries) assert.ok(text.includes(`- ${entry.title}`), entry.id);
@@ -411,6 +411,15 @@ describe("capability views", () => {
     assert.match(text, /Not supported directly: .*create or change Calendar events.*send, archive or delete email/);
     assert.match(text, /Try: “I have 45 minutes\. What should I do\?” · “Coach me before my round” · “Anything waiting on me\?”/);
     assert.doesNotMatch(text, /\n  Try:/, "the full list leaves examples to the narrowed views");
+  });
+
+  it("fits one message whatever the scheduler says, with some room to spare", () => {
+    const jobs = CAPABILITIES.flatMap(({ schedule }) => schedule?.jobs ?? []).map(({ job }) => job);
+    const read = (isOn, enabled = true) => ({ available: true, jobs: jobs.map((name) => ({ name, enabled: isOn })), scheduler: { enabled } });
+    for (const [state, snapshot] of Object.entries({ "all on": read(true), "all off": read(false), "none installed": { ...read(true), jobs: [] }, "switched off": read(true, false), "not read": null })) {
+      const length = lengthAsSent(formatCapabilityView(buildCapabilityView({ setup: capabilitySetup(env), schedule: scheduleOverlay(CAPABILITIES, snapshot) })));
+      assert.ok(length <= ONE_MESSAGE - 50, `${state}: ${length} characters`);
+    }
   });
 
   it("keeps the full list to one message: a part points to its whole, and a brief stands in for a long summary", () => {
@@ -601,7 +610,7 @@ describe("capability overlays", () => {
 
   it("keeps working when the scheduler cannot be reached", async () => {
     const result = await run([], { cron: fakeCron(liveJobs, { fail: true }) });
-    assert.match(result.text, /- Weekly plan \(automatic\) — .* I couldn't check what's switched on right now\./);
+    assert.match(result.text, /- Weekly plan \(automatic\) — .* I couldn't check what's on\./);
     assert.doesNotMatch(result.text, /Switched on\.|On now:/);
   });
 });

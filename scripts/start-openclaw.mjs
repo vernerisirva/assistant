@@ -42,6 +42,8 @@ const child = spawn(openclawCommand, buildOpenClawGatewayArgs(), {
   env: {
     ...process.env,
     ...env,
+    // As in the start script of the service (lib/launchd.mjs).
+    OPENROUTER_API_KEY: undefined,
     OPENCLAW_CONFIG_PATH: configPath,
     OPENCLAW_STATE_DIR: stateDir,
     NODE_OPTIONS: [process.env.NODE_OPTIONS, repairOption(projectRoot)].filter(Boolean).join(" "),
