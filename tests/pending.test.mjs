@@ -115,7 +115,7 @@ describe("pending actions", () => {
       assert.equal(
         formatPendingActions(result),
         [
-          "You're waiting on 1 thing:",
+          "1 thing is waiting on you:",
           "",
           "1. Weekly plan for 28 Sep–4 Oct (v1)",
           "   Its tasks are created automatically at 21:00 on Saturday 26 Sep unless you change or cancel it.",
@@ -153,7 +153,7 @@ describe("pending actions", () => {
       assert.equal(
         formatPendingActions(active),
         [
-          "You're waiting on 1 thing:",
+          "1 thing is waiting on you:",
           "",
           "1. Focus session: 45-minute thesis block, 25 min left (until 09:45)",
           "   Keep going, or say done to end it.",
@@ -188,7 +188,7 @@ describe("pending actions", () => {
           ["weekly_plan", "2026-09-26T19:30:00.000Z"],
         ],
       );
-      assert.match(formatPendingActions(first), /^You're waiting on 3 things:\n\n1\. Focus session: /);
+      assert.match(formatPendingActions(first), /^3 things are waiting on you:\n\n1\. Focus session: /);
       assert.equal(formatPendingActions(collectPendingActions({ stateDir: state.stateDir, now })), formatPendingActions(first));
 
       const shuffled = [...first.items].reverse().sort(comparePendingItems);
@@ -504,7 +504,7 @@ describe("what's waiting, beside the list of open decisions", () => {
   it("has what a scheduled review asked, until they have answered it", () =>
     withDecisions(async (chat) => {
       assert.match(await review(chat, BALCONY, REGISTRATION), /Can they come in\?/);
-      const asked = ["You're waiting on 2 things:", "", "1. Registration for the club championship closes on Wednesday. Sign up? Decide by Wed 30 Dec.", "", "2. The landlord wants to repair the balcony in January. Can they come in?"].join("\n");
+      const asked = ["2 things are waiting on you:", "", "1. Registration for the club championship closes on Wednesday. Sign up? Decide by Wed 30 Dec.", "", "2. The landlord wants to repair the balcony in January. Can they come in?"].join("\n");
       assert.equal((await chat.on("2026-12-30").pending()).telegramText, asked);
 
       const { decisions } = await chat.run("list");
@@ -549,7 +549,7 @@ describe("what's waiting, beside the list of open decisions", () => {
       contract(chat);
       writeFileSync(join(chat.stateDir, "routines"), "not a folder");
       const { telegramText, unavailable } = await chat.pending();
-      assert.match(telegramText, /^You're waiting on 1 thing:\n\n1\. Electricity .+\n\nI couldn't check your calendar and what the weekly review asked, so something there may be missing\.$/s);
+      assert.match(telegramText, /^1 thing is waiting on you:\n\n1\. Electricity .+\n\nI couldn't check your calendar and what the weekly review asked, so something there may be missing\.$/s);
       assert.deepEqual(unavailable.map(({ source, label }) => [source, label]), [["decisions", "your calendar"], ["decisions", "what the weekly review asked"]]);
     }));
 

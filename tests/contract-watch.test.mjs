@@ -205,7 +205,7 @@ describe("renewal watch: milestones", () => {
       const at = { stateDir: h.stateDir, env: {}, now: morning("2026-12-02"), calendar: { events: async () => [] } };
       const facts = "Car insurance (Example Försäkring): The last day to give notice is 30 Jan 2027, in 59 days (30 days' notice, not checked against the terms).";
       assert.equal((await runDecisionsCli(["list"], at)).telegramText, `• ${facts} My recommendation from 1 Dec: request a quote from Provider A, then ask Example Försäkring whether it can match it.`);
-      assert.equal((await runPendingCli([], at)).telegramText, `You're waiting on 1 thing:\n\n1. ${facts} You pay 5 400 SEK a year, then 6 300 SEK a year (renewal notice).`);
+      assert.equal((await runPendingCli([], at)).telegramText, `1 thing is waiting on you:\n\n1. ${facts} You pay 5 400 SEK a year, then 6 300 SEK a year (renewal notice).`);
     } finally {
       h.cleanup();
     }
